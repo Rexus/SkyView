@@ -46,12 +46,14 @@ Choose a branch name that describes the expected release. A `codex/` prefix work
 | `release/v1.0.0-beta.1` | Exact prerelease `v1.0.0-beta.1` |
 
 With other branch names, a PR title starting with `feat:` or `fix:` selects a minor
-or patch release. Other merges leave the version alone. Exact versions must advance
-the version in `.version`. Leave that file for the release workflow to update.
+or patch release. Other PRs keep the version from `main`. Exact releases must advance it.
+For branches in `Rexus/SkyView`, the version job reads `.version` from `main` and pushes
+the calculated version to the PR branch. For a fork, include the calculated `.version` in
+your PR yourself. The required CI check verifies the proposed version against the base revision.
 For a dependency fix that should ship as a patch release, use a `fix:` pull request title.
 
-After the PR merges into `main`, GitHub Actions updates `.version` and signs the version commit
-and tag. The tag starts the release checks and publication. Maintainers can follow the
+After a squash merge, GitHub Actions can sign a tag on the merged commit. Maintainers can also
+push a signed tag manually. The tag starts the release checks and publication. See the
 [release setup and recovery guide](docs/maintainer-releases.md).
 
 ## Build identity

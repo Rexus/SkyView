@@ -8,11 +8,10 @@
    register a private App such as **SkyView Release**. Disable its webhook, give it repository
    **Contents: Read and write**, and install it only on `Rexus/SkyView`. Copy the **Client ID**
    and generate a private key for the App.
-2. **Authorize the release App.** In **Settings → Rules → Rulesets**, add the App with
-   **Always allow** to **SkyView main pull requests** and **SkyView release tag creation**.
-   Keep repository administrators on the tag creation rule so they can sign and backfill tags.
-   The two history rules have empty bypass lists. See [repository safeguards](#repository-safeguards)
-   if the rulesets need to be recreated.
+2. **Choose who creates release tags.** For automatic tagging, add the App with **Always allow**
+   to **SkyView release tag creation**. For manual tagging, keep this permission with repository
+   administrators. Keep the PR requirements on `main` and both history rules active for the App.
+   See [repository safeguards](#repository-safeguards) for the full rules.
 3. **Configure the release environment.** Open `release-versioning` in **Settings → Environments**.
    Confirm its deployment policy allows only the `main` branch. Add
    `SKYVIEW_RELEASE_APP_CLIENT_ID` as an environment variable and `SKYVIEW_RELEASE_APP_PRIVATE_KEY` as an environment
@@ -34,23 +33,22 @@
    `gpg --armor --export FINGERPRINT` for GitHub's public key field. Export the matching
    private key with `gpg --armor --export-secret-keys FINGERPRINT` from a trusted shell and upload it
    directly to the environment secret. Keep the key out of the repository and chat.
-5. **Verify the first release.** Merge a PR using one of the release branch names. In **Actions**,
-   check that **Version SkyView on main** created a signed commit and tag, then check that
-   **SkyView release** passed and published the same tag. If the workflow was enabled by that
-   merge and GitHub did not start it, run **Version SkyView on main** on `main` with the
-   merged PR number. Make the linked `skyview` package public for anonymous container
-   pulls if GitHub created it as private. Confirm **Immutable releases** is enabled in repository
-   settings so publishing locks assets and their tags.
+5. **Verify the first release.** Before merging the PR that installs the workflow, include the
+   version calculated against `main` in that PR. After checks pass, squash-merge it. In **Actions**,
+   check that **Prepare and tag SkyView versions** tagged the squash commit, then check that
+   **SkyView release** published the same tag. If the tag job needs a retry, run **Prepare and tag
+   SkyView versions** on `main` with the merged PR number. Confirm **Immutable releases** is enabled
+   and that the linked `skyview` package is public for anonymous container pulls.
 
 ## Repository safeguards
 
 Use **Settings → Rules → Rulesets** to confirm these rules or restore them from the checked-in
-definitions. Import both history rules before adding the release App to either of the other rulesets.
+definitions. Import both history rules before authorizing automatic tag creation.
 
 | Ruleset | Protection |
 | --- | --- |
 | [SkyView main history](../.github/main-history-ruleset.json) | Blocks force pushes and deletion on `main` for all actors. |
-| [SkyView main pull requests](../.github/main-ruleset.json) | Squash PRs, resolved conversations and the three GitHub Actions checks on an up-to-date branch. After setup, only the release App can bypass this ruleset. |
+| [SkyView main pull requests](../.github/main-ruleset.json) | Squash PRs, resolved conversations and the three GitHub Actions checks on an up-to-date branch, including for changes proposed by the App. |
 | [SkyView release tag history](../.github/release-tag-history-ruleset.json) | Blocks moving and deleting `v*` tags, including for the release App. |
 | [SkyView release tag creation](../.github/release-tag-creation-ruleset.json) | Allows repository admins and, after setup, the release App to create `v*` tags. |
 
@@ -67,9 +65,11 @@ Under **Settings → Advanced Security**, keep private vulnerability reporting, 
 and security updates, CodeQL default setup, secret scanning, and push protection enabled.
 The [security policy](../SECURITY.md) links to the private report form.
 
-The version job uses the root `.version` at the current tip of `main`. When PRs merge close
-together, the versioning jobs run one at a time. Each signed tag identifies the actual `main`
-snapshot at the time of the version commit, which can include other already-merged changes.
+The version job reads the root `.version` at the current tip of `main` and appends a signed
+version commit to the PR branch. Required checks compare the proposed version with the PR's base.
+If another release lands first, bring the branch up to date so the job can recalculate it.
+After squash merge, the tag job checks the version against the squash commit's first parent and
+signs a tag pointing to that exact squash commit.
 Every release runs the regular Go, web, simulation and native SysML checks on that exact revision.
 Published releases include Linux and Windows amd64 archives, checksums, and a Linux amd64
 container built with the committed SysML lock. The workflow attests the archives and the
@@ -78,9 +78,9 @@ digest from the release notes.
 
 ## Recover a failed release
 
-1. If the version job failed, fix the error and rerun **Version SkyView on main** for that PR.
-   If the signed version commit reached `main`, the job uses its existing version to create
-   the missing tag. Reuse the signing key that signed the version commit.
+1. If preparation or tagging failed, fix the error and rerun **Prepare and tag SkyView versions**
+   on `main` with the PR number. It prepares the branch for an open PR and tags the squash commit
+   for a merged PR. With manual tagging, use `git tag -s VERSION SQUASH_SHA` and push that tag.
 2. If a signed tag already exists, rerun **SkyView release** from its Actions run. It can
    resume an unpublished draft and leaves published releases intact. For tags created after
    automatic versioning was added, you can also start it from the tag with GitHub CLI:

@@ -1,4 +1,4 @@
-"""Resolve the release intent of a merged PR and apply it to .version."""
+"""Resolve a pull request's release intent and expected version."""
 
 import argparse
 import re
@@ -41,6 +41,8 @@ def release_intent(branch, title):
 
 def next_version(base, intent):
     major, minor, patch, _, _ = version_key(base)
+    if not intent:
+        return base
     if intent == "minor":
         target = f"v{major}.{minor + 1}.0"
     elif intent == "patch":

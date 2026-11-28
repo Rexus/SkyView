@@ -4,6 +4,7 @@ on:
   push:
     branches: [main, "codex/**"]
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   workflow_call:
     inputs:
       revision:
@@ -21,6 +22,24 @@ jobs:
         with:
           ref: ${{ inputs.revision || github.sha }}
           persist-credentials: false
+      - name: Check the proposed version against main
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && !inputs.revision
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
+          base=$(git show "$BASE_SHA:.version")
+          intent=$(python3 deployment/release/version.py intent -- "$PR_BRANCH" "$PR_TITLE")
+          expected=$(python3 deployment/release/version.py next -- "$base" "$intent")
+          current=$(cat .version)
+          if [[ "$current" != "$expected" ]]; then
+            printf 'Expected %s from main at %s, found %s in .version\n' "$expected" "$BASE_SHA" "$current" >&2
+            exit 1
+          fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
