@@ -6,14 +6,14 @@ import {
   type Edge,
   type Node,
 } from '@xyflow/react'
-import { layoutFlow } from '../flowLayout'
+import { layoutArrangement, type LayoutChoice } from '../flowLayout'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
 import { visibleOwner } from '../sourceNavigation'
 import { routeModelEdges } from '../modelDiagramRouting'
 import { attachmentSide, clearConnector, samePoint, type RouteEdits } from '../connectorRoutes'
 import type { Point } from '../sharedViews'
 import { Link2, Plus } from 'lucide-react'
-import { API_BASE, getLayout, putLayout } from '../api'
+import { API_BASE, PALETTE_PREVIEW_HEADER, getLayout, putLayout, rememberLayoutArrangement } from '../api'
 import type {
   DiagramMode,
   DiagramNote,
@@ -39,6 +39,7 @@ import type { SysmlNodeData } from './SysmlNode'
 import type { SceneNode } from '../diagramScene'
 import DiagramCanvas from './DiagramCanvas'
 import DiagramToolbar from './DiagramToolbar'
+import ArrangementSelect from './ArrangementSelect'
 import { connectModelPorts, type AddDiagramConnection } from '../diagramConnections'
 import { type NoteFlowNode } from './NoteNode'
 
@@ -52,8 +53,10 @@ interface Props {
   navigation?: ReactNode
   historyControls?: ReactNode
   requestedScope?: { element: string }
+  scopeStorageKey?: string
   onOpenElementDiagram?: (id: string) => void
   paletteRevision?: string
+  palettePreview?: string
   file: FileResponse
   selectedId: string | null
   onSelect: (id: string | null) => void
@@ -73,6 +76,7 @@ const NODE_W = 224
 const NOTE_W = 220
 const NOTE_H = 170
 const LAYOUT_VERSION = 3
+const compactArrangement: LayoutChoice = { pattern: 'flow' }
 
 function isDiagramNode(el: SysmlElement): boolean {
   return !['port', 'attribute', 'connection', 'flow', 'satisfy', 'dependency', 'message', 'succession', 'first', 'verify', 'constraint', 'entry', 'root'].includes(el.kind)
@@ -108,15 +112,16 @@ function computeLayout(
   }>,
   edges: Edge[],
   mode: DiagramMode,
+  arrangement: LayoutChoice,
 ): Record<string, { x: number; y: number }> {
   const sized = nodes.map(node => ({
     id: node.id,
     width: node.width ?? NODE_W,
     height: node.height ?? estimateHeight(node.element, node.ports.length, node.attributes.length, node.doc),
   }))
-  const direction = mode === 'interconnection' ? 'LR' : 'TB'
+  const preferredDirection = mode === 'interconnection' ? 'LR' : 'TB'
   const gap = edges.some(edge => edge.label) ? 54 : 42
-  const positions = layoutFlow(sized, edges, direction, gap, gap + 24)
+  const positions = layoutArrangement(sized, edges, arrangement, { gap, rankGap: gap + 24, preferredDirection })
   return Object.fromEntries(Object.entries(positions).map(([id, position]) => [
     id, { x: position.x + 48, y: position.y + 48 },
   ]))
@@ -207,8 +212,9 @@ export default function DiagramView({
   navigation,
   historyControls,
   requestedScope,
+  scopeStorageKey,
   onOpenElementDiagram,
-  paletteRevision, file,
+  paletteRevision, palettePreview, file,
   selectedId,
   onSelect,
   onAddElement,
@@ -221,20 +227,62 @@ export default function DiagramView({
   const [glyphError, setGlyphError] = useState('')
   const [glyphRevision, setGlyphRevision] = useState('')
   useEffect(() => {
-    const stop = new AbortController();setGlyphError('')
-    fetch(`${API_BASE}/files/${encodeURIComponent(file.name)}/diagram/nodes`, {signal:stop.signal,headers:{'If-Match':file.revision}})
-      .then(async response => { if (!response.ok) throw new Error((await response.json()).error || 'Could not draw model elements'); return response.json() })
-      .then(value => {if (!stop.signal.aborted) { setGlyphs(value); setGlyphRevision(file.revision) }})
-      .catch(error => {if (!stop.signal.aborted) { setGlyphError(error.message); setGlyphRevision(file.revision) }})
-    return () => stop.abort()
-  }, [file.name,file.revision,paletteRevision])
-  const [mode, setMode] = useState<DiagramMode>('interconnection')
-  const [scopeId, setScopeId] = useState('')
+    const stop = new AbortController()
+    setGlyphError('')
+    const headers = { 'If-Match': file.revision, ...(palettePreview && { [PALETTE_PREVIEW_HEADER]: palettePreview }) }
+    const timer = setTimeout(() => {
+      fetch(`${API_BASE}/files/${encodeURIComponent(file.name)}/diagram/nodes`, { signal: stop.signal, headers })
+        .then(async response => { if (!response.ok) throw new Error((await response.json()).error || 'Could not draw model elements'); return response.json() })
+        .then(value => { if (!stop.signal.aborted) { setGlyphs(value); setGlyphRevision(file.revision) } })
+        .catch(error => { if (!stop.signal.aborted) { setGlyphError(error.message); setGlyphRevision(file.revision) } })
+    }, palettePreview ? 100 : 0)
+    return () => { clearTimeout(timer); stop.abort() }
+  }, [file.name, file.revision, paletteRevision, palettePreview])
+  const [projection, setMode] = useState<DiagramMode>()
+  const [arrangementDraft, setArrangementDraft] = useState<{ scope: string; choice: LayoutChoice }>()
+  const [selectedScope, setSelectedScope] = useState<string>()
+  const rememberedScope = useMemo(() => {
+    try { return scopeStorageKey ? localStorage.getItem(scopeStorageKey) : null }
+    catch { return null }
+  }, [scopeStorageKey])
+  const preferredScope = useMemo(() => defaultScope(model, 'interconnection'), [model])
+  const scopes = useMemo(() => {
+    const choices = diagramScopes(model)
+    const preferred = byId(model, preferredScope)
+    if (preferred && !choices.some(item => item.id === preferred.id)) choices.unshift(preferred)
+    for (const id of [requestedScope?.element, rememberedScope ?? undefined]) {
+      const element = byId(model, id)
+      if (element && (element.kind === 'part' || element.kind === 'root') &&
+        !choices.some(item => item.id === element.id)) choices.push(element)
+    }
+    return choices
+  }, [model, preferredScope, rememberedScope, requestedScope])
+  const scopeId = [selectedScope, requestedScope?.element, rememberedScope].find(
+    id => scopes.some(item => item.id === id),
+  ) ?? preferredScope
+  const scope = useMemo(() => byId(model, scopeId), [model, scopeId])
+  const mode = projection ?? (model.elements.some(item => item.parentId === scopeId &&
+    ['connection', 'flow', 'dependency'].includes(item.kind)) ? 'interconnection' : 'containment')
+  const chooseScope = (id: string) => {
+    setSelectedScope(id)
+    setMode(mode)
+  }
+  useEffect(() => {
+    if (!scopeStorageKey || !scopeId) return
+    try { localStorage.setItem(scopeStorageKey, scopeId) }
+    catch { /* Browsing remains available when storage is blocked. */ }
+  }, [scopeStorageKey, scopeId])
   const [layout, setLayout] = useState<LayoutFile>({})
   const [layoutLoaded, setLayoutLoaded] = useState(false)
   const [fitRevision, setFitRevision] = useState(0)
   const [manual, setManual] = useState<{ key: string; positions: Record<string, DropPosition>; routes?: RouteEdits }>()
   const scopeKey = JSON.stringify([file.name, scopeId, mode])
+  const choices = layout.arrangements
+  const appliedArrangement = choices && Object.hasOwn(choices, scopeId) ? choices[scopeId] : compactArrangement
+  const arrangement = arrangementDraft?.scope === scopeId ? arrangementDraft.choice : appliedArrangement
+  useEffect(() => {
+    setArrangementDraft(current => current?.scope === scopeId ? current : undefined)
+  }, [scopeId])
   useEffect(() => {
     setManual(current => current?.key === scopeKey ? current : undefined)
   }, [scopeKey])
@@ -243,33 +291,6 @@ export default function DiagramView({
   }, [scopeKey, scopeId, layoutLoaded, glyphRevision, file.revision])
   const [nodes, setNodes, onNodesChange] = useNodesState<DiagramFlowNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
-
-  const scopes = useMemo(() => {
-    const scopes = diagramScopes(model)
-    const requested = byId(model, requestedScope?.element)
-    if (requested?.kind === 'part' && !scopes.some(item => item.id === requested.id)) return [...scopes, requested]
-    return scopes
-  }, [model, requestedScope])
-  const scope = useMemo(() => byId(model, scopeId), [model, scopeId])
-
-  // Initialise scope/mode for a newly opened file.
-  useEffect(() => {
-    const preferred = defaultScope(model, 'interconnection')
-    setScopeId(preferred)
-    const hasConnections = model.elements.some(
-      (e) => e.kind === 'connection' && e.parentId === preferred,
-    )
-    setMode(hasConnections ? 'interconnection' : 'containment')
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file.name])
-
-  useEffect(() => {
-    if (!requestedScope || !scopes.some(item => item.id === requestedScope.element)) return
-    setScopeId(requestedScope.element)
-    const hasRelationships = model.elements.some(item => item.parentId === requestedScope.element &&
-      ['connection', 'flow', 'dependency'].includes(item.kind))
-    setMode(hasRelationships ? 'interconnection' : 'containment')
-  }, [requestedScope, scopes, model])
 
   useEffect(() => {
     let cancelled = false
@@ -394,7 +415,8 @@ export default function DiagramView({
   )
 
   const saved = layout.version === LAYOUT_VERSION && scope ? layout.scopes?.[scope.id]?.[mode] : undefined
-  const automaticPositions = useMemo(() => computeLayout(graph.nodes, graph.edges, mode), [graph, mode])
+  const automaticPositions = useMemo(() => computeLayout(graph.nodes, graph.edges, mode, appliedArrangement),
+    [graph, mode, appliedArrangement])
   const positions = useMemo(() => manual?.key === scopeKey
     ? { ...automaticPositions, ...manual.positions } : automaticPositions, [automaticPositions, manual, scopeKey])
   const manualRoutes = manual?.key === scopeKey ? manual.routes : undefined
@@ -575,8 +597,15 @@ export default function DiagramView({
   }
 
   const autoLayout = () => {
+    if (!scope || !layoutLoaded) return
+    const target = scope.id
+    setLayout(current => ({ ...current, arrangements: { ...current.arrangements, [target]: arrangement } }))
+    setArrangementDraft(undefined)
     setManual(undefined)
     setFitRevision(revision => revision + 1)
+    rememberLayoutArrangement(file.name, target, arrangement).catch(() => {
+      onNotice?.('Could not remember the arrangement. Select Auto layout to retry.')
+    })
   }
 
   const placeElement = (id: string, point: DropPosition) => {
@@ -592,7 +621,7 @@ export default function DiagramView({
     const placed = { ...geometry, [id]: { x: Math.round(point.x), y: Math.round(point.y) } }
     setManual({ key: JSON.stringify([file.name, owner.id, mode]), positions: placed, routes: displayed ? manualRoutes : undefined })
     persistLayout(placed, owner.id)
-    if (owner.id !== scope?.id) setScopeId(owner.id)
+    if (owner.id !== scope?.id) chooseScope(owner.id)
     onSelect(id)
   }
 
@@ -624,16 +653,19 @@ export default function DiagramView({
 
   return (
     <>
-      <DiagramToolbar navigation={navigation} historyControls={historyControls} onAutoLayout={autoLayout} scopeControls={<>
+      <DiagramToolbar navigation={navigation} historyControls={historyControls} onAutoLayout={autoLayout}
+        autoLayoutDisabled={!layoutLoaded} scopeControls={<>
         <select className="select input-sm diagram-scope" aria-label="Model scope" value={scopeId} title={scope.qname}
-          onChange={e => setScopeId(e.target.value)}>
-          {scopes.map(item => <option key={item.id} value={item.id}>{item.qname}</option>)}
+          onChange={e => chooseScope(e.target.value)}>
+          {scopes.map(item => <option key={item.id} value={item.id}>{item.kind === 'root' ? 'Entire model' : item.qname}</option>)}
         </select>
         <select className="select input-sm diagram-projection" aria-label="Diagram projection" value={mode}
           onChange={e => setMode(e.target.value as DiagramMode)}>
           <option value="interconnection">Interconnection</option>
           <option value="containment">Containment</option>
         </select>
+        <ArrangementSelect className="select input-sm diagram-arrangement" choice={arrangement} disabled={!layoutLoaded}
+          onChange={choice => setArrangementDraft({ scope: scopeId, choice })} />
       </>}>
           <button onClick={() => onAddElement(scope.id)}>Add part</button>
           <button onClick={() => onOpenAddConnection(scope.id)}>Add connection</button>

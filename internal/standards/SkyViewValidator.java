@@ -5,13 +5,21 @@ import java.nio.file.Path;
 import java.util.*;
 import com.google.gson.*;
 import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.xtext.CrossReference;
+import org.eclipse.xtext.nodemodel.INode;
 import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
+import org.eclipse.xtext.resource.EObjectAtOffsetHelper;
 import org.eclipse.xtext.resource.IResourceServiceProvider;
+import org.eclipse.xtext.resource.XtextResource;
 import org.eclipse.xtext.validation.CheckMode;
 import org.eclipse.xtext.util.CancelIndicator;
 import org.omg.sysml.interactive.SysMLInteractive;
 import org.omg.sysml.lang.sysml.DecisionNode;
 import org.omg.sysml.lang.sysml.Feature;
+import org.omg.sysml.lang.sysml.Element;
+import org.omg.sysml.lang.sysml.Import;
+import org.omg.sysml.lang.sysml.Membership;
+import org.omg.sysml.lang.sysml.Namespace;
 import org.omg.sysml.util.FeatureUtil;
 
 public class SkyViewValidator {
@@ -35,6 +43,11 @@ public class SkyViewValidator {
             engine.addResourceToIndex(resource);
             resources.put(entry.getKey(), resource);
             sources.put(entry.getKey(), source);
+        }
+        if (request.has("sourceIndex")) {
+            var index = new SkyViewSourceIndex(Path.of(args[0]).toAbsolutePath().normalize(), resources);
+            output.println(new Gson().toJson(index.build(request.get("sourceIndex").getAsString())));
+            return;
         }
         var diagnostics = new JsonArray();
         for (var entry : resources.entrySet()) {
@@ -153,5 +166,134 @@ public class SkyViewValidator {
         range.addProperty("start", source.substring(0,start).getBytes(StandardCharsets.UTF_8).length);
         range.addProperty("end", source.substring(0,end).getBytes(StandardCharsets.UTF_8).length);
         d.add("range",range); diagnostics.add(d); return d;
+    }
+}
+
+// The editor uses the same Xtext links as validation. Locations use UTF-16
+// columns and offsets so they can be consumed directly by the browser editor.
+class SkyViewSourceIndex {
+    record Location(String file, boolean library, int line, int column) {}
+    record Symbol(int id, String name, String qualifiedName, String kind, String documentation, Location location) {}
+    record Site(String file, int from, int to, int line, int column, int symbol, boolean isImport, boolean declaration) {}
+    record Scope(int from, int to, List<Integer> symbols) {}
+    record Index(List<Symbol> symbols, List<Site> sites, List<Scope> scopes, boolean truncated) {}
+
+    private final Path library;
+    private final Map<String, Resource> resources;
+    private final Map<Resource, String> projectNames = new IdentityHashMap<>();
+    private final Map<Element, Integer> identities = new IdentityHashMap<>();
+    private final List<Symbol> symbols = new ArrayList<>();
+    private final List<Site> sites = new ArrayList<>();
+    private final List<Scope> scopes = new ArrayList<>();
+    private boolean truncated;
+
+    SkyViewSourceIndex(Path library, Map<String, Resource> resources) {
+        this.library = library;
+        this.resources = resources;
+        resources.forEach((name, resource) -> projectNames.put(resource, name));
+    }
+
+    Index build(String activeFile) {
+        var helper = new EObjectAtOffsetHelper();
+        for (var entry : resources.entrySet()) {
+            var resource = (XtextResource) entry.getValue();
+            if (resource.getParseResult() == null) continue;
+            var root = resource.getParseResult().getRootNode();
+            for (INode node : root.getAsTreeIterable()) {
+                if (!(node.getGrammarElement() instanceof CrossReference)) continue;
+                if (sites.size() >= 20000) { truncated = true; break; }
+                var owner = NodeModelUtils.findActualSemanticObjectFor(node);
+                var resolved = helper.getCrossReferencedElement(node);
+                if (resolved instanceof Membership member && !member.eIsProxy()) resolved = member.getMemberElement();
+                int id = resolved instanceof Element element ? symbol(element) : 0;
+                String text = node.getText();
+                int from = node.getTotalOffset() + text.length() - text.stripLeading().length();
+                int to = from + text.strip().length();
+                if (to <= from) continue;
+                var position = NodeModelUtils.getLineAndColumn(root, from);
+                sites.add(new Site(entry.getKey(), from, to, position.getLine(), position.getColumn(), id, owner instanceof Import, false));
+            }
+        }
+        for (var entry : resources.entrySet()) {
+            var active = entry.getKey().equals(activeFile);
+            entry.getValue().getAllContents().forEachRemaining(object -> {
+                if (!(object instanceof Element element) || element.eIsProxy()) return;
+                var name = nameNode(element);
+                int id = symbol(element);
+                if (id != 0 && name != null && sites.size() < 20000) {
+                    var at = NodeModelUtils.getLineAndColumn(name, name.getOffset());
+                    sites.add(new Site(entry.getKey(), name.getOffset(), name.getEndOffset(), at.getLine(), at.getColumn(), id, false, true));
+                }
+                if (active && element instanceof Namespace namespace && scopes.size() < 2500) {
+                    var node = NodeModelUtils.getNode(namespace);
+                    if (node != null) {
+                        var candidates = new LinkedHashSet<Integer>();
+                        for (var member : namespace.getOwnedMembership()) addCandidate(candidates, member);
+                        for (var member : namespace.getImportedMembership()) addCandidate(candidates, member);
+                        scopes.add(new Scope(node.getOffset(), node.getEndOffset(), List.copyOf(candidates)));
+                    }
+                }
+            });
+        }
+        for (var resource : List.copyOf(resources.get(activeFile).getResourceSet().getResources())) {
+            if (projectNames.containsKey(resource)) continue;
+            for (var object : resource.getContents()) {
+                if (object instanceof Namespace root) {
+                    for (var member : root.getOwnedMember()) {
+                        if (member instanceof Namespace) symbol(member);
+                    }
+                }
+            }
+        }
+        return new Index(symbols, sites, scopes, truncated);
+    }
+
+    private void addCandidate(Set<Integer> candidates, Membership member) {
+        if (candidates.size() >= 250) { truncated = true; return; }
+        var element = member.getMemberElement();
+        int id = element == null ? 0 : symbol(element);
+        if (id != 0) candidates.add(id);
+    }
+
+    private int symbol(Element element) {
+        if (element.eIsProxy()) return 0;
+        var known = identities.get(element);
+        if (known != null) return known;
+        var name = element.effectiveName();
+        if (name == null || name.isBlank() || name.length() > 500) return 0;
+        if (symbols.size() >= 10000) { truncated = true; return 0; }
+        var qualified = element.getQualifiedName();
+        if (qualified != null && qualified.length() > 1200) qualified = name;
+        var documentation = element.getDocumentation().stream().findFirst().map(doc -> doc.getBody()).orElse("");
+        if (documentation.length() > 400) documentation = documentation.substring(0, 400) + "…";
+        int id = symbols.size() + 1;
+        var escaped = element.escapedName();
+        symbols.add(new Symbol(id, escaped == null ? name : escaped, qualified, element.eClass().getName(), documentation.strip(), location(element)));
+        identities.put(element, id);
+        return id;
+    }
+
+    private INode nameNode(Element element) {
+        for (String name : List.of("declaredName", "declaredShortName")) {
+            var feature = element.eClass().getEStructuralFeature(name);
+            if (feature == null || element.eGet(feature) == null) continue;
+            var nodes = NodeModelUtils.findNodesForFeature(element, feature);
+            if (!nodes.isEmpty()) return nodes.getFirst();
+        }
+        return null;
+    }
+
+    private Location location(Element element) {
+        var resource = element.eResource();
+        var node = nameNode(element);
+        if (resource == null || node == null) return null;
+        var position = NodeModelUtils.getLineAndColumn(node, node.getOffset());
+        var projectName = projectNames.get(resource);
+        if (projectName != null) return new Location(projectName, false, position.getLine(), position.getColumn());
+        var file = resource.getURI().toFileString();
+        if (file == null) return null;
+        var path = Path.of(file).toAbsolutePath().normalize();
+        if (!path.startsWith(library) || !(file.endsWith(".kerml") || file.endsWith(".sysml"))) return null;
+        return new Location(library.relativize(path).toString().replace(File.separatorChar, '/'), true, position.getLine(), position.getColumn());
     }
 }

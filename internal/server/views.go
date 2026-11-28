@@ -164,12 +164,13 @@ func (s *Server) handlePreviewView(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, err.Error(), nil)
 		return
 	}
-	palette, _, err := s.readPalette()
+	palette, err := s.diagramPreviewPalette(r)
 	if err != nil {
 		writeError(w, 422, err.Error(), nil)
 		return
 	}
 	view.Palette = palette
+	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Query().Get("format") == "scene" {
 		scene, sceneErr := views.BuildScene(source, view)
 		if sceneErr != nil {
@@ -185,7 +186,6 @@ func (s *Server) handlePreviewView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
 	w.Write(svg)
 }
 
@@ -202,7 +202,7 @@ func (s *Server) handleDiagramNodes(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "model changed; reload diagram", nil)
 		return
 	}
-	palette, _, err := s.readPalette()
+	palette, err := s.diagramPreviewPalette(r)
 	if err != nil {
 		writeError(w, 422, err.Error(), nil)
 		return

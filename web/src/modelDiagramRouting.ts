@@ -20,32 +20,48 @@ export const genericHandles = (node: string) => sides.flatMap(side =>
   (['source', 'target'] as const).map(type => ({ side, type, id: genericHandle(node, type, side) })),
 )
 
-function endpoint(node: string, box: NodeGeometry, handle: string | null | undefined, type: End, side: RouteSide, peer: NodeGeometry) {
+function endpoint(node: string, box: NodeGeometry, handle: string | null | undefined, type: End, side: RouteSide) {
   const port = box.glyph.ports.find(port => handle === `${port.id}-${type === 'source' ? 'out' : 'in'}`)
   if (handle && handle !== genericHandle(node, type, type === 'source' ? 'right' : 'left') && !port) return undefined
   const realSide = port ? type === 'source' ? 'right' : 'left' : side
-  const vertical = realSide === 'left' || realSide === 'right'
   const base = anchor(box, realSide, port?.y)
   return {
     group: JSON.stringify([node, realSide, port?.id]), box, base, port, fixed: !!port, side: realSide,
-    order: vertical ? peer.y + peer.height / 2 : peer.x + peer.width / 2,
-    normal: realSide === 'right' || realSide === 'bottom' ? 1 : -1,
     handle: port ? handle! : genericHandle(node, type, side),
     points: approachPoint(base, realSide) as Point[],
   }
 }
 
 type Endpoint = NonNullable<ReturnType<typeof endpoint>>
+type PortBranch = { end: Endpoint; peer: Endpoint }
 
-function distribute(ends: Endpoint[]) {
-  ends.sort((a, b) => a.order - b.order)
-  for (const [index, end] of ends.entries()) {
-    const offset = (index - (ends.length - 1) / 2) * Math.min(11, 44 / Math.max(1, ends.length - 1))
-    if (!offset) continue
-    const point = (normal: number, tangent: number): Point => [end.base[0] + end.normal * normal, end.base[1] + tangent]
-    // Keep a real port's exact attachment. Short angled branches then separate
-    // connections that have to leave the same symbol.
-    end.points = [end.base, point(8, 0), point(8 + Math.abs(offset), offset), point(14 + Math.abs(offset), offset)]
+function distribute(branches: PortBranch[]) {
+  if (branches.length < 2) return
+  const { end: { base, side } } = branches[0]
+  const [x, y] = base
+  const outward = side === 'left' ? -1 : 1
+  const verticalOffset = ({ peer }: PortBranch) => peer.base[1] - y
+  const bearing = (branch: PortBranch) =>
+    Math.atan2(Math.abs(verticalOffset(branch)), (branch.peer.base[0] - x) * outward)
+  // Keep the branch nearest the outward axis straight. The other branches
+  // leave toward their peers so a line arriving from above stays above it.
+  const [, ...angled] = branches.sort((a, b) => bearing(a) - bearing(b))
+  const above: PortBranch[] = [], below: PortBranch[] = []
+  for (const branch of angled) {
+    const offset = verticalOffset(branch)
+    const goesAbove = offset < 0 || (offset === 0 && above.length <= below.length)
+    const lane = goesAbove ? above : below
+    lane.push(branch)
+  }
+  for (const lane of [above, below]) {
+    lane.sort((a, b) => Math.abs(verticalOffset(a)) - Math.abs(verticalOffset(b)))
+    const spacing = Math.min(11, 22 / lane.length)
+    for (const [index, { end }] of lane.entries()) {
+      const distance = spacing * (index + 1)
+      const offset = lane === above ? -distance : distance
+      const point = (normal: number, tangent: number): Point => [x + outward * normal, y + tangent]
+      end.points = [base, point(8, 0), point(8 + distance, offset), point(14 + distance, offset)]
+    }
   }
 }
 
@@ -54,18 +70,18 @@ export function routeModelEdges(edges: Edge[], boxes: Map<string, NodeGeometry>,
   const used: Point[] = [...boxes.values()].flatMap(box => box.glyph.ports.flatMap(port =>
     [anchor(box, 'left', port.y), anchor(box, 'right', port.y)]))
   const obstacles = [...boxes.values(), ...annotations]
-  const groups = new Map<string, Endpoint[]>()
+  const groups = new Map<string, PortBranch[]>()
   const ends = edges.map(edge => {
     const a = boxes.get(edge.source), b = boxes.get(edge.target)
     if (!a || !b) return undefined
     const [from, to] = a === b ? ['right', 'bottom'] as const : facingSides(a, b)
-    const source = endpoint(edge.source, a, edge.sourceHandle, 'source', from, b)
-    const target = endpoint(edge.target, b, edge.targetHandle, 'target', to, a)
+    const source = endpoint(edge.source, a, edge.sourceHandle, 'source', from)
+    const target = endpoint(edge.target, b, edge.targetHandle, 'target', to)
     if (!source || !target) return undefined
-    for (const end of [source, target]) {
+    for (const [end, peer] of [[source, target], [target, source]]) {
       if (!end.port) continue
       const group = groups.get(end.group) ?? []
-      group.push(end)
+      group.push({ end, peer })
       groups.set(end.group, group)
     }
     return { source, target }
@@ -79,8 +95,8 @@ export function routeModelEdges(edges: Edge[], boxes: Map<string, NodeGeometry>,
     if (!from || !to || (source.port && !samePoint(points[0], source.base)) ||
         (target.port && !samePoint(points.at(-1), target.base))) return []
     ends[i] = {
-      source: source.port ? source : endpoint(edge.source, source.box, edge.sourceHandle, 'source', from, target.box)!,
-      target: target.port ? target : endpoint(edge.target, target.box, edge.targetHandle, 'target', to, source.box)!,
+      source: source.port ? source : endpoint(edge.source, source.box, edge.sourceHandle, 'source', from)!,
+      target: target.port ? target : endpoint(edge.target, target.box, edge.targetHandle, 'target', to)!,
     }
     occupied.push(...orthogonalSegments(points))
     used.push(points[0], points.at(-1)!)
@@ -95,8 +111,8 @@ export function routeModelEdges(edges: Edge[], boxes: Map<string, NodeGeometry>,
     // Give shorter relationships the direct lane before routing longer branches.
     const sides = routeSides(source.box, target.box)
     const candidates = [pair, ...sides.map(([from, to]) => {
-      const a = source.port ? source : endpoint(edge.source, source.box, edge.sourceHandle, 'source', from, target.box)!
-      const b = target.port ? target : endpoint(edge.target, target.box, edge.targetHandle, 'target', to, source.box)!
+      const a = source.port ? source : endpoint(edge.source, source.box, edge.sourceHandle, 'source', from)!
+      const b = target.port ? target : endpoint(edge.target, target.box, edge.targetHandle, 'target', to)!
       return { source: a, target: b }
     })]
     const reserve = (end: Endpoint) => {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type SetState
 import { createPortal } from 'react-dom'
 import { addViewConnection, addViewElement, viewKeyFor, viewReference } from '../viewSelection'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
-import { API_BASE } from '../api'
+import { API_BASE, PALETTE_PREVIEW_HEADER } from '../api'
 import type { FileResponse } from '../types'
 import { boxKey, boxesOf, descendants, interiorLocked, lockedParent } from '../sharedViews'
 import type { Point, SharedView, ViewConfig } from '../sharedViews'
@@ -10,7 +10,7 @@ import { canEditSavedConnector, editSavedConnector, moveSavedLabel } from '../sa
 import { autoLayout, moveBox } from '../sharedLayout'
 import DiagramCanvas from './DiagramCanvas'
 import type { DiagramScene } from '../diagramScene'
-import { relativePosition, sceneNodeId } from '../diagramScene'
+import { relativePosition, sceneNodeId, themedDiagramSVG } from '../diagramScene'
 import { useSavedDiagram } from '../useSavedDiagram'
 import { connectModelPorts, type AddDiagramConnection } from '../diagramConnections'
 import SharedSettings from './SharedSettings'
@@ -35,8 +35,8 @@ function replaceView(config: ViewConfig, view: SharedView): ViewConfig {
   : [...config.views, view] }
 }
 
-interface Props { split?: boolean; historyControls?: ReactNode; initial?: ModelViews; selected?: string; onSelected?: (view: string | null, title?: string, replace?: boolean) => void; onSaved?: (catalog: ModelViews) => void; navigation?: (views?: SharedView[]) => ReactNode; paletteRevision?: string; selectedId?: string | null; onAddElement?: (parent?: string) => void; onOpenAddConnection?: (parent?: string) => void; onAddConnection?: AddDiagramConnection; file: FileResponse; onDirtyChange?: (value: boolean) => void; settingsHost?: HTMLElement | null; layoutSettingsVisible?: boolean; onOpenSettings?: () => void; onActions?: (actions: CustomViewActions | null) => void; onSelectElement?: (id: string | null) => void; onOpenElementDiagram?: (id: string) => void; layoutDraft?: LayoutDraft; moveHistory?: ViewHistories; onMoveHistoryChange?: (update: (history: ViewHistories) => ViewHistories) => void; onLayoutChange?: (update: (config: ViewConfig) => ViewConfig) => void; onLayoutSaving?: (busy: boolean) => void }
-export default function CustomViews({ split, historyControls, initial, selected: controlled, onSelected, onSaved, navigation, paletteRevision, selectedId, file, onDirtyChange, settingsHost, layoutSettingsVisible, onOpenSettings, onActions, onSelectElement, onAddElement, onOpenAddConnection, onAddConnection, onOpenElementDiagram, layoutDraft, moveHistory: sharedHistory, onMoveHistoryChange, onLayoutChange, onLayoutSaving }: Props) {
+interface Props { split?: boolean; historyControls?: ReactNode; initial?: ModelViews; selected?: string; onSelected?: (view: string | null, title?: string, replace?: boolean) => void; onSaved?: (catalog: ModelViews) => void; navigation?: (views?: SharedView[]) => ReactNode; paletteRevision?: string; palettePreview?: string; selectedId?: string | null; onAddElement?: (parent?: string) => void; onOpenAddConnection?: (parent?: string) => void; onAddConnection?: AddDiagramConnection; file: FileResponse; onDirtyChange?: (value: boolean) => void; settingsHost?: HTMLElement | null; layoutSettingsVisible?: boolean; onOpenSettings?: () => void; onActions?: (actions: CustomViewActions | null) => void; onSelectElement?: (id: string | null) => void; onOpenElementDiagram?: (id: string) => void; layoutDraft?: LayoutDraft; moveHistory?: ViewHistories; onMoveHistoryChange?: (update: (history: ViewHistories) => ViewHistories) => void; onLayoutChange?: (update: (config: ViewConfig) => ViewConfig) => void; onLayoutSaving?: (busy: boolean) => void }
+export default function CustomViews({ split, historyControls, initial, selected: controlled, onSelected, onSaved, navigation, paletteRevision, palettePreview, selectedId, file, onDirtyChange, settingsHost, layoutSettingsVisible, onOpenSettings, onActions, onSelectElement, onAddElement, onOpenAddConnection, onAddConnection, onOpenElementDiagram, layoutDraft, moveHistory: sharedHistory, onMoveHistoryChange, onLayoutChange, onLayoutSaving }: Props) {
  const [localConfig, setLocalConfig] = useState<ViewConfig | null>(initial?.config ?? null)
  const [localSaved, setLocalSaved] = useState<ViewConfig | null>(initial?.config ?? null)
  const [localEtag, setLocalEtag] = useState(initial?.etag ?? '')
@@ -58,7 +58,9 @@ export default function CustomViews({ split, historyControls, initial, selected:
  const [svg, setSvg] = useState('')
  const [scene, setScene] = useState<DiagramScene | null>(null)
  const [previewView, setPreviewView] = useState<SharedView | null>(null)
- const [rendered, setRendered] = useState<ViewConfig | null>(null)
+ const [rendered, setRendered] = useState<{ config: ViewConfig; palette?: string } | null>(null)
+ const paletteVersion = palettePreview ?? paletteRevision
+ const previewReady = previewView?.id === selected && rendered?.config === config && rendered?.palette === paletteVersion
  const [saving, setSaving] = useState(false)
  const savingNow = useRef(false)
  const [localHistory, setLocalHistory] = useState<ViewHistories>({})
@@ -103,12 +105,14 @@ export default function CustomViews({ split, historyControls, initial, selected:
   if (!config || !view) return
   const stop = new AbortController(); setRendered(null)
   if (previewView?.id !== selected) setSvg('')
+  const headers = { 'Content-Type': 'application/json', 'If-Match': file.revision,
+   ...(palettePreview && { [PALETTE_PREVIEW_HEADER]: palettePreview }) }
   const timer = setTimeout(() => {
-   fetch(`${base}/preview?format=scene&view=${encodeURIComponent(selected)}`, { method: 'POST', signal: stop.signal, headers: { 'Content-Type': 'application/json', 'If-Match': file.revision }, body: JSON.stringify(config) })
+   fetch(`${base}/preview?format=scene&view=${encodeURIComponent(selected)}`, { method: 'POST', signal: stop.signal, headers, body: JSON.stringify(config) })
     .then(async r => { if (!r.ok) { const d = await r.json(); throw new Error(d.error || 'This layout cannot be rendered.') }; return r.json() })
     .then((drawing: DiagramScene) => {
      if (stop.signal.aborted) return
-     setSvg(drawing.svg); setScene(drawing); setPreviewView(view); setError(''); setRendered(config)
+     setSvg(drawing.svg); setScene(drawing); setPreviewView(view); setError(''); setRendered({ config, palette: paletteVersion })
      if (fitAfterPreview.current === selected) {
       fitAfterPreview.current = undefined
       setFitRevision(revision => revision + 1)
@@ -117,7 +121,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
     .catch(e => { if (!stop.signal.aborted) { setError(e.message); setSvg('') } })
   }, 120)
   return () => { clearTimeout(timer); stop.abort() }
- }, [base, config, selected, file.name, file.revision, paletteRevision, view])
+ }, [base, config, selected, file.name, file.revision, palettePreview, paletteVersion, view])
  const applyView = (next: SharedView, refit = false) => {
   if (refit) fitAfterPreview.current = next.id
   setConfig(current => current && (saved && sameLayout(next, savedView)
@@ -157,7 +161,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
  const target = targetOverride && targetOverride.selection === selectedId ? targetOverride.key : selectedTarget
  const settingsTarget = target && view && boxesOf(view).some(box => boxKey(box) === target) ? target : ''
  const chooseSettingsTarget = (key: string) => setTargetOverride({ key, selection: selectedId })
- const graph = useSavedDiagram(currentScene, previewView ?? undefined, file.model, picked, saving || config !== rendered,
+ const graph = useSavedDiagram(currentScene, previewView ?? undefined, file.model, picked, saving || !previewReady,
   toggleLock, selectedId, layoutSettingsVisible || (!settingsHost && inlineSettings) ? settingsTarget : undefined, view)
  const subject = file.model.elements.find(e => e.shortName === view?.subject || e.qname === view?.subject)
  const pick = (key: string, multiple: boolean) => {
@@ -197,7 +201,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
 
  const connect = async (params: Connection) => {
   if (!view || !onAddConnection || !currentScene || connectionPending.current || savingNow.current) return
-  if (config !== rendered) {
+  if (!previewReady) {
    setError('Wait for the preview to update before connecting ports.')
    return
   }
@@ -233,7 +237,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
    const labels = currentScene && new Map(currentScene.edges.map(edge => [edge.key, edge.label]))
    const next = autoLayout(view, key, labels ?? undefined)
    if (JSON.stringify(next) === JSON.stringify(view)) {
-    if (config === rendered) setFitRevision(revision => revision + 1)
+    if (previewReady) setFitRevision(revision => revision + 1)
     else fitAfterPreview.current = selected
    } else change(next, true)
   } catch (error) { setError(String(error)) }
@@ -258,7 +262,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
   onLayoutSaving?.(pending)
  }
  const save = async () => {
-  if (!dirty || !config || config !== rendered || savingNow.current || connectionPending.current) return
+  if (!dirty || !config || !previewReady || savingNow.current || connectionPending.current) return
   markSaving(true)
   try {
    acceptSave(await writeViews(config))
@@ -283,7 +287,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
   rememberMove(entry, step)
  }
  const rerouteConnector = (id: string, points: Point[]) => {
-  if (!view || !currentScene || config !== rendered || savingNow.current || connectionPending.current) return
+  if (!view || !currentScene || !previewReady || savingNow.current || connectionPending.current) return
   const edge = currentScene.edges.find(candidate => candidate.elementId === id)
   const index = view.edges.findIndex(candidate => candidate.element === edge?.key)
   if (index < 0) return
@@ -293,7 +297,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
   } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
  }
  const moveConnectorLabel = (id: string, position: Point) => {
-  if (!view || config !== rendered || savingNow.current || connectionPending.current) return
+  if (!view || !previewReady || savingNow.current || connectionPending.current) return
   const edge = currentScene?.edges.find(candidate => candidate.elementId === id)
   if (edge) change(moveSavedLabel(view, edge.key, position, edge.label))
  }
@@ -308,7 +312,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
   }))
   reset(dragged.filter(item => item.id !== node.id))
   try {
-   if (view && config === rendered && !savingNow.current && !connectionPending.current) {
+   if (view && previewReady && !savingNow.current && !connectionPending.current) {
     const dx = Math.round(node.position.x - position.x), dy = Math.round(node.position.y - position.y)
     const after = moveBox(view, original.key, dx, dy)
     if (after !== view) { change(after); return }
@@ -371,7 +375,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
    resetControl={view && <button type="button" className="icon-button tooltip" aria-label="Reset to last save"
     data-tip="Reset to last save" disabled={!canReset || saving} onClick={resetToSaved}><RotateCcw size={15} /></button>}
    saveControl={view && <button type="button" className={'icon-button tooltip' + (dirty || saving ? ' active' : '')} aria-label="Save views"
-    data-tip={saving ? 'Saving…' : 'Save views'} aria-busy={saving} disabled={!dirty || config !== rendered || saving}
+    data-tip={saving ? 'Saving…' : 'Save views'} aria-busy={saving} disabled={!dirty || !previewReady || saving}
     onClick={() => void save()}>{saving ? <Loader2 className="spin" size={15} /> : <Save size={15} />}</button>}>
     {view && <button onClick={openSettings}>Layout properties</button>}
     {view && onAddElement && <button onClick={() => onAddElement(subject?.id)}>Add part</button>}
@@ -379,7 +383,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
     {view && <button disabled={!picked.length || saving} onClick={boundary}>Group selected elements</button>}
     {view && !historyControls && <button disabled={!latestMove || moveHistoryBusy} onClick={() => void replayMove.current('undo')}>Undo last move</button>}
     {view && !historyControls && <button disabled={!nextMove || moveHistoryBusy} onClick={() => void replayMove.current('redo')}>Redo last move</button>}
-    {view && <button disabled={!svg || config !== rendered} onClick={() => download(svg, selected + '.svg', 'image/svg+xml')}>Download SVG</button>}
+    {view && <button disabled={!svg || !previewReady} onClick={() => download(themedDiagramSVG(svg, document.documentElement.dataset.theme), selected + '.svg', 'image/svg+xml')}>Download SVG</button>}
     {view && <button onClick={() => download(JSON.stringify(config, null, 2) + '\n', file.name.replace(/\.sysml$/, '.views.json'), 'application/json')}>Download view definitions</button>}
     <button disabled={saving} onClick={() => upload.current?.click()}>Import view file</button>
     {view && !savedView && <button disabled={saving} onClick={discardNewView}>Discard new view</button>}
@@ -393,7 +397,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
    <button className="btn btn-primary" disabled={!scopes.length || saving} onClick={createView}>Create view</button>
   </div>}
 
-  {view && config !== rendered && !error && <p className="shared-render-status" role="status">Updating preview…</p>}
+  {view && !previewReady && !error && <p className="shared-render-status" role="status">Updating preview…</p>}
   {error && <p role="alert" className="shared-error">{error}</p>}
   <div className="shared-workbench">
    {view && scene && previewView?.id === selected && <DiagramCanvas onConnectorRouteChange={rerouteConnector} onConnectorLabelChange={moveConnectorLabel} includeRoutes elementDrop={{ file: file.name, place: placeElement }} split={split} key={selected} frameTitle={previewView.title} fitRevision={fitRevision} nodes={graph.nodes} edges={graph.edges} onNodesChange={graph.onNodesChange} onEdgesChange={graph.onEdgesChange}

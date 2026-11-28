@@ -13,7 +13,38 @@ export interface LayoutLink {
 
 type Position = { x: number; y: number }
 type Placement = LayoutItem & Position
-type Direction = 'LR' | 'TB'
+type Axis = 'LR' | 'TB'
+export type FlowDirection = Axis | 'RL' | 'BT'
+export interface LayoutChoice {
+  pattern?: 'flow' | 'horizontal' | 'vertical' | 'grid'
+  direction?: FlowDirection
+}
+
+export const isHorizontalFlow = (direction: FlowDirection) => direction === 'LR' || direction === 'RL'
+
+export function layoutArrangement(
+  items: LayoutItem[], links: LayoutLink[], choice: LayoutChoice & { columns?: number },
+  { gap, rankGap, preferredDirection = 'LR' }: { gap: number; rankGap?: number; preferredDirection?: Axis },
+): Record<string, Position> {
+  const { pattern = 'flow', direction } = choice
+  if (pattern === 'flow') {
+    return layoutFlow(items, links, direction ?? preferredDirection, gap, { rankGap, fixedDirection: Boolean(direction) })
+  }
+  const columns = Math.max(1, pattern === 'horizontal' ? items.length
+    : pattern === 'vertical' ? 1 : choice.columns || Math.ceil(Math.sqrt(items.length)))
+  const positions: Array<[string, Position]> = []
+  let y = 0
+  for (let offset = 0; offset < items.length; offset += columns) {
+    const row = items.slice(offset, offset + columns)
+    let x = 0
+    for (const item of row) {
+      positions.push([item.id, { x, y }])
+      x += item.width + gap
+    }
+    y += Math.max(...row.map(item => item.height)) + gap
+  }
+  return Object.fromEntries(positions)
+}
 
 function size(items: Placement[]) {
   return items.reduce((bounds, item) => ({
@@ -65,7 +96,7 @@ function score(items: Placement[], links: LayoutLink[], gap: number) {
   return shape + (length * .28 + gap * (crossings * 4 + obstructions * 7)) / Math.sqrt(paths.length)
 }
 
-function laneCounts(items: LayoutItem[], gap: number, direction: Direction) {
+function laneCounts(items: LayoutItem[], gap: number, direction: Axis) {
   const n = items.length
   if (n <= 12) return Array.from({ length: n }, (_, i) => i + 1)
   const horizontal = direction === 'LR'
@@ -79,7 +110,7 @@ function laneCounts(items: LayoutItem[], gap: number, direction: Direction) {
     .filter(count => count > 0 && count <= n)
 }
 
-function pack(items: LayoutItem[], perLane: number, gap: number, direction: Direction, snake: boolean): Placement[] {
+function pack(items: LayoutItem[], perLane: number, gap: number, direction: Axis, snake: boolean): Placement[] {
   const across = direction === 'LR' ? 'height' : 'width'
   const along = direction === 'LR' ? 'width' : 'height'
   const lanes: LayoutItem[][] = []
@@ -101,7 +132,7 @@ function pack(items: LayoutItem[], perLane: number, gap: number, direction: Dire
   })
 }
 
-function layered(items: LayoutItem[], links: LayoutLink[], gap: number, rankGap: number, direction: Direction): Placement[] {
+function layered(items: LayoutItem[], links: LayoutLink[], gap: number, rankGap: number, direction: FlowDirection): Placement[] {
   const graph = new dagre.graphlib.Graph()
   graph.setGraph({ rankdir: direction, nodesep: gap, ranksep: rankGap })
   for (const item of items) graph.setNode(item.id, { width: item.width, height: item.height })
@@ -118,7 +149,8 @@ function layered(items: LayoutItem[], links: LayoutLink[], gap: number, rankGap:
 
 /** Lay out each connected component, then pack the components into one canvas. */
 export function layoutFlow(
-  items: LayoutItem[], links: LayoutLink[], direction: Direction, gap: number, rankGap = gap + 32,
+  items: LayoutItem[], links: LayoutLink[], direction: FlowDirection, gap: number,
+  { rankGap = gap + 32, fixedDirection = false } = {},
 ): Record<string, Position> {
   const byId = new Map(items.map(item => [item.id, item]))
   const neighbors = new Map(items.map(item => [item.id, new Set<string>()]))
@@ -145,20 +177,23 @@ export function layoutFlow(
   const linksByGroup = groups.map(() => [] as LayoutLink[])
   for (const link of resolved) linksByGroup[groupOf.get(link.source)!].push(link)
 
-  const other = direction === 'LR' ? 'TB' : 'LR'
-  const directions = [direction, other] as const
+  const preferred = isHorizontalFlow(direction) ? 'LR' : 'TB'
+  const other = preferred === 'LR' ? 'TB' : 'LR'
+  const directions = [preferred, other] as const
   const components = groups.map((group, index) => {
     const members = group.map(id => byId.get(id)!)
     const edges = linksByGroup[index]
     if (members.length === 1) return [{ ...members[0], x: 0, y: 0 }]
 
     let best = layered(members, edges, gap, rankGap, direction)
+    if (fixedDirection) return best
+
     let bestCost = score(best, edges, gap)
-    const consider = (candidate: Placement[], axis: Direction) => {
-      const cost = score(candidate, edges, gap) * (axis === direction ? 1 : 1.06)
+    const consider = (candidate: Placement[], axis: Axis) => {
+      const cost = score(candidate, edges, gap) * (axis === preferred ? 1 : 1.06)
       if (cost < bestCost) { best = candidate; bestCost = cost }
     }
-    const horizontal = direction === 'LR'
+    const horizontal = preferred === 'LR'
     const order = [...best].sort((a, b) => horizontal ? a.x - b.x || a.y - b.y : a.y - b.y || a.x - b.x)
     consider(layered(members, edges, gap, rankGap, other), other)
     const degree = (id: string) => neighbors.get(id)!.size
@@ -191,7 +226,7 @@ export function layoutFlow(
   const clusters = components.map((component, index) => ({ id: String(index), ...size(component) }))
     .sort((a, b) => b.width * b.height - a.width * a.height)
   const groupGap = gap + (resolved.length ? 16 : 0)
-  let best = pack(clusters, 1, groupGap, direction, false)
+  let best = pack(clusters, 1, groupGap, preferred, false)
   let bestCost = score(best, [], groupGap)
   for (const axis of directions) {
     for (const count of laneCounts(clusters, groupGap, axis)) {

@@ -4,10 +4,11 @@ import { saveProjectPalette, type ProjectPalette } from '../api'
 interface Props {
   palette: ProjectPalette
   onSave: (palette: ProjectPalette) => void
+  onPreview: (colours: ProjectPalette['colours'] | undefined) => void
   onDirtyChange: (dirty: boolean) => void
 }
 
-export default function KeywordPalette({ palette, onSave, onDirtyChange }: Props) {
+export default function KeywordPalette({ palette, onSave, onPreview, onDirtyChange }: Props) {
   const [filter, setFilter] = useState('')
   const matches = palette.keywords.filter(entry => entry.keyword.includes(filter.trim().toLowerCase()))
   const [draft, setDraft] = useState(palette.colours)
@@ -17,6 +18,8 @@ export default function KeywordPalette({ palette, onSave, onDirtyChange }: Props
     Object.entries(draft).some(([key, value]) => palette.colours[key] !== value)
   useEffect(() => { onDirtyChange(dirty || saving) }, [dirty, saving, onDirtyChange])
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
+  useEffect(() => { onPreview(dirty ? draft : undefined) }, [dirty, draft, onPreview])
+  useEffect(() => () => onPreview(undefined), [onPreview])
 
   const save = async () => {
     setSaving(true)
@@ -38,10 +41,16 @@ export default function KeywordPalette({ palette, onSave, onDirtyChange }: Props
       <input className="input input-sm" aria-label="Filter keywords" placeholder="Filter keywords…" value={filter}
         onChange={event => setFilter(event.target.value)} />
     </div>
+    <div className="keyword-actions">
+      <button className="btn btn-sm btn-primary" disabled={!dirty || saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save colours'}</button>
+      {dirty && <button className="btn btn-sm" disabled={saving} onClick={() => { setDraft(palette.colours); setError('') }}>Revert</button>}
+      {!!Object.keys(draft).length && <button className="btn btn-sm" disabled={saving} onClick={() => setDraft({})}>Defaults</button>}
+    </div>
+    {error && <p className="form-error" role="alert">{error}</p>}
     <div className="keyword-list">
       {matches.map(entry => <label className="keyword-row" key={entry.keyword}>
         <input type="color" aria-label={`${entry.keyword} colour`} disabled={saving}
-          value={draft[entry.keyword] ?? entry.default} onChange={event => {
+          value={draft[entry.keyword] ?? entry.default} onInput={event => {
             const fill = event.currentTarget.value
             setDraft(current => {
               const next = { ...current }
@@ -54,11 +63,5 @@ export default function KeywordPalette({ palette, onSave, onDirtyChange }: Props
       </label>)}
     </div>
     {!matches.length && <p className="explorer-message">No matching keywords.</p>}
-    {error && <p className="form-error" role="alert">{error}</p>}
-    <div className="keyword-actions">
-      <button className="btn btn-sm btn-primary" disabled={!dirty || saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save colours'}</button>
-      {dirty && <button className="btn btn-sm" disabled={saving} onClick={() => { setDraft(palette.colours); setError('') }}>Revert</button>}
-      {!!Object.keys(draft).length && <button className="btn btn-sm" disabled={saving} onClick={() => setDraft({})}>Defaults</button>}
-    </div>
   </section>
 }

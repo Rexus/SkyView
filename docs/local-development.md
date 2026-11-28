@@ -12,6 +12,21 @@ in the diagram to reveal its declaration. Moving the caret within a saved declar
 that element or its visible owner in the diagram. Save source edits to refresh the diagram and
 resume linked navigation. The editor's 80-column ruler is a visual guide.
 
+Open **History** in the Source toolbar to see saved snapshots and restore an earlier version.
+Restoring keeps a snapshot of the current version. Save or revert unsaved source edits first.
+Use **Fold all** and **Unfold all** to collapse or expand the editor's code blocks, including
+nested ones. **Undo** and **Redo** follow the editor's text history. To download a saved model,
+open its **…** menu in the Project map.
+
+Hover over an import or reference to see its resolution, qualified name, and available documentation.
+Use **Go to definition**, **F12**, or **Ctrl+click** (macOS **Cmd+click**) to open the declaration.
+Library declarations open read-only from the installed official release. **Shift+F12** lists
+references in the current project. **Ctrl+Space** opens suggestions, and **Tab** accepts the
+selected suggestion when the list is open. Suggestions include keywords and indexed symbols in scope.
+The native index uses the active draft and the saved sources in the rest of the project.
+The first lookup can take longer on larger projects while the official toolchain indexes the files.
+Later lookups in the same draft reuse that index.
+
 SkyView checks the current draft after a short typing pause.
 **Quick check** checks it immediately with the partial rendering parser. **Native check** uses the pinned
 official release across the project.

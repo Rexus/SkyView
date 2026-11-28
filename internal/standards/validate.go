@@ -108,74 +108,30 @@ func (r *Runner) Check(ctx context.Context, files map[string]string) (result Res
 	if err = ValidateSnapshot(files); err != nil {
 		return
 	}
-	select {
-	case r.active <- struct{}{}:
-		defer func() { <-r.active }()
-	default:
-		err = ErrBusy
+	response, err := r.runPilot(ctx, map[string]any{"files": files})
+	if err != nil {
 		return
 	}
-	if err = Verify(r.Home); err != nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
-	defer cancel()
-	temp, e := os.MkdirTemp("", "skyview-sysml-")
-	if e != nil {
-		err = e
-		return
-	}
-	defer os.RemoveAll(temp)
-	source := filepath.Join(temp, "SkyViewValidator.java")
-	if err = os.WriteFile(source, bridge, 0600); err != nil {
-		return
-	}
-	home, e := filepath.Abs(r.Home)
-	if e != nil {
-		err = e
-		return
-	}
-	input, _ := json.Marshal(map[string]any{"files": files})
-	cmd := exec.CommandContext(ctx, r.Java, "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", filepath.Join(home, "kernel.jar"), source, filepath.Join(home, "sysml.library"))
-	cmd.Dir = temp
-	cmd.Stdin = bytes.NewReader(input)
-	stdout := &limitedBuffer{limit: 8 << 20}
-	stderr := &limitedBuffer{limit: 32 << 10}
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	if e = cmd.Run(); e != nil {
-		if ctx.Err() != nil {
-			err = fmt.Errorf("native validation cancelled or timed out: %w", ctx.Err())
-		} else {
-			err = fmt.Errorf("native checker failed (requires JDK 21+): %w: %s", e, stderr.String())
-		}
-		return
-	}
-	var response struct {
+	var checked struct {
 		Diagnostics  []Diagnostic `json:"diagnostics"`
 		FilesChecked int          `json:"filesChecked"`
 	}
-	if e = json.Unmarshal(stdout.Bytes(), &response); e != nil || response.FilesChecked != len(files) || response.Diagnostics == nil {
+	if e := json.Unmarshal(response, &checked); e != nil || checked.FilesChecked != len(files) || checked.Diagnostics == nil {
 		err = fmt.Errorf("incomplete native checker response")
 		return
 	}
 	result.Identity.State = "verified"
-	result.Diagnostics = []Diagnostic{}
-	result.FilesChecked = response.FilesChecked
+	result.FilesChecked = checked.FilesChecked
 	result.Status = "passed"
-	for _, d := range response.Diagnostics {
+	for _, d := range checked.Diagnostics {
 		if _, ok := files[d.File]; !ok {
 			err = fmt.Errorf("native checker returned an unknown source file")
-			result.Status = "unavailable"
-			return
-		}
-		if d.Severity != "error" && d.Severity != "warning" && d.Severity != "info" {
+		} else if d.Severity != "error" && d.Severity != "warning" && d.Severity != "info" {
 			err = fmt.Errorf("native checker returned an unknown severity")
-			result.Status = "unavailable"
-			return
-		}
-		if d.Range != nil && (d.Range.Start < 0 || d.Range.End < d.Range.Start || d.Range.End > len(files[d.File])) {
+		} else if d.Range != nil && (d.Range.Start < 0 || d.Range.End < d.Range.Start || d.Range.End > len(files[d.File])) {
 			err = fmt.Errorf("native checker returned an invalid source range")
+		}
+		if err != nil {
 			result.Status = "unavailable"
 			return
 		}
@@ -192,6 +148,51 @@ func (r *Runner) Check(ctx context.Context, files map[string]string) (result Res
 		}
 	}
 	return
+}
+
+func (r *Runner) runPilot(ctx context.Context, request map[string]any) ([]byte, error) {
+	select {
+	case r.active <- struct{}{}:
+		defer func() { <-r.active }()
+	default:
+		return nil, ErrBusy
+	}
+	if err := Verify(r.Home); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
+	defer cancel()
+	temp, e := os.MkdirTemp("", "skyview-sysml-")
+	if e != nil {
+		return nil, e
+	}
+	defer os.RemoveAll(temp)
+	source := filepath.Join(temp, "SkyViewValidator.java")
+	if err := os.WriteFile(source, bridge, 0600); err != nil {
+		return nil, err
+	}
+	home, e := filepath.Abs(r.Home)
+	if e != nil {
+		return nil, e
+	}
+	input, e := json.Marshal(request)
+	if e != nil {
+		return nil, e
+	}
+	cmd := exec.CommandContext(ctx, r.Java, "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", filepath.Join(home, "kernel.jar"), source, filepath.Join(home, "sysml.library"))
+	cmd.Dir = temp
+	cmd.Stdin = bytes.NewReader(input)
+	stdout := &limitedBuffer{limit: 8 << 20}
+	stderr := &limitedBuffer{limit: 32 << 10}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if e = cmd.Run(); e != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("native validation cancelled or timed out: %w", ctx.Err())
+		}
+		return nil, fmt.Errorf("native checker failed (requires JDK 21+): %w: %s", e, stderr.String())
+	}
+	return stdout.Bytes(), nil
 }
 
 type limitedBuffer struct {

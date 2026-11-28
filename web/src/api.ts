@@ -7,11 +7,14 @@ import type {
 } from './types'
 
 import type { DiagramPortConnection } from './diagramConnections'
+import type { SourceIndex, SourceLocation } from './sourceIntelligence'
+import type { LayoutChoice } from './flowLayout'
 
 const selection = new URLSearchParams(location.search)
 export const WORKSPACE_ID = selection.get('workspace') || 'default'
 export const PROJECT_ID = selection.get('project') ?? (WORKSPACE_ID === 'default' ? 'workspace' : '')
 export const API_BASE = `/api/projects/${encodeURIComponent(PROJECT_ID)}`
+export const PALETTE_PREVIEW_HEADER = 'SkyView-Preview-Palette'
 
 class ApiError extends Error {
   diagnostics?: unknown
@@ -49,6 +52,23 @@ export async function listFiles(): Promise<FileInfo[]> {
 
 export function getFile(name: string): Promise<FileResponse> {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}`)
+}
+
+export function getSourceIndex(name: string, content: string, signal: AbortSignal): Promise<SourceIndex> {
+  return request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
+    method: 'POST', body: JSON.stringify({ content }), signal,
+  })
+}
+
+export async function readReferenceSource(location: SourceLocation, signal: AbortSignal): Promise<string> {
+  if (!location.library) {
+    const result = await request<{ content: string }>(`/files/${encodeURIComponent(location.file)}/readonly-source`, { signal })
+    return result.content
+  }
+  const response = await fetch(`/api/standards/library?file=${encodeURIComponent(location.file)}`, { signal })
+  const result = await response.json() as { error?: string; content?: string }
+  if (!response.ok || result.content === undefined) throw new Error(result.error ?? 'Library source is unavailable')
+  return result.content
 }
 
 export function saveFile(name: string, content: string): Promise<FileResponse> {
@@ -143,8 +163,24 @@ export function addSatisfy(name: string, link: NewSatisfy): Promise<FileResponse
   })
 }
 
-export function getLayout(name: string): Promise<LayoutFile> {
+const arrangementWrites = new Map<string, Promise<void>>()
+
+export async function getLayout(name: string): Promise<LayoutFile> {
+  await arrangementWrites.get(name)?.catch(() => {})
   return request<LayoutFile>(`/files/${encodeURIComponent(name)}/layout`)
+}
+
+export function rememberLayoutArrangement(name: string, scope: string, arrangement: LayoutChoice): Promise<void> {
+  const previous = arrangementWrites.get(name) ?? Promise.resolve()
+  const write = previous.catch(() => {}).then(() => request<void>(`/files/${encodeURIComponent(name)}/layout`, {
+    method: 'PATCH',
+    body: JSON.stringify({ scope, arrangement: { ...arrangement, pattern: arrangement.pattern ?? 'flow' } }),
+    keepalive: true,
+  }))
+  arrangementWrites.set(name, write)
+  const clear = () => { if (arrangementWrites.get(name) === write) arrangementWrites.delete(name) }
+  void write.then(clear, clear)
+  return write
 }
 
 export function putLayout(name: string, layout: LayoutFile): Promise<void> {
@@ -154,8 +190,8 @@ export function putLayout(name: string, layout: LayoutFile): Promise<void> {
   })
 }
 
-export function getHistory(name: string): Promise<Revision[]> {
-  return request<{ revisions: Revision[] }>(`/files/${encodeURIComponent(name)}/history`).then(
+export function getHistory(name: string, signal?: AbortSignal): Promise<Revision[]> {
+  return request<{ revisions: Revision[] }>(`/files/${encodeURIComponent(name)}/history`, { signal }).then(
     (d) => d.revisions ?? [],
   )
 }

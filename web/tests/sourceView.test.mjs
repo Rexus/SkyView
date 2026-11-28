@@ -32,6 +32,8 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     const { createRoot } = await import('react-dom/client')
     const { EditorView } = await import('@codemirror/view')
     const { diagnosticCount } = await import('@codemirror/lint')
+    const { currentCompletions, startCompletion } = await import('@codemirror/autocomplete')
+    const { foldedRanges } = await import('@codemirror/language')
     const { default: SourceView } = await import(pathToFileURL(`${temp}/SourceView.mjs`).href)
     const host = document.querySelector('#root')
     root = createRoot(host)
@@ -54,7 +56,6 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
       diagramVisible: true, propertiesAvailable: true, propertiesOpen: false, onToggleProperties: () => {},
       jumpLine: null, jumpNonce: 0, saving: false,
       onSave: async () => { saves++ }, onDirtyChange: () => {},
-      onOpenHistory: () => {}, onDownload: () => {},
       onNativeValidate: content => new Promise((resolve, reject) => nativeRequests.push({ content, resolve, reject })),
       onValidate: content => new Promise((resolve, reject) => requests.push({ content, resolve, reject })),
     }
@@ -73,7 +74,8 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     }
     await act(async () => root.render(createElement(SourceView, { ...props, key: 'project-one/Example.sysml' })))
     await pause(550)
-    assert.equal(host.querySelector('.cm-linked-declaration')?.textContent, 'part rover : Vehcle;')
+    assert.deepEqual([...host.querySelectorAll('.cm-line.cm-linked-declaration')].map(line => line.textContent),
+      ['  part rover : Vehcle;'])
     assert.equal(caretElement, undefined, 'revealing a declaration does not report an editor-driven selection')
     assert.equal(requests.length, 1, 'initial source is checked automatically')
     assert.equal(requests[0].content, source)
@@ -93,6 +95,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     let view = EditorView.findFromDOM(host.querySelector('.cm-editor'))
     assert.equal(view.state.selection.main.from, from)
     assert.equal(view.state.selection.main.to, from + 6)
+    assert.equal(host.querySelector('.cm-linked-declaration'), null, 'selecting a diagnostic clears the linked background')
 
     await edit(source.replace('Vehcle', 'Missing'))
     assert.equal(overview.querySelectorAll('button').length, 0, 'draft edits clear the overview markers')
@@ -159,6 +162,46 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     await act(async () => host.querySelector('.source-overview-marker.error').click())
     assert.equal(view.state.selection.main.from, 8)
     assert.equal(saves, 0, 'validation never saves source')
+
+    const completionDraft = 'package Example { attribute measure : Rea; }'
+    const completeAt = completionDraft.indexOf('Rea;') + 3
+    await act(async () => root.render(createElement(SourceView, {
+      ...props, key: 'completion/Example.sysml', linkedElement: null,
+      file: { ...props.file, content: completionDraft },
+      onIndexSource: async () => ({
+        symbols: [{ id: 1, name: 'Real', qualifiedName: 'ScalarValues::Real', kind: 'DataType' }],
+        sites: [],
+        scopes: [{ from: 0, to: completionDraft.length, symbols: [1] }],
+        truncated: false,
+      }),
+    })))
+    view = EditorView.findFromDOM(host.querySelector('.cm-editor'))
+    await act(async () => {
+      view.dispatch({ selection: { anchor: completeAt } })
+      assert.equal(startCompletion(view), true)
+    })
+    await pause(250)
+    assert.ok(currentCompletions(view.state).some(option => option.label === 'Real'))
+    await act(async () => view.contentDOM.dispatchEvent(new dom.window.KeyboardEvent('keydown', {
+      key: 'Tab', bubbles: true, cancelable: true,
+    })))
+    assert.equal(view.state.doc.toString(), completionDraft.replace('Rea;', 'Real;'),
+      'accept the suggestion before the editor handles Tab as indentation')
+
+    const sourceButton = label => host.querySelector(`.source-toolbar button[aria-label="${label}"]`)
+    await act(async () => sourceButton('Undo').click())
+    assert.equal(view.state.doc.toString(), completionDraft)
+    await act(async () => sourceButton('Redo').click())
+    assert.equal(view.state.doc.toString(), completionDraft.replace('Rea;', 'Real;'))
+    assert.equal(saves, 0, 'undo and redo only edit the draft')
+
+    const nested = 'package Example {\n  part component {\n    attribute length;\n  }\n}'
+    await edit(nested)
+    await act(async () => sourceButton('Fold all').click())
+    assert.equal(foldedRanges(view.state).size, 2, 'both the package and its nested block are folded')
+    await act(async () => sourceButton('Unfold all').click())
+    assert.equal(foldedRanges(view.state).size, 0)
+    assert.equal(view.state.doc.toString(), nested, 'folding and unfolding preserve the draft')
     await act(async () => root.unmount())
     root = null
   } finally {

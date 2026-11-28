@@ -149,13 +149,51 @@ test('flow folds a long connected chain and preserves its directed edges in a sa
  assert.ok(shape(items, positions) >= .8 && shape(items, positions) <= 1.5)
  const view = fixture()
  view.boundaries = []
- view.layout = { pattern: 'flow', direction: 'LR', gap: 36 }
+ view.layout = { pattern: 'flow', gap: 36 }
  view.nodes = items.map(item => ({ ...item, element: item.id, x: 30, y: 40 }))
  view.edges = links.map((link, i) => ({ element: 'edge-' + i, from: link.source, to: link.target, points: [], label: [0, 0] }))
  const out = autoLayout(view)
  checkGeometry(out)
  assert.deepEqual(autoLayout(out), out, 'flow layout and connector routes are deterministic')
  assert.deepEqual(out.edges.map(({ from, to }) => ({ source: from, target: to })), links)
+})
+
+test('explicit flow directions keep connected boxes ordered around a pinned obstacle', () => {
+ const items = sampleBoxes(4)
+ const links = items.slice(1, 3).map((item, i) => ({ source: items[i].id, target: item.id }))
+ for (const direction of ['LR', 'RL', 'TB', 'BT']) {
+  const view = fixture()
+  view.boundaries = []
+  view.layout = { pattern: 'flow', direction, gap: 36 }
+  view.nodes = items.map((item, index) => ({
+   element: item.id, width: item.width, height: item.height, x: 24 + 180 * (index + 1), y: 64,
+  }))
+  const pinned = view.nodes[3]
+  Object.assign(pinned, { x: 24, layout: { positionLocked: true } })
+  view.edges = links.map(({ source, target }, i) => ({
+   element: 'edge-' + i, from: source, to: target, points: [], label: [0, 0],
+  }))
+  const out = autoLayout(view)
+  checkGeometry(out)
+  assert.deepEqual(out.nodes[3], pinned)
+  assert.deepEqual(out.edges.map(({ from, to }) => ({ source: from, target: to })), links)
+  for (let i = 0; i < 2; i++) {
+   const [from, to] = out.nodes.slice(i, i + 2)
+   if (direction === 'LR') assert.ok(from.x + from.width < to.x)
+   if (direction === 'RL') assert.ok(to.x + to.width < from.x)
+   if (direction === 'TB') assert.ok(from.y + from.height < to.y)
+   if (direction === 'BT') assert.ok(to.y + to.height < from.y)
+  }
+ }
+})
+
+test('Arrange contents uses the chosen direction inside a nested group', () => {
+ const view = fixture()
+ view.boundaries[1].layout = { pattern: 'flow', direction: 'BT' }
+ const out = autoLayout(view, 'zone')
+ checkGeometry(out)
+ assert.ok(out.nodes[1].y + out.nodes[1].height < out.nodes[0].y)
+ assert.deepEqual(out.boundaries[1].layout, view.boundaries[1].layout)
 })
 
 test('orthogonal routing chooses a short detour around an existing connector', () => {
@@ -211,10 +249,32 @@ test('independent relationships get separate card attachments, while a shared po
  const fromPort = routeModelEdges([make('b', 'port-out'), make('c', 'port-out')], boxes)
  for (const edge of fromPort) {
   assert.deepEqual(edge.data.points[0], [120, 170])
-  const [, [x, y], [u, v]] = edge.data.points
-  assert.ok(Math.abs(x - u) > 0)
-  assert.equal(Math.abs(x - u), Math.abs(y - v))
+  assert.ok(clearConnector(edge.data.points, [...boxes.values()]))
  }
+ const [upper, lower] = fromPort.map(edge => edge.data.points)
+ assert.equal(upper[1][1], 170, 'the more aligned connector leaves the port straight')
+ assert.ok(segments(upper).every(([[x, y], [u, v]]) => x === u || y === v))
+ assert.ok(segments(lower).some(([[x, y], [u, v]]) => Math.abs(x - u) > 0 && u - x === v - y))
+})
+
+test('a shared input keeps the left connector straight and angles the connector from above', () => {
+ const card = (x, y, id) => ({ x, y, width: 224, height: 148, glyph: { ports: [{ id, y: 131 }] } })
+ const boxes = new Map([
+  ['left', card(48, 48, 'left-api')],
+  ['above', card(326, 48, 'above-api')],
+  ['engine', card(326, 250, 'engine-api')],
+ ])
+ const make = source => ({ id: source, source, target: 'engine',
+  sourceHandle: source + '-api-out', targetHandle: 'engine-api-in', data: { kind: 'connection' } })
+ const [above, left] = routeModelEdges([make('above'), make('left')], boxes)
+ const port = [326, 381]
+ assert.deepEqual(left.data.points.at(-1), port)
+ assert.deepEqual(above.data.points.at(-1), port)
+ assert.equal(left.data.points.at(-2)[1], port[1])
+ assert.ok(segments(left.data.points).every(([[x, y], [u, v]]) => x === u || y === v), 'the left connector stays orthogonal')
+ const [[x, y], [u, v]] = above.data.points.slice(-3, -1)
+ assert.ok(u > x && v > y && u - x === v - y, 'the upper connector joins the port from above at 45 degrees')
+ assert.ok([above, left].every(edge => clearConnector(edge.data.points, [...boxes.values()])))
 })
 
 test('a remaining perpendicular crossing is marked on just one connector', () => {

@@ -29,11 +29,11 @@ type KeywordColour struct {
 }
 
 var keywordFills = map[string]string{
-	"action": "#f7e8e0", "analysis": "#dff1ee", "attribute": "#eaf0d9",
-	"analysis case": "#dff1ee", "calc": "#ddf0ec", "connection": "#e5ecf3", "constraint": "#eee8f5",
-	"doc": "#f5eadb", "item": "#e7efe4", "metadata": "#f3ecd7", "occurrence": "#dfeff2",
-	"package": "#e8edf4", "part": "#e3edf3", "port": "#dbedf1",
-	"requirement": "#ede7f4", "state": "#f4e8ea", "use case": "#f0ebde", "verification case": "#e6eafa", "view": "#e6ebf2",
+	"action": "#f1e3e3", "analysis": "#d4eeeb", "attribute": "#e9f3d9",
+	"analysis case": "#d4eeeb", "calc": "#cff2ee", "connection": "#e5edf0", "constraint": "#e6e1f2",
+	"doc": "#fce6ce", "item": "#d3f4fb", "metadata": "#f8edda", "occurrence": "#d4f3fb",
+	"package": "#e5edf0", "part": "#e2edf0", "port": "#d1f6fe",
+	"requirement": "#e8e4f3", "state": "#f3e3e6", "use case": "#f3ecd9", "verification case": "#e7ecf7", "view": "#e7edf1",
 }
 
 var definitionKinds = map[string]bool{
@@ -44,9 +44,9 @@ var definitionKinds = map[string]bool{
 }
 
 var keywordStrokes = map[string]string{
-	"action": "#8b6556", "analysis": "#42786f", "analysis case": "#42786f",
+	"action": "#8b646c", "analysis": "#42786f", "analysis case": "#42786f",
 	"attribute": "#67744c", "calc": "#497b71", "constraint": "#79658b",
-	"doc": "#8c6e46", "item": "#576f53", "metadata": "#796d43", "occurrence": "#487986",
+	"doc": "#8c6e46", "item": "#4f7987", "metadata": "#796d43", "occurrence": "#487986",
 	"package": "#5a6e89", "part": "#4e7186", "port": "#38788a", "requirement": "#7a6089",
 	"state": "#8b626c", "use case": "#7d6b4b", "verification case": "#656f95",
 }
@@ -140,8 +140,4 @@ func languageKeyword(element *sysml.Element) string {
 		return element.Kind + " def"
 	}
 	return element.Kind
-}
-
-func (p Palette) styleFor(element *sysml.Element) Style {
-	return p.keywordStyle(languageKeyword(element))
 }

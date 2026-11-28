@@ -2,6 +2,7 @@ import { boxesOf, boxKey, descendants, interiorLocked, lockedAncestor } from '..
 import type { DiagramScene } from '../diagramScene'
 import type { SysmlElement, SysmlModel } from '../types'
 import type { Arrangement, SharedView } from '../sharedViews'
+import ArrangementSelect from './ArrangementSelect'
 
 interface Props {
  view: SharedView
@@ -45,6 +46,7 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
  }
  const update = (change: (v: SharedView) => void) => { const v = structuredClone(view); v.presentation = true; change(v); onChange(v) }
  const layout = (patch: Partial<Arrangement>) => update(v => { const b = boxesOf(v).find(b => boxKey(b) === target); if (b) b.layout = { ...options, ...patch }; else v.layout = { ...options, ...patch } })
+ const pattern = options.pattern ?? 'flow'
  return <aside className="shared-settings" aria-label="Layout properties">
   <div className="shared-settings-head">
    <strong>{target ? nameOf(target) : 'Whole view'}</strong>
@@ -80,11 +82,8 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
    </>}
    {container && <>
    {!!target && <label className="shared-checkbox"><input type="checkbox" checked={options.locked ?? false} disabled={options.positionLocked} onChange={e => layout({ locked: e.target.checked })} /> Lock contents</label>}
-    <label>Arrangement<select className="select" disabled={frozen} value={options.pattern ?? 'flow'} onChange={e => layout({ pattern: e.target.value as Arrangement['pattern'] })}>
-     <option value="flow">Flow</option><option value="horizontal">Horizontal</option><option value="vertical">Vertical</option><option value="grid">Grid</option>
-    </select></label>
-    {(options.pattern ?? 'flow') === 'flow' && <label>Direction<select className="select" disabled={frozen} value={options.direction ?? 'LR'} onChange={e => layout({ direction: e.target.value as 'LR' | 'TB' })}><option value="LR">Left to right</option><option value="TB">Top to bottom</option></select></label>}
-    {options.pattern === 'grid' && <label>Columns<input className="input" type="number" min="1" max="20" disabled={frozen} value={options.columns ?? 2} onChange={e => layout({ columns: Number(e.target.value) })} /></label>}
+    <label>Arrangement<ArrangementSelect choice={options} onChange={layout} disabled={frozen} /></label>
+    {pattern === 'grid' && <label>Columns<input className="input" type="number" min="1" max="20" disabled={frozen} value={options.columns ?? 2} onChange={e => layout({ columns: Number(e.target.value) })} /></label>}
     <label>Spacing<input className="input" type="number" min="8" max="200" disabled={frozen} value={options.gap ?? 40} onChange={e => layout({ gap: Number(e.target.value) })} /></label>
     <button className="btn" disabled={frozen} onClick={() => onArrange(target || undefined)}>Arrange {target ? 'contents' : 'view'}</button>
    </>}

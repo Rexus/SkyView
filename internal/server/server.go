@@ -58,7 +58,10 @@ func (s *Server) handler(allowCORS bool, mode, account string) http.Handler {
 
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/about", aboutHandler(mode, account))
+	mux.HandleFunc("GET /LICENSE", legalNoticeHandler("LICENSE"))
+	mux.HandleFunc("GET /CREDITS.md", legalNoticeHandler("CREDITS.md"))
 	mux.HandleFunc("GET /api/standards", s.handleStandardsIdentity)
+	mux.HandleFunc("GET /api/standards/library", s.handleReadLibrarySource)
 	mux.HandleFunc("GET /api/diagram/relationship.css", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		_, _ = w.Write([]byte(views.RelationshipCSS()))

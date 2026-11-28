@@ -16,8 +16,11 @@ import (
 //go:embed relationship.css
 var relationshipCSS string
 
-// RelationshipCSS is shared by the SVG export and the interactive canvas.
-func RelationshipCSS() string { return relationshipCSS }
+//go:embed diagram.css
+var diagramCSS string
+
+// RelationshipCSS includes the paper/ink tokens shared by exports and the canvas.
+func RelationshipCSS() string { return diagramCSS + "\n" + relationshipCSS }
 
 func renderPresentation(source string, v View) ([]byte, error) {
 	drawing, _, err := drawPresentation(source, v, sysml.Parse(source))
@@ -35,15 +38,15 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 	}{v, v.Styles, v.Palette.Colours})
 	var b bytes.Buffer
 	x, y := v.origin()
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="%g %g %g %g" role="img" aria-labelledby="title" data-view-id="%s">`+"\n", x, y, v.Width, v.Height, html.EscapeString(v.ID))
-	fmt.Fprintf(&b, "<title id=\"title\">%s</title>\n<metadata>renderer=skyview-svg-6; source-sha256=%x; view-sha256=%x</metadata>\n", html.EscapeString(v.Title), sha256.Sum256([]byte(source)), sha256.Sum256(config))
-	b.WriteString("<style>" + relationshipCSS + "</style>\n")
-	fmt.Fprintf(&b, "<rect x=\"%g\" y=\"%g\" width=\"%g\" height=\"%g\" fill=\"white\"/>\n", x, y, v.Width, v.Height)
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" data-theme="light" viewBox="%g %g %g %g" role="img" aria-labelledby="title" data-view-id="%s">`+"\n", x, y, v.Width, v.Height, html.EscapeString(v.ID))
+	fmt.Fprintf(&b, "<title id=\"title\">%s</title>\n<metadata>renderer=skyview-svg-8; source-sha256=%x; view-sha256=%x</metadata>\n", html.EscapeString(v.Title), sha256.Sum256([]byte(source)), sha256.Sum256(config))
+	b.WriteString("<style>" + RelationshipCSS() + "</style>\n")
+	fmt.Fprintf(&b, "<rect x=\"%g\" y=\"%g\" width=\"%g\" height=\"%g\" fill=\"var(--canvas-surface, #eeeee9)\"/>\n", x, y, v.Width, v.Height)
 	b.WriteString(`<defs class="diagram-relationship">
 <marker id="flow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path class="relationship-arrow" d="M0 0 L8 4 L0 8 Z"/></marker>
 <marker id="dependency" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path class="relationship-open-arrow" d="M1 1 L7 4 L1 7"/></marker>
 </defs>` + "\n")
-	frameStyle := Style{Fill: "#fafafa", Stroke: "#a5adb5", Color: "#273340", Dash: "7 4"}
+	frameStyle := Style{Fill: "none", Stroke: "var(--scope-border, #7a8887)", Color: "var(--relationship-label, #617178)", Dash: "7 4"}
 	// Paint containers before descendants, then connectors over their backgrounds.
 	glyphs := make(map[string]SceneNode, len(v.Nodes))
 	var drawChildren func(string)

@@ -21,6 +21,7 @@ interface Props {
   onSelected: (view: string | null, title?: string, replace?: boolean) => void
   onSaved: (catalog: ModelViews) => void
   paletteRevision?: string
+  palettePreview?: string
   settingsHost?: HTMLElement | null
   layoutSettingsVisible?: boolean
   onOpenSettings?: () => void

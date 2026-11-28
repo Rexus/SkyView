@@ -1,33 +1,30 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import {
   CheckCheck,
   CircleAlert,
   FileCode2,
   FilePlus2,
-  History,
   Keyboard,
   Link2,
   Loader2,
   Plus,
-  RotateCcw,
   Trash2,
   Upload,
   X,
 } from 'lucide-react'
-import { createFile, getHistory } from '../api'
+import { createFile } from '../api'
 import type {
   NewConnection,
   NewElement,
   NewSatisfy,
 } from '../api'
-import type { Revision, SysmlElement, SysmlModel } from '../types'
+import type { SysmlElement, SysmlModel } from '../types'
 import {
   byId,
   cx,
   displayName,
   elementPaths,
   formatBytes,
-  formatTime,
   isContainer,
   plural,
   portPaths,
@@ -705,108 +702,6 @@ export function ConfirmModal({
   )
 }
 
-// ------------------------------------------------------------------ history
-
-export function HistoryModal({
-  fileName,
-  onClose,
-  onRestore,
-}: {
-  fileName: string
-  onClose: () => void
-  onRestore: (revision: string) => Promise<void>
-}) {
-  const [revisions, setRevisions] = useState<Revision[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
-  const [restoring, setRestoring] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    getHistory(fileName)
-      .then((r) => {
-        if (!cancelled) {
-          setRevisions(r)
-          setLoading(false)
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err))
-          setLoading(false)
-        }
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [fileName])
-
-  return (
-    <Modal
-      title="Version history"
-      subtitle={fileName}
-      icon={<History size={18} />}
-      onClose={onClose}
-      footer={<button className="btn" onClick={onClose}>Close</button>}
-    >
-      <span className="form-hint">
-        A snapshot is saved automatically before every write. Restoring creates a new snapshot of the current state.
-      </span>
-      {loading ? (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-muted)', padding: 12 }}>
-          <Loader2 size={14} className="spin" /> Loading snapshots…
-        </div>
-      ) : error ? (
-        <div className="form-error">{error}</div>
-      ) : revisions.length === 0 ? (
-        <div style={{ color: 'var(--text-dim)', fontSize: 12, padding: 12 }}>
-          No snapshots yet. They appear after the first save.
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, maxHeight: 360, overflow: 'auto' }}>
-          {revisions.map((r) => (
-            <div
-              key={r.id}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                padding: '8px 10px',
-                border: '1px solid var(--border)',
-                borderRadius: 8,
-                background: 'var(--bg-panel-2)',
-              }}
-            >
-              <RotateCcw size={13} style={{ color: 'var(--text-dim)' }} />
-              <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 12 }}>{formatTime(r.savedAt)}</div>
-                <div className="mono" style={{ fontSize: 10, color: 'var(--text-dim)' }}>{formatBytes(r.size)}</div>
-              </div>
-              <button
-                className="btn btn-xs"
-                disabled={restoring !== null}
-                onClick={async () => {
-                  setRestoring(r.id)
-                  try {
-                    await onRestore(r.id)
-                    onClose()
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : String(err))
-                    setRestoring(null)
-                  }
-                }}
-              >
-                {restoring === r.id ? <Loader2 size={11} className="spin" /> : <RotateCcw size={11} />}
-                Restore
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-    </Modal>
-  )
-}
-
 // ------------------------------------------------------------------ help
 
 export function HelpModal({ onClose }: { onClose: () => void }) {
@@ -814,6 +709,9 @@ export function HelpModal({ onClose }: { onClose: () => void }) {
     ['⌘K / Ctrl+K', 'Open the command palette'],
     ['⌘B / Ctrl+B', 'Show or hide the left sidebar'],
     ['⌘S / Ctrl+S', 'Save the source editor'],
+    ['Ctrl+Space, then Tab', 'Show and accept SysML completions in Source or Split'],
+    ['F12 / Ctrl+click / ⌘+click', 'Open the source declaration of a resolved symbol'],
+    ['Shift+F12', 'Find references to the current symbol in the project'],
     ['⌘Z / Ctrl+Z', 'Undo the last visual model edit'],
     ['⇧⌘Z / Ctrl+Y', 'Redo the last visual model edit'],
     ['Alt+1 … Alt+4', 'Switch between Grid, Diagram, Requirements and Source'],

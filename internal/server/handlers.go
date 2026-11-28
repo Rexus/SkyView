@@ -455,6 +455,34 @@ func (s *Server) handlePutLayout(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	current, err := s.readLayout(name)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error(), nil)
+		return
+	}
+	var previous map[string]json.RawMessage
+	// An explicit layout replacement can repair old malformed geometry.
+	_ = json.Unmarshal(current, &previous)
+	choices := previous["arrangements"]
+	var next map[string]json.RawMessage
+	_ = json.Unmarshal(body, &next)
+	if next == nil && choices != nil {
+		writeError(w, http.StatusBadRequest, "layout must be an object to keep model arrangements", nil)
+		return
+	}
+	if _, includesChoices := next["arrangements"]; choices != nil || includesChoices {
+		// The scoped PATCH owns arrangements, so a stale geometry write cannot replace them.
+		if choices != nil {
+			next["arrangements"] = choices
+		} else {
+			delete(next, "arrangements")
+		}
+		body, err = json.Marshal(next)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error(), nil)
+			return
+		}
+	}
 	if err := s.writeLayout(name, body); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return

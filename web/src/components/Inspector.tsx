@@ -4,12 +4,15 @@ import {
   CircleAlert,
   Code2,
   Link2,
-  Pin,
-  PinOff,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
   Save,
+  Square,
   Trash2,
   X,
 } from 'lucide-react'
+import ActionMenu from './ActionMenu'
 import ElementDocumentation from './ElementDocumentation'
 import type { ElementPatch } from '../api'
 import type { SysmlElement, SysmlModel } from '../types'
@@ -27,11 +30,19 @@ import {
   verificationCasesFor,
 } from '../utils'
 
+const placements = [
+  ['left', 'Dock left', PanelLeft],
+  ['right', 'Dock right', PanelRight],
+  ['bottom', 'Dock below', PanelBottom],
+  ['floating', 'Float', Square],
+] as const
+export type PropertiesPlacement = typeof placements[number][0]
+
 interface Props {
   model: SysmlModel
   element: SysmlElement
-  docked?: boolean
-  onToggleDock?: () => void
+  placement?: PropertiesPlacement
+  onPlacementChange?: (placement: PropertiesPlacement) => void
   onClose: () => void
   onPatch: (id: string, patch: ElementPatch) => Promise<boolean | void>
   onDelete: (id: string) => void
@@ -42,8 +53,8 @@ interface Props {
 export default function Inspector({
   model,
   element,
-  docked,
-  onToggleDock,
+  placement = 'left',
+  onPlacementChange,
   onClose,
   onPatch,
   onDelete,
@@ -98,10 +109,10 @@ export default function Inspector({
     }
   }
 
-  const dockLabel = docked ? 'Float properties' : 'Dock properties'
+  const PositionIcon = placements.find(([position]) => position === placement)![2]
 
   return (
-    <aside className="inspector" aria-label="Element properties" data-docked={docked || undefined}>
+    <aside id="element-properties" className="inspector" aria-label="Element properties" data-placement={placement}>
       <div className="inspector-head">
         <span
           className="kind-dot"
@@ -118,10 +129,14 @@ export default function Inspector({
           <h3>{displayName(element)}</h3>
           <div className="qname">{element.qname || 'root'}</div>
         </div>
-        {onToggleDock && <button type="button" className="icon-button tooltip inspector-pin" onClick={onToggleDock}
-          aria-label="Dock properties" aria-pressed={!!docked} data-tip={dockLabel}>
-          {docked ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
-        </button>}
+        {onPlacementChange && <ActionMenu label="Properties position" iconOnly className="inspector-position"
+          trigger={<PositionIcon size={15} aria-hidden="true" />}>
+          {placements.map(([position, label, Icon]) =>
+            <button key={position} type="button" aria-pressed={position === placement} onClick={event => {
+              event.currentTarget.closest('details')?.querySelector('summary')?.focus()
+              onPlacementChange(position)
+            }}><Icon size={14} aria-hidden="true" />{label}</button>)}
+        </ActionMenu>}
         <button type="button" className="icon-button tooltip" onClick={onClose} aria-label="Close properties" data-tip="Close properties">
           <X size={15} aria-hidden="true" />
         </button>

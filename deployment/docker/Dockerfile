@@ -32,7 +32,7 @@ FROM gcr.io/distroless/static-debian12:nonroot AS minimal
 WORKDIR /app
 COPY --from=build /out/skyview /app/skyview
 COPY --from=build --chown=65532:65532 /out/workspace/ /data/
-COPY LICENSE THIRD_PARTY_NOTICES.md /app/licenses/
+COPY LICENSE CREDITS.md THIRD_PARTY_NOTICES.md /app/licenses/
 ENV SKYVIEW_ADDR=0.0.0.0:8080 \
     SKYVIEW_WORKSPACE=/data
 EXPOSE 8080
@@ -51,7 +51,7 @@ COPY --from=build /out/skyview /app/skyview
 COPY --from=build /src/internal/standards/release.json /app/standards-release.json
 COPY --from=native-tools /opt/sysml /opt/sysml
 COPY --from=build --chown=65532:65532 /out/workspace/ /data/
-COPY LICENSE THIRD_PARTY_NOTICES.md /app/licenses/
+COPY LICENSE CREDITS.md THIRD_PARTY_NOTICES.md /app/licenses/
 ENV SKYVIEW_ADDR=0.0.0.0:8080 \
     SKYVIEW_WORKSPACE=/data \
     SKYVIEW_SYSML_HOME=/opt/sysml

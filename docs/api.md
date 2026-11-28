@@ -24,7 +24,8 @@ and [the frontend client](../web/src/api.ts).
 | DELETE | `/api/files/{name}/element?id=` | Delete an element by ID |
 | POST | `/api/files/{name}/connection` | Add a connection |
 | POST | `/api/files/{name}/satisfy` | Add a satisfaction link |
-| GET/PUT | `/api/files/{name}/layout` | Read or save diagram layout |
+| GET/PUT | `/api/files/{name}/layout` | Read diagram layout and scope arrangements, or save layout geometry and notes |
+| PATCH | `/api/files/{name}/layout` | Remember a Model diagram arrangement for one scope |
 | GET | `/api/files/{name}/history` | List model snapshots |
 | POST | `/api/files/{name}/restore` | Restore a model snapshot |
 | POST | `/api/files/{name}/validate` | Parse submitted source and return diagnostics |
@@ -39,6 +40,8 @@ and returns only service status.
 `/api/about` responds with `{build, mode, account}` and uses `Cache-Control: no-store`. The account
 is `local` in single-user mode and the authenticated username in hosted mode. `build` is the
 same identity returned by `skyview version -json`. See [build identity](../CONTRIBUTING.md#build-identity).
+Its `copyright` field is the short project display label. The bundled license is available at
+`/LICENSE`. The in-app credits read their Markdown from `/CREDITS.md`.
 
 ## Project routes
 
@@ -62,6 +65,10 @@ All file routes above and shared-view routes below also exist under
 | GET | `/api/projects/{project}/export` | ZIP of saved source, views, layouts, assets and manifest |
 | GET | `/api/projects/{project}/palette` | Effective language keyword colours, overrides and revision |
 | PUT | `/api/projects/{project}/palette` | Save `{version: 1, colours: {keyword: "#rrggbb"}}` with the current `If-Match` revision |
+
+The diagram node and saved view preview endpoints accept an optional `SkyView-Preview-Palette`
+header with the same JSON format. It colours the returned drawing for the request. A `PUT` to the
+project palette publishes the colours used by subsequent requests.
 | GET | `/api/examples` | `{examples: [{id, version, name, origin}]}` |
 
 Creation returns 201 with metadata. A missing `workspaceId` selects `default`, and an unknown
@@ -125,6 +132,17 @@ The JSON result has `status` (`passed`, `failed`, `unavailable`), `release`, `id
 findings; the CLI `-strict-library` option fails on those too.
 HTTP 200 means a validation attempt returned a typed outcome; clients must inspect `status`.
 Invalid requests return HTTP 400. See [native checker details](standards.md#editor-and-api).
+
+### Source navigation
+
+`POST /api/projects/{project}/files/{name}/source-index` accepts the same draft field as native
+validation. It returns symbols, project reference and declaration sites, completion scopes for the
+active file, and a `truncated` flag for bounded results. Sites use zero-based UTF-16 offsets and
+one-based line and column numbers. A reference with symbol ID zero has no indexed target.
+`GET /api/standards/library?file={path}` returns read-only UTF-8 source from the verified installed
+library. `GET /api/projects/{project}/files/{name}/readonly-source` serves project KerML declarations
+in the same read-only source format. The legacy `/api/files/{name}` namespace supports both project
+file routes.
 
 `GET /api/standards` returns the running build's `release`, `lockSHA256`, `adapterSHA256`,
 `state` (`verified` or `unavailable`), validation `scope` and optional `error`. It verifies installed

@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react'
-import { ArrowRight, Box, FolderOpen, Layers, Settings2 } from 'lucide-react'
+import { useState, type ReactNode, type Ref } from 'react'
+import { ArrowRight, Box, FolderOpen, Layers, List, Settings2 } from 'lucide-react'
 import type { FileInfo, FileResponse } from '../types'
 import type { ModelViews } from '../modelViews'
 import type { LayoutDraft } from '../diagramTabs'
@@ -11,7 +11,7 @@ import Sidebar from './Sidebar'
 import { canPlaceElement } from '../elementDrag'
 import UnsavedDot from './UnsavedDot'
 
-export type NavigatorPanel = 'projects' | 'elements' | 'settings'
+export type NavigatorPanel = 'projects' | 'elements' | 'settings' | 'properties'
 export type SettingsPage = 'colours' | 'layout'
 interface Props {
   hidden?: boolean
@@ -36,16 +36,17 @@ interface Props {
   projectBar: ReactNode
   modelActions?: ReactNode
   colourSettings?: ReactNode
+  propertiesDock?: Ref<HTMLDivElement>
 }
 
 const panels = [
   ['projects', 'Projects', FolderOpen], ['elements', 'Elements', Layers],
-  ['settings', 'Settings', Settings2],
+  ['settings', 'Settings', Settings2], ['properties', 'Properties', List],
 ] as const
 
 export default function WorkbenchSidebar({
   hidden, canDragElements, panel, onPanel, files, file, view, catalog, catalogError, layoutDrafts, sourceDirty, paletteDirty, selectedId, onSelect, onOpenFile,
-  settingsHost, settingsPage, onSettingsPage, actions, projectBar, modelActions, colourSettings,
+  settingsHost, settingsPage, onSettingsPage, actions, projectBar, modelActions, colourSettings, propertiesDock,
 }: Props) {
   const [partsOnly, setPartsOnly] = useState(false)
   const selected = file?.model.elements.find(e => e.id === selectedId)
@@ -56,8 +57,10 @@ export default function WorkbenchSidebar({
     <div className="workbench-sidebar-content">
       <nav className="workbench-tabs" aria-label="Navigation panels">
         {panels.map(([name, title, Icon]) => {
+          if (name === 'properties' && !propertiesDock) return null
           const changed = name === 'projects' ? projectsDirty : name === 'settings' && paletteDirty
-          return <button type="button" key={name} aria-pressed={panel === name}
+          return <button type="button" key={name} id={`navigator-${name}`} aria-pressed={panel === name}
+            aria-controls={name === 'properties' ? 'properties-panel' : undefined}
             aria-label={name === 'elements' ? 'Model elements' : title}
             aria-description={changed ? 'Unsaved changes' : undefined} onClick={() => onPanel(name)}>
             <Icon size={14} aria-hidden="true" /><span>{title}</span>{changed && <UnsavedDot />}
@@ -95,6 +98,10 @@ export default function WorkbenchSidebar({
           <p className="explorer-message layout-empty">Open a saved diagram to edit its layout properties.</p>
         </div>
       </div>
+      {propertiesDock && <div id="properties-panel" className="workbench-panel properties-panel" hidden={panel !== 'properties'}>
+        <div className="inspector-mount" ref={propertiesDock} />
+        {!selected && <p className="explorer-message">Select an element to see its properties.</p>}
+      </div>}
     </div>
   </aside>
 }

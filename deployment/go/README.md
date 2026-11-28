@@ -43,7 +43,7 @@ For a build that checks for a newer published OMG release and bundles the local 
 or `SYSML_CHANNEL=locked` for the recorded release. See [build channels](../../docs/standards.md#build-channels).
 Raw `go build` uses the current lock and leaves native-check setup separate.
 
-Keep `LICENSE` and `THIRD_PARTY_NOTICES.md` with copies of the executable.
+Keep `LICENSE`, `CREDITS.md` and `THIRD_PARTY_NOTICES.md` with copies of the executable.
 See [Development](../../README.md#development) before changing or rebuilding the interface.
 
 ## Windows with AlmaLinux WSL

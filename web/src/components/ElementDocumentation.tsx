@@ -22,6 +22,10 @@ markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
   return renderLink?.(tokens, index, options, env, renderer) ?? renderer.renderToken(tokens, index, options)
 }
 
+export function DocumentationPreview({ value }: { value: string }) {
+  return <div className="element-doc-preview" dangerouslySetInnerHTML={{ __html: markdown.render(value) }} />
+}
+
 export default function ElementDocumentation({ value, onChange }: {
   value: string
   onChange?: (value: string) => void
@@ -42,7 +46,7 @@ export default function ElementDocumentation({ value, onChange }: {
         <textarea className="textarea mono" aria-label="Documentation Markdown" value={value} rows={3}
           placeholder="Write Markdown…" readOnly={!onChange} onChange={e => onChange?.(e.target.value)} />
       ) : value.trim() ? (
-        <div className="element-doc-preview" dangerouslySetInnerHTML={{ __html: markdown.render(value) }} />
+        <DocumentationPreview value={value} />
       ) : (
         <p className="element-doc-preview element-doc-empty">No documentation</p>
       )}

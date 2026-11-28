@@ -10,6 +10,8 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.1",
     "@codemirror/language": "^6.11.0",
     "@codemirror/lint": "^6.9.8",
     "@codemirror/state": "^6.5.2",

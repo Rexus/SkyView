@@ -1,5 +1,7 @@
+import type { LayoutChoice } from './flowLayout.ts'
+
 export type Point = [number, number]
-export type Arrangement = { pattern?: 'flow' | 'horizontal' | 'vertical' | 'grid'; direction?: 'LR' | 'TB'; columns?: number; locked?: boolean; positionLocked?: boolean; gap?: number; padding?: number }
+export type Arrangement = LayoutChoice & { columns?: number; locked?: boolean; positionLocked?: boolean; gap?: number; padding?: number }
 export type ViewStyle = { fill?: string; stroke?: string; color?: string; dash?: string }
 export type Box = { x: number; y: number; width: number; height: number; parent?: string; style?: string; layout?: Arrangement }
 export type ViewNode = Box & { element: string; detail?: boolean; shape?: 'rectangle' | 'cylinder' | 'hexagon'; labels?: { text: string; x: number; y: number; size?: number }[] }

@@ -16,3 +16,10 @@ func aboutHandler(mode, account string) http.HandlerFunc {
 		}{skyview.Current(), mode, account})
 	}
 }
+
+func legalNoticeHandler(name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		http.ServeFileFS(w, r, skyview.LegalNotices, name)
+	}
+}

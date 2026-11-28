@@ -1,10 +1,12 @@
 import ProjectBar from './components/ProjectBar'
 import StandardsVersion, { type StandardsIdentity } from './components/StandardsVersion'
 import BuildStatus from './components/BuildStatus'
+import ProjectCredits from './components/ProjectCredits'
 import { useAbout } from './about'
-import { PROJECT_ID, getProjectPalette, type ProjectPalette } from './api'
+import { PROJECT_ID, WORKSPACE_ID, getProjectPalette, type ProjectPalette } from './api'
 import KeywordPalette from './components/KeywordPalette'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 import {
   CheckCheck,
   CircleAlert,
@@ -24,6 +26,7 @@ import {
   Network,
   PanelLeftClose,
   PanelLeftOpen,
+  PanelRight,
   Plus,
   Redo2,
   Sun,
@@ -43,8 +46,10 @@ import {
   deleteFile,
   downloadUrl,
   getFile,
+  getSourceIndex,
   listFiles,
   patchElement,
+  readReferenceSource,
   restoreRevision,
   saveFile,
   validateFile,
@@ -82,12 +87,14 @@ import DiagramView from './components/DiagramView'
 import type { AddDiagramConnection } from './diagramConnections'
 import RequirementsView from './components/RequirementsView'
 import SourceView from './components/SourceView'
+import { VersionHistoryMenu, VersionHistoryModal } from './components/VersionHistory'
+import type { SourceLocation } from './sourceIntelligence'
 import ModelPanes from './components/ModelPanes'
 import DiagramWorkspace from './components/DiagramWorkspace'
 import DiagramTabs from './components/DiagramTabs'
 import UnsavedDot from './components/UnsavedDot'
 import Modal from './components/Modal'
-import Inspector from './components/Inspector'
+import Inspector, { type PropertiesPlacement } from './components/Inspector'
 import CommandPalette, { type PaletteCommand } from './components/CommandPalette'
 import Toasts from './components/Toasts'
 import {
@@ -96,13 +103,13 @@ import {
   AddSatisfyModal,
   ConfirmModal,
   HelpModal,
-  HistoryModal,
   ImportModal,
   NewFileModal,
   type ImportFile,
 } from './components/modals'
 
 type Theme = 'dark' | 'light'
+type PropertiesVisibility = 'idle' | 'automatic' | 'open' | 'closed'
 
 type Snapshot = {
   content: string
@@ -111,6 +118,7 @@ type Snapshot = {
 
 const MAX_UNDO = 50
 const sidebarStorageKey = 'skyview-sidebar-visible'
+const propertiesStorageKey = 'skyview-properties-placement'
 const useMacShortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
 const showsSource = (tab: Tab) => tab === 'source' || tab === 'split'
 const showsDiagram = (tab: Tab) => tab === 'diagram' || tab === 'split'
@@ -125,10 +133,12 @@ type ModalState =
   | { type: 'confirm-delete-element'; id: string; name: string }
   | { type: 'confirm-delete-file'; name: string }
   | { type: 'confirm-open-file'; name: string; view: string | null; element?: string; newTab: boolean; edits: string }
+  | { type: 'confirm-source-navigation'; target: SourceLocation }
   | { type: 'choose-part-diagram'; name: string; diagrams: SharedView[] }
   | { type: 'import'; files?: ImportFile[] }
   | { type: 'history' }
   | { type: 'help' }
+  | { type: 'credits' }
   | null
 
 function requirementsCount(file: FileResponse | null): number {
@@ -143,6 +153,14 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [tab, setActiveTab] = useState<Tab>('diagram')
   const [sidebarTab, setSidebarTab] = useState<NavigatorPanel>('projects')
+  const previousNavigator = useRef<Exclude<NavigatorPanel, 'properties'>>('projects')
+  const openPanel = useCallback((panel: NavigatorPanel) => {
+    if (panel !== 'properties') previousNavigator.current = panel
+    setSidebarTab(panel)
+  }, [])
+  const closePropertiesTab = useCallback(() => {
+    setSidebarTab(panel => panel === 'properties' ? previousNavigator.current : panel)
+  }, [])
   const [sidebarVisible, setSidebarVisible] = useState(() => localStorage.getItem(sidebarStorageKey) !== 'false')
   const sidebarLabel = sidebarVisible ? 'Hide sidebar' : 'Show sidebar'
   useEffect(() => {
@@ -161,6 +179,9 @@ export default function App() {
   const [activeDiagram, setActiveDiagram] = useState<string | null>(null)
   const [diagramVisible, setDiagramVisible] = useState(false)
   const currentDiagramKey = diagramVisible && file ? diagramTabKey(file.name, diagramView, scopeRequest?.element) : null
+  const scopeStorageKey = file && about?.account
+    ? `skyview-model-scope:${JSON.stringify([about.mode, about.account, WORKSPACE_ID, PROJECT_ID, file.name])}`
+    : undefined
   const openDiagramsRef = useRef(openDiagrams)
   openDiagramsRef.current = openDiagrams
   const [layoutDrafts, setLayoutDrafts] = useState<Record<string, LayoutDraft>>({})
@@ -238,6 +259,8 @@ export default function App() {
   const [settingsHost, setSettingsHost] = useState<HTMLDivElement | null>(null)
   const [workspaceHost, setWorkspaceHost] = useState<HTMLDivElement | null>(null)
   const [palette, setPalette] = useState<ProjectPalette | null>(null)
+  const [paletteDraft, setPaletteDraft] = useState<ProjectPalette['colours']>()
+  const palettePreview = useMemo(() => paletteDraft && JSON.stringify({ version: 1, colours: paletteDraft }), [paletteDraft])
   const [paletteError, setPaletteError] = useState('')
   const [paletteDirty, setPaletteDirty] = useState(false)
   useEffect(() => {
@@ -259,19 +282,43 @@ export default function App() {
   const [customActions, setCustomActions] = useState<CustomViewActions | null>(null)
   const openViewSettings = useCallback(() => {
     setSettingsPage('layout')
-    setSidebarTab('settings')
+    openPanel('settings')
     setSidebarVisible(true)
-  }, [])
+  }, [openPanel])
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [propertiesDocked, setPropertiesDocked] = useState(false)
-  const [propertiesOpen, setPropertiesOpen] = useState(false)
+  const [propertiesPlacement, setPropertiesPlacement] = useState<PropertiesPlacement>(() => {
+    const saved = localStorage.getItem(propertiesStorageKey)
+    return saved === 'right' || saved === 'bottom' || saved === 'floating' ? saved : 'left'
+  })
+  const [propertiesState, setPropertiesState] = useState<PropertiesVisibility>('idle')
   const [sourcePropertiesOpen, setSourcePropertiesOpen] = useState(false)
+  const sidebarPropertiesDock = useRef<HTMLDivElement>(null)
+  const workbenchSurface = useRef<HTMLDivElement>(null)
+  const [propertiesMount] = useState(() => Object.assign(document.createElement('div'), { className: 'inspector-mount' }))
+  const propertiesInSidebar = propertiesPlacement === 'left'
+  useEffect(() => {
+    localStorage.setItem(propertiesStorageKey, propertiesPlacement)
+  }, [propertiesPlacement])
+  useLayoutEffect(() => {
+    // Move one portal container so a change of dock preserves the inspector's draft.
+    const destination = propertiesInSidebar ? sidebarPropertiesDock.current : workbenchSurface.current
+    const focused = document.activeElement
+    if (!destination || propertiesMount.parentElement === destination) return
+    destination.append(propertiesMount)
+    if (focused instanceof window.HTMLElement && propertiesMount.contains(focused)) focused.focus()
+  }, [propertiesInSidebar, propertiesMount])
+  useLayoutEffect(() => () => propertiesMount.remove(), [propertiesMount])
   const [sourceFocus, setSourceFocus] = useState<{ id: string } | null>(null)
   const [jumpLine, setJumpLine] = useState<number | null>(null)
+  const [jumpColumn, setJumpColumn] = useState(1)
   const [jumpNonce, setJumpNonce] = useState(0)
   const selectElement = useCallback((id: string | null) => {
     setSelectedId(id)
-    setPropertiesOpen(Boolean(id))
+    setPropertiesState(state => {
+      if (state === 'closed') return state
+      if (!id) return 'idle'
+      return state === 'open' ? state : 'automatic'
+    })
     if (!id) setSourcePropertiesOpen(false)
     setSourceFocus(id ? { id } : null)
     setJumpLine(null)
@@ -279,7 +326,7 @@ export default function App() {
   const selectFromSource = useCallback((id: string | null) => {
     setSelectedId(id)
     setSourceFocus(null)
-    if (!id || activeDraft.current.tab === 'source') setPropertiesOpen(false)
+    if (!id || activeDraft.current.tab === 'source') setPropertiesState(state => state === 'closed' ? state : 'idle')
     if (!id) setSourcePropertiesOpen(false)
   }, [])
   const [theme, setTheme] = useState<Theme>(() => {
@@ -289,10 +336,31 @@ export default function App() {
   const [saving, setSaving] = useState(false)
   const [sourceDirty, setSourceDirty] = useState(false)
   const viewDirty = Object.keys(layoutDrafts).length > 0
-  const inspectorOpen = tab === 'source' ? sourcePropertiesOpen : propertiesOpen
-  const setInspectorOpen = tab === 'source' ? setSourcePropertiesOpen : setPropertiesOpen
-  const activeDraft = useRef({ tab, sourceDirty, viewDirty, saving: saving || layoutSaving, selectedId, inspectorOpen })
-  activeDraft.current = { tab, sourceDirty, viewDirty, saving: saving || layoutSaving, selectedId, inspectorOpen }
+  const inspectorOpen = propertiesInSidebar ? sidebarTab === 'properties' : tab === 'source' ? sourcePropertiesOpen : propertiesState === 'open' ||
+    (propertiesState === 'automatic' && propertiesPlacement !== 'floating')
+  const inspectorVisible = inspectorOpen && (!propertiesInSidebar || sidebarVisible)
+  const setInspectorOpen = (open: boolean) => {
+    if (propertiesInSidebar) {
+      if (open) {
+        openPanel('properties')
+        setSidebarVisible(true)
+      } else closePropertiesTab()
+    } else if (tab === 'source') setSourcePropertiesOpen(open)
+    else setPropertiesState(open ? 'open' : 'closed')
+  }
+  const moveInspector = (placement: PropertiesPlacement) => {
+    setPropertiesPlacement(placement)
+    if (placement === 'left') {
+      openPanel('properties')
+      setSidebarVisible(true)
+    } else {
+      closePropertiesTab()
+      if (tab === 'source') setSourcePropertiesOpen(true)
+      else setPropertiesState('open')
+    }
+  }
+  const activeDraft = useRef({ tab, sourceDirty, viewDirty, saving: saving || layoutSaving, selectedId, inspectorVisible })
+  activeDraft.current = { tab, sourceDirty, viewDirty, saving: saving || layoutSaving, selectedId, inspectorVisible }
   useEffect(() => {
     if (!sourceDirty && !viewDirty) return
     const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
@@ -308,15 +376,13 @@ export default function App() {
     }
     if (current.tab !== next) {
       setSourcePropertiesOpen(false)
+      if (next === 'source') closePropertiesTab()
       setJumpLine(null)
-      if (showsSource(next) && current.inspectorOpen && current.selectedId) setSourceFocus({ id: current.selectedId })
+      if (showsSource(next) && current.inspectorVisible && current.selectedId) setSourceFocus({ id: current.selectedId })
     }
     setActiveTab(next)
     return true
-  }, [])
-  const openPanel = (panel: NavigatorPanel) => {
-    setSidebarTab(panel)
-  }
+  }, [closePropertiesTab])
   const [toasts, setToasts] = useState<Toast[]>([])
   const [modal, setModal] = useState<ModalState>(null)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -406,6 +472,25 @@ export default function App() {
     }
   }, [chooseDiagramView, pushToast, selectElement])
 
+  const openSourceLocation = async (target: SourceLocation) => {
+    if (!await loadFile(target.file)) return
+    if (activeDraft.current.tab !== 'split') closePropertiesTab()
+    setActiveTab(tab => tab === 'split' ? 'split' : 'source')
+    setSourceFocus(null)
+    setJumpLine(target.line)
+    setJumpColumn(target.column)
+    setJumpNonce(n => n + 1)
+  }
+
+  const requestSourceLocation = (target: SourceLocation) => {
+    if (activeDraft.current.saving) return
+    if (activeDraft.current.sourceDirty) {
+      setModal({ type: 'confirm-source-navigation', target })
+    } else {
+      void openSourceLocation(target)
+    }
+  }
+
   useEffect(() => {
     let cancelled = false
     ;(async () => {
@@ -443,16 +528,19 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const sidebarModifier = useMacShortcut ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
-      if (sidebarModifier && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
-        if (document.querySelector('[aria-modal="true"]')) return
+      if (e.defaultPrevented) return
+      const dialogOpen = Boolean(document.querySelector('[aria-modal="true"]'))
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        if (dialogOpen && !paletteOpen) return
         e.preventDefault()
-        if (!e.repeat) toggleSidebar()
+        if (!e.repeat) setPaletteOpen(open => !open)
         return
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (dialogOpen) return
+      const sidebarModifier = useMacShortcut ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+      if (sidebarModifier && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
         e.preventDefault()
-        setPaletteOpen((v) => !v)
+        if (!e.repeat) toggleSidebar()
         return
       }
       if (e.altKey && ['1', '2', '3', '4'].includes(e.key)) {
@@ -463,7 +551,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [setTab, toggleSidebar])
+  }, [paletteOpen, setTab, toggleSidebar])
 
   useEffect(() => {
     if (file && selectedId && !byId(file.model, selectedId)) {
@@ -581,11 +669,11 @@ export default function App() {
       setRedoStack([])
       chooseDiagramView(null, resp.name)
       setActiveTab('diagram')
-      setSidebarTab('projects')
+      openPanel('projects')
       await refreshFiles()
       pushToast('success', `Created ${name}`)
     },
-    [chooseDiagramView, pushToast, refreshFiles, selectElement],
+    [chooseDiagramView, openPanel, pushToast, refreshFiles, selectElement],
   )
 
   const confirmDeleteFile = useCallback(async () => {
@@ -787,12 +875,17 @@ export default function App() {
       }
       const oldContent = file.content
       const oldSelected = selectedId
-      const resp = await restoreRevision(file.name, revision)
-      recordUndo(oldContent, oldSelected)
-      setFile(resp)
-      setSourceDirty(false)
-      void refreshFiles()
-      pushToast('success', 'Snapshot restored')
+      setSaving(true)
+      try {
+        const resp = await restoreRevision(file.name, revision)
+        recordUndo(oldContent, oldSelected)
+        setFile(resp)
+        setSourceDirty(false)
+        void refreshFiles()
+        pushToast('success', 'Snapshot restored')
+      } finally {
+        setSaving(false)
+      }
     },
     [file, selectedId, pushToast, refreshFiles, recordUndo],
   )
@@ -890,6 +983,7 @@ export default function App() {
     if (!showsSource(activeDraft.current.tab) && !setTab('source')) return
     setSourceFocus(null)
     setJumpLine(line)
+    setJumpColumn(1)
     setJumpNonce((n) => n + 1)
   }, [pushToast, setTab])
 
@@ -1198,10 +1292,10 @@ export default function App() {
         saving={saving || layoutSaving}
         sourceDirty={sourceDirty || viewDirty || paletteDirty}
         theme={theme}
-        useMacShortcut={useMacShortcut}
+        search={<CommandPalette open={paletteOpen} commands={commands} useMacShortcut={useMacShortcut}
+          onOpen={() => setPaletteOpen(true)} onClose={() => setPaletteOpen(false)} />}
         diagnostics={file?.diagnostics ?? []}
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-        onOpenPalette={() => setPaletteOpen(true)}
         onOpenHelp={() => setModal({ type: 'help' })}
         onShowDiagnostic={handleShowInSource}
       />
@@ -1209,12 +1303,13 @@ export default function App() {
       <div className="shell">
         <WorkbenchSidebar
           hidden={!sidebarVisible} canDragElements={showsDiagram(tab)} panel={sidebarTab} onPanel={openPanel}
+          propertiesDock={propertiesInSidebar ? sidebarPropertiesDock : undefined}
           view={diagramView} catalog={modelViews.data} catalogError={modelViews.error}
           settingsPage={settingsPage} onSettingsPage={setSettingsPage}
           files={files} file={file} selectedId={selectedId} onSelect={selectElement}
           onOpenFile={requestOpenFile} layoutDrafts={layoutDrafts} sourceDirty={sourceDirty} paletteDirty={paletteDirty} settingsHost={setSettingsHost}
           actions={showsDiagram(tab) ? customActions : null}
-          colourSettings={palette ? <KeywordPalette palette={palette} onSave={setPalette} onDirtyChange={setPaletteDirty} /> :
+          colourSettings={palette ? <KeywordPalette palette={palette} onSave={setPalette} onPreview={setPaletteDraft} onDirtyChange={setPaletteDirty} /> :
             paletteError ? <p className="panel-help" role="alert">{paletteError}</p> :
               PROJECT_ID ? <p className="panel-help">Loading project colours…</p> : null}
           projectBar={<ProjectBar sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost} />}
@@ -1259,10 +1354,16 @@ export default function App() {
                 onClick={() => setTab('split')}>
                 <Columns2 size={14} /> Split {(sourceDirty || layoutDirty(currentLayout, diagramView)) && <UnsavedDot />}
               </button>
+              {!showsSource(tab) && !propertiesInSidebar && <button id="properties-toggle" type="button" className="icon-button tooltip"
+                aria-label="Element properties" aria-controls="element-properties" aria-pressed={inspectorVisible && Boolean(selectedElement)}
+                data-tip={inspectorVisible ? 'Hide element properties' : 'Show element properties'}
+                disabled={!selectedElement} onClick={() => setInspectorOpen(!inspectorVisible)}>
+                <PanelRight size={16} aria-hidden="true" />
+              </button>}
             </>}
           </div>
 
-          <div className="workbench-surface">
+          <div className="workbench-surface" ref={workbenchSurface}>
             <div className="workbench-view">
               {loading && !file ? (
                 <div className="loading-screen" role="status">
@@ -1280,7 +1381,7 @@ export default function App() {
                     </button>
                     <button className="btn" onClick={() => void refreshFiles()}>Refresh models</button>
                   </div> : (!sidebarVisible || sidebarTab !== 'projects') &&
-                    <button className="btn btn-primary" onClick={() => { setSidebarTab('projects'); setSidebarVisible(true) }}>Show Projects</button>}
+                    <button className="btn btn-primary" onClick={() => { openPanel('projects'); setSidebarVisible(true) }}>Show Projects</button>}
                 </div>
               ) : tab === 'grid' ? (
                 <GridEditor
@@ -1314,23 +1415,28 @@ export default function App() {
                   source={showsSource(tab) && (
                     <SourceView
                       key={`${PROJECT_ID}:${file.name}`}
-                      historyControls={tab === 'source' ? historyControls : undefined}
                       file={file}
                       linkedElement={sourceFocus}
                       onCaretElement={selectFromSource}
                       diagramVisible={tab === 'split'}
                       propertiesAvailable={Boolean(selectedElement)}
-                      propertiesOpen={inspectorOpen && Boolean(selectedElement)}
-                      onToggleProperties={() => setInspectorOpen(open => !open)}
+                      propertiesOpen={inspectorVisible && Boolean(selectedElement)}
+                      onToggleProperties={() => setInspectorOpen(!inspectorVisible)}
                       jumpLine={jumpLine}
+                      jumpColumn={jumpColumn}
                       jumpNonce={jumpNonce}
                       saving={saving}
                       onSave={handleSaveSource}
                       onValidate={handleValidate}
                       onNativeValidate={(content) => validateNativeFile(file.name, content)}
+                      onIndexSource={(content, signal) => getSourceIndex(file.name, content, signal)}
+                      sourceIndexVersion={file.revision}
+                      onReadSource={readReferenceSource}
+                      onOpenSource={requestSourceLocation}
+                      onAssistNotice={message => pushToast('info', message)}
                       onDirtyChange={setSourceDirty}
-                      onOpenHistory={() => setModal({ type: 'history' })}
-                      onDownload={handleDownload}
+                      versionHistory={<VersionHistoryMenu fileName={file.name} sourceDirty={sourceDirty}
+                        saving={saving || layoutSaving} onRestore={handleRestore} />}
                     />
                   )}
                   diagram={showsDiagram(tab) && (
@@ -1347,13 +1453,13 @@ export default function App() {
                       onMoveHistoryChange={update => setLayoutHistories(current =>
                         ({ ...current, [file.name]: update(current[file.name] ?? {}) }))}
                       onSaved={catalog => acceptLayouts(file.name, catalog)} onLayoutChange={updateLayouts} onLayoutSaving={setLayoutSaving}
-                      paletteRevision={palette?.revision} settingsHost={settingsHost}
+                      paletteRevision={palette?.revision} palettePreview={palettePreview} settingsHost={settingsHost}
                       layoutSettingsVisible={sidebarVisible && sidebarTab === 'settings' && settingsPage === 'layout'}
                       onOpenSettings={openViewSettings} onActions={setCustomActions} selectedId={selectedId} onSelectElement={selectElement}
                       onAddElement={openAddElement} onOpenElementDiagram={openElementDiagram}
                       onAddConnection={connectFromDiagram} onOpenAddConnection={openAddConnection}>
-                      {navigation => <DiagramView key={currentDiagramKey} historyControls={historyControls} onNotice={message => pushToast('info', message)} split={tab === 'split'} navigation={navigation} requestedScope={scopeRequest} onOpenElementDiagram={openElementDiagram}
-                        paletteRevision={palette?.revision} file={file} selectedId={selectedId} onSelect={selectElement}
+                      {navigation => <DiagramView key={currentDiagramKey} historyControls={historyControls} onNotice={message => pushToast('info', message)} split={tab === 'split'} navigation={navigation} requestedScope={scopeRequest} scopeStorageKey={scopeStorageKey} onOpenElementDiagram={openElementDiagram}
+                        paletteRevision={palette?.revision} palettePreview={palettePreview} file={file} selectedId={selectedId} onSelect={selectElement}
                         onAddElement={openAddElement} onAddConnection={connectFromDiagram}
                         onOpenAddConnection={openAddConnection} onShowInSource={handleShowInSource} />}
                     </DiagramWorkspace>
@@ -1361,20 +1467,25 @@ export default function App() {
                 />
               )}
             </div>
-            {file && selectedElement && inspectorOpen && <Inspector
-              model={file.model}
-              element={selectedElement}
-              docked={propertiesDocked}
-              onToggleDock={() => setPropertiesDocked(value => !value)}
-              onClose={() => tab === 'source' ? setSourcePropertiesOpen(false) : selectElement(null)}
-              onPatch={handlePatch}
-              onDelete={openDeleteElement}
-              onShowInSource={showSelectedDeclaration}
-              onSelect={selectElement}
-            />}
           </div>
         </main>
       </div>
+
+      {file && selectedElement && (propertiesInSidebar || inspectorOpen) && createPortal(<Inspector
+        model={file.model}
+        element={selectedElement}
+        placement={propertiesPlacement}
+        onPlacementChange={moveInspector}
+        onClose={() => {
+          setInspectorOpen(false)
+          const target = propertiesInSidebar ? `navigator-${previousNavigator.current}` : 'properties-toggle'
+          document.getElementById(target)?.focus()
+        }}
+        onPatch={handlePatch}
+        onDelete={openDeleteElement}
+        onShowInSource={showSelectedDeclaration}
+        onSelect={selectElement}
+      />, propertiesMount)}
 
       <footer className="statusbar">
         <div className="model-status">
@@ -1395,7 +1506,8 @@ export default function App() {
         </div>
         <div className="app-status">
           <StandardsVersion onIdentity={setStandards} />
-          <BuildStatus about={about} unavailable={aboutUnavailable} standards={standards} modelRevision={file?.revision} />
+          <BuildStatus about={about} unavailable={aboutUnavailable} standards={standards} modelRevision={file?.revision}
+            onOpenCredits={() => setModal({ type: 'credits' })} />
         </div>
       </footer>
 
@@ -1411,7 +1523,6 @@ export default function App() {
         </div>
       )}
 
-      <CommandPalette open={paletteOpen} commands={commands} onClose={() => setPaletteOpen(false)} />
       <Toasts
         toasts={toasts}
         onDismiss={(id) => setToasts((current) => current.filter((t) => t.id !== id))}
@@ -1491,13 +1602,23 @@ export default function App() {
         />
       )}
       {modal?.type === 'history' && file && (
-        <HistoryModal
+        <VersionHistoryModal
+          key={file.name}
           fileName={file.name}
+          sourceDirty={sourceDirty}
+          saving={saving || layoutSaving}
           onClose={() => setModal(null)}
           onRestore={handleRestore}
         />
       )}
+      {modal?.type === 'confirm-source-navigation' && (
+        <ConfirmModal title="Discard unsaved source edits?"
+          message={`Opening “${modal.target.file}” will discard unsaved source edits in “${file?.name}”.`}
+          confirmLabel="Discard and open" danger={false} onClose={() => setModal(null)}
+          onConfirm={() => openSourceLocation(modal.target)} />
+      )}
       {modal?.type === 'help' && <HelpModal onClose={() => setModal(null)} />}
+      {modal?.type === 'credits' && <ProjectCredits onClose={() => setModal(null)} />}
     </div>
   )
 }

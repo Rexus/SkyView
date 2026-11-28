@@ -3,6 +3,13 @@ export interface SceneNode { key: string; elementId?: string; annotation?: boole
 export interface SceneEdge { key: string; elementId: string; from: string; to: string; points: [number, number][]; label: string; svg: string; labelLeader?: [[number, number], [number, number]] }
 export interface DiagramScene { svg: string; resources: string; nodes: SceneNode[]; edges: SceneEdge[] }
 export const sceneNodeId = (node: SceneNode) => node.elementId || `annotation:${node.key}`
+
+// The canonical export embeds both palettes. Select only the document theme;
+// native drawing, project colour overrides and geometry remain backend-owned.
+export function themedDiagramSVG(svg: string, theme: string | undefined): string {
+ return svg.replace(/^(<svg\b[^>]*\bdata-theme=")light(")/, `$1${theme === 'dark' ? 'dark' : 'light'}$2`)
+}
+
 export function parentFirst(nodes: SceneNode[]): SceneNode[] {
  const remaining = [...nodes], result: SceneNode[] = [], placed = new Set<string>()
  while (remaining.length) {

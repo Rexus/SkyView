@@ -13,7 +13,7 @@ export function RequirementLinks({ entries, onSelect, constraint = false }: {
  return <ul className="requirement-links">
   {entries.map(entry => {
    const text = constraint ? constraintText(entry) : displayName(entry)
-   return <li key={entry.id}><button type="button" className={constraint && entry.expression && !entry.doc ? 'requirement-expression' : undefined}
+   return <li key={entry.id}><button type="button" className={constraint ? `requirement-constraint${entry.expression && !entry.doc ? ' requirement-expression' : ''}` : undefined}
     title={constraint ? text : entry.qname} onClick={event => { event.stopPropagation(); onSelect(entry.id) }}>{text}</button></li>
   })}
  </ul>

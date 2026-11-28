@@ -1,4 +1,4 @@
-import { layoutFlow } from './flowLayout.ts'
+import { isHorizontalFlow, layoutArrangement, type LayoutLink } from './flowLayout.ts'
 import { boxesOf, boxKey, descendants, translate, lockedParent, interiorLocked, expandCanvas } from './sharedViews.ts'
 import type { Arrangement, Box, SharedView } from './sharedViews.ts'
 import { routeEdges } from './savedDiagramRouting.ts'
@@ -43,35 +43,29 @@ export function autoLayout(input: SharedView, only?: string, labels?: ReadonlyMa
   const pinned = children.filter(child => child.layout?.positionLocked)
   const movable = children.filter(child => !child.layout?.positionLocked)
   const pattern = opts.pattern ?? 'flow', gap = opts.gap || 40, pad = opts.padding || 24
-  const placements = new Map<string, { x: number; y: number }>()
+  const direction = pattern === 'flow' ? opts.direction : undefined
+  let links: LayoutLink[] = []
   if (pattern === 'flow') {
    const owner = new Map<string, string>()
    for (const child of children) {
     const id = boxKey(child)
     for (const key of descendants(view, id)) owner.set(key, id)
    }
-   const links = view.edges.flatMap(edge => {
+   links = view.edges.flatMap(edge => {
     const source = owner.get(edge.from), target = owner.get(edge.to)
     return source && target ? [{ source, target }] : []
    })
-   const sized = movable.map(child => ({ id: boxKey(child), width: child.width, height: child.height }))
-   const positions = layoutFlow(sized, links, opts.direction ?? 'LR', gap)
-   for (const child of sized) placements.set(child.id, positions[child.id])
-  } else {
-   const columns = pattern === 'horizontal' ? movable.length : pattern === 'vertical' ? 1 : opts.columns || Math.ceil(Math.sqrt(movable.length))
-   let y = 0
-   for (let i = 0; i < movable.length; i += Math.max(1, columns)) {
-    const row = movable.slice(i, i + columns); let x = 0
-    for (const child of row) { placements.set(boxKey(child), { x, y }); x += child.width + gap }
-    y += Math.max(...row.map(c => c.height)) + gap
-   }
   }
+  const sized = movable.map(child => ({ id: boxKey(child), width: child.width, height: child.height }))
+  const placements = layoutArrangement(sized, links, opts, { gap })
   const [x, y] = pinned.length ? (view.origin ?? [0, 0]) : [0, 0]
   const left = (container?.x ?? x) + pad, top = (container?.y ?? y) + pad + (container ? 24 : 40)
   const occupied = [...pinned]
+  // Clear pinned obstacles across the ranks so movable nodes keep their chosen flow direction.
+  const slidePattern = direction ? (isHorizontalFlow(direction) ? 'vertical' : 'horizontal') : pattern
   let last: Box | undefined
   for (const child of movable) {
-   const p = placements.get(boxKey(child))!
+   const p = placements[boxKey(child)]
    if (!pinned.length) {
     translate(view, boxKey(child), Math.round(left + p.x - child.x), Math.round(top + p.y - child.y))
     continue
@@ -79,7 +73,7 @@ export function autoLayout(input: SharedView, only?: string, labels?: ReadonlyMa
    const desired = { x: Math.round(left + p.x), y: Math.round(top + p.y) }
    if (last && pattern === 'horizontal') desired.x = Math.max(desired.x, Math.ceil(last.x + last.width + gap))
    if (last && pattern === 'vertical') desired.y = Math.max(desired.y, Math.ceil(last.y + last.height + gap))
-   const next = openSlot(child, desired, occupied, gap, pattern)
+   const next = openSlot(child, desired, occupied, gap, slidePattern)
    translate(view, boxKey(child), next.x - child.x, next.y - child.y)
    occupied.push(child)
    last = child

@@ -107,6 +107,7 @@ export interface DiagramNote {
 
 export interface LayoutFile {
   version?: number
+  arrangements?: Record<string, import('./flowLayout').LayoutChoice>
   scopes?: Record<string, Partial<Record<DiagramMode, Record<string, LayoutNode>>>>
   routes?: Record<string, Partial<Record<DiagramMode, import('./connectorRoutes').RouteEdits>>>
   connectorLabels?: Record<string, Partial<Record<DiagramMode, import('./connectorRoutes').LabelEdits>>>

@@ -266,7 +266,7 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
       nodeTypes={nodeTypes} edgeTypes={edgeTypes}
       minZoom={.0001} maxZoom={2.5} proOptions={{ hideAttribution: true }} deleteKeyCode={null}
       defaultEdgeOptions={{ type: 'smoothstep' }}>
-      <Background variant={BackgroundVariant.Dots} gap={21} size={.8} color="var(--grid-dot)" />
+      <Background variant={BackgroundVariant.Lines} gap={40} lineWidth={.65} color="var(--grid-line)" />
       {!!guides.length && <ViewportPortal><svg className="placement-guides" aria-hidden="true">
         {guides.map(({ kind, from: [x1, y1], to: [x2, y2] }, index) => {
           const dx = x1 === x2 ? 4 : 0, dy = y1 === y2 ? 4 : 0

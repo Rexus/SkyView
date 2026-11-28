@@ -21,8 +21,11 @@ export function shortKind(el: SysmlElement): string {
 
 export function kindColor(el: SysmlElement): string {
   const kind = el.kind.replaceAll(' ', '-')
-  return el.isDef ? `var(--keyword-${kind}-def, var(--keyword-${kind}, var(--text-dim)))`
+  const colour = el.isDef ? `var(--keyword-${kind}-def, var(--keyword-${kind}, var(--text-dim)))`
     : `var(--keyword-${kind}, var(--text-dim))`
+  // Palette strokes identify kinds; mix with workbench ink so small labels and
+  // icons also remain readable on dark panels and selected table rows.
+  return `color-mix(in srgb, ${colour} 40%, var(--text) 60%)`
 }
 
 export function byId(model: SysmlModel, id: string | undefined): SysmlElement | undefined {

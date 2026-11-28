@@ -1,35 +1,42 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import CodeMirror from '@uiw/react-codemirror'
+import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
 import { linter, lintGutter, lintKeymap, setDiagnostics } from '@codemirror/lint'
 import { clearEditedDiagnostics, editorDiagnostics, editorLocation, normalizeSource } from '../sourceDiagnostics'
-import { Decoration, EditorView, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { Decoration, EditorView, keymap, type Command, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { StateEffect, StateField } from '@codemirror/state'
 import type { Diagnostic as EditorDiagnostic } from '@codemirror/lint'
 import DiagnosticOverview from './DiagnosticOverview'
 import UnsavedDot from './UnsavedDot'
 import { setSavedSource, unsavedSourceLines } from '../sourceChanges'
 import { declarationAt, sourceDeclarations } from '../sourceNavigation'
-import { foldedRanges, HighlightStyle, syntaxHighlighting, unfoldEffect } from '@codemirror/language'
-import { sysmlFolding, sysmlLanguage } from '../sourceLanguage'
+import { foldedRanges, HighlightStyle, syntaxHighlighting, unfoldAll, unfoldEffect } from '@codemirror/language'
+import { foldAllSource, sysmlFolding, sysmlLanguage } from '../sourceLanguage'
+import { sourceIntelligence, type EditorActions, type SourceIndex, type SourceLocation, type SourceSite, type SourceSymbol } from '../sourceIntelligence'
+import { useSourceIndex } from '../useSourceIndex'
+import Modal from './Modal'
+import SourceReferenceDocument from './SourceReferenceDocument'
 import { tags } from '@lezer/highlight'
 import {
   CheckCircle2,
   CircleAlert,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Code2,
-  Download,
-  History,
   Info,
   PanelRight,
+  Redo2,
   RotateCcw,
   Save,
   TriangleAlert,
+  Undo2,
   XCircle,
 } from 'lucide-react'
 import type { Diagnostic, FileResponse, NativeValidation } from '../types'
 import { cx, plural } from '../utils'
 
 interface Props {
-  historyControls?: ReactNode
   file: FileResponse
   linkedElement?: { id: string } | null
   onCaretElement: (id: string | null) => void
@@ -38,21 +45,33 @@ interface Props {
   propertiesOpen: boolean
   onToggleProperties: () => void
   jumpLine: number | null
+  jumpColumn?: number
   jumpNonce: number
   saving: boolean
   onSave: (content: string) => Promise<void>
   onValidate: (content: string) => Promise<Diagnostic[]>
   onNativeValidate?: (content: string) => Promise<NativeValidation>
+  onIndexSource?: (content: string, signal: AbortSignal) => Promise<SourceIndex>
+  sourceIndexVersion?: string
+  onReadSource?: (location: SourceLocation, signal: AbortSignal) => Promise<string>
+  onOpenSource?: (location: SourceLocation) => void
+  onAssistNotice?: (message: string) => void
   onDirtyChange: (dirty: boolean) => void
-  onOpenHistory: () => void
-  onDownload: () => void
+  versionHistory?: ReactNode
 }
 
 const highlightStyle = HighlightStyle.define([
   { tag: tags.keyword, color: 'var(--syntax-keyword)', fontWeight: '600' },
+  { tag: tags.modifier, color: 'var(--syntax-modifier)' },
+  { tag: tags.controlKeyword, color: 'var(--syntax-control)', fontWeight: '600' },
+  { tag: tags.namespace, color: 'var(--syntax-namespace)' },
+  { tag: tags.definition(tags.typeName), color: 'var(--syntax-type)', fontWeight: '600' },
   { tag: tags.typeName, color: 'var(--syntax-type)' },
+  { tag: tags.propertyName, color: 'var(--syntax-property)' },
+  { tag: tags.labelName, color: 'var(--syntax-label)' },
   { tag: tags.string, color: 'var(--syntax-string)' },
   { tag: tags.number, color: 'var(--syntax-number)' },
+  { tag: tags.bool, color: 'var(--syntax-number)' },
   { tag: tags.comment, color: 'var(--syntax-comment)', fontStyle: 'italic' },
   { tag: tags.variableName, color: 'var(--syntax-name)' },
   { tag: tags.operator, color: 'var(--syntax-operator)' },
@@ -65,7 +84,7 @@ const cmTheme = EditorView.theme(
     '.cm-content': { caretColor: 'var(--accent)' },
     '.cm-scroller': { overflow: 'auto' },
     '.cm-gutters': {
-      backgroundColor: 'var(--bg-panel-2)',
+      backgroundColor: 'var(--source-surface)',
       color: 'var(--text-dim)',
       borderRight: '1px solid var(--border)',
     },
@@ -87,20 +106,34 @@ const cmTheme = EditorView.theme(
       border: '1px solid var(--border-strong)',
       color: 'var(--text)',
     },
+    '.cm-tooltip-autocomplete ul li[aria-selected]': {
+      backgroundColor: 'var(--accent-soft)',
+      color: 'var(--text)',
+    },
   },
   { dark: false },
 )
+const languageExtensions = [sysmlLanguage, sysmlFolding, syntaxHighlighting(highlightStyle), cmTheme]
 
 const linkDeclaration = StateEffect.define<{ from: number; to: number } | null>()
+const linkedLine = Decoration.line({ class: 'cm-linked-declaration' })
 const linkedRange = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, transaction) {
     if (transaction.docChanged || transaction.selection) value = Decoration.none
     for (const effect of transaction.effects) {
       if (!effect.is(linkDeclaration)) continue
-      value = effect.value
-        ? Decoration.set([Decoration.mark({ class: 'cm-linked-declaration' }).range(effect.value.from, effect.value.to)])
-        : Decoration.none
+      if (!effect.value) {
+        value = Decoration.none
+        continue
+      }
+      const { from, to } = effect.value
+      const doc = transaction.newDoc
+      const first = doc.lineAt(from).number
+      const last = doc.lineAt(to - 1).number
+      const lines = []
+      for (let line = first; line <= last; line++) lines.push(linkedLine.range(doc.line(line).from))
+      value = Decoration.set(lines)
     }
     return value
   },
@@ -125,15 +158,19 @@ export default function SourceView({
   propertiesOpen,
   onToggleProperties,
   jumpLine,
+  jumpColumn = 1,
   jumpNonce,
   saving,
   onSave,
   onValidate,
   onNativeValidate,
+  onIndexSource,
+  sourceIndexVersion,
+  onReadSource,
+  onOpenSource,
+  onAssistNotice,
   onDirtyChange,
-  onOpenHistory,
-  onDownload,
-  historyControls,
+  versionHistory,
 }: Props) {
   const [draft, setDraft] = useState(() => normalizeSource(file.content))
   const [dirty, setDirty] = useState(false)
@@ -160,6 +197,8 @@ export default function SourceView({
     setNativeError('')
     setNativeBusy(true)
     try {
+      await waitForIndex()
+      if (generation !== nativeGeneration.current) return
       const result = await onNativeValidate(source)
       if (generation === nativeGeneration.current && source === draftRef.current) setNative({ source, result })
     } catch (err) {
@@ -176,6 +215,28 @@ export default function SourceView({
   const [overviewGeometry, setOverviewGeometry] = useState(0)
   const declarations = useMemo(() => sourceDeclarations(file), [file])
   const savedSource = useMemo(() => normalizeSource(file.content), [file.content])
+  const { latest, indexFor, waitForIndex } = useSourceIndex(draft, draft === savedSource, onIndexSource, sourceIndexVersion)
+  const [referenceDocument, setReferenceDocument] = useState<SourceLocation>()
+  const [referenceList, setReferenceList] = useState<{ symbol: SourceSymbol; sites: SourceSite[]; truncated: boolean }>()
+  const openLocation = (location: SourceLocation, view: EditorView) => {
+    setReferenceList(undefined)
+    if (!location.library && location.file === file.name) {
+      jumpTo(view, location.line, location.column)
+    } else if (location.library || location.file.endsWith('.kerml')) {
+      setReferenceDocument(location)
+    } else {
+      onOpenSource?.(location)
+    }
+  }
+  const intelligence = useRef<EditorActions>(null!)
+  intelligence.current = {
+    file: file.name,
+    get latest() { return latest.current },
+    indexFor,
+    navigate: openLocation,
+    references: (symbol, sites, truncated) => setReferenceList({ symbol, sites, truncated }),
+    notice: message => onAssistNotice?.(message),
+  }
   const dirtyRef = useRef(dirty)
   const draftRef = useRef(draft)
   const saveRef = useRef<() => void>(() => {})
@@ -248,14 +309,8 @@ export default function SourceView({
 
   useEffect(() => {
     if (!jumpLine || !editor) return
-    const view = editor
-    const line = view.state.doc.line(Math.max(1, Math.min(jumpLine, view.state.doc.lines)))
-    view.dispatch({
-      selection: { anchor: line.from },
-      effects: revealSource(view, line.from),
-    })
-    view.focus()
-  }, [jumpLine, jumpNonce, file.name, editor])
+    jumpTo(editor, jumpLine, jumpColumn)
+  }, [jumpLine, jumpColumn, jumpNonce, file.name, editor])
 
   const save = async () => {
     if (!dirty || saving) return
@@ -275,10 +330,8 @@ export default function SourceView({
 
   const extensions = useMemo(
     () => [
-      sysmlLanguage,
-      sysmlFolding,
-      syntaxHighlighting(highlightStyle),
-      cmTheme,
+      ...languageExtensions,
+      sourceIntelligence(() => intelligence.current),
       linkedRange,
       unsavedSourceLines,
       linter(null),
@@ -323,58 +376,72 @@ export default function SourceView({
     view.focus()
   }
 
+  const runEditorCommand = (command: Command) => {
+    if (!editor) return
+    command(editor)
+    editor.focus()
+  }
+
   return (
     <div className="source-layout">
       <div className="source-toolbar">
-        {historyControls}
-        <span className="section-title">
-          <Code2 size={13} /> Source
-        </span>
-        <span className="badge badge-muted mono source-file" title={file.name}>
-          {file.name}{dirty && <UnsavedDot label="Unsaved source edits" />}
-        </span>
-        {dirty ? (
-          <span className="source-draft-status">{diagramVisible ? 'Diagram shows saved source' : 'Unsaved changes'}</span>
-        ) : (
-          <span className="badge badge-success source-sync-status">
-            <CheckCircle2 size={10} /> synced
+        <div className="source-document">
+          <span className="section-title"><Code2 size={13} /> Source</span>
+          <span className="badge badge-muted mono source-file" title={file.name}>
+            {file.name}{dirty && <UnsavedDot label="Unsaved source edits" />}
           </span>
-        )}
-        <div className="grow" style={{ flex: 1 }} />
-        <span className="source-line-count" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-          {plural(draft.split('\n').length, 'line')}
-        </span>
-        <button className="btn btn-sm" onClick={onOpenHistory}>
-          <History size={13} /> History
-        </button>
-        <button className="btn btn-sm" onClick={onDownload}>
-          <Download size={13} /> Download
-        </button>
-        <button className="btn btn-sm" onClick={validate}>
-          <Info size={13} /> {validating ? 'Checking…' : 'Quick check'}
-        </button>
-        <button className="btn btn-sm" onClick={() => void nativeCheck()} disabled={nativeBusy || !onNativeValidate}
-          title="Check the complete project and this draft with the pinned official SysML pilot">
-          <CheckCircle2 size={13} /> {nativeBusy ? 'Native check…' : 'Native check'}
-        </button>
-        <button
-          className="btn btn-sm"
-          onClick={() => {
-            setDraft(normalizeSource(file.content))
-            setDirty(false)
-          }}
-          disabled={!dirty}
-        >
-          <RotateCcw size={13} /> Revert
-        </button>
-        <button className="btn btn-sm btn-primary" onClick={() => void save()} disabled={!dirty || saving}>
-          <Save size={13} /> {saving ? 'Saving…' : 'Save'}
-        </button>
-        <button type="button" className="icon-button tooltip" aria-label="Element properties"
-          aria-pressed={propertiesOpen} data-tip={propertiesOpen ? 'Hide element properties' : 'Show element properties'}
-          onClick={onToggleProperties} disabled={!propertiesAvailable && !propertiesOpen}>
-          <PanelRight size={15} aria-hidden="true" />
-        </button>
+          {dirty ? (
+            <span className="source-draft-status">{diagramVisible ? 'Diagram shows saved source' : 'Unsaved changes'}</span>
+          ) : (
+            <span className="badge badge-success source-sync-status"><CheckCircle2 size={10} /> synced</span>
+          )}
+          <span className="source-line-count">{plural(draft.split('\n').length, 'line')}</span>
+        </div>
+        <div className="source-toolbar-actions">
+          <div className="view-history" role="group" aria-label="Source edit history">
+            <button type="button" className="icon-button tooltip" aria-label="Undo" data-tip="Undo"
+              disabled={!editor || saving || undoDepth(editor.state) === 0} onClick={() => runEditorCommand(undo)}>
+              <Undo2 size={15} aria-hidden="true" />
+            </button>
+            <button type="button" className="icon-button tooltip" aria-label="Redo" data-tip="Redo"
+              disabled={!editor || saving || redoDepth(editor.state) === 0} onClick={() => runEditorCommand(redo)}>
+              <Redo2 size={15} aria-hidden="true" />
+            </button>
+            <button type="button" className="btn btn-sm" disabled={!dirty || saving} onClick={() => {
+              setDraft(normalizeSource(file.content))
+              setDirty(false)
+            }}><RotateCcw size={13} /> Revert</button>
+            <button type="button" className="btn btn-sm btn-primary" onClick={() => void save()} disabled={!dirty || saving}>
+              <Save size={13} /> {saving ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+          <div className="source-toolbar-group" role="group" aria-label="Validation">
+            <button type="button" className="btn btn-sm" onClick={validate}>
+              <Info size={13} /> {validating ? 'Checking…' : 'Quick check'}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => void nativeCheck()} disabled={nativeBusy || !onNativeValidate}
+              title="Check the complete project and this draft with the pinned official SysML pilot">
+              <CheckCircle2 size={13} /> {nativeBusy ? 'Native check…' : 'Native check'}
+            </button>
+          </div>
+          <div className="source-toolbar-group" role="group" aria-label="Code folding">
+            <button type="button" className="icon-button tooltip" aria-label="Fold all" data-tip="Fold all"
+              disabled={!editor} onClick={() => runEditorCommand(foldAllSource)}>
+              <ChevronsDownUp size={15} aria-hidden="true" />
+            </button>
+            <button type="button" className="icon-button tooltip" aria-label="Unfold all" data-tip="Unfold all"
+              disabled={!editor} onClick={() => runEditorCommand(unfoldAll)}>
+              <ChevronsUpDown size={15} aria-hidden="true" />
+            </button>
+          </div>
+          {versionHistory}
+          <button id="properties-toggle" type="button" className="icon-button tooltip" aria-label="Element properties"
+            aria-controls="element-properties" aria-pressed={propertiesOpen}
+            data-tip={propertiesOpen ? 'Hide element properties' : 'Show element properties'}
+            onClick={onToggleProperties} disabled={!propertiesAvailable && !propertiesOpen}>
+            <PanelRight size={15} aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       <div className="source-editor">
@@ -477,6 +544,31 @@ export default function SourceView({
           </button>
         ))}
       </div>
+      {referenceDocument && onReadSource && createPortal(
+        <SourceReferenceDocument location={referenceDocument} read={onReadSource} extensions={languageExtensions}
+          onClose={() => setReferenceDocument(undefined)} />, document.body,
+      )}
+      {referenceList && createPortal(
+        <Modal title="Find references" subtitle={referenceList.symbol.qualifiedName ?? referenceList.symbol.name}
+          onClose={() => setReferenceList(undefined)}>
+          {referenceList.sites.length === 0 && <p>No references in the indexed project files.</p>}
+          {referenceList.truncated && <p>The project index reached its size limit. More references may exist.</p>}
+          <ul className="source-reference-list">
+            {referenceList.sites.map(site => <li key={`${site.file}:${site.from}`}>
+              <button type="button" className="btn btn-sm" onClick={() => {
+                if (editor) openLocation({ file: site.file, library: false, line: site.line, column: site.column }, editor)
+              }}>{site.file}:{site.line}:{site.column}</button>
+            </li>)}
+          </ul>
+        </Modal>, document.body,
+      )}
     </div>
   )
+}
+
+function jumpTo(view: EditorView, lineNumber: number, column: number) {
+  const line = view.state.doc.line(Math.max(1, Math.min(lineNumber, view.state.doc.lines)))
+  const anchor = Math.min(line.to, line.from + Math.max(0, column - 1))
+  view.dispatch({ selection: { anchor }, effects: revealSource(view, anchor) })
+  view.focus()
 }
