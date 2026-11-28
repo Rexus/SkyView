@@ -10,7 +10,9 @@ import { layoutFlow } from '../flowLayout'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
 import { visibleOwner } from '../sourceNavigation'
 import { routeModelEdges } from '../modelDiagramRouting'
-import { Link2, Plus, Wand2 } from 'lucide-react'
+import { attachmentSide, clearConnector, samePoint, type RouteEdits } from '../connectorRoutes'
+import type { Point } from '../sharedViews'
+import { Link2, Plus } from 'lucide-react'
 import { API_BASE, getLayout, putLayout } from '../api'
 import type {
   DiagramMode,
@@ -36,7 +38,7 @@ import {
 import type { SysmlNodeData } from './SysmlNode'
 import type { SceneNode } from '../diagramScene'
 import DiagramCanvas from './DiagramCanvas'
-import ActionMenu from './ActionMenu'
+import DiagramToolbar from './DiagramToolbar'
 import { connectModelPorts, type AddDiagramConnection } from '../diagramConnections'
 import { type NoteFlowNode } from './NoteNode'
 
@@ -48,12 +50,13 @@ type DiagramFlowNode = SysmlFlowNode | NoteFlowNode
 interface Props {
   split?: boolean
   navigation?: ReactNode
+  historyControls?: ReactNode
   requestedScope?: { element: string }
   onOpenElementDiagram?: (id: string) => void
   paletteRevision?: string
   file: FileResponse
   selectedId: string | null
-  onSelect: (id: string) => void
+  onSelect: (id: string | null) => void
   onAddElement: (parent?: string) => void
   onAddConnection: AddDiagramConnection
   onNotice?: (message: string) => void
@@ -103,7 +106,7 @@ function computeLayout(
     height?: number
     width?: number
   }>,
-  edges: Array<{ source: string; target: string }>,
+  edges: Edge[],
   mode: DiagramMode,
 ): Record<string, { x: number; y: number }> {
   const sized = nodes.map(node => ({
@@ -112,7 +115,8 @@ function computeLayout(
     height: node.height ?? estimateHeight(node.element, node.ports.length, node.attributes.length, node.doc),
   }))
   const direction = mode === 'interconnection' ? 'LR' : 'TB'
-  const positions = layoutFlow(sized, edges, direction, 48, 84)
+  const gap = edges.some(edge => edge.label) ? 54 : 42
+  const positions = layoutFlow(sized, edges, direction, gap, gap + 24)
   return Object.fromEntries(Object.entries(positions).map(([id, position]) => [
     id, { x: position.x + 48, y: position.y + 48 },
   ]))
@@ -152,7 +156,6 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
   })
   const portsByNode = new Map(nodes.map((n) => [n.id, n.ports]))
 
-  const edgePairs: Array<{ source: string; target: string }> = []
   const edges: Array<Edge<EdgeData>> = []
 
   if (mode === 'interconnection') {
@@ -172,7 +175,6 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
         ? conn.shortName : conn.name
       const label = [name, !sourceMatch && sourcePort?.kind === 'port' && conn.source,
         !targetMatch && targetPort?.kind === 'port' && conn.target].filter(Boolean).join(' · ')
-      edgePairs.push({ source, target })
       edges.push({
         id: conn.id,
         source,
@@ -187,7 +189,6 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
   } else {
     for (const child of childrenOf(model, scope.id)) {
       if (!nodeIds.has(child.id)) continue
-      edgePairs.push({ source: scope.id, target: child.id })
       edges.push({
         id: `contain-${child.id}`,
         source: scope.id,
@@ -198,12 +199,13 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
     }
   }
 
-  return { nodes, edges, edgePairs }
+  return { nodes, edges }
 }
 
 export default function DiagramView({
   split,
   navigation,
+  historyControls,
   requestedScope,
   onOpenElementDiagram,
   paletteRevision, file,
@@ -217,12 +219,13 @@ export default function DiagramView({
   const model = file.model
   const [glyphs, setGlyphs] = useState<Record<string, SceneNode>>({})
   const [glyphError, setGlyphError] = useState('')
+  const [glyphRevision, setGlyphRevision] = useState('')
   useEffect(() => {
     const stop = new AbortController();setGlyphError('')
     fetch(`${API_BASE}/files/${encodeURIComponent(file.name)}/diagram/nodes`, {signal:stop.signal,headers:{'If-Match':file.revision}})
       .then(async response => { if (!response.ok) throw new Error((await response.json()).error || 'Could not draw model elements'); return response.json() })
-      .then(value => {if (!stop.signal.aborted) setGlyphs(value)})
-      .catch(error => {if (!stop.signal.aborted) setGlyphError(error.message)})
+      .then(value => {if (!stop.signal.aborted) { setGlyphs(value); setGlyphRevision(file.revision) }})
+      .catch(error => {if (!stop.signal.aborted) { setGlyphError(error.message); setGlyphRevision(file.revision) }})
     return () => stop.abort()
   }, [file.name,file.revision,paletteRevision])
   const [mode, setMode] = useState<DiagramMode>('interconnection')
@@ -230,10 +233,16 @@ export default function DiagramView({
   const [layout, setLayout] = useState<LayoutFile>({})
   const [layoutLoaded, setLayoutLoaded] = useState(false)
   const [fitRevision, setFitRevision] = useState(0)
+  const [manual, setManual] = useState<{ key: string; positions: Record<string, DropPosition>; routes?: RouteEdits }>()
+  const scopeKey = JSON.stringify([file.name, scopeId, mode])
+  useEffect(() => {
+    setManual(current => current?.key === scopeKey ? current : undefined)
+  }, [scopeKey])
+  useEffect(() => {
+    if (scopeId && layoutLoaded && glyphRevision === file.revision) setFitRevision(revision => revision + 1)
+  }, [scopeKey, scopeId, layoutLoaded, glyphRevision, file.revision])
   const [nodes, setNodes, onNodesChange] = useNodesState<DiagramFlowNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
-  const nodesRef = useRef<DiagramFlowNode[]>([])
-  nodesRef.current = nodes
 
   const scopes = useMemo(() => {
     const scopes = diagramScopes(model)
@@ -284,43 +293,20 @@ export default function DiagramView({
   }, [file.name])
 
   const graph = useMemo(() => {
-    if (!scope) return { nodes: [], edges: [], edgePairs: [] }
+    if (!scope) return { nodes: [], edges: [] }
     const result = buildGraph(model, scope, mode)
     return {...result,nodes:result.nodes.map(node => ({...node,height:glyphs[node.id]?.height,width:glyphs[node.id]?.width}))}
   }, [model, scope, mode, glyphs])
 
   const persistNotes = useCallback(
     (notes: Record<string, DiagramNote>) => {
-      const currentPositions: Record<string, { x: number; y: number }> = {}
-      for (const n of nodesRef.current) {
-        if (n.type === 'sysml') {
-          currentPositions[n.id] = {
-            x: Math.round(n.position.x),
-            y: Math.round(n.position.y),
-          }
-        }
-      }
-      const baseScopes = layout.version === LAYOUT_VERSION ? layout.scopes ?? {} : {}
-      const next: LayoutFile = {
-        ...layout,
-        version: LAYOUT_VERSION,
-        scopes: scope
-          ? {
-              ...baseScopes,
-              [scope.id]: {
-                ...(baseScopes[scope.id] ?? {}),
-                [mode]: currentPositions,
-              },
-            }
-          : baseScopes,
-        notes,
-      }
+      const next: LayoutFile = { ...layout, notes }
       setLayout(next)
       putLayout(file.name, next).catch(() => {
         /* non-fatal: layout is a convenience */
       })
     },
-    [file.name, layout, scope, mode],
+    [file.name, layout],
   )
 
   const findNotePosition = useCallback(
@@ -407,20 +393,28 @@ export default function DiagramView({
     [model, selectedId, graph.nodes],
   )
 
-  const positions = useMemo(() => {
-    const saved = layout.version === LAYOUT_VERSION && scope ? layout.scopes?.[scope.id]?.[mode] : undefined
-    if (saved && graph.nodes.every(node => saved[node.id])) return saved
-    // Keep known positions while the shared layout supplies newly added nodes.
-    return { ...computeLayout(graph.nodes, graph.edgePairs, mode), ...saved }
-  }, [graph, layout.scopes, layout.version, scope?.id, mode])
+  const saved = layout.version === LAYOUT_VERSION && scope ? layout.scopes?.[scope.id]?.[mode] : undefined
+  const automaticPositions = useMemo(() => computeLayout(graph.nodes, graph.edges, mode), [graph, mode])
+  const positions = useMemo(() => manual?.key === scopeKey
+    ? { ...automaticPositions, ...manual.positions } : automaticPositions, [automaticPositions, manual, scopeKey])
+  const manualRoutes = manual?.key === scopeKey ? manual.routes : undefined
+  const savedRoutes = layout.version === LAYOUT_VERSION && scope ? layout.routes?.[scope.id]?.[mode] : undefined
+  const connectorLabels = scope ? layout.connectorLabels?.[scope.id]?.[mode] : undefined
+  const visibleNotes = useMemo(() => {
+    const ids = new Set(graph.nodes.map(node => node.id))
+    return Object.values(layout.notes ?? {}).filter(note => ids.has(note.targetId))
+  }, [graph.nodes, layout.notes])
 
-  const routedEdges = useMemo(() => {
+  const routeBoxes = useMemo(() => {
     const boxes = graph.nodes.flatMap(node => {
       const glyph = glyphs[node.id], position = positions[node.id]
       return glyph && position ? [[node.id, { ...position, width: glyph.width, height: glyph.height, glyph }]] as const : []
     })
-    return routeModelEdges(graph.edges, new Map(boxes))
-  }, [graph, glyphs, positions])
+    return new Map(boxes)
+  }, [graph.nodes, glyphs, positions])
+  const annotations = useMemo(() => visibleNotes.map(note => ({ x: note.x, y: note.y, width: NOTE_W, height: NOTE_H })), [visibleNotes])
+  const routedEdges = useMemo(() => routeModelEdges(graph.edges, routeBoxes, annotations, manualRoutes, connectorLabels),
+    [graph.edges, routeBoxes, annotations, manualRoutes, connectorLabels])
 
   // Rebuild React Flow nodes whenever the graph or saved layout changes.
   useEffect(() => {
@@ -436,8 +430,6 @@ export default function DiagramView({
       if (String(e.targetHandle ?? '').endsWith('-generic-in')) genericTargets.add(e.target)
     }
 
-    const nodeIds = new Set(graph.nodes.map((n) => n.id))
-    const visibleNotes = Object.values(layout.notes ?? {}).filter((n) => nodeIds.has(n.targetId))
     for (const note of visibleNotes) genericTargets.add(note.targetId)
 
     const rfNodes: SysmlFlowNode[] = graph.nodes.map((n) => ({
@@ -489,7 +481,7 @@ export default function DiagramView({
     setNodes([...rfNodes, ...noteNodes])
     setEdges([...routedEdges.map(edge => ({ ...edge, selected: edge.id === selectedId })), ...noteEdges])
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graph, layout.notes, positions, routedEdges, scope?.id, layoutLoaded, selectedId, highlightedId, onNoteChange, onNoteDelete, model, glyphs])
+  }, [graph, visibleNotes, positions, routedEdges, scope?.id, selectedId, highlightedId, onNoteChange, onNoteDelete, model, glyphs])
 
   // Keep selection styling in sync without resetting positions.
   useEffect(() => {
@@ -504,12 +496,15 @@ export default function DiagramView({
   }, [highlightedId, setNodes])
 
   const persistLayout = useCallback(
-    (positions: Record<string, DropPosition>, targetScope = scope?.id) => {
+    (positions: Record<string, DropPosition>, targetScope = scope?.id, routes?: RouteEdits) => {
       if (!targetScope) return
       const baseScopes = layout.version === LAYOUT_VERSION ? layout.scopes ?? {} : {}
       const next: LayoutFile = {
         ...layout,
         version: LAYOUT_VERSION,
+        ...(routes && { routes: { ...layout.routes,
+          [targetScope]: { ...layout.routes?.[targetScope], [mode]: routes },
+        } }),
         scopes: {
           ...baseScopes,
           [targetScope]: {
@@ -548,18 +543,39 @@ export default function DiagramView({
           positions[n.id] = { x: Math.round(position.x), y: Math.round(position.y) }
         }
       }
+      setManual({ key: scopeKey, positions, routes: manualRoutes })
       persistLayout(positions)
     },
-    [nodes, layout.notes, persistNotes, persistLayout],
+    [nodes, layout.notes, persistNotes, persistLayout, scopeKey, manualRoutes],
   )
 
-  const autoLayout = () => {
+  const rerouteConnector = (id: string, points: Point[]) => {
+    const edge = routedEdges.find(item => item.id === id)
+    const before = edge?.data?.points as Point[] | undefined
+    const movable = edge?.data?.movableAttachments as { source: boolean; target: boolean } | undefined
+    const from = edge && routeBoxes.get(edge.source), to = edge && routeBoxes.get(edge.target)
+    if (!before || !from || !to || !clearConnector(points, [...routeBoxes.values(), ...annotations]) ||
+        (movable?.source ? !attachmentSide(points[0], from) : !samePoint(points[0], before[0])) ||
+        (movable?.target ? !attachmentSide(points.at(-1)!, to) : !samePoint(points.at(-1), before.at(-1)))) {
+      onNotice?.('The connector must stay clear of diagram boxes.')
+      return
+    }
+    const routes = { ...manualRoutes, [id]: points }
+    setManual({ key: scopeKey, positions, routes })
+    persistLayout(positions, scope?.id, routes)
+  }
+
+  const moveConnectorLabel = (id: string, position: Point) => {
     if (!scope) return
-    const positions = computeLayout(graph.nodes, graph.edgePairs, mode)
-    setNodes((current) =>
-      current.map((n) => ({ ...n, position: positions[n.id] ?? n.position })),
-    )
-    persistLayout(positions)
+    const next = { ...layout, connectorLabels: { ...layout.connectorLabels,
+      [scope.id]: { ...layout.connectorLabels?.[scope.id], [mode]: { ...connectorLabels, [id]: position } },
+    } }
+    setLayout(next)
+    putLayout(file.name, next).catch(() => onNotice?.('Could not save the connector label position.'))
+  }
+
+  const autoLayout = () => {
+    setManual(undefined)
     setFitRevision(revision => revision + 1)
   }
 
@@ -573,11 +589,10 @@ export default function DiagramView({
       return
     }
     const geometry = displayed ? positions : layout.scopes?.[owner.id]?.[mode] ?? {}
-    persistLayout({ ...geometry, [id]: { x: Math.round(point.x), y: Math.round(point.y) } }, owner.id)
-    if (owner.id !== scope?.id) {
-      setScopeId(owner.id)
-      setFitRevision(revision => revision + 1)
-    }
+    const placed = { ...geometry, [id]: { x: Math.round(point.x), y: Math.round(point.y) } }
+    setManual({ key: JSON.stringify([file.name, owner.id, mode]), positions: placed, routes: displayed ? manualRoutes : undefined })
+    persistLayout(placed, owner.id)
+    if (owner.id !== scope?.id) setScopeId(owner.id)
     onSelect(id)
   }
 
@@ -589,12 +604,10 @@ export default function DiagramView({
     }
   }
 
-  const selectedConnection = edges.find((e) => e.id === selectedId)
-
   if (!scope) {
     return (
       <>
-      <div className="view-toolbar diagram-toolbar">{navigation}</div>
+      <DiagramToolbar navigation={navigation} historyControls={historyControls} />
       <div className="empty-state">
         <div className="icon-wrap">
           <Link2 size={22} />
@@ -611,25 +624,25 @@ export default function DiagramView({
 
   return (
     <>
-      <div className="view-toolbar diagram-toolbar">
-        {navigation}
-        <select className="select input-sm diagram-scope" aria-label="Model scope" value={scopeId}
+      <DiagramToolbar navigation={navigation} historyControls={historyControls} onAutoLayout={autoLayout} scopeControls={<>
+        <select className="select input-sm diagram-scope" aria-label="Model scope" value={scopeId} title={scope.qname}
           onChange={e => setScopeId(e.target.value)}>
           {scopes.map(item => <option key={item.id} value={item.id}>{item.qname}</option>)}
         </select>
-        <select className="select input-sm" aria-label="Diagram projection" value={mode}
+        <select className="select input-sm diagram-projection" aria-label="Diagram projection" value={mode}
           onChange={e => setMode(e.target.value as DiagramMode)}>
           <option value="interconnection">Interconnection</option>
           <option value="containment">Containment</option>
         </select>
-        <div className="grow" />
-        <button className="btn btn-sm" onClick={autoLayout}><Wand2 size={14} /> Auto layout</button>
-        <ActionMenu label="Diagram actions" iconOnly>
+      </>}>
           <button onClick={() => onAddElement(scope.id)}>Add part</button>
           <button onClick={() => onOpenAddConnection(scope.id)}>Add connection</button>
           <button onClick={addNote} disabled={graph.nodes.length === 0}>Add note</button>
-        </ActionMenu>
-      </div>
+          {saved && <button onClick={() => {
+            setManual({ key: scopeKey, positions: saved, routes: savedRoutes })
+            setFitRevision(revision => revision + 1)
+          }}>{savedRoutes && Object.keys(savedRoutes).length ? 'Restore saved positions and routes' : 'Restore saved positions'}</button>}
+      </DiagramToolbar>
 
       {glyphError && <p role="alert">{glyphError}</p>}
       <div className="diagram-wrap">
@@ -645,32 +658,25 @@ export default function DiagramView({
             </button>
           </div>
         ) : (
-          <>
-            <DiagramCanvas elementDrop={{ file: file.name, place: placeElement }} split={split} frameTitle={displayName(scope)} fitRevision={fitRevision}
+            <DiagramCanvas onConnectorRouteChange={rerouteConnector} onConnectorLabelChange={moveConnectorLabel}
+              elementDrop={{ file: file.name, place: placeElement }} split={split} frameTitle={displayName(scope)} fitRevision={fitRevision} includeRoutes
               nodes={nodes}
               edges={edges}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
-              onNodeClick={(_, node) => {
-                if (node.type === 'sysml') onSelect(node.id)
-              }}
+              onClearSelection={() => onSelect(null)}
+              onNodeClick={(_, node) => onSelect(node.type === 'sysml' ? node.id : null)}
               onNodeDoubleClick={(event, node) => {
                 if (node.type !== 'sysml' || (event.target as Element).closest('button, .react-flow__handle')) return
                 onOpenElementDiagram?.(node.id)
               }}
               onEdgeClick={(_, edge) => {
                 const data = edge.data as EdgeData | undefined
-                if (data?.connection) onSelect(data.connection.id)
+                onSelect(data?.connection?.id ?? null)
               }}
               onNodeDragStop={onNodeDragStop}
               onConnect={handleConnect}
             />
-            {selectedConnection && (
-              <div className="diagram-hint" style={{ left: 'auto', right: 14, bottom: 14 }}>
-                Selected: {selectedConnection.label ?? 'connection'}
-              </div>
-            )}
-          </>
         )}
       </div>
     </>

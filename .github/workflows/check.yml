@@ -4,7 +4,12 @@ on:
   push:
     branches: [main, "codex/**"]
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   workflow_call:
+    inputs:
+      revision:
+        type: string
+        description: Full release commit to check
 
 permissions:
   contents: read
@@ -13,12 +18,33 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - name: Check the proposed version against main
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && !inputs.revision
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
+          base=$(git show "$BASE_SHA:.version")
+          intent=$(python3 deployment/release/version.py intent -- "$PR_BRANCH" "$PR_TITLE")
+          expected=$(python3 deployment/release/version.py next -- "$base" "$intent")
+          current=$(cat .version)
+          if [[ "$current" != "$expected" ]]; then
+            printf 'Expected %s from main at %s, found %s in .version\n' "$expected" "$BASE_SHA" "$current" >&2
+            exit 1
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22'
           cache: npm
@@ -32,15 +58,25 @@ jobs:
       - run: go test -timeout 90s . ./cmd/... ./internal/... ./examples/...
       - run: go vet . ./cmd/... ./internal/... ./examples/...
       - run: go build -o bin/skyview ./cmd/skyview
+      - name: Test release automation when present in this revision
+        run: |
+          if [[ -f deployment/release/test_release.py ]]; then
+            python3 -B deployment/release/test_release.py
+          else
+            echo 'This revision predates the automatic versioning tests'
+          fi
 
   pendulum:
     runs-on: ubuntu-latest
     container: python:3.12-slim
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
       - run: python -m pip install -r examples/inverted-pendulum/simulation/requirements.txt
       - run: python examples/inverted-pendulum/simulation/run.py
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: pendulum-results
@@ -51,15 +87,18 @@ jobs:
     runs-on: ubuntu-latest
     container: eclipse-temurin:21-jdk-jammy
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: false
       - run: go run ./cmd/skyview standards-setup -report bin/sysml-validation/setup.json
       - run: SKYVIEW_NATIVE_TESTS=1 go test -timeout 300s ./internal/standards
       - run: go run ./cmd/skyview lint -repository -timeout 5m -report bin/sysml-validation/latest.json
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: sysml-validation

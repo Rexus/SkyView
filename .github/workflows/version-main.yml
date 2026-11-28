@@ -1,0 +1,150 @@
+name: Prepare and tag SkyView versions
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to prepare or tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    if: github.repository == 'Rexus/SkyView' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      intent: ${{ steps.plan.outputs.intent }}
+      revision: ${{ steps.plan.outputs.revision }}
+      branch: ${{ steps.plan.outputs.branch }}
+      pr: ${{ steps.plan.outputs.pr }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Read the pull request and select its version rule
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            # A push event also sees a workflow introduced by that same squash merge.
+            for attempt in 1 2 3; do
+              PR=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+                jq -r --arg revision "$GITHUB_SHA" '.[] | select(.base.ref == "main" and .merged_at != null and .merge_commit_sha == $revision) | .number')
+              [[ -z "$PR" ]] || break
+              if (( attempt < 3 )); then sleep 3; fi
+            done
+            if [[ -z "$PR" ]]; then
+              echo 'This push did not merge a pull request into main' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          [[ "$PR" =~ ^[1-9][0-9]*$ ]]
+          pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+          jq -e '.base.ref == "main"' <<< "$pull" >/dev/null
+          branch=$(jq -er '.head.ref' <<< "$pull")
+          title=$(jq -er '.title' <<< "$pull")
+          intent=$(python3 deployment/release/version.py intent -- "$branch" "$title")
+          if [[ -z "$intent" ]]; then
+            echo 'No release requested by the branch or PR title' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if jq -e '.merged' <<< "$pull" >/dev/null; then
+            [[ "$GITHUB_EVENT_NAME" != pull_request_target ]] || exit 0
+            mode=tag
+            revision=$(jq -er '.merge_commit_sha' <<< "$pull")
+            [[ "$GITHUB_EVENT_NAME" != push || "$revision" == "$GITHUB_SHA" ]]
+          elif jq -e --arg repo "$GITHUB_REPOSITORY" '.state == "open" and (.draft | not) and .head.repo.full_name == $repo and .head.ref != "main"' <<< "$pull" >/dev/null; then
+            mode=prepare
+            revision=$(jq -er '.head.sha' <<< "$pull")
+            [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+            base=$(gh api "repos/$GITHUB_REPOSITORY/contents/.version?ref=main" --jq '.content' | base64 -d)
+            current=$(gh api "repos/$GITHUB_REPOSITORY/contents/.version?ref=$revision" --jq '.content' | base64 -d)
+            expected=$(python3 deployment/release/version.py next -- "$base" "$intent")
+            if [[ "$current" == "$expected" ]]; then
+              printf 'The PR already has %s\n' "$expected" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          else
+            echo 'The App prepares versions on open, ready branches in the upstream repository' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          git check-ref-format "refs/heads/$branch"
+          printf 'pr=%s\nmode=%s\nrevision=%s\nbranch=%s\nintent=%s\n' "$PR" "$mode" "$revision" "$branch" "$intent" >> "$GITHUB_OUTPUT"
+
+  apply:
+    needs: plan
+    if: needs.plan.outputs.intent != ''
+    runs-on: ubuntu-latest
+    environment: release-versioning
+    concurrency:
+      group: skyview-version-${{ needs.plan.outputs.pr }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: release-app
+        with:
+          client-id: ${{ vars.SKYVIEW_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SKYVIEW_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Sign and push the PR version or release tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.release-app.outputs.token }}
+          SIGNING_KEY: ${{ secrets.SKYVIEW_RELEASE_GPG_KEY }}
+          SIGNING_EMAIL: ${{ vars.SKYVIEW_RELEASE_SIGNING_EMAIL }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          INTENT: ${{ needs.plan.outputs.intent }}
+          PR: ${{ needs.plan.outputs.pr }}
+          REVISION: ${{ needs.plan.outputs.revision }}
+          BRANCH: ${{ needs.plan.outputs.branch }}
+        run: |
+          if [[ "$MODE" == prepare ]]; then
+            pull=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR")
+            if ! jq -e --arg repo "$GITHUB_REPOSITORY" --arg revision "$REVISION" --arg branch "$BRANCH" \
+              '.state == "open" and (.draft | not) and .base.ref == "main" and .head.repo.full_name == $repo and .head.sha == $revision and .head.ref == $branch' \
+              <<< "$pull" >/dev/null; then
+              echo 'The original PR changed before its version could be prepared' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            title=$(jq -er '.title' <<< "$pull")
+            [[ "$(python3 deployment/release/version.py intent -- "$BRANCH" "$title")" == "$INTENT" ]] || exit 0
+          fi
+          : "${SIGNING_KEY:?Set SKYVIEW_RELEASE_GPG_KEY in the release-versioning environment}"
+          : "${SIGNING_EMAIL:?Set SKYVIEW_RELEASE_SIGNING_EMAIL in the release-versioning environment}"
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill gpg-agent; rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$SIGNING_KEY" | gpg --batch --import
+          export SKYVIEW_RELEASE_FINGERPRINT
+          SKYVIEW_RELEASE_FINGERPRINT=$(gpg --batch --with-colons --list-secret-keys "$SIGNING_EMAIL" |
+            awk -F: '$1 == "sec" {primary=1; next} $1 == "fpr" && primary {print $10; primary=0}')
+          [[ "$SKYVIEW_RELEASE_FINGERPRINT" =~ ^[A-F0-9]{40}$ ]]
+          git config user.name 'SkyView Release'
+          git config user.email "$SIGNING_EMAIL"
+          auth=$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+          bash deployment/release/version-ref.sh "$MODE" "$REVISION" "$INTENT" "$BRANCH"

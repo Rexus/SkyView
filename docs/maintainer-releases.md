@@ -1,0 +1,125 @@
+# Maintain SkyView releases
+
+[Contribution workflow](../CONTRIBUTING.md#version-and-release-workflow) · [GitHub Actions](https://github.com/Rexus/SkyView/actions) · [Releases](https://github.com/Rexus/SkyView/releases)
+
+## Enable automatic releases once
+
+1. **Create the release App.** In GitHub **Settings → Developer settings → GitHub Apps**,
+   register a private App such as **SkyView Release**. Disable its webhook, give it repository
+   **Contents: Read and write**, and install it only on `Rexus/SkyView`. Copy the **Client ID**
+   and generate a private key for the App.
+2. **Choose who creates release tags.** For automatic tagging, add the App with **Always allow**
+   to **SkyView release tag creation**. For manual tagging, keep this permission with repository
+   administrators. Keep the PR requirements on `main` and both history rules active for the App.
+   See [repository safeguards](#repository-safeguards) for the full rules.
+3. **Configure the release environment.** Open `release-versioning` in **Settings → Environments**.
+   Confirm its deployment policy allows only the `main` branch. Add
+   `SKYVIEW_RELEASE_APP_CLIENT_ID` as an environment variable and `SKYVIEW_RELEASE_APP_PRIVATE_KEY` as an environment
+   secret. Use the Client ID and private key from step 1.
+4. **Register the signing key.** Generate a dedicated OpenPGP signing key for an email verified by
+   the signing GitHub account. Register the armored public key under **SSH and GPG keys** on
+   that account. Add the matching email as the `SKYVIEW_RELEASE_SIGNING_EMAIL` environment variable and
+   the armored private key as the `SKYVIEW_RELEASE_GPG_KEY` environment secret. The workflow
+   imports a key reserved for unattended signing into a temporary keyring.
+   For example, in a trusted shell with GnuPG, create a dedicated signing-only key using your
+   verified email in place of `release@example.org`:
+
+   ```sh
+   gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key \
+     'SkyView Release <release@example.org>' ed25519 sign 1y
+   ```
+
+   Run `gpg --list-secret-keys --keyid-format long release@example.org` to find its full fingerprint. Use
+   `gpg --armor --export FINGERPRINT` for GitHub's public key field. Export the matching
+   private key with `gpg --armor --export-secret-keys FINGERPRINT` from a trusted shell and upload it
+   directly to the environment secret. Keep the key out of the repository and chat.
+5. **Verify the first release.** Before merging the PR that installs the workflow, include the
+   version calculated against `main` in that PR. After checks pass, squash-merge it. In **Actions**,
+   check that **Prepare and tag SkyView versions** tagged the squash commit, then check that
+   **SkyView release** published the same tag. If the tag job needs a retry, run **Prepare and tag
+   SkyView versions** on `main` with the merged PR number. Confirm **Immutable releases** is enabled
+   and that the linked `skyview` package is public for anonymous container pulls.
+
+## Repository safeguards
+
+Use **Settings → Rules → Rulesets** to confirm these rules or restore them from the checked-in
+definitions. Import both history rules before authorizing automatic tag creation.
+
+| Ruleset | Protection |
+| --- | --- |
+| [SkyView main history](../.github/main-history-ruleset.json) | Blocks force pushes and deletion on `main` for all actors. |
+| [SkyView main pull requests](../.github/main-ruleset.json) | Squash PRs, resolved conversations and the three GitHub Actions checks on an up-to-date branch, including for changes proposed by the App. |
+| [SkyView release tag history](../.github/release-tag-history-ruleset.json) | Blocks moving and deleting `v*` tags, including for the release App. |
+| [SkyView release tag creation](../.github/release-tag-creation-ruleset.json) | Allows repository admins and, after setup, the release App to create `v*` tags. |
+
+If `release-versioning` needs to be recreated, choose **Selected branches and tags** and add
+one deployment rule with **Ref type** set to **Branch** and **Name pattern** set to `main`.
+
+Under **Settings → Actions → General**, keep the default workflow token read-only and
+require approval for first-time fork workflows. The allowlist accepts GitHub-owned actions
+and Docker Buildx. Keep `docker/setup-buildx-action@v4` for the historical release workflow
+and `docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069` for the current one.
+When updating Buildx, review the new commit and add its exact ref to the allowlist.
+
+Under **Settings → Advanced Security**, keep private vulnerability reporting, Dependabot alerts
+and security updates, CodeQL default setup, secret scanning, and push protection enabled.
+The [security policy](../SECURITY.md) links to the private report form.
+
+The version job reads the root `.version` at the current tip of `main` and appends a signed
+version commit to the PR branch. Required checks compare the proposed version with the PR's base.
+If another release lands first, bring the branch up to date so the job can recalculate it.
+After squash merge, the tag job checks the version against the squash commit's first parent and
+signs a tag pointing to that exact squash commit.
+Every release runs the regular Go, web, simulation and native SysML checks on that exact revision.
+Published releases include Linux and Windows amd64 archives, checksums, and a Linux amd64
+container built with the committed SysML lock. The workflow attests the archives and the
+image digest using GitHub's signing identity, verifies the image attestation, and links the
+digest from the release notes.
+
+## Recover a failed release
+
+1. If preparation or tagging failed, fix the error and rerun **Prepare and tag SkyView versions**
+   on `main` with the PR number. It prepares the branch for an open PR and tags the squash commit
+   for a merged PR. With manual tagging, use `git tag -s VERSION SQUASH_SHA` and push that tag.
+2. If a signed tag already exists, rerun **SkyView release** from its Actions run. It can
+   resume an unpublished draft and leaves published releases intact. For tags created after
+   automatic versioning was added, you can also start it from the tag with GitHub CLI:
+
+   ```sh
+   gh workflow run release.yml --repo Rexus/SkyView --ref v0.3.0
+   ```
+
+   Substitute the tag to retry. Running on the tag ties the attestation to that source revision.
+   If a build fails because of the source itself, fix it in a new PR and publish a new version.
+3. Use the digest in the release notes to verify or deploy the image. With GitHub CLI installed,
+   substitute the release digest for `sha256:DIGEST`:
+
+   ```sh
+   gh attestation verify "oci://ghcr.io/rexus/skyview@sha256:DIGEST" --repo Rexus/SkyView
+   ```
+
+   For an archive, pass its local filename in place of the OCI reference. The app's **Official**
+   label shows its embedded build identity. The attestation verifies the publisher.
+
+## Backfill the missing v0.2.0 tag
+
+1. Fetch `main` and tags from the upstream repository. Confirm the original
+   [v0.2.0 merge](https://github.com/Rexus/SkyView/commit/f56ac483f89d) contains `v0.2.0` in
+   `.version` and that the tag name is free:
+
+   ```sh
+   git fetch origin main --tags
+   git show f56ac483f89d:.version
+   git ls-remote --tags origin refs/tags/v0.2.0
+   ```
+
+2. From the SkyView checkout, sign the tag with your registered GitHub signing key and push
+   only that tag. This labels the original release commit without changing `main`:
+
+   ```sh
+   git tag -s v0.2.0 f56ac483f89d -m "SkyView v0.2.0"
+   git push origin refs/tags/v0.2.0
+   ```
+
+3. Check **SkyView release** for `v0.2.0` in Actions. If a check or publication step fails, fix
+   the cause and rerun that tag's workflow.
