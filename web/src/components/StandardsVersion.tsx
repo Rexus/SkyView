@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpCircle, ChevronUp, TriangleAlert } from 'lucide-react'
+import { TriangleAlert } from 'lucide-react'
 import { bundleLabel, releaseDate, type ReleaseUpdates, type StandardsBundle } from '../standards'
-import { useDisclosureDismissal } from '../useDisclosureDismissal'
 import StandardsBundleDetails from './StandardsBundleDetails'
 
 export interface StandardsIdentity {
@@ -27,7 +26,25 @@ async function identityRequest(url: string, init: RequestInit) {
   return { info: body as StandardsIdentity }
 }
 
-export default function StandardsVersion({ projectId, sourceBusy, onIdentity, onSwitch }: {
+const checkerStatus = (info: StandardsIdentity) => info.state === 'verified' ? 'Verified locally' : 'Checker unavailable'
+const bundleSource = (info: StandardsIdentity) => info.pin.release ? 'Project pin' : 'Build default'
+
+export default function StandardsVersion({ info }: { info?: StandardsIdentity | null }) {
+  if (!info) return <span className="status-standard" data-testid="standards-version">
+    {info === null ? 'Standards unavailable' : 'Standards…'}
+  </span>
+  const label = bundleLabel(info.bundle) || info.release.specification || 'Standards'
+  const sysml = info.bundle.editions?.find(item => item.name === 'SysML')
+  const status = `${label} · ${info.bundle.release} · ${checkerStatus(info)} · ${bundleSource(info)}`
+  return <span className="status-standard" data-testid="standards-version" aria-label={status}
+    title={status}>
+    {sysml ? `SysML ${sysml.version} · ` : 'Standards · '}{info.bundle.release}
+    {info.bundle.status === 'preview' && <span className="badge badge-info">Preview</span>}
+    {info.state !== 'verified' && <TriangleAlert className="status-warning" size={13} aria-hidden="true" />}
+  </span>
+}
+
+export function ProjectStandards({ projectId, sourceBusy, onIdentity, onSwitch }: {
   projectId?: string
   sourceBusy?: boolean
   onIdentity?: (info: StandardsIdentity | null) => void
@@ -43,7 +60,6 @@ export default function StandardsVersion({ projectId, sourceBusy, onIdentity, on
   const [switching, setSwitching] = useState(false)
   const mutation = useRef<AbortController | undefined>(undefined)
   const identityLoad = useRef<AbortController | undefined>(undefined)
-  const { ref, onKeyDown } = useDisclosureDismissal()
   const path = projectId ? `/api/projects/${encodeURIComponent(projectId)}/standards` : '/api/standards'
 
   useEffect(() => {
@@ -118,33 +134,14 @@ export default function StandardsVersion({ projectId, sourceBusy, onIdentity, on
     }
   }
 
-  if (!info) return <span className="status-standard" title={error || 'Checking the standards bundle'} data-testid="standards-version">
-    {error ? 'Standards unavailable' : 'Standards…'}
-  </span>
-  const verified = info.state === 'verified'
-  const sysml = info.bundle.editions?.find(item => item.name === 'SysML')
-  const label = bundleLabel(info.bundle) || info.release.specification || 'Standards'
-  const date = releaseDate(info.bundle.publishedAt)
-  const officialUpdate = updates?.published && date && Date.parse(updates.published.publishedAt) > Date.parse(info.bundle.publishedAt)
+  const officialUpdate = info && updates?.published && Date.parse(updates.published.publishedAt) > Date.parse(info.bundle.publishedAt)
   const appUpdate = updates?.app?.newer
-  const updateHint = [officialUpdate ? `Published bundle ${updates.published?.release} available` : '',
-    appUpdate ? `SkyView ${updates.app?.version} available` : ''].filter(Boolean).join(' · ')
-  const state = verified ? 'Verified locally' : 'Checker unavailable'
-  const title = `${label} · ${info.bundle.release} · ${state}${date ? ` · Published ${date}` : ''}${updateHint ? `\n${updateHint}` : ''}${info.error ? `\n${info.error}` : ''}`
-  const value = candidate ?? info.pin.release
-  return <details className="standards-status" ref={ref} onKeyDown={onKeyDown}>
-    <summary className="build-status-summary" data-testid="standards-version" title={title}
-      aria-label={`Standards · ${label} · ${info.bundle.release} · ${state}${updateHint ? ` · ${updateHint}` : ''}`}>
-      {sysml ? `SysML ${sysml.version} · ` : 'Standards · '}{info.bundle.release}
-      {info.bundle.status === 'preview' && <span className="badge badge-info">Preview</span>}
-      {!verified && <TriangleAlert className="status-warning" size={13} aria-hidden="true" />}
-      {updateHint && <ArrowUpCircle className="standards-update-icon" size={13} aria-hidden="true" />}
-      <ChevronUp size={11} aria-hidden="true" />
-    </summary>
-    <div className="build-status-panel standards-panel">
-      <strong>{projectId ? 'Project standards' : 'Standards'}</strong>
+  const value = candidate ?? info?.pin.release
+  return <section className="standards-panel" aria-label="Project standards">
+    <h4>Standards</h4>
+    {!info ? <p role={error ? 'alert' : 'status'}>{error || 'Checking the standards bundle…'}</p> : <>
       <StandardsBundleDetails bundle={info.bundle} commit={info.release.releaseCommit} />
-      <div className="standards-checker" title={info.scope}>{state}{info.pin.release ? ' · Project pin' : ' · Build default'}</div>
+      <div className="standards-checker" title={info.scope}>{checkerStatus(info)} · {bundleSource(info)}</div>
       {info.error && <p role="alert">{info.error}</p>}
       {projectId && (info.available.length > 1 || info.pin.release) && <form className="standards-picker"
         onSubmit={event => { event.preventDefault(); void apply() }}>
@@ -169,23 +166,23 @@ export default function StandardsVersion({ projectId, sourceBusy, onIdentity, on
           {issue.file}:{issue.line} {issue.message}
         </li>)}{issues.length > 5 && <li>{issues.length - 5} more project errors</li>}</ul>}
       </form>}
-      <section className="standards-updates" aria-label="Release updates">
-        <strong>Release updates</strong>
-        {!updates ? <p>Checking for updates…</p> : updates.disabled ? <p>Update checks are off.</p> : <ul title={updates.checkedAt ? `Checked ${updates.checkedAt}` : undefined}>
-          <li>{officialUpdate ? 'Update available' : 'Latest published bundle'}{' '}
-            {updates.published
-              ? <a href={updates.published.url} target="_blank" rel="noreferrer" title={bundleLabel(updates.published)}>{updates.published.release}</a>
-              : 'Unknown'}
-            {updates.published && <span> · {releaseDate(updates.published.publishedAt)}</span>}
-          </li>
-          {updates.preview && <li>Preview bundle <a href={updates.preview.url} target="_blank" rel="noreferrer"
-            title={bundleLabel(updates.preview)}>{updates.preview.release}</a> · {releaseDate(updates.preview.publishedAt)}</li>}
-          <li>{appUpdate ? 'SkyView update' : 'Latest SkyView release'}{' '}
-            {updates.app ? <a href={updates.app.url} target="_blank" rel="noreferrer">{updates.app.version}</a> : 'Unknown'}
-            {updates.app && <span> · {releaseDate(updates.app.publishedAt)}</span>}
-          </li>
-        </ul>}
-      </section>
-    </div>
-  </details>
+    </>}
+    <section className="standards-updates" aria-label="Release updates">
+      <strong>Release updates</strong>
+      {!updates ? <p>Checking for updates…</p> : updates.disabled ? <p>Update checks are off.</p> : <ul title={updates.checkedAt ? `Checked ${updates.checkedAt}` : undefined}>
+        <li>{officialUpdate ? 'Update available' : 'Latest published bundle'}{' '}
+          {updates.published
+            ? <a href={updates.published.url} target="_blank" rel="noreferrer" title={bundleLabel(updates.published)}>{updates.published.release}</a>
+            : 'Unknown'}
+          {updates.published && <span> · {releaseDate(updates.published.publishedAt)}</span>}
+        </li>
+        {updates.preview && <li>Preview bundle <a href={updates.preview.url} target="_blank" rel="noreferrer"
+          title={bundleLabel(updates.preview)}>{updates.preview.release}</a> · {releaseDate(updates.preview.publishedAt)}</li>}
+        <li>{appUpdate ? 'SkyView update' : 'Latest SkyView release'}{' '}
+          {updates.app ? <a href={updates.app.url} target="_blank" rel="noreferrer">{updates.app.version}</a> : 'Unknown'}
+          {updates.app && <span> · {releaseDate(updates.app.publishedAt)}</span>}
+        </li>
+      </ul>}
+    </section>
+  </section>
 }

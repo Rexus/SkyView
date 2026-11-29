@@ -19,8 +19,10 @@ Requirements and Code work on the model open in that project.
 Use **Add project** in the selected workspace. You can add several projects and switch among them
 from the project selector. Switching workspaces or projects prompts before discarding unsaved edits.
 
-Open **Project actions → Project settings** to rename a managed project or choose its workspace.
-It stays open with the same model paths, history and direct links. **Export project** downloads a ZIP.
+Open **Project actions → Project settings** in the left **Projects** sidebar to review the active
+project's [standards bundle](standards.md#project-bundles-and-updates). For managed projects, you can
+also change the name or workspace here. Model paths, history and direct links stay the same.
+**Export project** downloads a ZIP.
 **Remove project** removes the entry from the catalog and retains its saved directory on the server.
 Save or discard drafts before removing the current project. The operator manages server folders and
 legacy workspace files.

@@ -22,7 +22,7 @@ stored as plain `.sysml` files.
 
 [![SkyView Split view in light mode showing the inspection drone's SysML source and interconnection diagram](docs/images/skyview-drone.jpg)](docs/images/skyview-drone.jpg)
 
-_Captured 29 November 2026 · SkyView v0.3.0 development build · base revision `817400521b4b`
+_Captured 29 November 2026 · SkyView v0.3.0 development build · base revision `bd3003a5c0d0`
 with uncommitted workbench changes._
 
 > **Experimental:** SkyView implements a subset of SysML v2. OMG conformance has not been established.

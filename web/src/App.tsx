@@ -1,5 +1,5 @@
 import ProjectBar from './components/ProjectBar'
-import StandardsVersion, { type StandardsIdentity } from './components/StandardsVersion'
+import StandardsVersion, { ProjectStandards, type StandardsIdentity } from './components/StandardsVersion'
 import BuildStatus from './components/BuildStatus'
 import ProjectCredits from './components/ProjectCredits'
 import { useAbout } from './about'
@@ -1408,7 +1408,9 @@ export default function App() {
           colourSettings={palette ? <KeywordPalette palette={palette} onSave={setPalette} onPreview={setPaletteDraft} onDirtyChange={setPaletteDirty} /> :
             paletteError ? <p className="panel-help" role="alert">{paletteError}</p> :
               PROJECT_ID ? <p className="panel-help">Loading project colours…</p> : null}
-          projectBar={<ProjectBar sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost} />}
+          projectBar={<ProjectBar sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost}
+            projectStandards={<ProjectStandards projectId={PROJECT_ID} sourceBusy={sourceDirty || saving} onIdentity={setStandards}
+              onSwitch={() => { setReferenceDocument(undefined); setReferenceSelection(undefined) }} />} />}
           modelActions={PROJECT_ID && <ActionMenu label="Model actions" iconOnly>
             <button type="button" onClick={() => setModal({ type: 'new-file' })}>New model</button>
             <button type="button" onClick={() => setModal({ type: 'import' })}>Import SysML file</button>
@@ -1617,8 +1619,7 @@ export default function App() {
           </span>}
         </div>
         <div className="app-status">
-          <StandardsVersion projectId={PROJECT_ID} sourceBusy={sourceDirty || saving} onIdentity={setStandards}
-            onSwitch={() => { setReferenceDocument(undefined); setReferenceSelection(undefined) }} />
+          <StandardsVersion info={standards} />
           <BuildStatus about={about} unavailable={aboutUnavailable} standards={standards ?? null} modelRevision={file?.revision}
             onOpenCredits={() => setModal({ type: 'credits' })} />
         </div>

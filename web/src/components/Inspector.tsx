@@ -14,6 +14,7 @@ import ActionMenu from './ActionMenu'
 import { ElementDiagnostics } from './DiagnosticDetails'
 import EditHistory from './EditHistory'
 import ElementDocumentation from './ElementDocumentation'
+import RevertButton from './RevertButton'
 import SaveButton from './SaveButton'
 import ToolbarButton from './ToolbarButton'
 import TypeReferenceField, { type TypeSource } from './TypeReferenceField'
@@ -162,6 +163,7 @@ export default function Inspector({
 
       <div className="inspector-toolbar" role="toolbar" aria-label="Element actions">
         <EditHistory label="Properties edit history" onUndo={history.onUndo} onRedo={history.onRedo}>
+          <RevertButton disabled={!dirty || saving} onClick={() => edit('revert', () => saved)} />
           <SaveButton disabled={!dirty} saving={saving} onClick={() => void save()} />
         </EditHistory>
         <ToolbarButton icon={Code2} label="Show in Code" onClick={onShowInSource} />

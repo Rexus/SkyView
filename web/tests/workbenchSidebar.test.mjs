@@ -19,6 +19,7 @@ test('Project panels navigate files and authored endpoints without inferring dep
   let opened,selected,added,panel
   const elements=[{id:'root',name:'root',kind:'root'}, {id:'pkg',name:'Architecture',kind:'package',qname:'Architecture',parentId:'root'}, {id:'p',name:'A',kind:'part',qname:'Architecture::A',shortName:'PartA',parentId:'pkg',type:'B',typeId:'q',doc:'Editable documentation'}, {id:'q',name:'B',kind:'part',qname:'Architecture::B',isDef:true,parentId:'pkg'}, {id:'d',name:'uses B',kind:'dependency',sourceId:'p',targetId:'q'}, {id:'u',name:'unknown',kind:'dependency',source:'external',targetId:'q'}]
   elements.push({id:'sub',name:'Subsystem',kind:'package',qname:'Architecture::Subsystem',parentId:'pkg'})
+  elements.push({id:'nested',name:'Nested part',kind:'part',qname:'Architecture::Subsystem::nested',parentId:'sub'})
   elements.push({id:'req',name:'Availability',kind:'requirement',parentId:'pkg'})
   elements.find(e => e.id === 'd').parentId = 'pkg'
   elements.forEach(e=>{e.spans={bodyOpen:-1,bodyClose:-1};e.line=1;e.qname??=e.name})
@@ -92,6 +93,26 @@ test('Project panels navigate files and authored endpoints without inferring dep
   await act(async()=>host.querySelector('.model-link button').click());assert.equal(selected,'p')
   await act(async()=>button('Place selected in view').click());assert.equal(added,'p')
   assert.equal(host.querySelector('[aria-label="Element properties"]'), null)
+  const row = name => host.querySelector(`.tree-row[title="${name}"]`)
+  const branch = name => row(name)?.querySelector('.tree-contains-in-view')
+  const directMarker = name => row(name)?.querySelector('.tree-in-view')
+  const visible = ids => act(async()=>root.render(createElement(Sidebar,{...props,panel:'elements',diagramElementIds:new Set(ids)})))
+  await visible(['pkg','nested'])
+  assert.ok(branch('Architecture::Subsystem'), 'a collapsed child branch leads to a shown grandchild')
+  assert.equal(branch('Architecture'), null, 'expanded branches expose the markers inside them')
+  assert.equal(branch('Architecture::B'), null, 'an unrelated sibling has no branch marker')
+  await act(async()=>row('Architecture').querySelector('.tree-toggle').click())
+  assert.ok(branch('Architecture') && directMarker('Architecture'), 'a collapsed branch can itself be shown')
+  assert.match(row('Architecture').getAttribute('aria-description'), /Shown in the current diagram.*Contains elements shown/)
+  assert.equal(row('Architecture::Subsystem'), null)
+  await visible(['d'])
+  assert.ok(branch('Architecture'), 'a visible connector marks its collapsed owner')
+  await act(async()=>button('Show parts and items').click())
+  assert.equal(branch('Architecture'), null, 'filtered connectors have no path through the parts tree')
+  await visible(['nested'])
+  assert.ok(branch('Architecture'), 'deep matches remain visible under the parts filter')
+  await visible([])
+  assert.equal(branch('Architecture'), null, 'clearing diagram membership removes the marker')
  } finally {
   const {act}=await import('react');if(root) await act(async()=>root.unmount())
   dom.window.close();await rm(temp,{recursive:true,force:true});globalThis.IS_REACT_ACT_ENVIRONMENT=oldAct;globalThis.fetch=oldFetch

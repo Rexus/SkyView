@@ -133,6 +133,7 @@ and search results. A folder marks a package, a cube marks a part usage, stacked
 definition, and a clipboard marks a requirement. Dependencies, connections, and flows use distinct
 symbols in the tree and the **Relationships and imports** section. The keyword gives the exact kind.
 A separate check at the end of a row marks a card, port, or connector shown in the current diagram.
+A branch icon marks collapsed rows with elements shown in the diagram. Expand those rows to find them.
 **Grid** is the model-wide table for comparing and editing names, types, values, and documentation.
 Its edit history and creation actions are on the left, with search, kind filter, and row count on the right.
 **Requirements** puts edit history, **Add requirement**, and the selected row’s actions on the left,
@@ -163,6 +164,8 @@ Use **Documentation → Code** in Properties or requirement details to edit Mark
 as you type and scrolls once it reaches the available height. **Undo** and **Redo** also work while
 viewing the rendered draft. **Preview** highlights fenced code when you specify a supported language,
 such as `sysml`, `kerml`, `bash` or `json`. **Save** writes the Markdown to native SysML documentation.
+In Element Properties, **Revert** restores every editable field to its last saved value. **Undo**
+recovers the draft you reverted.
 
 
 **Settings → Language colours** lists SkyView's supported projected keywords as editable swatches.

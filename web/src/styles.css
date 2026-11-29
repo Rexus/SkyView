@@ -2322,17 +2322,15 @@ a {
 .build-status-panel dt { color: var(--text-muted); }
 .build-status-panel dd { margin: 0; overflow-wrap: anywhere; }
 .standards-bundle-details { margin: 7px 0; display: grid; gap: 5px; font-size: 12px; }
-.standards-panel .standards-bundle-details { display: grid; grid-template-columns: minmax(0, 1fr); }
-.library-navigation > .standards-bundle-details { margin-inline: 8px; }
+.standards-panel a:hover { text-decoration: underline; }
 .standards-bundle-row { display: grid; grid-template-columns: minmax(91px, auto) minmax(0, 1fr); align-items: baseline; gap: 4px 8px; }
 .standards-bundle-row dt { color: var(--text-muted); }
 .standards-bundle-row dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 0; min-width: 0; }
 .standards-bundle-row a { display: inline-flex; align-items: center; gap: 3px; }
 .standards-bundle-row span, .standards-checker, .standards-updates li > span { color: var(--text-muted); }
-.standards-update-icon { color: var(--accent); }
 .standards-picker, .standards-updates { border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; }
 .standards-picker > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
-.standards-picker select { min-width: 0; flex: 1; max-width: 100%; }
+.standards-picker select { min-width: 0; width: 100%; }
 .standards-picker small { display: block; margin-top: 4px; color: var(--text-muted); }
 .standards-panel :is(p, ul) { margin: 4px 0 0; }
 .standards-panel ul { padding-left: 16px; }

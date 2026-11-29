@@ -54,10 +54,10 @@ keeps an in-progress saved-file index available when you return. Saved project i
 page refreshes and app restarts. SkyView rebuilds an index when the source snapshot, standards
 bundle or index format changes. Unsaved drafts are indexed in memory.
 
-Under **Projects → Standards & libraries**, browse or search the pinned release outside the project
+Under **Projects → Standard libraries**, browse or search the pinned release outside the project
 file tree. You can open KerML Kernel libraries, SysML Systems and Domain libraries, and their
-release-supplied project metadata. The sidebar links to the OMG specifications and exact upstream
-release source. Imports in the official source reader can be followed to other library files.
+release-supplied project metadata. **Project actions → Project settings** links to the OMG specifications
+and exact upstream release source. Imports in the official source reader link to other library files.
 
 To rename a SysML symbol across the project, place the caret on its original name in a declaration
 or reference. Right-click it and choose **Rename symbol**, or press **F2**. If you've already typed

@@ -2,6 +2,11 @@
 .project-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
 .project-form { display: flex; flex-direction: column; gap: 16px; }
 .project-form > .btn { align-self: flex-start; }
+.project-settings { padding: 8px 10px 12px; border-bottom: 1px solid var(--border); }
+.project-settings-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.project-settings :is(h3, h4) { margin: 0; font-size: 12px; }
+.project-settings .project-form { gap: 8px; }
+.project-settings .project-form + .standards-panel { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
 .project-example { display: flex; align-items: center; gap: 20px; justify-content: space-between; padding: 16px 0; border-bottom: 1px solid var(--border); }
 .project-example p { margin: 6px 0 0; color: var(--text-dim); font-size: 12px; }
 .project-example > .btn { flex-shrink: 0; }

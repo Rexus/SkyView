@@ -34,10 +34,10 @@ the intended language version, not proof that the implementation enforces every 
 
 The runtime verifies the installed manifest, JAR and complete library tree against its embedded lock.
 A mismatch is unavailable, never a passing check. Results identify the exact model snapshot, lock and
-SkyView adapter hashes. Open **Standards** in the footer or **Standards & libraries** in Projects to
-see each language edition, its specification link, the bundle's publication date, and its source revision.
-The footer also shows whether the checker is verified and whether the project uses a pin. Copy the
-build report for the exact hashes. A warning icon marks an unavailable checker, and previews are labeled.
+SkyView adapter hashes. In the **Projects** sidebar, open **Project actions → Project settings** to
+see each language edition, its specification link, the bundle's publication date and its source revision.
+The footer shows the active release and marks preview bundles and unavailable checkers. Its tooltip
+reports verification and pin status. Copy the build report for the exact hashes.
 Source edits invalidate model-check results independently of toolchain integrity.
 
 Native project files own model meaning and view JSON owns presentation. The
@@ -104,13 +104,14 @@ project ZIP and records the release tag and exact lock hash. If the destination 
 reports the checker as unavailable for that project. Library navigation, native checks and source
 assistance use the same chosen bundle.
 
-When an administrator has provisioned multiple bundles, open **Standards** in the footer, choose a
-**Project bundle**, then select **Check and switch**. SkyView validates the complete saved project
+When an administrator has provisioned multiple bundles, choose a **Project bundle** in **Project settings**,
+then select **Check and switch**. SkyView validates the complete saved project
 against that bundle before saving the pin. A failed check leaves the prior selection in place and
 shows the project errors. **Build default** clears the explicit pin after the same check.
 
-The footer looks up published standards and stable SkyView releases independently. It labels any
-upstream preview separately. Unreachable listings show **Unknown**. Update checks use a short,
+**Release updates** in **Project settings** lists published standards and stable SkyView releases
+independently. It labels any upstream preview separately. Unreachable listings show **Unknown**.
+Update checks use a short,
 cached request to GitHub for public release metadata. Set `SKYVIEW_OFFLINE=1` on the server to disable
 outbound discovery for air-gapped deployments.
 

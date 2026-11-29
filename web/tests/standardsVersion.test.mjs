@@ -5,7 +5,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
 
-test('footer identifies the running standard and never hides a missing or mismatched checker', async()=>{
+test('Project settings owns bundle switching and the footer reports the active checker status', async()=>{
  const dom=new JSDOM('<div id="root"></div>')
  const saved=new Map()
  for(const name of ['window','document','navigator','HTMLElement','Element','Node','fetch','IS_REACT_ACT_ENVIRONMENT'])saved.set(name,Object.getOwnPropertyDescriptor(globalThis,name))
@@ -35,19 +35,28 @@ test('footer identifies the running standard and never hides a missing or mismat
  let root
  try{
   await build({entryPoints:[fileURLToPath(new URL('../src/components/StandardsVersion.tsx',import.meta.url))],outfile:`${temp}/view.mjs`,bundle:true,packages:'external',format:'esm',platform:'node',jsx:'automatic'})
-  const {createElement,act}=await import('react')
+  const {createElement,act,useState}=await import('react')
   const {createRoot}=await import('react-dom/client')
-  const {default:View}=await import(pathToFileURL(`${temp}/view.mjs`).href)
+  const {default:StandardsVersion,ProjectStandards}=await import(pathToFileURL(`${temp}/view.mjs`).href)
   const host=document.querySelector('#root');root=createRoot(host)
-  await act(async()=>root.render(createElement(View,{projectId:'example'})))
+  function Workbench({sourceBusy=false}){
+   const [info,setInfo]=useState()
+   return [createElement('aside',{key:'settings'},createElement(ProjectStandards,{projectId:'example',onIdentity:setInfo,sourceBusy})),
+    createElement('footer',{key:'status'},createElement(StandardsVersion,{info}))]
+  }
+  await act(async()=>root.render(createElement(Workbench)))
   const badge = () => host.querySelector('[data-testid="standards-version"]')
   assert.equal(badge().textContent.trim(), 'SysML 2.0 · 2026-04')
   assert.match(badge().getAttribute('aria-label'), /KerML 1.0.*Verified locally/)
-  assert.match(badge().title, /Published 2026-05-14/)
-  assert.match(badge().title, /SkyView v0.4.0 available/)
-  assert.equal(host.querySelector('a[href="https://www.omg.org/spec/KerML/1.0/PDF"]').textContent,'formal/26-03-01')
+  assert.equal(badge().tagName,'SPAN')
+  assert.equal(host.querySelector('footer details, footer select, footer [aria-label="Project standards"]'),null)
+  assert.match(host.querySelector('aside').textContent, /Published 2026-05-14.*SkyView update\s+v0.4.0/)
+  assert.equal(host.querySelector('aside a[href="https://www.omg.org/spec/KerML/1.0/PDF"]').textContent,'formal/26-03-01')
   assert.match(host.textContent,/Latest published bundle\s+Unknown/)
   const picker = host.querySelector('select')
+  await act(async()=>root.render(createElement(Workbench,{sourceBusy:true})))
+  assert.equal(picker.disabled,true)
+  await act(async()=>root.render(createElement(Workbench)))
   await act(async()=>{picker.value='2026-09.1'; picker.dispatchEvent(new dom.window.Event('change',{bubbles:true}))})
   const switchBundle = () => act(async()=>host.querySelector('form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})))
   await switchBundle()
@@ -58,12 +67,12 @@ test('footer identifies the running standard and never hides a missing or mismat
   result={...result,state:'unavailable',error:'Checksum mismatch'}
   await act(async()=>window.dispatchEvent(new dom.window.Event('focus')))
   assert.match(badge().getAttribute('aria-label'), /Checker unavailable/)
-  assert.match(badge().title, /Checksum mismatch/)
+  assert.match(host.querySelector('aside [role="alert"]').textContent, /Checksum mismatch/)
   assert.ok(badge().querySelector('svg.status-warning'))
   fail=true
   await act(async()=>window.dispatchEvent(new dom.window.Event('focus')))
   assert.match(host.textContent, /Standards unavailable/)
-  assert.match(badge().title, /Disconnected/)
+  assert.match(host.querySelector('aside [role="alert"]').textContent, /Disconnected/)
  }finally{
   if(root){const {act}=await import('react');await act(async()=>root.unmount())}
   await rm(temp,{recursive:true,force:true});dom.window.close()

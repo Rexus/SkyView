@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { BookOpen, FileCode2, Folder } from 'lucide-react'
 import { getLibraryCatalog, type LibraryCatalog } from '../api'
-import StandardsBundleDetails from './StandardsBundleDetails'
 
 interface Entries {
   directories: Map<string, Entries>
@@ -59,16 +58,13 @@ export default function LibraryNavigator({ onOpen, version }: { onOpen: (file: s
   const tree = useMemo(() => libraryTree((catalog?.files ?? []).filter(file => file.toLowerCase().includes(query))), [catalog, query])
 
   return <details className="project-tree library-navigation" onToggle={event => setOpened(event.currentTarget.open)}>
-    <summary className="explorer-row library-folder"><BookOpen size={14} aria-hidden="true" /> Standards &amp; libraries</summary>
+    <summary className="explorer-row library-folder"><BookOpen size={14} aria-hidden="true" /> Standard libraries</summary>
     {!catalog && !failure && <p className="explorer-message" role="status">Loading standard libraries…</p>}
-    {catalog && <>
-      <StandardsBundleDetails bundle={catalog.bundle} commit={catalog.commit} />
-      {!!catalog.files.length && <>
-        <input className="input input-sm library-filter" aria-label="Find library sources" placeholder="Find library sources…" value={filter}
-          onChange={event => setFilter(event.target.value)} />
-        <div className="project-tree-level"><LibraryEntries entries={tree} expanded={!!query} onOpen={onOpen} /></div>
-        {!tree.directories.size && !tree.files.length && <p className="explorer-message">No matching library files.</p>}
-      </>}
+    {!!catalog?.files.length && <>
+      <input className="input input-sm library-filter" aria-label="Find library sources" placeholder="Find library sources…" value={filter}
+        onChange={event => setFilter(event.target.value)} />
+      <div className="project-tree-level"><LibraryEntries entries={tree} expanded={!!query} onOpen={onOpen} /></div>
+      {!tree.directories.size && !tree.files.length && <p className="explorer-message">No matching library files.</p>}
     </>}
     {(failure || catalog?.error) && <div className="explorer-message">
       <p role="alert">{failure || catalog?.error}</p>

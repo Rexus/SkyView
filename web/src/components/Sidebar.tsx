@@ -5,6 +5,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   CircleCheck,
+  ListTree,
   Search,
   X,
 } from 'lucide-react'
@@ -34,6 +35,8 @@ interface Props {
   selectedId: string | null
   onSelect: (id: string) => void
 }
+
+const partTreeKinds = new Set(['root', 'package', 'part', 'item'])
 
 export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnly = false, controls, canDrag, diagramElementIds }: Props) {
   const [query, setQuery] = useState('')
@@ -71,6 +74,23 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
       .slice(0, 120)
   }, [model, query, partsOnly])
 
+  const branchesInView = useMemo(() => {
+    const branches = new Set<string>()
+    if (!model || !diagramElementIds?.size) return branches
+
+    const parents = new Map(model.elements
+      .filter(element => !partsOnly || partTreeKinds.has(element.kind))
+      .map(element => [element.id, element.parentId]))
+    for (const id of diagramElementIds) {
+      let parent = parents.get(id)
+      while (parent && parents.has(parent) && !branches.has(parent)) {
+        branches.add(parent)
+        parent = parents.get(parent)
+      }
+    }
+    return branches
+  }, [model, diagramElementIds, partsOnly])
+
   const toggle = (id: string) => {
     setExpanded((prev) => {
       const next = new Set(prev)
@@ -103,8 +123,9 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
     const firstIssue = issues.find(issue => issue.severity === 'error') ??
       issues.find(issue => issue.severity === 'warning') ?? issues[0]
     const kind = firstIssue && diagnosticKind(firstIssue)
-    const shown = diagramElementIds?.has(el.id)
-    const description = [shown && 'Shown in the current diagram', kind && `${kind.name}: ${firstIssue.message}`]
+    const shown = diagramElementIds?.has(el.id) && 'Shown in the current diagram'
+    const containsShown = hasKids && !open && branchesInView.has(el.id) && 'Contains elements shown in the current diagram'
+    const description = [shown, containsShown, kind && `${kind.name}: ${firstIssue.message}`]
       .filter(Boolean).join('. ')
     return (
         <div
@@ -130,8 +151,9 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
             {displayName(el)}
             {el.kind !== 'root' && <span className="tree-keyword">«{kindLabel(el).toLowerCase()}»</span>}
           </span>
-          {shown && <span className="tree-in-view" title="Shown in the current diagram" aria-hidden="true">
-            <CircleCheck size={13} />
+          {(shown || containsShown) && <span className="tree-diagram-status" aria-hidden="true">
+            {containsShown && <span className="tree-contains-in-view" title={containsShown}><ListTree size={14} /></span>}
+            {shown && <span className="tree-in-view" title={shown}><CircleCheck size={13} /></span>}
           </span>}
           {kind && (
             <span className={`row-badge diag-icon ${firstIssue.severity}`} title={`${firstIssue.message} · Select to see details`} aria-hidden="true">
@@ -144,8 +166,8 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
   }
 
   function renderNode(el: SysmlElement, depth: number) {
-    if (partsOnly && !['root', 'package', 'part', 'item'].includes(el.kind)) return null
-    const kids = childrenOf(model!, el.id).filter(e => !partsOnly || ['package', 'part', 'item'].includes(e.kind))
+    if (partsOnly && !partTreeKinds.has(el.kind)) return null
+    const kids = childrenOf(model!, el.id).filter(e => !partsOnly || partTreeKinds.has(e.kind))
     return (
       <div key={el.id}>
         {renderRow(el, 4 + depth * 13, kids.length > 0)}
