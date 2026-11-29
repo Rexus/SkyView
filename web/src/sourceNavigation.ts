@@ -48,15 +48,18 @@ export function sourceBreadcrumbs(file: FileResponse, declarations: Declaration[
     const location = symbol?.location
     return symbol && location?.file === file.name && !location.library
       ? [{ from: scope.from, to: scope.to, crumb: {
-          name: symbol.name, path: symbol.qualifiedName, line: location.line, column: location.column,
+          id: symbol.id, name: symbol.name, path: symbol.qualifiedName, line: location.line, column: location.column,
         } }]
       : []
   }).sort((a, b) => a.from - b.from || b.to - a.to) ?? []
   const authored = new Set(saved ? declarations.map(declaration => declaration.id) : [])
   const elements = new Map(saved ? file.model?.elements.map(element => [element.id, element]) : [])
   return (position: number) => {
-    const native = scopes.filter(scope => scope.from <= position && position < scope.to).map(scope => scope.crumb)
-    if (native.length || !saved) return native
+    const native = new Map<number, typeof scopes[number]['crumb']>()
+    for (const scope of scopes) {
+      if (scope.from <= position && position < scope.to) native.set(scope.crumb.id, scope.crumb)
+    }
+    if (native.size || !saved) return [...native.values()]
     const trail = []
     let id = declarationAt(declarations, position)
     const visited = new Set<string>()
@@ -64,7 +67,7 @@ export function sourceBreadcrumbs(file: FileResponse, declarations: Declaration[
       visited.add(id)
       const element = elements.get(id)
       if (!element) break
-      if (element.name) trail.unshift({ name: element.name, path: element.qname, line: element.line, column: element.col })
+      if (element.name) trail.unshift({ id: element.id, name: element.name, path: element.qname, line: element.line, column: element.col })
       id = element.parentId
     }
     return trail

@@ -144,11 +144,10 @@ export default function RequirementsView({ fileName, model, selectedId, onSelect
  return <section className="requirements-workbench" aria-label="Requirements workbench">
   <div className="view-toolbar requirements-titlebar">
    {historyControls}
-   <strong title={fileName}>{fileName.split('/').at(-1)}</strong>
-   <span className="requirements-count" role="status">{filtering ? `${filtered.length} of ` : ''}{rows.length} {rows.length === 1 ? 'requirement' : 'requirements'}</span>
-   <span className="grow" />
-   <button type="button" className="btn btn-sm" disabled={!filtered.length} onClick={exportCSV}><Download size={14} /> Export CSV</button>
    <button type="button" className="btn btn-sm btn-primary" onClick={() => onAddRequirement(selected?.requirement.parentId)}><Plus size={14} /> Add requirement</button>
+   <span className="grow" />
+   <span className="requirements-count" role="status">{filtering ? `${filtered.length} of ` : ''}{rows.length} {rows.length === 1 ? 'requirement' : 'requirements'}</span>
+   <button type="button" className="btn btn-sm" disabled={!filtered.length} onClick={exportCSV}><Download size={14} /> Export CSV</button>
   </div>
   <div className="view-toolbar requirements-toolbar">
    <label className="toolbar-search"><Search size={14} /><input aria-label="Quick filter requirements" placeholder="Filter rows…" value={query}

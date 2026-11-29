@@ -9,7 +9,7 @@ import ConnectorLabel from './ConnectorLabel'
 
 type Point = [number, number]
 type RelationshipGeometry = {
-  kind: string; points?: Point[]; labelPosition?: Point; anchors?: [Point, Point]; gaps?: Point[]; labelLeader?: RouteSegment
+  kind: string; points?: Point[]; editPoints?: Point[]; labelPosition?: Point; anchors?: [Point, Point]; gaps?: Point[]; labelLeader?: RouteSegment
   labelMoved?: boolean; onRouteChange?: ChangeConnectorRoute; onLabelChange?: ChangeConnectorLabel
   movableAttachments?: { source: boolean; target: boolean }
 }
@@ -31,14 +31,15 @@ export default function RelationshipEdge(props: EdgeProps) {
   }, [props.selected])
   const geometry = props.data as RelationshipGeometry
   const [automaticPath, labelX, labelY] = getSmoothStepPath({ ...props, borderRadius: 0 })
-  const points = geometry.points
+  const drawing = geometry.points
+  const points = geometry.editPoints ?? drawing
   const matches = (point: Point | undefined, x: number, y: number) =>
     point && Math.abs(point[0] - x) <= 10 && Math.abs(point[1] - y) <= 10
   const useRoute = points && points.length >= 2 && (!geometry.anchors ||
     (matches(geometry.anchors[0], props.sourceX, props.sourceY) && matches(geometry.anchors[1], props.targetX, props.targetY)))
   const gaps = useRoute && !preview ? geometry.gaps : undefined
-  const maskBounds = gaps?.length && points ? pathBounds(points) : undefined
-  const display = useRoute ? preview ?? points : undefined
+  const maskBounds = gaps?.length && drawing ? pathBounds(drawing) : undefined
+  const display = useRoute ? preview ?? drawing : undefined
   const path = display ? display.map(([x, y], index) => `${index ? 'L' : 'M'}${x} ${y}`).join(' ') : automaticPath
   const text = String(props.label ?? '')
   const movedLabel = preview && !geometry.labelMoved && placeRouteLabels([{ points: preview, text }], [])[0]
@@ -132,7 +133,7 @@ export default function RelationshipEdge(props: EdgeProps) {
         </g>
       })}
       {props.selected && useRoute && geometry.onRouteChange && geometry.movableAttachments &&
-        <ConnectorAttachments id={props.id} source={props.source} target={props.target} points={display ?? points}
+        <ConnectorAttachments id={props.id} source={props.source} target={props.target} points={preview ?? points}
           movable={geometry.movableAttachments} onChange={save} />}
     </g>
   )

@@ -40,9 +40,14 @@ for (const theme of ['light', 'dark']) {
   })
 }
 
-test('light scope frame remains distinct from the drawing canvas', () => {
-  const t = tokens('../../internal/views/diagram.css', 'light')
-  assert.ok(contrast(t['--scope-border'], t['--canvas-surface']) >= 3)
+test('light canvas is brighter than the surrounding panels and keeps a distinct scope frame', () => {
+  const drawing = tokens('../../internal/views/diagram.css', 'light')
+  const workbench = tokens('../src/theme.css', 'light')
+  const canvas = drawing['--canvas-surface']
+  for (const surface of ['--bg-panel', '--bg-panel-2', '--bg-header']) {
+    assert.ok(luminance(canvas) > luminance(workbench[surface]), `canvas is lighter than ${surface}`)
+  }
+  assert.ok(contrast(drawing['--scope-border'], canvas) >= 3)
 })
 
 test('SVG download selects the visible theme without rewriting drawing or project colours', () => {

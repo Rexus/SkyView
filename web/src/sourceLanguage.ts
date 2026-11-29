@@ -1,6 +1,6 @@
 import { foldEffect, foldedRanges, foldService, StreamLanguage, syntaxTree, syntaxTreeAvailable } from '@codemirror/language'
 import type { EditorState, Text } from '@codemirror/state'
-import type { EditorView } from '@codemirror/view'
+import { Decoration, ViewPlugin, type EditorView, type ViewUpdate } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 
 export const keywords = new Set([
@@ -105,40 +105,75 @@ export const sysmlLanguage = StreamLanguage.define({
 })
 
 type FoldRange = { from: number; to: number }
-const documentFolds = new WeakMap<Text, Map<number, FoldRange>>()
+type SourceBlocks = { folds: Map<number, FoldRange>; braces: Map<number, number | null> }
+const documentBlocks = new WeakMap<Text, SourceBlocks>()
 
-function sourceFoldRanges(state: EditorState) {
+function sourceBlocks(state: EditorState): SourceBlocks {
   const { doc } = state
-  let ranges = documentFolds.get(doc)
-  if (!ranges) {
-    ranges = new Map()
-    // A package can close beyond CodeMirror's parsed viewport. Index the complete
-    // token stream once for this buffer so its fold control is available immediately.
-    const tree = syntaxTreeAvailable(state) ? syntaxTree(state) : sysmlLanguage.parser.parse(doc.toString())
-    const openings: number[] = []
-    for (const token = tree.cursor(); token.next();) {
-      if (token.name === 'blockOpen') openings.push(token.to)
-      if (token.name !== 'blockClose') continue
-      const from = openings.pop()
-      if (from === undefined) continue
-      const line = doc.lineAt(from)
-      if (token.from > line.to) ranges.set(line.from, { from, to: token.from })
+  const cached = documentBlocks.get(doc)
+  if (cached) return cached
+  const folds = new Map<number, FoldRange>()
+  const braces = new Map<number, number | null>()
+  // A package can close beyond CodeMirror's parsed viewport. Index the complete
+  // token stream once per buffer for both folding and matching.
+  const tree = syntaxTreeAvailable(state) ? syntaxTree(state) : sysmlLanguage.parser.parse(doc.toString())
+  const openings: number[] = []
+  for (const token = tree.cursor(); token.next();) {
+    if (token.name === 'blockOpen') {
+      openings.push(token.from)
+      braces.set(token.from, null)
     }
-    documentFolds.set(doc, ranges)
+    if (token.name !== 'blockClose') continue
+    const opening = openings.pop()
+    braces.set(token.from, opening ?? null)
+    if (opening === undefined) continue
+    braces.set(opening, token.from)
+    const from = opening + 1
+    const line = doc.lineAt(from)
+    if (token.from > line.to) folds.set(line.from, { from, to: token.from })
   }
-  return ranges
+  const blocks = { folds, braces }
+  documentBlocks.set(doc, blocks)
+  return blocks
 }
 
-export const sysmlFolding = foldService.of((state, lineStart) => sourceFoldRanges(state).get(lineStart) ?? null)
+export const sysmlFolding = foldService.of((state, lineStart) => sourceBlocks(state).folds.get(lineStart) ?? null)
+
+const matchingBrace = Decoration.mark({ class: 'cm-matchingBracket' })
+const unmatchedBrace = Decoration.mark({ class: 'cm-nonmatchingBracket' })
+
+function braceDecorations(state: EditorState) {
+  const { from, to } = state.selection.main
+  if (to - from > 1) return Decoration.none
+  const { braces } = sourceBlocks(state)
+  const position = from === to && braces.has(from - 1) ? from - 1 : from
+  const partner = braces.get(position)
+  if (partner === undefined) return Decoration.none
+  if (partner === null) return Decoration.set(unmatchedBrace.range(position, position + 1))
+  return Decoration.set([matchingBrace.range(position, position + 1), matchingBrace.range(partner, partner + 1)], true)
+}
+
+export const sysmlBraceMatching = ViewPlugin.fromClass(class {
+  decorations
+
+  constructor(view: EditorView) {
+    this.decorations = braceDecorations(view.state)
+  }
+
+  update(update: ViewUpdate) {
+    if (update.docChanged || update.selectionSet) this.decorations = braceDecorations(update.state)
+  }
+}, { decorations: plugin => plugin.decorations })
 
 export function sourceFoldState(state: EditorState) {
-  const ranges = sourceFoldRanges(state)
-  if (!ranges.size) return 'none'
-  return foldedRanges(state).size >= ranges.size ? 'folded' : 'expanded'
+  const foldable = sourceBlocks(state).folds.size
+  const folded = foldedRanges(state).size
+  if (!folded) return foldable ? 'expanded' : 'none'
+  return folded >= foldable ? 'folded' : 'partial'
 }
 
 export function foldAllSource(view: EditorView): boolean {
-  const ranges = [...sourceFoldRanges(view.state).values()].sort((a, b) => a.from - b.from)
+  const ranges = [...sourceBlocks(view.state).folds.values()].sort((a, b) => a.from - b.from)
   if (!ranges.length) return false
   view.dispatch({ effects: ranges.map(range => foldEffect.of(range)) })
   return true

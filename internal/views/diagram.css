@@ -1,7 +1,7 @@
 /* Shared by native glyphs, the interactive canvas and standalone SVG exports. */
 :root, :root[data-theme="light"] {
-  --canvas-surface: #eeeee9;
-  --grid-line: #d7dcd6;
+  --canvas-surface: #fcfcf9;
+  --grid-line: #e6e9e4;
   --scope-border: #7a8887;
   --scope-caption: #ffffff;
   --diagram-paper: #ffffff;
@@ -10,7 +10,7 @@
   --diagram-hover: #f7faf9;
   --relationship-stroke: #617178;
   --relationship-label: #617178;
-  --relationship-label-background: #eeeee9;
+  --relationship-label-background: var(--canvas-surface);
 }
 
 :root[data-theme="dark"] {
@@ -24,5 +24,4 @@
   --diagram-hover: #dbdbdb;
   --relationship-stroke: #c5c7bf;
   --relationship-label: #cdcec8;
-  --relationship-label-background: hsl(45 1% 24%);
 }

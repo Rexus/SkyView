@@ -1,10 +1,10 @@
 import { useState, type ReactNode, type Ref } from 'react'
-import { ArrowRight, Box, FolderOpen, Layers, List, Settings2 } from 'lucide-react'
+import { ArrowRight, Box, FolderOpen, Layers, List, Plus, Settings2 } from 'lucide-react'
 import type { FileInfo, FileResponse } from '../types'
 import type { ModelViews } from '../modelViews'
 import type { LayoutDraft } from '../diagramTabs'
 import type { CustomViewActions } from './CustomViews'
-import { byId, displayName, kindLabel } from '../utils'
+import { byId, displayName, isContainer, kindLabel } from '../utils'
 import ActionMenu from './ActionMenu'
 import ProjectMap, { type OpenModel } from './ProjectMap'
 import Sidebar from './Sidebar'
@@ -17,6 +17,8 @@ export type SettingsPage = 'colours' | 'layout'
 interface Props {
   hidden?: boolean
   canDragElements?: boolean
+  diagramElementIds?: ReadonlySet<string>
+  onAddElement?: (parent?: string) => void
   panel: NavigatorPanel
   onPanel: (panel: NavigatorPanel) => void
   files: FileInfo[]
@@ -43,12 +45,12 @@ interface Props {
 }
 
 const panels = [
-  ['projects', 'Projects', FolderOpen], ['elements', 'Elements', Layers],
+  ['projects', 'Projects', FolderOpen], ['elements', 'Model elements', Layers],
   ['properties', 'Properties', List], ['settings', 'Settings', Settings2],
 ] as const
 
 export default function WorkbenchSidebar({
-  hidden, canDragElements, panel, onPanel, files, file, view, catalog, catalogError, layoutDrafts, sourceDirty, paletteDirty, selectedId, onSelect, onOpenFile,
+  hidden, canDragElements, diagramElementIds, onAddElement, panel, onPanel, files, file, view, catalog, catalogError, layoutDrafts, sourceDirty, paletteDirty, selectedId, onSelect, onOpenFile,
   settingsHost, settingsPage, onSettingsPage, actions, projectBar, modelActions, colourSettings, propertiesDock, onOpenLibrary, standardsVersion,
 }: Props) {
   const [partsOnly, setPartsOnly] = useState(false)
@@ -64,7 +66,7 @@ export default function WorkbenchSidebar({
           const changed = name === 'projects' ? projectsDirty : name === 'settings' && paletteDirty
           return <button type="button" key={name} id={`navigator-${name}`} aria-pressed={panel === name}
             aria-controls={name === 'properties' ? 'properties-panel' : undefined}
-            aria-label={name === 'elements' ? 'Model elements' : title}
+            aria-label={title}
             aria-description={changed ? 'Unsaved changes' : undefined} onClick={() => onPanel(name)}>
             <Icon size={14} aria-hidden="true" /><span>{title}</span>{changed && <UnsavedDot />}
           </button>
@@ -78,15 +80,19 @@ export default function WorkbenchSidebar({
       </div>
       <div className="workbench-panel elements-panel" hidden={!openElements}>
         <Sidebar canDrag={canDragElements} model={file?.model ?? null} fileKey={file?.name ?? ''} selectedId={selectedId}
-          onSelect={onSelect} partsOnly={partsOnly} controls={
+          diagramElementIds={diagramElementIds} onSelect={onSelect} partsOnly={partsOnly} controls={<>
+            <button type="button" className="icon-button tooltip" aria-label="Add element" data-tip="Add element"
+              disabled={!onAddElement} onClick={() => onAddElement?.(selected && (isContainer(selected) ? selected.id : selected.parentId))}>
+              <Plus size={15} aria-hidden="true" />
+            </button>
             <ActionMenu label="Element actions" iconOnly>
               <button type="button" aria-pressed={partsOnly} onClick={() => setPartsOnly(value => !value)}>
                 {partsOnly ? 'Show all elements' : 'Show parts and items'}
               </button>
-              <button disabled={!actions || !selected || !canPlaceElement(selected)}
-                onClick={() => selected && actions?.addElement(selected.id)}><Box size={14} /> Add selected to view</button>
+              <button disabled={!actions || !selected || !canPlaceElement(selected) || diagramElementIds?.has(selected.id)}
+                onClick={() => selected && actions?.addElement(selected.id)}><Box size={14} /> Place selected in view</button>
             </ActionMenu>
-          } />
+          </>} />
         {openElements && file && <Relationships model={file.model} onSelect={onSelect} />}
         {openElements && file && <ElementMetadata file={file} element={selected} />}
       </div>

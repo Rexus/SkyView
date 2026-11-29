@@ -20,20 +20,35 @@ export const genericHandles = (node: string) => sides.flatMap(side =>
   (['source', 'target'] as const).map(type => ({ side, type, id: genericHandle(node, type, side) })),
 )
 
-function endpoint(node: string, box: NodeGeometry, handle: string | null | undefined, type: End, side: RouteSide) {
+export function portHandle(id: string, end: End, side: 'left' | 'right') {
+  if (end === 'source' && side === 'right') return `${id}-out`
+  if (end === 'target' && side === 'left') return `${id}-in`
+  return `${end}:${id}:${side}`
+}
+
+function endpoint(node: string, box: NodeGeometry, handle: string | null | undefined, type: End, side: RouteSide, portSide?: 'left' | 'right') {
   const port = box.glyph.ports.find(port => handle === `${port.id}-${type === 'source' ? 'out' : 'in'}`)
   if (handle && handle !== genericHandle(node, type, type === 'source' ? 'right' : 'left') && !port) return undefined
-  const realSide = port ? type === 'source' ? 'right' : 'left' : side
+  const nativeSide = portSide ?? (type === 'source' ? 'right' : 'left')
+  const realSide = port ? nativeSide : side
   const base = anchor(box, realSide, port?.y)
   return {
     group: JSON.stringify([node, realSide, port?.id]), box, base, port, fixed: !!port, side: realSide,
-    handle: port ? handle! : genericHandle(node, type, side),
+    handle: port ? portHandle(port.id, type, nativeSide) : genericHandle(node, type, side),
     points: approachPoint(base, realSide) as Point[],
   }
 }
 
 type Endpoint = NonNullable<ReturnType<typeof endpoint>>
 type PortBranch = { end: Endpoint; peer: Endpoint }
+
+function portSides(a: NodeGeometry, b: NodeGeometry): ['left' | 'right', 'left' | 'right'] {
+  if (a.x + a.width <= b.x) return ['right', 'left']
+  if (b.x + b.width <= a.x) return ['left', 'right']
+  // Stacked cards can run alongside one another on the side of the peer.
+  const side = a.x + a.width / 2 <= b.x + b.width / 2 ? 'left' : 'right'
+  return [side, side]
+}
 
 function distribute(branches: PortBranch[]) {
   if (branches.length < 2) return
@@ -43,9 +58,12 @@ function distribute(branches: PortBranch[]) {
   const verticalOffset = ({ peer }: PortBranch) => peer.base[1] - y
   const bearing = (branch: PortBranch) =>
     Math.atan2(Math.abs(verticalOffset(branch)), (branch.peer.base[0] - x) * outward)
-  // Keep the branch nearest the outward axis straight. The other branches
-  // leave toward their peers so a line arriving from above stays above it.
+  // Give the most aligned branch the straight approach. The rest share a
+  // junction and change angle as their ports move away from that axis.
   const [, ...angled] = branches.sort((a, b) => bearing(a) - bearing(b))
+  const gaps = branches.map(branch => (branch.peer.base[0] - x) * outward).filter(gap => gap > 0)
+  const reach = Math.min(28, ...gaps.map(gap => gap / 2 - 8))
+  if (reach < 8) return
   const above: PortBranch[] = [], below: PortBranch[] = []
   for (const branch of angled) {
     const offset = verticalOffset(branch)
@@ -54,13 +72,17 @@ function distribute(branches: PortBranch[]) {
     lane.push(branch)
   }
   for (const lane of [above, below]) {
+    if (!lane.length) continue
     lane.sort((a, b) => Math.abs(verticalOffset(a)) - Math.abs(verticalOffset(b)))
-    const spacing = Math.min(11, 22 / lane.length)
-    for (const [index, { end }] of lane.entries()) {
-      const distance = spacing * (index + 1)
+    const spacing = Math.min(5, 48 / lane.length)
+    const scale = 48 / Math.max(48, Math.abs(verticalOffset(lane.at(-1) ?? branches[0])))
+    let previous = 0
+    for (const [index, branch] of lane.entries()) {
+      const desired = Math.abs(verticalOffset(branch)) * scale
+      const distance = Math.min(48 - spacing * (lane.length - index - 1), Math.max(previous + spacing, desired))
       const offset = lane === above ? -distance : distance
-      const point = (normal: number, tangent: number): Point => [x + outward * normal, y + tangent]
-      end.points = [base, point(8, 0), point(8 + distance, offset), point(14 + distance, offset)]
+      branch.end.points = [base, [x + outward * 8, y], [x + outward * (8 + reach), y + offset]]
+      previous = distance
     }
   }
 }
@@ -75,9 +97,14 @@ export function routeModelEdges(edges: Edge[], boxes: Map<string, NodeGeometry>,
     const a = boxes.get(edge.source), b = boxes.get(edge.target)
     if (!a || !b) return undefined
     const [from, to] = a === b ? ['right', 'bottom'] as const : facingSides(a, b)
-    const source = endpoint(edge.source, a, edge.sourceHandle, 'source', from)
-    const target = endpoint(edge.target, b, edge.targetHandle, 'target', to)
+    let source = endpoint(edge.source, a, edge.sourceHandle, 'source', from)
+    let target = endpoint(edge.target, b, edge.targetHandle, 'target', to)
     if (!source || !target) return undefined
+    if (source.port && target.port && a !== b) {
+      const [start, end] = portSides(a, b)
+      source = endpoint(edge.source, a, edge.sourceHandle, 'source', from, start)!
+      target = endpoint(edge.target, b, edge.targetHandle, 'target', to, end)!
+    }
     for (const [end, peer] of [[source, target], [target, source]]) {
       if (!end.port) continue
       const group = groups.get(end.group) ?? []
@@ -87,29 +114,41 @@ export function routeModelEdges(edges: Edge[], boxes: Map<string, NodeGeometry>,
     return { source, target }
   })
   for (const group of groups.values()) distribute(group)
+  const reserveRoute = (points: Point[], pair: { source: Endpoint; target: Endpoint }) => {
+    // The first eight units are a junction only for branches of the same port.
+    const lines = segments(points)
+    for (const [end, i, j] of [[pair.source, 0, 0], [pair.target, lines.length - 1, 1]] as const) {
+      if (!end.port || (groups.get(end.group)?.length ?? 0) < 2) continue
+      const line = lines[i], at = line[j], next = line[1 - j]
+      if (at[1] === next[1]) line[j] = [at[0] + Math.sign(next[0] - at[0]) * Math.min(8, Math.abs(next[0] - at[0])), at[1]]
+    }
+    occupied.push(...lines.filter(([a, b]) => !samePoint(a, b) && (a[0] === b[0] || a[1] === b[1])))
+    used.push(points[0], points.at(-1)!)
+  }
   const paths = ends.map((pair, i): Point[] => {
     const edge = edges[i], points = overrides[edge.id]
     if (!pair || !Array.isArray(points) || !clearConnector(points, obstacles)) return []
     const { source, target } = pair
     const from = attachmentSide(points[0], source.box), to = attachmentSide(points.at(-1)!, target.box)
-    if (!from || !to || (source.port && !samePoint(points[0], source.base)) ||
-        (target.port && !samePoint(points.at(-1), target.base))) return []
-    ends[i] = {
-      source: source.port ? source : endpoint(edge.source, source.box, edge.sourceHandle, 'source', from)!,
-      target: target.port ? target : endpoint(edge.target, target.box, edge.targetHandle, 'target', to)!,
-    }
-    occupied.push(...orthogonalSegments(points))
-    used.push(points[0], points.at(-1)!)
+    if (!from || !to) return []
+    const restoredSource = endpoint(edge.source, source.box, edge.sourceHandle, 'source', from,
+      from === 'left' || from === 'right' ? from : undefined)!
+    const restoredTarget = endpoint(edge.target, target.box, edge.targetHandle, 'target', to,
+      to === 'left' || to === 'right' ? to : undefined)!
+    if (source.port && !samePoint(points[0], restoredSource.base) ||
+        target.port && !samePoint(points.at(-1), restoredTarget.base)) return []
+    ends[i] = { source: restoredSource, target: restoredTarget }
+    reserveRoute(points, ends[i]!)
     return points
   })
-  const order = ends.flatMap((pair, i) => pair ? [{ i, pair, distance: centerDistance(pair.source.box, pair.target.box) }] : [])
-    .sort((a, b) => a.distance - b.distance)
+  const order = ends.flatMap((pair, i) => pair ? [{ i, pair, aligned: straightPorts(pair), distance: centerDistance(pair.source.box, pair.target.box) }] : [])
+    .sort((a, b) => Number(b.aligned) - Number(a.aligned) || a.distance - b.distance)
   for (const { i, pair } of order) {
     if (paths[i].length) continue
     const edge = edges[i]
     const { source, target } = pair
     // Give shorter relationships the direct lane before routing longer branches.
-    const sides = routeSides(source.box, target.box)
+    const sides = source.port && target.port ? [] : routeSides(source.box, target.box)
     const candidates = [pair, ...sides.map(([from, to]) => {
       const a = source.port ? source : endpoint(edge.source, source.box, edge.sourceHandle, 'source', from)!
       const b = target.port ? target : endpoint(edge.target, target.box, edge.targetHandle, 'target', to)!
@@ -127,13 +166,23 @@ export function routeModelEdges(edges: Edge[], boxes: Map<string, NodeGeometry>,
     const bounds = routingBounds(source.box, target.box)
     const local = obstacles.filter(box => box.x < bounds.x + bounds.width && box.x + box.width > bounds.x &&
       box.y < bounds.y + bounds.height && box.y + box.height > bounds.y)
-    const best = bestConnector(options.map(ends => ({ ends, source: ends.source.points, target: ends.target.points })),
-      local, bounds, occupied)
+    const pairs = options.map(ends => ({ ends, source: ends.source.points, target: ends.target.points }))
+    if (source.port && target.port && source.side === target.side &&
+      groups.get(source.group)?.length === 1 && groups.get(target.group)?.length === 1) {
+      const other = source.side === 'left' ? 'right' : 'left'
+      const a = endpoint(edge.source, source.box, edge.sourceHandle, 'source', other, other)!
+      const b = endpoint(edge.target, target.box, edge.targetHandle, 'target', other, other)!
+      pairs.push({ ends: { source: a, target: b }, source: a.points, target: b.points })
+    }
+    const best = bestConnector(pairs, local, bounds, occupied) ?? (source.points.length > 2 || target.points.length > 2
+      ? bestConnector(pairs.map(pair => ({ ...pair,
+        source: pair.source.length > 2 ? approachPoint(source.base, source.side) : pair.source,
+        target: pair.target.length > 2 ? approachPoint(target.base, target.side) : pair.target,
+      })), local, bounds, occupied) : undefined)
     if (!best) continue
     paths[i] = best.points
     ends[i] = best.pair.ends
-    occupied.push(...orthogonalSegments(best.points))
-    used.push(best.points[0], best.points.at(-1)!)
+    reserveRoute(best.points, best.pair.ends)
   }
   const labels = placeRouteLabels(paths.map((points, i) => ({
     points, text: String(edges[i].label ?? ''), fixed: labelOverrides[edges[i].id], showLeader: true,
@@ -152,11 +201,14 @@ export function routeModelEdges(edges: Edge[], boxes: Map<string, NodeGeometry>,
   })
 }
 
+function straightPorts({ source, target }: { source: Endpoint; target: Endpoint }) {
+  return source.fixed && target.fixed && source.points.length === 2 && target.points.length === 2 &&
+    source.base[1] === target.base[1] && source.side !== target.side
+}
+
 function centerDistance(a: RouteBox, b: RouteBox) {
  return Math.abs(a.x + a.width / 2 - b.x - b.width / 2) + Math.abs(a.y + a.height / 2 - b.y - b.height / 2)
 }
-
-const orthogonalSegments = (points: Point[]) => segments(points).filter(([a, b]) => a[0] === b[0] || a[1] === b[1])
 
 function crossingGaps(paths: Point[][]): Point[][] {
   const vertical: { x: number; top: number; bottom: number; route: number }[] = []

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronRight, Ellipsis, FileCode2, Folder, Network, PanelsTopLeft } from 'lucide-react'
 import { downloadUrl, getFile } from '../api'
 import { useModelViews, type ModelViews } from '../modelViews'
-import type { FileInfo, FileResponse, SysmlModel } from '../types'
+import type { FileInfo, FileResponse, SysmlElement, SysmlModel } from '../types'
 import { displayName } from '../utils'
 import { layoutDirty, type LayoutDraft } from '../diagramTabs'
 import UnsavedDot from './UnsavedDot'
@@ -109,6 +109,30 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
   </div>
 }
 
+function PackageEntry({ element, file, onOpen, onMenu, children }: {
+  element: SysmlElement
+  file: string
+  onOpen: OpenModel
+  onMenu: (menu: ProjectMenu) => void
+  children?: ReactNode[]
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const name = displayName(element)
+  return <>
+    <div className="model-tree-line package-tree-line">
+      {!!children?.length && <button type="button" className="tree-toggle" aria-expanded={expanded}
+        aria-label={(expanded ? 'Collapse ' : 'Expand ') + name} onClick={() => setExpanded(value => !value)}>
+        {expanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+      </button>}
+      <button type="button" className="explorer-row" title={element.qname}
+        onClick={() => onOpen(file, null, element.id)} {...tabActions({ file, element: element.id }, onMenu, onOpen)}>
+        <Folder size={14} aria-hidden="true" /><span>{name}</span>
+      </button>
+    </div>
+    {expanded && <div className="project-tree-level">{children}</div>}
+  </>
+}
+
 function Packages({ model, file, onOpen, onMenu }: {
   model: SysmlModel
   file: string
@@ -124,15 +148,10 @@ function Packages({ model, file, onOpen, onMenu }: {
     else map.set(parent, [element])
   }
   function rows(parent: string): ReactNode[] | undefined {
-    return map.get(parent)?.map(element => {
-      const children = rows(element.id)
-      const pick = <button type="button" key={element.id} className="explorer-row" title={element.qname}
-        onClick={() => onOpen(file, null, element.id)} {...tabActions({ file, element: element.id }, onMenu, onOpen)}><Folder size={14} /><span>{displayName(element)}</span></button>
-      return children?.length ? <details key={element.id}>
-        <summary className="explorer-row" title={element.qname}>{displayName(element)}</summary>
-        <div className="project-tree-level">{pick}{children}</div>
-      </details> : pick
-    })
+    return map.get(parent)?.map(element =>
+      <PackageEntry key={element.id} element={element} file={file} onOpen={onOpen} onMenu={onMenu}>
+        {rows(element.id)}
+      </PackageEntry>)
   }
   const packages = rows(model.rootId)
   return packages?.length ? <details open>

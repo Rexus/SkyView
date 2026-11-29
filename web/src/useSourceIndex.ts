@@ -47,7 +47,7 @@ export function useSourceIndex(document: string, saved: boolean, provider?: Prov
 
   useEffect(() => {
     if (!load.current) return
-    const timer = window.setTimeout(() => { void indexFor(document).catch(() => {}) }, saved ? 250 : 1500)
+    const timer = window.setTimeout(() => { void indexFor(document).catch(() => {}) }, saved ? 0 : 1500)
     return () => {
       window.clearTimeout(timer)
       abortIndex()

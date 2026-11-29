@@ -25,9 +25,9 @@ The original [logo asset](../web/public/skyview.svg) is shared by the README, ap
 loading and empty-workspace states, build-information panel and browser icon. The header uses
 the compact label **SysML v2 design tool**. The welcome and build-information areas show the
 full product description below; `BrandMark.tsx` owns the shared in-app wording and logo component.
-Its ink background and pale nodes keep the mark legible in
-both light and dark themes; surrounding text follows the selected theme. Keep the emblem's
-proportions and colours intact, with no additional tile, shadow or gradient behind it.
+Its sky-blue field, pale cyan and white nodes, and fine white connectors keep the mark clear at
+header size in both themes. Use the same asset and palette in both modes; surrounding text follows
+the selected theme. Preserve its proportions, with no additional tile, shadow or gradient behind it.
 The opening description is **An open-source graphical design tool for SysML v2**, supported by
 **Create, visualize, edit and validate system models in your browser.** Describe SkyView as a tool
 for working graphically on native SysML v2 models. Diagrams, requirements tables and source editing
@@ -37,8 +37,9 @@ Brand colours identify SkyView, while the project keyword palette continues to o
 
 **Graphite Paper** gives SkyView a drafting-table appearance: neutral surfaces, compact controls
 and restrained blue/cyan accents that belong with its name and emblem. Light mode uses a light top
-bar, warm off-white canvas, white detail compartments and a white code editing surface. Dark
-mode uses neutral graphite panels and a charcoal canvas, with lighter grey detail compartments.
+bar, a warm off-white canvas lighter than the surrounding panels, white detail compartments and a white
+code editing surface. Dark mode uses neutral graphite panels and a charcoal canvas, with lighter grey
+detail compartments.
 Blue/cyan identifies links, actions, selection and focus. Keyword colours distinguish model
 elements in both themes.
 The app-version control uses compact status tags: green **Official** for a verified stable release,
@@ -46,7 +47,7 @@ blue **Preview** for a verified prerelease, and red **Unofficial** for local or 
 label with its semantic foreground and soft surface; colour alone must not convey release status.
 
 The shared controls use 3px corners, navigation uses 8px outer padding, and the diagram has a 40px
-square grid. Dark diagrams pair a charcoal canvas with neutral light-gray compartments.
+square grid with low-contrast lines. Dark diagrams pair a charcoal canvas with neutral light-gray compartments.
 The project keyword palette supplies the same colours in light and dark themes.
 Fine orthogonal connectors use dark grey in light mode and light grey on charcoal.
 Light-mode scope frames use a stronger graphite outline with a closed caption border. Warning
@@ -112,12 +113,25 @@ toggles it, and SkyView remembers your choice. The sidebar slides in and out and
 browser’s reduced-motion setting. The diagram toolbar groups **Undo**, **Redo**,
 **Save views** for saved views, and **Auto layout** beside the selector. Find **Layout properties**
 under **…**. The **Overview map** starts visible and remembers your choice for the browser tab session. Expand a file in the project map
-to find its packages and views. **Diagram**, **Split** and **Code** sit together in that order,
+to find its packages and views. Open a package diagram by selecting its name and use the chevron
+beside it to browse nested packages. **Diagram**, **Split** and **Code** sit together in that order,
 followed by **Grid** and **Requirements**. Refresh restores the active mode and open tabs in the
 same browser tab. [Model tab behavior](shared-presentation.md#open-related-diagrams)
-**Split** puts the code editor and the selected diagram side by side. The Code toolbar begins with a
-fold toggle above the line-number gutter, then **Undo**, **Redo**, **Revert** and **Save** on the
-left. The file name, sync status and line count sit on the right.
+
+**Model elements** follows source ownership. Use **+** to create an element in the SysML file, or
+drag an existing element onto the diagram. A check beside a row marks a card, port, or connector
+shown in the current diagram. The check also appears in tree search results.
+**Grid** is the model-wide table for comparing and editing names, types, values, and documentation.
+Its edit history and creation actions are on the left, with search, kind filter, and row count on the right.
+**Requirements** follows the same order for edit history and **Add requirement**, with its count and
+CSV export on the right. The table filters and column controls occupy their own row.
+
+**Split** puts the code editor and the selected diagram side by side. The Code toolbar begins with
+**Unfold all** and **Fold all** above the line-number gutter, then **Undo**, **Redo**, **Revert** and **Save** on the
+left. The sync status and line count sit on the right. Keep **History** at the right edge of any
+toolbar that offers saved versions, including the Code pane in **Split**. The file name and current
+declaration sit in a separate breadcrumb row above the code. Narrow Code panes use icons with
+tooltips for **Revert**, **Save**, and **History**.
 With an element selected in the diagram, **Code** and **Split** scroll to its declaration in the
 saved model and shade its lines as a block.
 Moving the caret follows the enclosing element. Use the arrows beside the line numbers to fold

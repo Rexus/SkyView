@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -19,32 +21,77 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	files, err := s.nativeSnapshot(name, req.Content)
+	files, err := s.nativeSnapshot(name, nil)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), nil)
 		return
+	}
+	saved := true
+	if req.Content != nil && *req.Content != files[name] {
+		saved = *req.Content == strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(files[name])
+		files[name] = *req.Content
+		if err = standards.ValidateSnapshot(files); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error(), nil)
+			return
+		}
 	}
 	runner, err := s.projectRunner()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
 		return
 	}
-	index, err := runner.IndexSource(r.Context(), files, name)
-	writeSourceIndex(w, index, err)
+	key := sourceIndexKey{project: s, runner: runner, file: name, snapshot: sourceIndexSnapshot(files)}
+	writeSourceIndex(w, r.Context(), key, saved, func(ctx context.Context) (standards.SourceIndex, error) {
+		return runner.IndexSource(ctx, files, name)
+	})
 }
 
-func writeSourceIndex(w http.ResponseWriter, index standards.SourceIndex, err error) {
-	if err != nil {
-		if errors.Is(err, standards.ErrBusy) {
-			w.Header().Set("Retry-After", "1")
-			writeError(w, http.StatusTooManyRequests, err.Error(), nil)
+func writeSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceIndexKey, saved bool, load func(context.Context) (standards.SourceIndex, error)) {
+	encode := func(ctx context.Context) ([]byte, error) {
+		index, err := load(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(index)
+	}
+	payload := editorIndexes.lookup(key)
+	if payload == nil && !saved {
+		var err error
+		payload, err = encode(ctx)
+		if err != nil {
+			writeSourceIndexError(w, err)
 			return
 		}
-		writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
-		return
+		editorIndexes.remember(key, payload)
+	} else {
+		if payload == nil {
+			var err error
+			payload, err = editorIndexes.buildSaved(ctx, key, encode)
+			if err != nil {
+				if ctx.Err() == nil {
+					writeSourceIndexError(w, err)
+				}
+				return
+			}
+		}
+		identity := key.runner.Identity()
+		if identity.State != "verified" {
+			writeError(w, http.StatusServiceUnavailable, identity.Error, nil)
+			return
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, index)
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = w.Write(payload)
+}
+
+func writeSourceIndexError(w http.ResponseWriter, err error) {
+	if errors.Is(err, standards.ErrBusy) {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, err.Error(), nil)
+		return
+	}
+	writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
 }
 
 func (s *Server) handleLibraryCatalog(w http.ResponseWriter, r *http.Request) {
@@ -81,8 +128,10 @@ func (s *Server) handleLibrarySourceIndex(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
 		return
 	}
-	index, err := runner.IndexLibrarySource(r.Context(), r.URL.Query().Get("file"))
-	writeSourceIndex(w, index, err)
+	name := r.URL.Query().Get("file")
+	writeSourceIndex(w, r.Context(), sourceIndexKey{runner: runner, file: name}, true, func(ctx context.Context) (standards.SourceIndex, error) {
+		return runner.IndexLibrarySource(ctx, name)
+	})
 }
 
 func (s *Server) handleReadLibrarySource(w http.ResponseWriter, r *http.Request) {

@@ -50,7 +50,7 @@ export default function SourceReferenceDocument({ location, read, onNavigate, on
     {error ? <p role="alert">{error}</p> : content === undefined ? <p role="status">Loading source…</p> :
       <div className="source-editor source-reference-editor">
         <CodeMirror value={content} theme="none" height="100%" readOnly extensions={extensions}
-          basicSetup={{ autocompletion: false, highlightActiveLine: true, foldGutter: !metadata }}
+          basicSetup={{ autocompletion: false, highlightActiveLine: true, foldGutter: !metadata, bracketMatching: metadata }}
           onCreateEditor={setEditor} />
       </div>}
     {indexing && indexStatus === 'loading' && <p className="explorer-message" role="status">Indexing references…</p>}

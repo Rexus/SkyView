@@ -87,12 +87,23 @@ export function getLibrarySourceIndex(file: string, signal: AbortSignal): Promis
 }
 
 async function retrySourceIndex(load: () => Promise<SourceIndex>, signal: AbortSignal) {
-  for (let attempt = 0; ; attempt++) {
+  // A saved index may still be running after the original editor was closed.
+  const retryUntil = Date.now() + 120_000
+  for (;;) {
     signal.throwIfAborted()
     try { return await load() }
     catch (error) {
-      if (!(error instanceof ApiError) || error.status !== 429 || attempt >= 8) throw error
-      await new Promise(resolve => setTimeout(resolve, 1000))
+      if (!(error instanceof ApiError) || error.status !== 429 || Date.now() >= retryUntil) throw error
+      signal.throwIfAborted()
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(wake, 1000)
+        function wake() {
+          clearTimeout(timer)
+          signal.removeEventListener('abort', wake)
+          resolve()
+        }
+        signal.addEventListener('abort', wake, { once: true })
+      })
     }
   }
 }
@@ -211,28 +222,32 @@ export function addSatisfy(name: string, link: NewSatisfy): Promise<FileResponse
   })
 }
 
-const arrangementWrites = new Map<string, Promise<void>>()
+const layoutWrites = new Map<string, Promise<void>>()
 
 export async function getLayout(name: string): Promise<LayoutFile> {
-  await arrangementWrites.get(name)?.catch(() => {})
+  await layoutWrites.get(name)?.catch(() => {})
   return request<LayoutFile>(`/files/${encodeURIComponent(name)}/layout`)
 }
 
-export function rememberLayoutArrangement(name: string, scope: string, arrangement: LayoutChoice): Promise<void> {
-  const previous = arrangementWrites.get(name) ?? Promise.resolve()
-  const write = previous.catch(() => {}).then(() => request<void>(`/files/${encodeURIComponent(name)}/layout`, {
-    method: 'PATCH',
-    body: JSON.stringify({ scope, arrangement: { ...arrangement, pattern: arrangement.pattern ?? 'flow' } }),
-    keepalive: true,
-  }))
-  arrangementWrites.set(name, write)
-  const clear = () => { if (arrangementWrites.get(name) === write) arrangementWrites.delete(name) }
+function writeLayout(name: string, init: RequestInit): Promise<void> {
+  const previous = layoutWrites.get(name) ?? Promise.resolve()
+  const write = previous.catch(() => {}).then(() => request<void>(`/files/${encodeURIComponent(name)}/layout`, init))
+  layoutWrites.set(name, write)
+  const clear = () => { if (layoutWrites.get(name) === write) layoutWrites.delete(name) }
   void write.then(clear, clear)
   return write
 }
 
+export function rememberLayoutArrangement(name: string, scope: string, arrangement: LayoutChoice): Promise<void> {
+  return writeLayout(name, {
+    method: 'PATCH',
+    body: JSON.stringify({ scope, arrangement: { ...arrangement, pattern: arrangement.pattern ?? 'flow' } }),
+    keepalive: true,
+  })
+}
+
 export function putLayout(name: string, layout: LayoutFile): Promise<void> {
-  return request<void>(`/files/${encodeURIComponent(name)}/layout`, {
+  return writeLayout(name, {
     method: 'PUT',
     body: JSON.stringify(layout),
   })

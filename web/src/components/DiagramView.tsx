@@ -11,6 +11,7 @@ import { canPlaceElement, type DropPosition } from '../elementDrag'
 import { visibleOwner } from '../sourceNavigation'
 import { routeModelEdges } from '../modelDiagramRouting'
 import { attachmentSide, clearConnector, samePoint, type RouteEdits } from '../connectorRoutes'
+import { emptyMoves, stepMoves, type BoxPositions, type MoveHistoryActions, type PlacementHistory } from '../layoutMoveHistory'
 import type { Point } from '../sharedViews'
 import { Link2, Plus } from 'lucide-react'
 import { API_BASE, PALETTE_PREVIEW_HEADER, getLayout, putLayout, rememberLayoutArrangement } from '../api'
@@ -52,9 +53,13 @@ interface Props {
   split?: boolean
   navigation?: ReactNode
   historyControls?: ReactNode
+  placementHistories?: Record<string, PlacementHistory>
+  onPlacementHistoryChange: (file: string, scope: string, update: (history: PlacementHistory) => PlacementHistory) => void
+  onPlacementActions: (actions: MoveHistoryActions | null) => void
   requestedScope?: { element: string }
   scopeStorageKey?: string
   onOpenElementDiagram?: (id: string) => void
+  onElementsInView?: (ids: ReadonlySet<string> | undefined) => void
   paletteRevision?: string
   palettePreview?: string
   file: FileResponse
@@ -188,7 +193,7 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
         targetHandle: targetMatch ? `${targetMatch.id}-in` : `${target}-generic-in`,
         type: 'relationship',
         label,
-        data: { connection: conn, kind: conn.kind },
+        data: { connection: conn, elementId: conn.id, kind: conn.kind },
       })
     }
   } else {
@@ -211,9 +216,13 @@ export default function DiagramView({
   split,
   navigation,
   historyControls,
+  placementHistories,
+  onPlacementHistoryChange,
+  onPlacementActions,
   requestedScope,
   scopeStorageKey,
   onOpenElementDiagram,
+  onElementsInView,
   paletteRevision, palettePreview, file,
   selectedId,
   onSelect,
@@ -275,8 +284,9 @@ export default function DiagramView({
   const [layout, setLayout] = useState<LayoutFile>({})
   const [layoutLoaded, setLayoutLoaded] = useState(false)
   const [fitRevision, setFitRevision] = useState(0)
-  const [manual, setManual] = useState<{ key: string; positions: Record<string, DropPosition>; routes?: RouteEdits }>()
+  const [routeOverride, setRouteOverride] = useState<{ key: string; routes?: RouteEdits }>()
   const scopeKey = JSON.stringify([file.name, scopeId, mode])
+  const placement = placementHistories?.[scopeKey]
   const choices = layout.arrangements
   const appliedArrangement = choices && Object.hasOwn(choices, scopeId) ? choices[scopeId] : compactArrangement
   const arrangement = arrangementDraft?.scope === scopeId ? arrangementDraft.choice : appliedArrangement
@@ -284,7 +294,7 @@ export default function DiagramView({
     setArrangementDraft(current => current?.scope === scopeId ? current : undefined)
   }, [scopeId])
   useEffect(() => {
-    setManual(current => current?.key === scopeKey ? current : undefined)
+    setRouteOverride(current => current?.key === scopeKey ? current : undefined)
   }, [scopeKey])
   useEffect(() => {
     if (scopeId && layoutLoaded && glyphRevision === file.revision) setFitRevision(revision => revision + 1)
@@ -417,9 +427,9 @@ export default function DiagramView({
   const saved = layout.version === LAYOUT_VERSION && scope ? layout.scopes?.[scope.id]?.[mode] : undefined
   const automaticPositions = useMemo(() => computeLayout(graph.nodes, graph.edges, mode, appliedArrangement),
     [graph, mode, appliedArrangement])
-  const positions = useMemo(() => manual?.key === scopeKey
-    ? { ...automaticPositions, ...manual.positions } : automaticPositions, [automaticPositions, manual, scopeKey])
-  const manualRoutes = manual?.key === scopeKey ? manual.routes : undefined
+  const positions = useMemo(() => placement?.positions
+    ? { ...automaticPositions, ...placement.positions } : automaticPositions, [automaticPositions, placement?.positions])
+  const manualRoutes = routeOverride?.key === scopeKey ? routeOverride.routes : undefined
   const savedRoutes = layout.version === LAYOUT_VERSION && scope ? layout.routes?.[scope.id]?.[mode] : undefined
   const connectorLabels = scope ? layout.connectorLabels?.[scope.id]?.[mode] : undefined
   const visibleNotes = useMemo(() => {
@@ -518,7 +528,7 @@ export default function DiagramView({
   }, [highlightedId, setNodes])
 
   const persistLayout = useCallback(
-    (positions: Record<string, DropPosition>, targetScope = scope?.id, routes?: RouteEdits) => {
+    (positions: BoxPositions, targetScope = scope?.id, routes?: RouteEdits) => {
       if (!targetScope) return
       const baseScopes = layout.version === LAYOUT_VERSION ? layout.scopes ?? {} : {}
       const next: LayoutFile = {
@@ -536,40 +546,70 @@ export default function DiagramView({
         },
       }
       setLayout(next)
-      putLayout(file.name, next).catch(() => {
-        /* non-fatal: layout is a convenience */
-      })
+      putLayout(file.name, next).catch(() => onNotice?.('Could not save diagram placement.'))
     },
-    [file.name, layout, mode, scope],
+    [file.name, layout, mode, scope, onNotice],
   )
 
-  const onNodeDragStop = useCallback(
-    (_event: unknown, node: Node) => {
-      if (node.type === 'note') {
-        const note = layout.notes?.[node.id]
-        if (!note) return
-        persistNotes({
-          ...(layout.notes ?? {}),
-          [node.id]: {
-            ...note,
-            x: Math.round(node.position.x),
-            y: Math.round(node.position.y),
-          },
-        })
-        return
-      }
-      const positions: Record<string, { x: number; y: number }> = {}
-      for (const n of nodes) {
-        if (n.type === 'sysml') {
-          const position = n.id === node.id ? node.position : n.position
-          positions[n.id] = { x: Math.round(position.x), y: Math.round(position.y) }
-        }
-      }
-      setManual({ key: scopeKey, positions, routes: manualRoutes })
-      persistLayout(positions)
-    },
-    [nodes, layout.notes, persistNotes, persistLayout, scopeKey, manualRoutes],
-  )
+  const recordPlacement = (changes: BoxPositions) => {
+    const before: BoxPositions = {}
+    const after: BoxPositions = {}
+    for (const [id, point] of Object.entries(changes)) {
+      const previous = positions[id]
+      if (!previous || (previous.x === point.x && previous.y === point.y)) continue
+      const next = { x: Math.round(point.x), y: Math.round(point.y) }
+      if (previous.x === next.x && previous.y === next.y) continue
+      before[id] = previous
+      after[id] = next
+    }
+    if (!Object.keys(after).length) return
+    const placed = { ...positions, ...after }
+    onPlacementHistoryChange(file.name, scopeKey, current => ({
+      ...stepMoves(current, { before, after }, 'record'), positions: placed,
+    }))
+    persistLayout(placed)
+  }
+
+  const undoPlacement = placement?.undo.at(-1)
+  const redoPlacement = placement?.redo.at(-1)
+  const replayPlacement = useCallback((step: 'undo' | 'redo') => {
+    const move = step === 'undo' ? undoPlacement : redoPlacement
+    if (!layoutLoaded || !move) return
+    const changes = step === 'undo' ? move.before : move.after
+    const placed = { ...positions }
+    for (const [id, point] of Object.entries(changes)) {
+      if (Object.hasOwn(placed, id)) placed[id] = point
+    }
+    onPlacementHistoryChange(file.name, scopeKey, current => ({
+      ...stepMoves(current, move, step), positions: placed,
+    }))
+    persistLayout(placed)
+  }, [layoutLoaded, undoPlacement, redoPlacement, positions, onPlacementHistoryChange, file.name, scopeKey, persistLayout])
+  useEffect(() => {
+    onPlacementActions({
+      undoMove: layoutLoaded && undoPlacement ? () => replayPlacement('undo') : undefined,
+      redoMove: layoutLoaded && redoPlacement ? () => replayPlacement('redo') : undefined,
+    })
+    return () => onPlacementActions(null)
+  }, [layoutLoaded, onPlacementActions, replayPlacement, undoPlacement, redoPlacement])
+
+  const onNodeDragStop = (_event: unknown, node: DiagramFlowNode, dragged: DiagramFlowNode[]) => {
+    if (node.type === 'note') {
+      const note = layout.notes?.[node.id]
+      if (!note) return
+      persistNotes({
+        ...(layout.notes ?? {}),
+        [node.id]: {
+          ...note,
+          x: Math.round(node.position.x),
+          y: Math.round(node.position.y),
+        },
+      })
+      return
+    }
+    const moved = [...dragged, node].filter(item => item.type === 'sysml')
+    recordPlacement(Object.fromEntries(moved.map(item => [item.id, item.position])))
+  }
 
   const rerouteConnector = (id: string, points: Point[]) => {
     const edge = routedEdges.find(item => item.id === id)
@@ -583,7 +623,7 @@ export default function DiagramView({
       return
     }
     const routes = { ...manualRoutes, [id]: points }
-    setManual({ key: scopeKey, positions, routes })
+    setRouteOverride({ key: scopeKey, routes })
     persistLayout(positions, scope?.id, routes)
   }
 
@@ -601,7 +641,8 @@ export default function DiagramView({
     const target = scope.id
     setLayout(current => ({ ...current, arrangements: { ...current.arrangements, [target]: arrangement } }))
     setArrangementDraft(undefined)
-    setManual(undefined)
+    onPlacementHistoryChange(file.name, scopeKey, current => ({ ...current, positions: undefined }))
+    setRouteOverride(undefined)
     setFitRevision(revision => revision + 1)
     rememberLayoutArrangement(file.name, target, arrangement).catch(() => {
       onNotice?.('Could not remember the arrangement. Select Auto layout to retry.')
@@ -609,6 +650,7 @@ export default function DiagramView({
   }
 
   const placeElement = (id: string, point: DropPosition) => {
+    if (!layoutLoaded) return
     const element = byId(model, id)
     if (!element || !canPlaceElement(element)) return
     const displayed = graph.nodes.some(node => node.id === id)
@@ -617,10 +659,13 @@ export default function DiagramView({
       onNotice?.('Open a saved view to place this element alongside a different model scope.')
       return
     }
-    const geometry = displayed ? positions : layout.scopes?.[owner.id]?.[mode] ?? {}
-    const placed = { ...geometry, [id]: { x: Math.round(point.x), y: Math.round(point.y) } }
-    setManual({ key: JSON.stringify([file.name, owner.id, mode]), positions: placed, routes: displayed ? manualRoutes : undefined })
-    persistLayout(placed, owner.id)
+    if (displayed) {
+      recordPlacement({ [id]: point })
+    } else {
+      const placed = { ...layout.scopes?.[owner.id]?.[mode], [id]: { x: Math.round(point.x), y: Math.round(point.y) } }
+      onPlacementHistoryChange(file.name, JSON.stringify([file.name, owner.id, mode]), current => ({ ...current, positions: placed }))
+      persistLayout(placed, owner.id)
+    }
     if (owner.id !== scope?.id) chooseScope(owner.id)
     onSelect(id)
   }
@@ -671,7 +716,8 @@ export default function DiagramView({
           <button onClick={() => onOpenAddConnection(scope.id)}>Add connection</button>
           <button onClick={addNote} disabled={graph.nodes.length === 0}>Add note</button>
           {saved && <button onClick={() => {
-            setManual({ key: scopeKey, positions: saved, routes: savedRoutes })
+            onPlacementHistoryChange(file.name, scopeKey, current => ({ ...current, positions: saved }))
+            setRouteOverride({ key: scopeKey, routes: savedRoutes })
             setFitRevision(revision => revision + 1)
           }}>{savedRoutes && Object.keys(savedRoutes).length ? 'Restore saved positions and routes' : 'Restore saved positions'}</button>}
       </DiagramToolbar>
@@ -691,8 +737,10 @@ export default function DiagramView({
           </div>
         ) : (
             <DiagramCanvas onConnectorRouteChange={rerouteConnector} onConnectorLabelChange={moveConnectorLabel}
+              onElementsInView={onElementsInView}
               elementDrop={{ file: file.name, place: placeElement }} split={split} frameTitle={displayName(scope)} fitRevision={fitRevision} includeRoutes
               nodes={nodes}
+              nodesDraggable={layoutLoaded}
               edges={edges}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}

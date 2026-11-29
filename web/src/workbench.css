@@ -18,6 +18,9 @@
 .viewbar .sidebar-toggle { flex: 0 0 auto; margin-right: 4px; }
 .view-history { display: flex; align-items: center; flex: 0 0 auto; gap: 3px; }
 .viewbar .tooltip::after { left: 0; transform: none; }
+.grid-toolbar { gap: 6px; min-height: 36px; padding: 4px 9px; }
+.grid-toolbar .select { width: auto; max-width: 160px; }
+.grid-count { color: var(--text-dim); font-size: 11px; white-space: nowrap; }
 .topbar .brand { min-width: 0; gap: 8px; }
 .brand-mark { width: 32px; height: 32px; }
 .brand-name { font-size: 15px; }
@@ -165,6 +168,8 @@
   color: var(--text-muted);
   font-size: 12px;
 }
+.workbench-tabs button { flex-shrink: 1; }
+.workbench-tabs button svg { flex-shrink: 0; }
 .workbench-tabs button:hover, .pane-switch button:hover { color: var(--text); background: var(--bg-hover); }
 .workbench-panel { flex: 1; min-height: 0; overflow: auto; }
 .workbench-panel[hidden] { display: none; }
@@ -191,6 +196,7 @@
 .model-tree-line { display: flex; align-items: stretch; min-width: 0; }
 .model-tree-line .project-file { flex: 1; }
 .model-tree-line .project-file-actions { width: 24px; height: auto; flex: 0 0 24px; }
+.package-tree-line .explorer-row:only-child { padding-inline-start: 24px; }
 .project-file-actions[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent); }
 .tree-toggle {
   display: grid;
@@ -256,6 +262,8 @@ details[open] > summary.explorer-row::before { transform: rotate(135deg); }
 .workbench-sidebar .tree-row { height: 24px; border-radius: 3px; }
 .tree-kind { display: flex; flex: 0 0 auto; }
 .tree-keyword { margin-left: 5px; color: var(--text-muted); font-size: 10px; }
+.tree-in-view { display: flex; flex: 0 0 auto; margin-left: auto; color: var(--accent); }
+.tree-in-view + .row-badge { margin-left: 0; }
 .model-links { flex: 0 1 auto; max-height: 35%; overflow-y: auto; border-top: 1px solid var(--border); }
 .model-links summary { padding: 7px 10px; color: var(--text-muted); cursor: pointer; }
 .model-links-content { padding: 0 8px 8px; }
@@ -494,6 +502,7 @@ details[open] > summary.explorer-row::before { transform: rotate(135deg); }
 
 @media (max-width: 1220px) {
   .workbench-tabs:has(#navigator-properties) button svg { display: none; }
+  .workbench-tabs:has(#navigator-properties) button { padding-inline: 4px; }
 }
 @media (max-width: 760px) {
   .workbench-tabs button svg, .viewbar .tab svg { display: none; }
@@ -503,6 +512,7 @@ details[open] > summary.explorer-row::before { transform: rotate(135deg); }
   .workspace-picker label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .workbench-sidebar { --navigator-width: min(216px, 42vw); }
   .workbench-tabs button { font-size: 11px; padding-inline: 4px; }
+  .grid-toolbar .toolbar-search { width: min(230px, 100%); }
 }
 
 @media (max-width: 600px) {
@@ -534,7 +544,7 @@ details[open] > summary.explorer-row::before { transform: rotate(135deg); }
 }
 .split-divider:is(:hover, :focus-visible) { background: var(--accent-line); outline: none; }
 .split-panes .source-toolbar { padding: 5px 7px; gap: 4px; }
-.split-panes .source-toolbar .section-title, .split-panes .source-sync-status { display: none; }
+.split-panes .source-sync-status { display: none; }
 .split-panes .diag-panel { max-height: min(26%, 168px); }
 .split-panes .diagram-picker > svg { display: none; }
 

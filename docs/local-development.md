@@ -12,10 +12,12 @@ in the diagram to reveal its declaration. Moving the caret within a saved declar
 that element or its visible owner in the diagram. Save source edits to refresh the diagram and
 resume linked navigation. The editor's 80-column ruler is a visual guide.
 
-Open **History** in the Code toolbar to see saved snapshots and restore an earlier version.
+Open **History** at the right edge of the toolbar in **Code** or **Split** to see saved snapshots
+and restore an earlier version.
 Restoring keeps a snapshot of the current version. Save or revert unsaved source edits first.
-Use the fold toggle above the line numbers to collapse or expand all code blocks, including nested
-ones. **Undo** and **Redo** follow the editor's text history. To download a saved model,
+Use **Fold all** and **Unfold all** above the line numbers to collapse or expand every block,
+including nested ones. Place the caret beside either brace to highlight both ends of the block.
+**Undo** and **Redo** follow the editor's text history. To download a saved model,
 open its **…** menu in the Project map.
 
 The code gutter marks added lines in green, edited lines in blue, and the location of deleted
@@ -25,8 +27,8 @@ Supported SysML keywords show syntax help on hover, and common constructs such a
 example and the relevant OMG specification section. Hover over a resolved symbol to see its kind,
 type, documentation and source location when available. The source and resolved type links jump to
 their declarations. In the symbol context menu, **Go to type definition** opens a single resolved type.
-The Code location bar follows your cursor through named model declarations. Select a name in the
-bar to jump up to its declaration.
+The breadcrumb above the code follows your cursor through named model declarations. Select a name
+to jump to its declaration.
 
 Resolved imports with a source declaration have a dotted underline. Click the underlined import to
 open its declaration. **F12** and
@@ -45,8 +47,12 @@ Type `::` for members of an indexed namespace or type. Type `.` after a resolved
 its indexed members and the members of its declared type. The editor highlights resolved occurrences
 of the symbol at the caret, including its declaration when the declaration is in that file.
 The native index uses the active draft and the saved sources in the rest of the project.
-The first lookup can take longer on larger projects while the official toolchain indexes the files.
-Later lookups in the same draft reuse that index.
+The **Indexing references…** notice above the editor shows when the official checker is preparing links.
+Under **Validation**, enable **Wait for reference index** to show Code or Split after links are
+ready. Choose **Open Code now** to keep working while the index runs. Switching away from Code
+keeps an in-progress saved-file index available when you return. SkyView reuses recent indexes
+when the complete source snapshot and verified bundle match. Editing a dependency requires a
+fresh index, even when the open file has not changed.
 
 Under **Projects → Standards & libraries**, browse or search the pinned release outside the project
 file tree. You can open KerML Kernel libraries, SysML Systems and Domain libraries, and their
@@ -54,7 +60,7 @@ release-supplied project metadata. The sidebar links to the OMG specifications a
 release source. Imports in the official source reader can be followed to other library files.
 
 To rename a SysML symbol across the project, place the caret on its original name in a declaration
-or reference. Choose **Rename symbol** in the Code toolbar or press **F2**. If you've already typed
+or reference. Right-click it and choose **Rename symbol**, or press **F2**. If you've already typed
 over the name, undo that edit first so SkyView can resolve its references.
 Enter the new name and choose **Preview changes**. SkyView checks for new native validation errors
 and verifies that the indexed references still resolve to their original declarations. Review the

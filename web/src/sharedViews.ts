@@ -6,7 +6,7 @@ export type ViewStyle = { fill?: string; stroke?: string; color?: string; dash?:
 export type Box = { x: number; y: number; width: number; height: number; parent?: string; style?: string; layout?: Arrangement }
 export type ViewNode = Box & { element: string; detail?: boolean; shape?: 'rectangle' | 'cylinder' | 'hexagon'; labels?: { text: string; x: number; y: number; size?: number }[] }
 export type Boundary = Box & { id: string; label: string; kind?: string }
-export type ViewEdge = { element: string; from: string; to: string; points: Point[]; label: Point; labelMoved?: boolean; caption?: string }
+export type ViewEdge = { element: string; from: string; to: string; points: Point[]; label: Point; labelMoved?: boolean; routeMoved?: boolean; caption?: string }
 export type SharedView = { id: string; title: string; owner: string; subject: string; origin?: Point; width: number; height: number; presentation?: boolean; layout?: Arrangement; nodes: ViewNode[]; boundaries?: Boundary[]; edges: ViewEdge[] }
 export type ViewConfig = { version: number; styles?: Record<string, ViewStyle>; views: SharedView[] }
 export const boxKey = (box: ViewNode | Boundary) => 'element' in box ? box.element : box.id

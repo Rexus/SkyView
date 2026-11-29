@@ -33,7 +33,7 @@ export default function StandardsVersion({ projectId, sourceBusy, onIdentity, on
   onIdentity?: (info: StandardsIdentity | null) => void
   onSwitch?: () => void
 }) {
-  const [info, setInfo] = useState<StandardsIdentity | null>(null)
+  const [info, setInfo] = useState<StandardsIdentity | null>()
   const [error, setError] = useState('')
   const [updates, setUpdates] = useState<ReleaseUpdates>()
   const [candidate, setCandidate] = useState<string>()
@@ -81,7 +81,7 @@ export default function StandardsVersion({ projectId, sourceBusy, onIdentity, on
     const interval = window.setInterval(refresh, 30 * 60 * 1000)
     return () => { load.abort(); window.clearInterval(interval) }
   }, [])
-  useEffect(() => onIdentity?.(info), [info, onIdentity])
+  useEffect(() => { if (info !== undefined) onIdentity?.(info) }, [info, onIdentity])
 
   async function apply() {
     if (!info || candidate === undefined || sourceBusy || mutation.current) return

@@ -176,7 +176,11 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
       if (path.endsWith('/views/preview') && options.method === 'POST') {
         previews.set('saved', draftPalette ? JSON.parse(draftPalette).colours : null)
         lastPreview = JSON.parse(options.body)
-        return Response.json(sceneFor(lastPreview, url.searchParams.get('view')))
+        const scene = sceneFor(lastPreview, url.searchParams.get('view'))
+        for (const node of scene.nodes) {
+          if (node.key === 'REQ') node.elementId = 'requirement'
+        }
+        return Response.json(scene)
       }
       if (path.endsWith('/Other.sysml/views')) return Response.json({ error: 'no shared views' }, { status: 404 })
       if (path.endsWith('/view-draft') && options.method === 'PUT') return new Response(null, { status: 204, headers: { ETag: 'draft-one' } })
@@ -199,11 +203,17 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
           layoutByFile.set(model, { ...layout, arrangements: { ...layout.arrangements, [scope]: arrangement } })
           return new Response(null, { status: 204 })
         }
+        if (options.method === 'PUT') {
+          layoutByFile.set(model, { ...JSON.parse(options.body), arrangements: layout.arrangements })
+          return new Response(null, { status: 204 })
+        }
         return Response.json(layout)
       }
       if (path.endsWith('/diagram/nodes')) {
         previews.set('model', draftPalette ? JSON.parse(draftPalette).colours : null)
-        return Response.json({})
+        return Response.json(Object.fromEntries(appElements.map(({ id }) => [id, {
+          key: id, elementId: id, width: 160, height: 80, ports: [], svg: '<svg />',
+        }])))
       }
       if (path.endsWith('/files')) return Response.json({ files: [{name: appFile.name}, {name: otherFile.name}] })
       if (path.endsWith('/' + otherFile.name)) return Response.json(otherFile)
@@ -259,6 +269,8 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     await click('Split')
     assert.ok(host.querySelector('.split-panes .source-pane'))
     assert.ok(host.querySelector('.split-panes .diagram-pane'))
+    const historyAtToolbarEnd = () => host.querySelector('.source-toolbar').lastElementChild.querySelector('button')
+    assert.equal(historyAtToolbarEnd()?.textContent.trim(), 'History', 'Split has saved versions at the end of its Code toolbar')
     const sidebar = host.querySelector('#workbench-sidebar')
     const toggle = host.querySelector('#sidebar-toggle')
     const viewbar = host.querySelector('.viewbar')
@@ -315,9 +327,17 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
       .filter(inspector => !inspector.closest('[hidden], [inert]'))
     const treePackage = () => host.querySelector('.tree-row[title="Test"]')
     const propertiesTab = () => host.querySelector('#navigator-properties')
+    const markedRows = () => [...host.querySelectorAll('.elements-panel .tree-row[aria-description="Shown in the current diagram"]')]
+      .map(row => row.title)
     await click('Model elements')
+    assert.deepEqual(markedRows(), ['Test::existing'], 'only elements in the saved diagram are marked')
     await act(async () => treePackage().click())
     assert.equal(properties().length, 0, 'selecting from the tree keeps the navigator on Elements')
+    await click('Add element', host.querySelector('.elements-panel'))
+    const addDialog = host.querySelector('[role="dialog"]')
+    assert.match(addDialog.textContent, /Add element/)
+    assert.equal(addDialog.querySelector('select').value, 'pkg', 'the tree prefills the selected SysML owner')
+    await click('Cancel', addDialog)
     await click('Element properties', host.querySelector('.viewbar'))
     assert.equal(propertiesTab().getAttribute('aria-pressed'), 'true')
     assert.equal(properties()[0].closest('.workbench-panel')?.id, 'properties-panel')
@@ -328,6 +348,7 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     const declarationLines = appSource.slice(appSource.lastIndexOf('\n', partStart) + 1, partEnd).split('\n')
     assert.equal(properties().length, 1)
     await click('Code', viewbar)
+    assert.equal(historyAtToolbarEnd()?.textContent.trim(), 'History', 'Code puts History in the same trailing slot')
     assert.deepEqual(highlighted(), declarationLines, 'Code shades only the declaration lines, including blank lines')
     assert.equal(properties().length, 0, 'the source pane starts with properties closed')
     const editor = EditorView.findFromDOM(host.querySelector('.cm-editor'))
@@ -379,6 +400,7 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     await click('Model elements')
     const requirement = [...host.querySelectorAll('.tree-row[draggable="true"]')].find(row => row.textContent.includes('Mission requirement'))
     assert.ok(requirement)
+    assert.ok(!markedRows().includes(requirement.title))
     const data = new Map()
     const transfer = {
       get types() { return [...data.keys()] },
@@ -399,10 +421,12 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     await pause()
     assert.ok(lastPreview.views[0].nodes.some(node => node.element === 'REQ'))
     assert.ok(host.querySelector('[data-view-key="REQ"]'))
+    assert.ok(markedRows().includes(requirement.title), 'placing a model element immediately marks its row')
     assert.equal(editor.state.doc.toString(), appSource)
     await click('Reset to last save')
     await pause()
     assert.ok(!lastPreview.views[0].nodes.some(node => node.element === 'REQ'))
+    assert.ok(!markedRows().includes(requirement.title), 'reset removes the marker with the card')
     await click('Undo', host.querySelector('.diagram-pane'))
     await pause()
     assert.ok(lastPreview.views[0].nodes.some(node => node.element === 'REQ'), 'Undo restores the reset view')
@@ -454,6 +478,7 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     const otherModel = () => host.querySelector('.project-file[title="Other.sysml"]')
     await act(async () => otherModel().click()); await pause()
     assert.equal(preview().textContent.trim(), 'Other.sysml')
+    assert.equal(preview().querySelector('svg'), null, 'the file tab uses its name as its label')
     assert.equal(picker().value, 'model')
     await projectTab(otherModel())
     assert.equal(diagramTab('Other.sysml').getAttribute('aria-current'), 'page')
@@ -512,11 +537,17 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     await setModelControl('Model scope', 'pkg')
     assert.equal(arrangementChoice(), 'BT')
     assert.equal(picker().value, 'model')
+    assert.ok(markedRows().includes('Test::existing'), 'the automatic diagram also marks its visible cards')
     assert.equal(host.querySelector('.workbench-tabs [aria-label="Grid"]'), null)
     await click('Grid')
     assert.ok(host.querySelector('.viewbar .tab.active').textContent.includes('Grid'))
     assert.ok(host.querySelector('table.grid'))
-    assert.ok(host.querySelector('.view-toolbar [aria-label="Edit history"]'))
+    const gridTools = host.querySelector('[aria-label="Grid controls"]')
+    assert.ok(gridTools.querySelector('[aria-label="Edit history"]'))
+    assert.deepEqual([...gridTools.children].filter(child => !child.classList.contains('grow')).map(child =>
+      child.getAttribute('aria-label') ?? (child.querySelector('input')?.getAttribute('aria-label') || child.textContent.trim())),
+      ['Edit history', 'Add element', 'Add connection', 'Add satisfaction link', 'Search model grid', 'Filter by element kind', '4 of 4'])
+    assert.deepEqual(markedRows(), [], 'Grid clears the active diagram markers')
     await click('Projects')
     assert.ok(host.querySelector('table.grid'), 'changing navigator panels keeps the main view')
     await click('Diagram')
@@ -535,6 +566,55 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     assert.equal(modelScope(), 'existing', 'reopening the model restores its own scope')
     await setModelControl('Model scope', 'pkg')
     assert.equal(arrangementChoice(), 'BT')
+    await click('Split', host.querySelector('.viewbar'))
+    await setModelControl('Diagram projection', 'containment')
+    await pause()
+    const card = id => host.querySelector(`.diagram-pane .react-flow__node[data-id="${id}"]`)
+    const position = id => card(id).style.transform
+    const historyButton = action => host.querySelector(`.model-diagram-toolbar button[aria-label="${action}"]`)
+    const mouse = (node, type, x, y) => act(async () => {
+      node.dispatchEvent(new dom.window.MouseEvent(type, {
+        view: dom.window, bubbles: true, cancelable: true, altKey: true, buttons: type === 'mouseup' ? 0 : 1,
+        clientX: x, clientY: y,
+      }))
+    })
+    const moveBox = async (id, x, y) => {
+      await mouse(card(id), 'mousedown', 120, 180)
+      await mouse(dom.window, 'mousemove', 120 + x / 4, 180 + y / 4)
+      await mouse(dom.window, 'mousemove', 120 + x, 180 + y)
+      await mouse(dom.window, 'mouseup', 120 + x, 180 + y)
+      await pause()
+    }
+    const originalPlacement = position('existing')
+    const neighborPlacement = position('pkg')
+    assert.equal(historyButton('Undo').disabled, true)
+    await moveBox('existing', 48, 32)
+    const changedPlacement = position('existing')
+    assert.notEqual(changedPlacement, originalPlacement)
+    assert.equal(historyButton('Undo').disabled, false)
+    const persisted = () => layoutByFile.get(appFile.name).scopes.pkg.containment.existing
+    const moved = { ...persisted() }
+    await click('Code', host.querySelector('.viewbar'))
+    await click('Split', host.querySelector('.viewbar'))
+    await pause()
+    assert.equal(position('existing'), changedPlacement, 'moving between panels preserves the placement')
+    await setModelControl('Diagram projection', 'interconnection')
+    assert.equal(historyButton('Undo').disabled, true, 'history is scoped to the projection')
+    await setModelControl('Diagram projection', 'containment')
+    await act(async () => historyButton('Undo').click())
+    assert.equal(position('existing'), originalPlacement)
+    assert.equal(position('pkg'), neighborPlacement)
+    assert.notDeepEqual(persisted(), moved, 'Undo also saves the restored placement')
+    assert.equal(historyButton('Redo').disabled, false)
+    await act(async () => historyButton('Redo').click())
+    assert.equal(position('existing'), changedPlacement)
+    assert.deepEqual(persisted(), moved)
+    await act(async () => historyButton('Undo').click())
+    await moveBox('existing', -36, 24)
+    assert.equal(historyButton('Redo').disabled, true, 'a new box move discards the redo step')
+    await act(async () => historyButton('Undo').click())
+    assert.equal(position('existing'), originalPlacement)
+    await click('Diagram', host.querySelector('.viewbar'))
     assert.equal(host.querySelector('.workbench-tabs [aria-label="Projects"]').getAttribute('aria-pressed'), 'true')
     await click('Model elements')
     await act(async () => treePackage().click())

@@ -22,7 +22,9 @@ package StandardsValidation {
     part def OfficialChecker {
         doc /* Run the pinned pilot with official release libraries in an isolated Java process.
             Parse and index all project files before validating. No model behavior execution.
-            Time out, cancel and bound concurrent processes; failures never become a clean result. */
+            Time out, cancel and bound concurrent processes; failures never become a clean result.
+            Share saved-file indexing across requests for the matching project, source snapshot
+            and verified toolchain. An editor may stop waiting while that bounded run continues. */
     }
     part def StandardsCatalogue {
         doc /* Resolve the project's portable bundle lock from operator-provisioned tools.

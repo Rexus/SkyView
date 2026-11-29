@@ -18,6 +18,7 @@ test('Project panels navigate files and authored endpoints without inferring dep
   const host=document.querySelector('#root');root=createRoot(host)
   let opened,selected,added,panel
   const elements=[{id:'root',name:'root',kind:'root'}, {id:'pkg',name:'Architecture',kind:'package',qname:'Architecture',parentId:'root'}, {id:'p',name:'A',kind:'part',qname:'Architecture::A',shortName:'PartA',parentId:'pkg',type:'B',typeId:'q',doc:'Editable documentation'}, {id:'q',name:'B',kind:'part',qname:'Architecture::B',isDef:true,parentId:'pkg'}, {id:'d',name:'uses B',kind:'dependency',sourceId:'p',targetId:'q'}, {id:'u',name:'unknown',kind:'dependency',source:'external',targetId:'q'}]
+  elements.push({id:'sub',name:'Subsystem',kind:'package',qname:'Architecture::Subsystem',parentId:'pkg'})
   elements.forEach(e=>{e.spans={bodyOpen:-1,bodyClose:-1};e.line=1;e.qname??=e.name})
   const props={panel:'projects',onPanel:value=>panel=value,files:[{name:'models/A.sysml'},{name:'models/nested/B.sysml'}],file:{name:'models/A.sysml',model:{rootId:'root',elements,diagnostics:[],imports:['External::*']}},selectedId:'p',onSelect:id=>selected=id,onOpenFile:(...args)=>opened=args,view:null,catalog:{ config:{views:[{id:'overview',title:'System Overall',owner:'.'}]},etag:'one' },settingsPage:'colours',settingsHost:()=>{},actions:{addElement:id=>added=id},projectBar:createElement('div',null,'Project picker')}
   await act(async()=>root.render(createElement(Sidebar,props)))
@@ -33,6 +34,11 @@ test('Project panels navigate files and authored endpoints without inferring dep
   const button = text => [...host.querySelectorAll('button')].find(b => b.textContent.trim() === text)
   await act(async()=>button('System Overall').click())
   assert.deepEqual(opened,['models/A.sysml','overview'])
+  const packageToggle = host.querySelector('[aria-label="Expand Architecture"]')
+  await act(async()=>packageToggle.click())
+  assert.equal(packageToggle.getAttribute('aria-expanded'), 'true')
+  assert.ok(button('Subsystem'))
+  assert.equal([...host.querySelectorAll('.project-tree .explorer-row')].filter(row => row.textContent.trim() === 'Architecture').length, 1)
   await act(async()=>button('Architecture').click())
   assert.deepEqual(opened,['models/A.sysml',null,'pkg'])
   globalThis.fetch = async (url) => Response.json(url.endsWith('/views')
@@ -43,7 +49,7 @@ test('Project panels navigate files and authored endpoints without inferring dep
   assert.deepEqual(opened,['models/nested/B.sysml','detail'])
   await act(async()=>button('B.sysml').click())
   assert.deepEqual(opened,['models/nested/B.sysml'])
-  await act(async()=>button('Elements').click())
+  await act(async()=>button('Model elements').click())
   assert.equal(panel,'elements')
   await act(async()=>root.render(createElement(Sidebar,{...props,panel:'elements'})))
   assert.equal(host.querySelector('.elements-panel').hidden,false)
@@ -63,7 +69,7 @@ test('Project panels navigate files and authored endpoints without inferring dep
   await act(async()=>{ const links = host.querySelector('.model-links'); links.open = true; links.dispatchEvent(new dom.window.Event('toggle')) })
   assert.equal(host.querySelectorAll('.model-link [aria-label="to"]').length,1,'only resolved relationships have arrows')
   await act(async()=>host.querySelector('.model-link button').click());assert.equal(selected,'p')
-  await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent.includes('Add selected to view')).click());assert.equal(added,'p')
+  await act(async()=>button('Place selected in view').click());assert.equal(added,'p')
   assert.equal(host.querySelector('[aria-label="Element properties"]'), null)
  } finally {
   const {act}=await import('react');if(root) await act(async()=>root.unmount())

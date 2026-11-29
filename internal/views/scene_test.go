@@ -3,7 +3,9 @@ package views
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"github.com/Rexus/SkyView/internal/sysml"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -139,6 +141,106 @@ func TestSavedConnectionsMeetTheNativePort(t *testing.T) {
 	exported, err := Render(source, v)
 	if err != nil || string(exported) != scene.SVG {
 		t.Fatal("browser and exported routes differ", err)
+	}
+}
+
+func TestSavedSharedPortUsesNativeRowsForTheFan(t *testing.T) {
+	source := strings.Replace(presentationSource, "part def Component", `part def Sender {
+		port upper : Transfer;
+		port middle : Transfer;
+		port lower : Transfer;
+	}
+	part def Component`, 1)
+	source = strings.Replace(source, "a : Component", "a : Sender", 1)
+	source = strings.Replace(source, "flow <'FLOW'> transfer from a.io.value to b.io.value;", `connection high connect a.upper to b.io;
+		connection mid connect a.middle to b.io;
+		connection low connect a.lower to b.io;`, 1)
+	config := presentationFixture()
+	view := config.Views[0]
+	view.Styles = config.Styles
+	view.Nodes = view.Nodes[:2]
+	view.Nodes[0].Height = 170
+	parse := sysml.Parse(source)
+	portRow := func(node Node, name string) float64 {
+		t.Helper()
+		element, err := parse.Select(node.Element)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, port := range savedNativeNode(parse, element, view, node).Ports {
+			if port.Name == name {
+				return node.Y + port.Y
+			}
+		}
+		t.Fatalf("missing visible port %s.%s", node.Element, name)
+		return 0
+	}
+	targetY := portRow(view.Nodes[0], "lower")
+	view.Nodes[1].Y += targetY - portRow(view.Nodes[1], "io")
+	// Simulate the older generic routes which needed a correction at each card.
+	view.Edges = nil
+	for i, name := range []string{"high", "mid", "low"} {
+		y := targetY - float64(5+i*8)
+		view.Edges = append(view.Edges, Edge{Element: "System::system::" + name, From: "A", To: "B",
+			Points: [][2]float64{{270, y}, {355, y}, {355, y + 4}, {430, y + 4}}, Label: [2]float64{360, y - 20}})
+	}
+	before, _ := json.Marshal(view.Edges)
+	scene, err := BuildScene(source, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, port := range []string{"upper", "middle", "lower"} {
+		edge := scene.Edges[i]
+		fromY := portRow(view.Nodes[0], port)
+		want := [][2]float64{{270, fromY}, {430, targetY}}
+		if fromY != targetY {
+			want = [][2]float64{{270, fromY}, {394, fromY}, {422, targetY}, {430, targetY}}
+		}
+		if !slices.Equal(edge.Points, want) || len(edge.EditPoints) < 2 {
+			t.Fatalf("%s route: %v, wanted %v, editing path %v", port, edge.Points, want, edge.EditPoints)
+		}
+		for i, b := range edge.EditPoints[1:] {
+			a := edge.EditPoints[i]
+			if a[0] != b[0] && a[1] != b[1] {
+				t.Fatalf("editing path must stay orthogonal: %v", edge.EditPoints)
+			}
+		}
+	}
+	after, _ := json.Marshal(view.Edges)
+	exported, err := Render(source, view)
+	if err != nil || string(exported) != scene.SVG || !bytes.Equal(before, after) {
+		t.Fatalf("fanning changed stored routes or rendered differently in SVG: %v", err)
+	}
+	view.Edges[0].RouteMoved = true
+	manual, err := BuildScene(source, view)
+	if err != nil || manual.Edges[0].EditPoints != nil || slices.Equal(manual.Edges[0].Points, scene.Edges[0].Points) {
+		t.Fatalf("fan changed a manually routed connector: %v", err)
+	}
+}
+
+func TestSavedDistinctPortsKeepTheirSeparateBendLanes(t *testing.T) {
+	source := strings.Replace(presentationSource, "port io : Transfer;", "port io : Transfer; port feedback : Transfer;", 1)
+	source = strings.Replace(source, "flow <'FLOW'> transfer from a.io.value to b.io.value;", `connection send connect a.io to b.io;
+		connection reply connect a.feedback to b.feedback;`, 1)
+	view := View{ID: "design", Title: "Design", Owner: "subsystem", Subject: "SYS", Presentation: true, Width: 600, Height: 500,
+		Nodes: []Node{{Element: "A", X: 150, Y: 90, Width: 200, Height: 140}, {Element: "B", X: 150, Y: 300, Width: 200, Height: 140}},
+		Edges: []Edge{
+			{Element: "System::system::send", From: "A", To: "B", Points: [][2]float64{{350, 205}, {372, 205}, {372, 410}, {350, 410}}, Label: [2]float64{365, 235}},
+			{Element: "System::system::reply", From: "A", To: "B", Points: [][2]float64{{350, 219}, {390, 219}, {390, 424}, {350, 424}}, Label: [2]float64{410, 260}},
+		},
+	}
+	scene, err := BuildScene(source, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, edge := range scene.Edges {
+		a, b := scene.Nodes[0], scene.Nodes[1]
+		x := view.Edges[i].Points[1][0]
+		start, finish := a.Y+a.Ports[i].Y, b.Y+b.Ports[i].Y
+		want := [][2]float64{{350, start}, {x, start}, {x, finish}, {350, finish}}
+		if !slices.Equal(want, edge.Points) || !strings.Contains(edge.SVG, fmt.Sprintf("%g,%g %g,%g ", x, start, x, finish)) {
+			t.Fatalf("lane lost at the native ports: %v, wanted %v", edge.Points, want)
+		}
 	}
 }
 

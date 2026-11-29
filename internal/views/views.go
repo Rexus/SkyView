@@ -55,6 +55,7 @@ type Edge struct {
 	Points     [][2]float64 `json:"points"`
 	Label      [2]float64   `json:"label"`
 	LabelMoved bool         `json:"labelMoved,omitempty"`
+	RouteMoved bool         `json:"routeMoved,omitempty"`
 }
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$`)

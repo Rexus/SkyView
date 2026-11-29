@@ -33,7 +33,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     const { EditorView } = await import('@codemirror/view')
     const { diagnosticCount } = await import('@codemirror/lint')
     const { currentCompletions, startCompletion } = await import('@codemirror/autocomplete')
-    const { foldedRanges } = await import('@codemirror/language')
+    const { foldEffect, foldedRanges } = await import('@codemirror/language')
     const { default: SourceView } = await import(pathToFileURL(`${temp}/SourceView.mjs`).href)
     const host = document.querySelector('#root')
     root = createRoot(host)
@@ -197,7 +197,11 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.equal(editGroup.getAttribute('aria-label'), 'Code edit history')
     assert.deepEqual([...editGroup.querySelectorAll('button')].map(button => button.getAttribute('aria-label') || button.textContent.trim()),
       ['Undo', 'Redo', 'Revert', 'Save'])
-    assert.equal(toolbar.lastElementChild.querySelector('.section-title').textContent.trim(), 'Code')
+    const breadcrumbBar = host.querySelector('[aria-label="Code location"]')
+    assert.equal(toolbar.contains(breadcrumbBar), false)
+    assert.equal(breadcrumbBar.nextElementSibling, host.querySelector('.source-workarea'))
+    assert.equal(breadcrumbBar.querySelector('.source-file').textContent.trim(), 'Example.sysml')
+    assert.ok(toolbar.querySelector('.source-toolbar-status .source-line-count'))
     await act(async () => sourceButton('Undo').click())
     assert.equal(view.state.doc.toString(), completionDraft)
     await act(async () => sourceButton('Redo').click())
@@ -206,14 +210,50 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
 
     const nested = 'package Example {\n  part component {\n    attribute length;\n  }\n}'
     await edit(nested)
-    const foldToggle = sourceButton('Fold all')
-    assert.equal(toolbar.firstElementChild.firstElementChild, foldToggle, 'the fold control is at the gutter end of the toolbar')
-    await act(async () => foldToggle.click())
+    const fold = sourceButton('Fold all')
+    const unfold = sourceButton('Unfold all')
+    const foldControls = toolbar.querySelector('.source-toolbar-actions').firstElementChild
+    assert.deepEqual([...foldControls.querySelectorAll('button')], [unfold, fold], 'both fold controls sit above the gutter')
+    assert.equal(fold.disabled, false)
+    assert.equal(unfold.disabled, true)
+    const inner = nested.indexOf('{', nested.indexOf('{') + 1) + 1
+    await act(async () => view.dispatch({ effects: foldEffect.of({ from: inner, to: nested.indexOf('}', inner) }) }))
+    assert.equal(foldedRanges(view.state).size, 1)
+    assert.equal(fold.disabled, false)
+    assert.equal(unfold.disabled, false)
+    await act(async () => fold.click())
     assert.equal(foldedRanges(view.state).size, 2, 'both the package and its nested block are folded')
-    assert.equal(sourceButton('Unfold all'), foldToggle, 'the same control unfolds everything')
-    await act(async () => foldToggle.click())
+    assert.equal(fold.disabled, true)
+    await act(async () => unfold.click())
     assert.equal(foldedRanges(view.state).size, 0)
+    assert.equal(unfold.disabled, true)
     assert.equal(view.state.doc.toString(), nested, 'folding and unfolding preserve the draft')
+
+    const blocks = `package Example {
+  doc /* } */
+  part 'Name { ignored' {
+    attribute label : String = "}";
+  }
+}`
+    await edit(blocks)
+    const pointAt = async (anchor, head = anchor) => await act(async () => view.dispatch({ selection: { anchor, head } }))
+    const markedLines = () => [...host.querySelectorAll('.cm-matchingBracket')].map(mark => mark.closest('.cm-line').textContent)
+    const outerClose = blocks.lastIndexOf('}')
+    await pointAt(outerClose + 1)
+    assert.deepEqual(markedLines(), ['package Example {', '}'], 'the closing brace points back to its own block')
+    const innerOpen = blocks.indexOf("' {") + 2
+    await pointAt(innerOpen)
+    assert.deepEqual(markedLines(), ["  part 'Name { ignored' {", '  }'], 'the inner opening brace skips quoted text')
+    await pointAt(innerOpen + 1, innerOpen)
+    assert.equal(markedLines().length, 2, 'selecting the brace also highlights the pair')
+    for (const decoy of [blocks.indexOf('/* }') + 3, blocks.indexOf('Name {') + 5, blocks.indexOf('"}"') + 1]) {
+      await pointAt(decoy)
+      assert.equal(host.querySelector('.cm-matchingBracket, .cm-nonmatchingBracket'), null)
+    }
+    await pointAt(outerClose)
+    await act(async () => view.dispatch({ changes: { from: outerClose, to: outerClose + 1 }, selection: { anchor: blocks.indexOf('{') } }))
+    assert.equal(markedLines().length, 0)
+    assert.equal(host.querySelector('.cm-nonmatchingBracket')?.textContent, '{', 'removing the partner marks the remaining brace')
 
     const model = 'package Example { part rover : Vehicle; part spare : Vehicle; }'
     const rover = model.indexOf('rover')
@@ -313,9 +353,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     })
     assert.equal(host.querySelectorAll('.cm-semantic-occurrence').length, 2)
     assert.ok(document.querySelector('[role="dialog"]'), 'F2 opens semantic rename')
-    await act(async () => document.querySelector('[role="dialog"] button[aria-label="Close"]').click())
-    await act(async () => [...host.querySelectorAll('.source-toolbar button')].find(button =>
-      button.textContent.trim() === 'Rename symbol').click())
+    assert.doesNotMatch(host.querySelector('.source-toolbar').textContent, /Rename symbol/)
     const rename = document.querySelector('[role="dialog"]')
     const name = rename.querySelector('input')
     await act(async () => {
@@ -336,26 +374,59 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     const scalar = importing.indexOf('ScalarValues')
     const missing = importing.indexOf('Missing')
     const library = { file: 'Kernel Libraries/Kernel Data Type Library/ScalarValues.kerml', library: true, line: 8, column: 1 }
+    const importIndex = {
+      sites: [
+        { file: props.file.name, from: scalar, to: scalar + 'ScalarValues'.length, symbol: 1, isImport: true },
+        { file: props.file.name, from: missing, to: missing + 'Missing'.length, symbol: 0, isImport: true },
+      ],
+      symbols: [{ id: 1, name: 'ScalarValues', kind: 'LibraryPackage', location: library }],
+      scopes: [], truncated: false,
+    }
     let openedImport
+    let resolveIndex, rejectIndex
+    const delayedIndex = () => new Promise((resolve, reject) => { resolveIndex = resolve; rejectIndex = reject })
     await act(async () => root.render(createElement(SourceView, {
       ...props, key: 'imports/Example.sysml', linkedElement: null,
       file: { ...props.file, content: importing },
       onOpenSource: location => { openedImport = location },
-      onIndexSource: async () => ({
-        sites: [
-          { file: props.file.name, from: scalar, to: scalar + 'ScalarValues'.length, symbol: 1, isImport: true },
-          { file: props.file.name, from: missing, to: missing + 'Missing'.length, symbol: 0, isImport: true },
-        ],
-        symbols: [{ id: 1, name: 'ScalarValues', kind: 'LibraryPackage', location: library }],
-        scopes: [], truncated: false,
-      }),
+      onIndexSource: delayedIndex,
     })))
-    await pause(310)
+    await pause(25)
+    const notice = () => host.querySelector('.source-index-notice')
+    assert.match(notice().textContent, /Indexing references/)
+    assert.ok(notice().nextElementSibling.matches('.source-breadcrumbs'), 'the notice stays above the code breadcrumb')
+    assert.equal(host.querySelector('.source-editor').hasAttribute('inert'), false, 'Code opens while indexing by default')
+    await act(async () => resolveIndex(importIndex))
     const link = host.querySelector('.cm-source-import')
     assert.equal(link?.textContent, 'ScalarValues')
     assert.equal(host.querySelectorAll('.cm-source-import').length, 1, 'unresolved imports receive no link')
     await act(async () => link.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true })))
     assert.deepEqual(openedImport, library, 'plain click opens the resolved read-only source')
+    const renderWaiting = async key => {
+      await act(async () => root.render(createElement(SourceView, {
+        ...props, key, linkedElement: null, waitForReferences: true,
+        file: { ...props.file, content: importing }, onIndexSource: delayedIndex,
+      })))
+      await pause(25)
+      assert.ok(host.querySelector('.source-editor[inert]'))
+      assert.match(notice().textContent, /Indexing references/)
+    }
+    await renderWaiting('wait/Example.sysml')
+    await act(async () => rejectIndex(new Error('Checker disconnected')))
+    assert.match(notice().textContent, /Checker disconnected/)
+    await act(async () => [...host.querySelectorAll('.source-index-actions button')]
+      .find(button => button.textContent === 'Retry').click())
+    await act(async () => resolveIndex(importIndex))
+    assert.equal(host.querySelector('.source-editor[inert], .source-index-notice'), null, 'ready links open the waiting editor')
+    assert.ok(host.querySelector('.cm-source-import'))
+
+    await renderWaiting('override-wait/Example.sysml')
+    await act(async () => [...host.querySelectorAll('.source-index-actions button')]
+      .find(button => button.textContent === 'Open Code now').click())
+    assert.equal(host.querySelector('.source-editor[inert]'), null)
+    assert.match(notice().textContent, /Indexing references/)
+    await act(async () => resolveIndex(importIndex))
+    assert.ok(host.querySelector('.cm-source-import'), 'the override leaves indexing running')
     const saved = 'package Example {\n  part removed;\n  part kept;\n  part changed;\n  part alsoKept;\n}'
     await act(async () => root.render(createElement(SourceView, {
       ...props, key: 'changes/Example.sysml', linkedElement: null, file: { ...props.file, content: saved },

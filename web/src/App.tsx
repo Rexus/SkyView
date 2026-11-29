@@ -78,11 +78,12 @@ import {
 import Header from './components/Header'
 import { BrandIntro } from './components/BrandMark'
 import ActionMenu from './components/ActionMenu'
+import EditHistory from './components/EditHistory'
 import WorkbenchSidebar, { type NavigatorPanel, type SettingsPage } from './components/WorkbenchSidebar'
 import { useModelViews, type ModelViews } from './modelViews'
 import { diagramDestinations, diagramTabKey, discardLayouts, layoutDirty, openModelTab, type DiagramTab, type LayoutDraft, type ModelTabs, type WorkbenchSession } from './diagramTabs'
 import type { SharedView, ViewConfig } from './sharedViews'
-import { emptyMoves, sameLayout, type ViewHistories } from './layoutMoveHistory'
+import { emptyMoves, sameLayout, type MoveHistoryActions, type PlacementHistory, type ViewHistories } from './layoutMoveHistory'
 import type { CustomViewActions } from './components/CustomViews'
 import GridEditor from './components/GridEditor'
 import DiagramView from './components/DiagramView'
@@ -156,7 +157,9 @@ function requirementsCount(file: FileResponse | null): number {
 
 export default function App() {
   const { about, unavailable: aboutUnavailable } = useAbout()
-  const [standards, setStandards] = useState<StandardsIdentity | null>(null)
+  const [standards, setStandards] = useState<StandardsIdentity | null>()
+  const [waitForReferences, setWaitForReferences] = useState(() => localStorage.getItem('skyview-wait-for-reference-index') === 'true')
+  useEffect(() => { localStorage.setItem('skyview-wait-for-reference-index', String(waitForReferences)) }, [waitForReferences])
   const [referenceDocument, setReferenceDocument] = useState<SourceLocation>()
   const [referenceSelection, setReferenceSelection] = useState<ReferenceSelection>()
   const [files, setFiles] = useState<FileInfo[]>([])
@@ -199,6 +202,7 @@ export default function App() {
   const [scopeRequest, setScopeRequest] = useState<{ element: string }>()
   const [modelTabs, setModelTabs] = useState<ModelTabs>(session?.tabs ?? { kept: [] })
   const [diagramVisible, setDiagramVisible] = useState(false)
+  const [diagramElementIds, setDiagramElementIds] = useState<ReadonlySet<string>>()
   const currentDiagramKey = diagramVisible && file ? diagramTabKey(file.name, diagramView, scopeRequest?.element) : null
   const scopeStorageKey = file && about?.account
     ? `skyview-model-scope:${JSON.stringify([about.mode, about.account, WORKSPACE_ID, PROJECT_ID, file.name])}`
@@ -206,6 +210,13 @@ export default function App() {
   const openModelTabs = modelTabs.preview ? [...modelTabs.kept, modelTabs.preview] : modelTabs.kept
   const [layoutDrafts, setLayoutDrafts] = useState<Record<string, LayoutDraft>>({})
   const [layoutHistories, setLayoutHistories] = useState<Record<string, ViewHistories>>({})
+  const [placementHistories, setPlacementHistories] = useState<Record<string, Record<string, PlacementHistory>>>({})
+  const updatePlacementHistory = useCallback((name: string, scope: string, update: (history: PlacementHistory) => PlacementHistory) => {
+    setPlacementHistories(histories => {
+      const scopes = histories[name] ?? {}
+      return { ...histories, [name]: { ...scopes, [scope]: update(scopes[scope] ?? emptyMoves) } }
+    })
+  }, [])
   const [layoutSaving, setLayoutSaving] = useState(false)
   const [sourceRenameRevision, setSourceRenameRevision] = useState(0)
   const modelViews = useModelViews(file?.name, true, sourceRenameRevision)
@@ -303,6 +314,7 @@ export default function App() {
     entry => [`--keyword-${entry.keyword.replaceAll(' ', '-')}`, entry.stroke],
   ) ?? []) as CSSProperties, [palette])
   const [customActions, setCustomActions] = useState<CustomViewActions | null>(null)
+  const [placementActions, setPlacementActions] = useState<MoveHistoryActions | null>(null)
   const openViewSettings = useCallback(() => {
     setSettingsPage('layout')
     openPanel('settings')
@@ -431,6 +443,7 @@ export default function App() {
       setToasts((current) => current.filter((t) => t.id !== id))
     }, 4500)
   }, [])
+  const showDiagramNotice = useCallback((message: string) => pushToast('info', message), [pushToast])
 
   const checkedAutosaves = useRef(new Set<string>())
   useEffect(() => {
@@ -738,6 +751,7 @@ export default function App() {
     }))
     setLayoutDrafts(drafts => { const next = { ...drafts }; delete next[file.name]; return next })
     setLayoutHistories(histories => { const next = { ...histories }; delete next[file.name]; return next })
+    setPlacementHistories(histories => { const next = { ...histories }; delete next[file.name]; return next })
     checkedAutosaves.current.delete(file.name)
     const fs = await listFiles()
     setFiles(fs)
@@ -968,7 +982,7 @@ export default function App() {
     [file, selectedId, pushToast, refreshFiles, recordUndo],
   )
 
-  const viewActions = showsDiagram(tab) ? customActions : null
+  const viewActions = showsDiagram(tab) && diagramVisible ? (diagramView === null ? placementActions : customActions) : null
   const undoMove = viewActions?.undoMove
   const redoMove = viewActions?.redoMove
   const undo = useCallback(async () => {
@@ -1190,7 +1204,7 @@ export default function App() {
         id: 'undo',
         label: 'Undo',
         group: 'Edit',
-        hint: '⌘Z',
+        hint: useMacShortcut ? '⌘Z' : 'Ctrl+Z',
         icon: <Undo2 size={14} />,
         run: () => void undo(),
       },
@@ -1198,7 +1212,7 @@ export default function App() {
         id: 'redo',
         label: 'Redo',
         group: 'Edit',
-        hint: '⇧⌘Z',
+        hint: useMacShortcut ? '⇧⌘Z' : 'Ctrl+Y',
         icon: <Redo2 size={14} />,
         run: () => void redo(),
       },
@@ -1218,7 +1232,7 @@ export default function App() {
       },
       {
         id: 'new-satisfy',
-        label: 'Add satisfy link…',
+        label: 'Add satisfaction link…',
         group: 'Create',
         icon: <CheckCheck size={14} />,
         run: () => openAddSatisfy(),
@@ -1311,24 +1325,12 @@ export default function App() {
   const warnings = file?.diagnostics.filter((d) => d.severity === 'warning').length ?? 0
 
   const historyControls = (
-    <div className="view-history" role="group" aria-label="Edit history">
-      <button
-        className="icon-button tooltip"
-        data-tip="Undo" aria-label="Undo"
-        onClick={() => void undo()}
-        disabled={saving || layoutSaving || (undoMove ? viewActions?.moveHistoryBusy : undoStack.length === 0 || sourceDirty)}
-      >
-        <Undo2 size={15} />
-      </button>
-      <button
-        className="icon-button tooltip"
-        data-tip="Redo" aria-label="Redo"
-        onClick={() => void redo()}
-        disabled={saving || layoutSaving || (redoMove ? viewActions?.moveHistoryBusy : redoStack.length === 0 || sourceDirty)}
-      >
-        <Redo2 size={15} />
-      </button>
-    </div>
+    <EditHistory
+      onUndo={!saving && !layoutSaving && (undoMove ? !viewActions?.moveHistoryBusy : !!undoStack.length && !sourceDirty)
+        ? () => void undo() : undefined}
+      onRedo={!saving && !layoutSaving && (redoMove ? !viewActions?.moveHistoryBusy : !!redoStack.length && !sourceDirty)
+        ? () => void redo() : undefined}
+    />
   )
 
   return (
@@ -1380,7 +1382,8 @@ export default function App() {
 
       <div className="shell">
         <WorkbenchSidebar
-          hidden={!sidebarVisible} canDragElements={showsDiagram(tab)} panel={sidebarTab} onPanel={openPanel}
+          hidden={!sidebarVisible} canDragElements={diagramVisible && showsDiagram(tab)} panel={sidebarTab} onPanel={openPanel}
+          diagramElementIds={diagramElementIds} onAddElement={file && !sourceDirty && !saving && !layoutSaving ? openAddElement : undefined}
           propertiesDock={propertiesInSidebar ? sidebarPropertiesDock : undefined}
           view={diagramView} catalog={modelViews.data} catalogError={modelViews.error}
           settingsPage={settingsPage} onSettingsPage={setSettingsPage}
@@ -1424,7 +1427,8 @@ export default function App() {
                 aria-description={sourceDirty ? 'Unsaved source edits' : undefined} onClick={() => setTab('source')}>
                 <Code2 size={14} /> Code {sourceDirty && <UnsavedDot />}
               </button>
-              <button className={cx('tab', tab === 'grid' && 'active')} aria-pressed={tab === 'grid'} onClick={() => setTab('grid')}>
+              <button className={cx('tab tooltip', tab === 'grid' && 'active')} aria-pressed={tab === 'grid'}
+                data-tip="Compare and edit model fields" aria-description="Compare and edit model fields" onClick={() => setTab('grid')}>
                 <LayoutGrid size={14} /> Grid
               </button>
               <button
@@ -1512,7 +1516,9 @@ export default function App() {
                       onSave={handleSaveSource}
                       onValidate={handleValidate}
                       onNativeValidate={(content) => validateNativeFile(file.name, content)}
-                      onIndexSource={(content, signal) => getSourceIndex(file.name, content, signal)}
+                      onIndexSource={standards?.lockSHA256 ? (content, signal) => getSourceIndex(file.name, content, signal) : undefined}
+                      referencesPending={standards === undefined}
+                      waitForReferences={waitForReferences} onWaitForReferences={setWaitForReferences}
                       onPreviewRename={(line, column, name, signal) => previewSourceRename(file.name, file.revision, line, column, name, signal)}
                       onApplyRename={handleSourceRename}
                       sourceIndexVersion={`${file.revision}:${standards?.lockSHA256 ?? ''}`}
@@ -1530,7 +1536,7 @@ export default function App() {
                     <DiagramWorkspace
                       key={file.name} file={file} historyControls={historyControls} view={diagramView} split={tab === 'split'}
                       catalog={modelViews.data} catalogError={modelViews.error} layoutDraft={currentLayout}
-                      empty={!diagramVisible}
+                      empty={!diagramVisible} onElementsInView={setDiagramElementIds}
                       onOpen={view => requestOpenFile(file.name, view)}
                       onSelected={(view, title, replace) => chooseDiagramView(view, file.name, { title, replaceKey: replace ? currentDiagramKey ?? undefined : undefined })}
                       moveHistory={layoutHistories[file.name]}
@@ -1542,9 +1548,10 @@ export default function App() {
                       onOpenSettings={openViewSettings} onActions={setCustomActions} selectedId={selectedId} onSelectElement={selectElement}
                       onAddElement={openAddElement} onOpenElementDiagram={openElementDiagram}
                       onAddConnection={connectFromDiagram} onOpenAddConnection={openAddConnection}>
-                      {navigation => <DiagramView key={currentDiagramKey} historyControls={historyControls} onNotice={message => pushToast('info', message)} split={tab === 'split'} navigation={navigation} requestedScope={scopeRequest} scopeStorageKey={scopeStorageKey} onOpenElementDiagram={openElementDiagram}
+                      {navigation => <DiagramView key={currentDiagramKey} historyControls={historyControls} onNotice={showDiagramNotice} split={tab === 'split'} navigation={navigation} requestedScope={scopeRequest} scopeStorageKey={scopeStorageKey} onOpenElementDiagram={openElementDiagram}
+                        placementHistories={placementHistories[file.name]} onPlacementHistoryChange={updatePlacementHistory} onPlacementActions={setPlacementActions}
                         paletteRevision={palette?.revision} palettePreview={palettePreview} file={file} selectedId={selectedId} onSelect={selectElement}
-                        onAddElement={openAddElement} onAddConnection={connectFromDiagram}
+                        onAddElement={openAddElement} onAddConnection={connectFromDiagram} onElementsInView={setDiagramElementIds}
                         onOpenAddConnection={openAddConnection} onShowInSource={handleShowInSource} />}
                     </DiagramWorkspace>
                   )}
@@ -1594,7 +1601,7 @@ export default function App() {
         <div className="app-status">
           <StandardsVersion projectId={PROJECT_ID} sourceBusy={sourceDirty || saving} onIdentity={setStandards}
             onSwitch={() => { setReferenceDocument(undefined); setReferenceSelection(undefined) }} />
-          <BuildStatus about={about} unavailable={aboutUnavailable} standards={standards} modelRevision={file?.revision}
+          <BuildStatus about={about} unavailable={aboutUnavailable} standards={standards ?? null} modelRevision={file?.revision}
             onOpenCredits={() => setModal({ type: 'credits' })} />
         </div>
       </footer>

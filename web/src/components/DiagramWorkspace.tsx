@@ -39,6 +39,7 @@ interface Props {
   onLayoutChange?: (update: (config: ViewConfig) => ViewConfig) => void
   onLayoutSaving?: (busy: boolean) => void
   onOpenElementDiagram?: (id: string) => void
+  onElementsInView?: (ids: ReadonlySet<string> | undefined) => void
   empty?: boolean
 }
 

@@ -601,7 +601,7 @@ export function AddSatisfyModal({
 
   return (
     <Modal
-      title="Add satisfy link"
+      title="Add satisfaction link"
       subtitle="Trace a requirement to the element that fulfils it"
       icon={<CheckCheck size={18} />}
       onClose={onClose}

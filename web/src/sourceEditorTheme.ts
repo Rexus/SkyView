@@ -1,7 +1,7 @@
-import { HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
 import { EditorView, tooltips } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
-import { sysmlFolding, sysmlLanguage } from './sourceLanguage'
+import { sysmlBraceMatching, sysmlFolding, sysmlLanguage } from './sourceLanguage'
 
 const highlightStyle = HighlightStyle.define([
   { tag: tags.keyword, color: 'var(--syntax-keyword)', fontWeight: '600' },
@@ -39,6 +39,16 @@ const cmTheme = EditorView.theme(
       backgroundColor: 'var(--accent-soft) !important',
     },
     '.cm-cursor': { borderLeftColor: 'var(--accent)' },
+    '.cm-content .cm-matchingBracket': {
+      backgroundColor: 'var(--accent-soft)',
+      boxShadow: 'inset 0 0 0 1px var(--accent)',
+      color: 'var(--text)',
+    },
+    '.cm-content .cm-nonmatchingBracket': {
+      backgroundColor: 'var(--danger-soft)',
+      boxShadow: 'inset 0 0 0 1px var(--danger)',
+      color: 'var(--danger)',
+    },
     '.cm-foldPlaceholder': {
       backgroundColor: 'var(--bg-hover)',
       border: '1px solid var(--border)',
@@ -58,6 +68,7 @@ const cmTheme = EditorView.theme(
 )
 export const sourceEditorTheme = cmTheme
 export const languageExtensions = [
-  sysmlLanguage, sysmlFolding, syntaxHighlighting(highlightStyle), sourceEditorTheme,
+  sysmlLanguage, sysmlFolding, sysmlBraceMatching, bracketMatching({ brackets: '()[]' }),
+  syntaxHighlighting(highlightStyle), sourceEditorTheme,
   tooltips({ tooltipSpace: view => view.scrollDOM.getBoundingClientRect() }),
 ]

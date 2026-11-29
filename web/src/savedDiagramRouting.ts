@@ -37,6 +37,7 @@ export function editSavedConnector(view: SharedView, key: string, points: Point[
  const next = structuredClone(view)
  const adjusted = next.edges.find(candidate => candidate.element === key)!
  adjusted.points = points
+ adjusted.routeMoved = true
  if (adjusted.labelMoved) { expandCanvas(next); return next }
  const candidates = next.edges.map(candidate => ({
   points: candidate.points, text: labels.get(candidate.element) ?? '',
@@ -92,6 +93,7 @@ export function routeEdges(view: SharedView, previous?: SharedView, improve = fa
  for (const { edge, a, b, ancestors, obstacles, preserve } of geometry) {
   if (!preserve) {
    edge.points = routeWithApproach(a, b, obstacles, occupied, used)
+   delete edge.routeMoved
    if (!edge.labelMoved) edge.label = routeLabel(edge.points)
    occupied.push(...segments(edge.points))
    used.push(edge.points[0], edge.points.at(-1)!)

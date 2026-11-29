@@ -167,7 +167,11 @@ busy checks, timeout, process failure and incomplete output never become empty s
 
 Messages underline UTF-8 source ranges mapped into the editor's UTF-16 positions. Other-file messages
 retain their project-relative path. Editing, reverting or changing documents invalidates old results.
-The checker uses a separate Java process per request, one concurrent process per application, a 120-second
+Each uncached native request starts an isolated Java run. The editor may reuse a recent index for the
+same project, full source snapshot, active file and verified bundle. Matching saved-file requests
+share one run, which can finish after the editor closes. Superseded draft requests are cancelled.
+The checker limits concurrency to
+one native run per application, with a 120-second
 deadline and 1 GB Java heap. Projects are bounded to 1,000 files, 32 MB total and 16 MB per file. No model
 simulation runs. Large projects can exceed these bounds and report unavailable. The CLI accepts
 `-timeout` for larger batch checks; the repository/CI gate uses five minutes per project because the

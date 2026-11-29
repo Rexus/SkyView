@@ -30,7 +30,7 @@ export function VersionHistoryMenu(props: Props) {
   }, [])
 
   useLayoutEffect(() => {
-    const toolbar = trigger.current?.parentElement
+    const toolbar = trigger.current?.closest('.source-toolbar, .view-toolbar') ?? trigger.current?.parentElement
     if (!open || !toolbar) return
     position()
     window.addEventListener('resize', position)
@@ -43,9 +43,10 @@ export function VersionHistoryMenu(props: Props) {
   }, [open, position])
 
   return <>
-    <button ref={trigger} type="button" className="btn btn-sm version-history-trigger" popoverTarget={id}
-      aria-expanded={open} aria-controls={id} onClick={position}>
-      <History size={13} aria-hidden="true" /> History <ChevronDown size={12} aria-hidden="true" />
+    <button ref={trigger} type="button" className="btn btn-sm tooltip version-history-trigger source-compact-action" popoverTarget={id}
+      aria-label="History" data-tip="History" aria-expanded={open} aria-controls={id} onClick={position}>
+      <History size={13} aria-hidden="true" /><span className="source-compact-label">History</span>
+      <ChevronDown size={12} className="source-compact-label" aria-hidden="true" />
     </button>
     <div ref={menu} id={id} popover="auto" className="action-menu-items version-history-menu"
       role="region" aria-label="Version history"

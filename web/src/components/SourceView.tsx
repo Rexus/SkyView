@@ -14,26 +14,24 @@ import { declarationAt, sourceBreadcrumbs, sourceDeclarations } from '../sourceN
 import { foldedRanges, unfoldAll, unfoldEffect } from '@codemirror/language'
 import { foldAllSource, sourceFoldState } from '../sourceLanguage'
 import { languageExtensions } from '../sourceEditorTheme'
-import { refreshSourceSymbols, renameSourceSymbol, sourceIntelligence, type EditorActions, type SourceIndex, type SourceLocation, type SourceRenamePreview, type SourceRenameTarget, type SourceSymbolMenuTarget } from '../sourceIntelligence'
+import { refreshSourceSymbols, sourceIntelligence, type EditorActions, type SourceIndex, type SourceLocation, type SourceRenamePreview, type SourceRenameTarget, type SourceSymbolMenuTarget } from '../sourceIntelligence'
 import { useSourceIndex } from '../useSourceIndex'
 import SourceReferences, { type ReferenceSelection } from './SourceReferences'
 import SourceRename from './SourceRename'
 import SourceSymbolMenu from './SourceSymbolMenu'
 import ActionMenu from './ActionMenu'
+import EditHistory from './EditHistory'
 import {
   CheckCircle2,
   ChevronRight,
   CircleAlert,
   ChevronsDownUp,
   ChevronsUpDown,
-  Code2,
   Info,
-  Redo2,
+  Loader2,
   RotateCcw,
   Save,
-  TextCursorInput,
   TriangleAlert,
-  Undo2,
   XCircle,
 } from 'lucide-react'
 import type { Diagnostic, FileResponse, NativeValidation } from '../types'
@@ -52,6 +50,9 @@ interface Props {
   onValidate: (content: string) => Promise<Diagnostic[]>
   onNativeValidate?: (content: string) => Promise<NativeValidation>
   onIndexSource?: (content: string, signal: AbortSignal) => Promise<SourceIndex>
+  referencesPending?: boolean
+  waitForReferences?: boolean
+  onWaitForReferences?: (wait: boolean) => void
   onPreviewRename?: (line: number, column: number, name: string, signal: AbortSignal) => Promise<SourceRenamePreview>
   onApplyRename?: (token: string, line: number, column: number) => Promise<void>
   sourceIndexVersion?: string
@@ -134,6 +135,9 @@ export default function SourceView({
   onValidate,
   onNativeValidate,
   onIndexSource,
+  referencesPending,
+  waitForReferences,
+  onWaitForReferences,
   onPreviewRename,
   onApplyRename,
   sourceIndexVersion,
@@ -191,6 +195,13 @@ export default function SourceView({
   const declarations = useMemo(() => sourceDeclarations(file), [file])
   const savedSource = useMemo(() => normalizeSource(file.content), [file.content])
   const { latest, indexFor, waitForIndex, indexRevision, indexStatus, indexError } = useSourceIndex(draft, draft === savedSource, onIndexSource, sourceIndexVersion)
+  const [editorOpened, setEditorOpened] = useState(false)
+  const preparingEditor = Boolean(waitForReferences && !editorOpened &&
+    (referencesPending || (onIndexSource && indexStatus !== 'ready')))
+  const showIndexNotice = referencesPending || (onIndexSource && indexStatus !== 'ready')
+  const indexUnavailable = indexStatus === 'unavailable'
+  useEffect(() => { if (!preparingEditor) setEditorOpened(true) }, [preparingEditor])
+  const retryReferences = () => { void indexFor(draft).catch(() => {}) }
   const indexed = latest.current?.document === draft ? latest.current.index : undefined
   const sourceIsSaved = draft === savedSource
   const breadcrumbTrail = useMemo(() => sourceBreadcrumbs(file, declarations, indexed, sourceIsSaved),
@@ -406,73 +417,86 @@ export default function SourceView({
   return (
     <div className="source-layout">
       <div className="source-toolbar">
-        <div className="source-toolbar-actions">
-          <button type="button" className="icon-button tooltip source-fold-control"
-            aria-label={foldState === 'folded' ? 'Unfold all' : 'Fold all'}
-            data-tip={foldState === 'folded' ? 'Unfold all' : 'Fold all'} disabled={foldState === 'none'}
-            onClick={() => runEditorCommand(foldState === 'folded' ? unfoldAll : foldAllSource)}>
-            {foldState === 'folded' ? <ChevronsUpDown size={15} aria-hidden="true" /> : <ChevronsDownUp size={15} aria-hidden="true" />}
-          </button>
-          <div className="view-history" role="group" aria-label="Code edit history">
-            <button type="button" className="icon-button tooltip" aria-label="Undo" data-tip="Undo"
-              disabled={!editor || saving || undoDepth(editor.state) === 0} onClick={() => runEditorCommand(undo)}>
-              <Undo2 size={15} aria-hidden="true" />
-            </button>
-            <button type="button" className="icon-button tooltip" aria-label="Redo" data-tip="Redo"
-              disabled={!editor || saving || redoDepth(editor.state) === 0} onClick={() => runEditorCommand(redo)}>
-              <Redo2 size={15} aria-hidden="true" />
-            </button>
-            <button type="button" className="btn btn-sm" disabled={!dirty || saving} onClick={() => {
-              setDraft(normalizeSource(file.content))
-              setDirty(false)
-            }}><RotateCcw size={13} /> Revert</button>
-            <button type="button" className="btn btn-sm btn-primary" onClick={() => void save()} disabled={!dirty || saving}>
-              <Save size={13} /> {saving ? 'Saving…' : 'Save'}
-            </button>
+        <div className="source-toolbar-main">
+          <div className="source-toolbar-actions">
+            <div className="source-fold-controls" role="group" aria-label="Code folding">
+              <button type="button" className="icon-button tooltip" aria-label="Unfold all" data-tip="Unfold all"
+                disabled={foldState === 'none' || foldState === 'expanded'} onClick={() => runEditorCommand(unfoldAll)}>
+                <ChevronsUpDown size={15} aria-hidden="true" />
+              </button>
+              <button type="button" className="icon-button tooltip" aria-label="Fold all" data-tip="Fold all"
+                disabled={foldState === 'none' || foldState === 'folded'} onClick={() => runEditorCommand(foldAllSource)}>
+                <ChevronsDownUp size={15} aria-hidden="true" />
+              </button>
+            </div>
+            <EditHistory label="Code edit history"
+              onUndo={editor && !saving && undoDepth(editor.state) > 0 ? () => runEditorCommand(undo) : undefined}
+              onRedo={editor && !saving && redoDepth(editor.state) > 0 ? () => runEditorCommand(redo) : undefined}>
+              <button type="button" className="btn btn-sm tooltip source-compact-action" aria-label="Revert" data-tip="Revert"
+                disabled={!dirty || saving} onClick={() => {
+                setDraft(normalizeSource(file.content))
+                setDirty(false)
+              }}><RotateCcw size={13} aria-hidden="true" /><span className="source-compact-label">Revert</span></button>
+              <button type="button" className="btn btn-sm btn-primary tooltip source-compact-action"
+                aria-label={saving ? 'Saving…' : 'Save'} data-tip={saving ? 'Saving…' : 'Save'}
+                onClick={() => void save()} disabled={!dirty || saving}>
+                <Save size={13} aria-hidden="true" /><span className="source-compact-label">{saving ? 'Saving…' : 'Save'}</span>
+              </button>
+            </EditHistory>
+            <ActionMenu label="Validation" iconOnly className="validation-menu"
+              trigger={<CheckCircle2 size={15} aria-hidden="true" />}>
+              <button type="button" aria-label="Check current file" onClick={validate}>
+                <span>Check current file<small>Runs automatically as you type.</small></span>
+              </button>
+              <button type="button" aria-label="Validate project" onClick={() => void nativeCheck()} disabled={nativeBusy || !onNativeValidate}>
+                <span>{nativeBusy ? 'Validating project…' : 'Validate project'}<small>Checks all project files with the official SysML checker.</small></span>
+              </button>
+              {onWaitForReferences && <button type="button" aria-pressed={waitForReferences}
+                onClick={() => onWaitForReferences(!waitForReferences)}>
+                <span>Wait for reference index<small>Applies when opening Code or Split.</small></span>
+              </button>}
+            </ActionMenu>
           </div>
-          {onPreviewRename && onApplyRename && <button type="button" className="btn btn-sm" disabled={!editor}
-            title="Rename the declaration and its references across the project (F2)" aria-keyshortcuts="F2"
-            onClick={() => { if (editor) void renameSourceSymbol(editor, () => intelligence.current) }}>
-            <TextCursorInput size={13} aria-hidden="true" /> Rename symbol
-          </button>}
-          <ActionMenu label="Validation" iconOnly className="validation-menu"
-            trigger={<CheckCircle2 size={15} aria-hidden="true" />}>
-            <button type="button" aria-label="Check current file" onClick={validate}>
-              <span>Check current file<small>Runs automatically as you type.</small></span>
-            </button>
-            <button type="button" aria-label="Validate project" onClick={() => void nativeCheck()} disabled={nativeBusy || !onNativeValidate}>
-              <span>{nativeBusy ? 'Validating project…' : 'Validate project'}<small>Checks all project files with the official SysML checker.</small></span>
-            </button>
-          </ActionMenu>
-          {versionHistory}
+          <div className="source-toolbar-status">
+            {dirty ? (
+              <span className="source-draft-status">{diagramVisible ? 'Diagram shows saved source' : 'Unsaved changes'}</span>
+            ) : (
+              <span className="badge badge-success source-sync-status"><CheckCircle2 size={10} /> synced</span>
+            )}
+            <span className="source-line-count">{plural(draft.split('\n').length, 'line')}</span>
+          </div>
         </div>
-        <div className="source-document">
-          <span className="section-title"><Code2 size={13} /> Code</span>
-          <nav className="source-breadcrumbs" aria-label="Code location">
-            <span className="badge badge-muted mono source-file" title={file.name}>
-              {file.name.split('/').at(-1)}{dirty && <UnsavedDot label="Unsaved source edits" />}
-            </span>
-            {breadcrumbs.map(({ name, path, line, column }, index) => <span className="source-crumb" key={`${line}:${column}`}>
-              <ChevronRight size={11} aria-hidden="true" />
-              <button className="source-crumb-link" type="button" title={path ?? name}
-                aria-current={index === breadcrumbs.length - 1 ? 'location' : undefined}
-                onClick={() => { if (editor) jumpTo(editor, line, column) }}>{name}</button>
-            </span>)}
-          </nav>
-          {dirty ? (
-            <span className="source-draft-status">{diagramVisible ? 'Diagram shows saved source' : 'Unsaved changes'}</span>
-          ) : (
-            <span className="badge badge-success source-sync-status"><CheckCircle2 size={10} /> synced</span>
-          )}
-          <span className="source-line-count">{plural(draft.split('\n').length, 'line')}</span>
-          {onIndexSource && indexStatus === 'loading' && <span className="source-line-count" role="status">Indexing references…</span>}
-          {onIndexSource && indexStatus === 'unavailable' && <button type="button" className="btn btn-xs"
-            title={indexError} onClick={() => void indexFor(draft).catch(() => {})}>Retry reference links</button>}
-        </div>
+        {versionHistory && <div className="source-toolbar-history">{versionHistory}</div>}
       </div>
 
+      {showIndexNotice && <div className="source-index-notice" data-unavailable={indexUnavailable || undefined}>
+        <div role="status">
+          {indexUnavailable ? <TriangleAlert size={15} aria-hidden="true" /> : <Loader2 size={15} className="spin" aria-hidden="true" />}
+          <strong>{indexUnavailable ? 'Reference index unavailable'
+            : referencesPending ? 'Checking project standards…' : 'Indexing references…'}</strong>
+          {indexUnavailable && indexError && <span>{indexError}</span>}
+        </div>
+        {(indexUnavailable || preparingEditor) && <div className="source-index-actions">
+          {indexUnavailable && <button type="button" className="btn btn-xs" onClick={retryReferences}>Retry</button>}
+          {preparingEditor && <button type="button" className="btn btn-xs" onClick={() => setEditorOpened(true)}>Open Code now</button>}
+        </div>}
+      </div>}
+
+      <nav className="source-breadcrumbs" aria-label="Code location">
+        <span className="badge badge-muted mono source-file" title={file.name}>
+          {file.name.split('/').at(-1)}{dirty && <UnsavedDot label="Unsaved source edits" />}
+        </span>
+        {breadcrumbs.map(({ id, name, path, line, column }, index) => <span className="source-crumb" key={id}>
+          <ChevronRight size={11} aria-hidden="true" />
+          <button className="source-crumb-link" type="button" title={path ?? name}
+            aria-current={index === breadcrumbs.length - 1 ? 'location' : undefined}
+            onClick={() => { if (editor) jumpTo(editor, line, column) }}>{name}</button>
+        </span>)}
+      </nav>
+
       <div className={cx('source-workarea', referenceSelection && 'with-references')}>
-      <div className="source-editor">
+      <div className="source-editor" data-preparing={preparingEditor || undefined}
+        inert={preparingEditor || undefined} aria-hidden={preparingEditor || undefined}>
         <CodeMirror
           value={draft}
           height="100%"
@@ -485,7 +509,7 @@ export default function SourceView({
             foldGutter: true,
             highlightActiveLine: true,
             highlightActiveLineGutter: true,
-            bracketMatching: true,
+            bracketMatching: false,
             closeBrackets: true,
             autocompletion: false,
             searchKeymap: true,
@@ -506,7 +530,7 @@ export default function SourceView({
         />
         <DiagnosticOverview editor={editor} diagnostics={overviewMarkers} geometry={overviewGeometry} onJump={jump} />
       </div>
-      {referenceSelection && <SourceReferences selection={referenceSelection} file={file.name} draft={draft} keyboard={!peek}
+      {!preparingEditor && referenceSelection && <SourceReferences selection={referenceSelection} file={file.name} draft={draft} keyboard={!peek}
         onPick={index => {
           if (!editor) return
           const site = referenceSelection.result.sites[index]

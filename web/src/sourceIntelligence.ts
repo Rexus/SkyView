@@ -239,7 +239,7 @@ async function resolveSourceSymbol(view: EditorView, position: number, actions: 
   if (site) return { index, site, symbol: index.symbols.find(symbol => symbol.id === site.symbol) }
 }
 
-export async function renameSourceSymbol(view: EditorView, actions: () => EditorActions, position = view.state.selection.main.head) {
+async function renameSourceSymbol(view: EditorView, actions: () => EditorActions, position = view.state.selection.main.head) {
   const { rename, renameBlocked, notice } = actions()
   if (!rename) return
   if (renameBlocked) {
@@ -390,22 +390,6 @@ export function sourceIntelligence(actions: () => EditorActions) {
           }
           const dom = symbol ? symbolCard(symbol, { imported: site.isImport, index, navigate: open })
             : cardHeading(view.state.doc.sliceString(site.from, site.to), site.isImport ? 'Unresolved import' : 'Unresolved reference')
-          if (symbol) {
-            const controls = document.createElement('div')
-            controls.className = 'source-symbol-actions'
-            const location = symbol.location
-            if (actions().references) controls.append(tooltipButton('Find all references', () => {
-              view.dispatch({ effects: closeHoverTooltips })
-              findReferences(index, symbol, 'references', site.from, view)
-            }))
-            if (actions().rename && location && !location.library && location.file.endsWith('.sysml')) {
-              controls.append(tooltipButton('Rename symbol', () => {
-                view.dispatch({ effects: closeHoverTooltips })
-                void renameSourceSymbol(view, actions, site.from)
-              }))
-            }
-            if (controls.hasChildNodes()) dom.append(controls)
-          }
           return { dom }
         },
       }

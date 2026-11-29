@@ -1,4 +1,4 @@
-import { anchor, approachPoint, blocked, compactRoute, routeCost, routeOrthogonal, segments } from './sharedRouting.ts'
+import { anchor, approachPoint, blocked, compactRoute, routeCost, routeOrthogonal, routeOverlap, segments } from './sharedRouting.ts'
 import type { RouteBox, RouteSegment, RouteSide } from './sharedRouting.ts'
 import type { Point } from './sharedViews.ts'
 
@@ -246,7 +246,14 @@ export function bestConnector<T extends { source: Point[]; target: Point[] }>(
   pairs: T[], boxes: RouteBox[], bounds: RouteBox, occupied: RouteSegment[],
 ) {
   const clearance = connectorObstacles(boxes)
-  let best: { pair: T; points: Point[]; cost: number } | undefined
+  let best: { pair: T; points: Point[]; cost: number; overlap: number } | undefined
+  const hasSeparateLane = () => best?.overlap === 0
+  const consider = (pair: T, points: Point[]) => {
+    const overlap = routeOverlap(points, occupied)
+    const cost = routeCost(points, occupied)
+    if (!best || overlap < best.overlap || overlap === best.overlap && cost < best.cost) best = { pair, points, cost, overlap }
+    return cost
+  }
   const tryPair = (pair: T, grid: number) => {
     const { source, target } = pair
     const start = source.at(-1)!, end = target.at(-1)!
@@ -255,8 +262,7 @@ export function bestConnector<T extends { source: Point[]; target: Point[] }>(
     if (axis !== undefined && source.every(point => point[axis] === a[axis]) && target.every(point => point[axis] === a[axis])) {
       const other = 1 - axis, gap = b[other] - a[other]
       if ((start[other] - a[other]) * gap > 0 && (b[other] - end[other]) * gap > 0 && clearConnector([a, b], boxes)) {
-        const cost = routeCost([a, b], occupied)
-        if (!best || cost < best.cost) best = { pair, points: [a, b], cost }
+        const cost = consider(pair, [a, b])
         if (cost === Math.abs(gap) || Math.abs(gap) <= Math.abs(start[other] - a[other]) + Math.abs(b[other] - end[other])) return
       }
     }
@@ -265,18 +271,17 @@ export function bestConnector<T extends { source: Point[]; target: Point[] }>(
       const points = compactRoute([...source.slice(0, -1), ...track, ...target.slice(0, -1).reverse()])
       if (points.some(([x, y]) => x < bounds.x || x > bounds.x + bounds.width ||
           y < bounds.y || y > bounds.y + bounds.height) || !clearConnector(points, boxes)) return
-      const cost = routeCost(points, occupied)
-      if (!best || cost < best.cost) best = { pair, points, cost }
+      consider(pair, points)
     } catch {
       // Another attachment may have a clear route.
     }
   }
   for (const pair of pairs) tryPair(pair, 0)
-  if (!best) {
-    // Avoid growing the visibility grid for every attachment on busy diagrams.
+  if (!hasSeparateLane()) {
+    // Search the wider grid only when the quick paths share a track or hit a box.
     for (const pair of pairs) {
       tryPair(pair, 4000)
-      if (best) break
+      if (hasSeparateLane()) break
     }
   }
   return best

@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  CircleCheck,
   Search,
   X,
 } from 'lucide-react'
@@ -27,6 +28,7 @@ import {
 interface Props {
   partsOnly?: boolean
   canDrag?: boolean
+  diagramElementIds?: ReadonlySet<string>
   controls?: ReactNode
   model: SysmlModel | null
   fileKey: string
@@ -34,7 +36,7 @@ interface Props {
   onSelect: (id: string) => void
 }
 
-export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnly = false, controls, canDrag }: Props) {
+export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnly = false, controls, canDrag, diagramElementIds }: Props) {
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const root = model?.elements.find((e) => e.kind === 'root')
@@ -96,18 +98,17 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
     }),
   } : {}
 
-  function renderNode(el: SysmlElement, depth: number) {
-    if (partsOnly && !['root', 'package', 'part', 'item'].includes(el.kind)) return null
-    const kids = childrenOf(model!, el.id).filter(e => !partsOnly || ['package', 'part', 'item'].includes(e.kind))
+  function renderRow(el: SysmlElement, paddingLeft: number, hasKids = false) {
     const open = expanded.has(el.id)
-    const hasKids = kids.length > 0
     const diag = diagnosticsFor(model!, el.id)
+    const shown = diagramElementIds?.has(el.id)
     return (
-      <div key={el.id}>
         <div
+          key={el.id}
           className={cx('tree-row', el.id === selectedId && 'selected')}
-          style={{ paddingLeft: 4 + depth * 13 }}
+          style={{ paddingLeft }}
           role="button" tabIndex={0} aria-pressed={el.id === selectedId}
+          aria-description={shown ? 'Shown in the current diagram' : undefined}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(el.id) } }}
           onClick={() => onSelect(el.id)}
           title={el.qname}
@@ -125,13 +126,25 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
             {displayName(el)}
             {el.kind !== 'root' && <span className="tree-keyword">«{el.kind}{el.isDef && el.kind !== 'package' ? ' def' : ''}»</span>}
           </span>
+          {shown && <span className="tree-in-view" title="Shown in the current diagram" aria-hidden="true">
+            <CircleCheck size={13} />
+          </span>}
           {diag > 0 && (
             <span className="row-badge" style={{ color: 'var(--warning)' }} title={`${diag} diagnostics`}>
               !
             </span>
           )}
         </div>
-        {open && kids.map((child) => renderNode(child, depth + 1))}
+    )
+  }
+
+  function renderNode(el: SysmlElement, depth: number) {
+    if (partsOnly && !['root', 'package', 'part', 'item'].includes(el.kind)) return null
+    const kids = childrenOf(model!, el.id).filter(e => !partsOnly || ['package', 'part', 'item'].includes(e.kind))
+    return (
+      <div key={el.id}>
+        {renderRow(el, 4 + depth * 13, kids.length > 0)}
+        {expanded.has(el.id) && kids.map(child => renderNode(child, depth + 1))}
       </div>
     )
   }
@@ -168,27 +181,7 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
         {model && !root && <div className="tree-empty">No root element found.</div>}
         {model && root && !query && childrenOf(model, root.id).map(element => renderNode(element, 0))}
         {model && query && results.length === 0 && <div className="tree-empty">No matches for “{query}”.</div>}
-        {model &&
-          query &&
-          results.map(({ el }) => (
-            <div
-              key={el.id}
-              className={cx('tree-row', el.id === selectedId && 'selected')}
-              style={{ paddingLeft: 6 }}
-              role="button" tabIndex={0} aria-pressed={el.id === selectedId}
-          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(el.id) } }}
-          onClick={() => onSelect(el.id)}
-              title={el.qname}
-              {...dragProps(el)}
-            >
-              <span className="twisty" />
-              <span className="tree-kind" style={{ color: kindColor(el) }}>{el.kind === 'package' || el.kind === 'root' ? <Folder size={14} /> : el.isDef ? <Layers size={14} /> : <Box size={14} />}</span>
-              <span className="label">
-                {displayName(el)}
-                <span className="tree-keyword">{el.kind}</span>
-              </span>
-            </div>
-          ))}
+        {model && query && results.map(({ el }) => renderRow(el, 6))}
       </div>
 
     </aside>

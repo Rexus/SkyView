@@ -61,6 +61,9 @@ applied arrangement for that scope in its model layout metadata and reuses it ac
 view switches, and project reopening. Your browser remembers the last open scope for each model in
 each project. Links and tabs for a specific scope open that scope. A link with `?view=` opens the
 named saved diagram directly.
+Dragging a box records a placement step for that model scope and projection. Use **Undo** or
+**Redo** in the diagram toolbar to move the affected boxes back or forward in Diagram or Split.
+Placement history lasts for the workbench session and changes are saved as model layout metadata.
 The canvas, titled frame, native elements and shared keyword colours apply to both.
 
 ## Diagram workspace
@@ -81,8 +84,14 @@ same native owner. SkyView writes the connection into the SysML file immediately
 choose **Save views** to keep the resulting connector and other placement changes. Unlock a group
 before adding an internal connector to its layout.
 
-In the automatic model diagram, the connector best aligned with a shared port enters straight.
-Other connectors branch at an angle toward their own endpoints.
+Connectors sharing a native port can meet at one junction. The aligned connector stays straight.
+Nearby branches fan out at progressively steeper angles as their ports move away from that axis.
+Saved diagrams and SVG exports apply this to clear, simple port routes and preserve manually routed
+connectors.
+
+Automatic routing prefers separate lanes for distinct connections, including at adjacent ports.
+Routes between stacked cards can approach a named port from either side. A small gap identifies a
+remaining crossing without a junction.
 
 Choose **Grid** beside **Diagram** to work in the editable model table.
 
