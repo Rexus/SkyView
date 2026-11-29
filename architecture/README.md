@@ -37,7 +37,7 @@ and exports, restart persistence and credential rotation.
 ## Standards validation
 
 [StandardsValidation.sysml](models/StandardsValidation.sysml) defines the native checker boundary,
-project snapshot behavior, published/preview build selection and five integrity/failure guardrails. `internal/standards/` owns toolchain
+project snapshot behavior, build and project bundle selection, and verification guardrails. `internal/standards/` owns toolchain
 setup and isolated execution; `internal/cli/standards.go` owns the shared repository gate;
 `internal/server/standards.go` and `SourceView.tsx` expose draft validation. See the
 [authority, operating and verification map](../docs/standards.md) and [viewer direction](../docs/viewer-design.md).

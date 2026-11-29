@@ -129,7 +129,7 @@ test('Requirements workbench filters, rearranges, exports, and edits the selecte
   assert.equal(Number(handle.getAttribute('aria-valuenow')), width + 16)
   assert.match(localStorage.getItem('skyview-requirement-columns'), /"width":216/)
   await click('Minimum flow')
-  await click('Source')
+  await click('Show in Code')
   assert.equal(sourceLine, 12)
   await click('Add satisfaction link')
   assert.equal(satisfied, 'minFlow')

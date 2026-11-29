@@ -1,11 +1,24 @@
-import type { SysmlModel } from './types'
+import type { SysmlModel, Tab } from './types'
 import type { ModelViews } from './modelViews'
 import type { ViewConfig, SharedView } from './sharedViews'
 
 export type DiagramTab = { key: string; file: string; view: string | null; scope?: string; title: string }
+export type ModelTabs = { kept: DiagramTab[]; preview?: DiagramTab }
+export type WorkbenchSession = { project: string; mode: Tab; tabs: ModelTabs; closedFile?: string }
 export type LayoutDraft = { base: ModelViews; config: ViewConfig; revision: string; recovered?: boolean }
 
 export const diagramTabKey = (file: string, view: string | null, scope?: string) => JSON.stringify([file, view, scope])
+
+export function openModelTab(tabs: ModelTabs, item: DiagramTab, keep: boolean, replaceKey?: string): ModelTabs {
+ const index = tabs.kept.findIndex(tab => tab.key === replaceKey)
+ const kept = index < 0 ? tabs.kept : tabs.kept.filter(tab => tab.key !== replaceKey || tab.key === item.key)
+ const alreadyKept = kept.some(tab => tab.key === item.key)
+ if (!keep && index < 0 && !alreadyKept) return { kept, preview: item }
+ const preview = tabs.preview?.key === item.key || tabs.preview?.key === replaceKey ? undefined : tabs.preview
+ if (alreadyKept) return { kept, preview }
+ const insertion = index < 0 ? kept.length : index
+ return { kept: [...kept.slice(0, insertion), item, ...kept.slice(insertion)], preview }
+}
 
 function subjectIdentity(model: SysmlModel, reference: string) {
  const exact = model.elements.find(element => element.qname === reference)

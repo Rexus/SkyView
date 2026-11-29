@@ -104,8 +104,13 @@ func (s *Server) handleSaveFile(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.readFile(name); err != nil {
+	current, err := s.readFile(name)
+	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
+		return
+	}
+	if expected := r.Header.Get("If-Match"); expected != "" && expected != revisionOf(current) {
+		writeError(w, http.StatusConflict, "The saved source changed. Reopen it before saving.", nil)
 		return
 	}
 	if err := s.writeFile(name, req.Content); err != nil {

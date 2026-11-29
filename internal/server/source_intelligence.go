@@ -1,11 +1,13 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"strings"
 
 	"github.com/Rexus/SkyView/internal/projects"
+	"github.com/Rexus/SkyView/internal/standards"
 )
 
 func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
@@ -22,12 +24,22 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
-	if s.native == nil {
-		writeError(w, http.StatusServiceUnavailable, "Native checker is not configured", nil)
+	runner, err := s.projectRunner()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
 		return
 	}
-	index, err := s.native.IndexSource(r.Context(), files, name)
+	index, err := runner.IndexSource(r.Context(), files, name)
+	writeSourceIndex(w, index, err)
+}
+
+func writeSourceIndex(w http.ResponseWriter, index standards.SourceIndex, err error) {
 	if err != nil {
+		if errors.Is(err, standards.ErrBusy) {
+			w.Header().Set("Retry-After", "1")
+			writeError(w, http.StatusTooManyRequests, err.Error(), nil)
+			return
+		}
 		writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
 		return
 	}
@@ -35,12 +47,51 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, index)
 }
 
-func (s *Server) handleReadLibrarySource(w http.ResponseWriter, r *http.Request) {
-	if s.native == nil {
-		writeError(w, http.StatusServiceUnavailable, "Native checker is not configured", nil)
+func (s *Server) handleLibraryCatalog(w http.ResponseWriter, r *http.Request) {
+	runner, problem := s.projectRunner()
+	release := standards.Pinned()
+	if runner != nil {
+		release = runner.Release()
+	} else if pin, _ := s.readStandardsPin(); pin.Release != "" {
+		release = standards.Release{Version: pin.Release}
+	}
+	result := struct {
+		Release             string           `json:"release"`
+		Specification       string           `json:"specification"`
+		SpecificationStatus string           `json:"specificationStatus"`
+		Commit              string           `json:"commit"`
+		Bundle              standards.Bundle `json:"bundle"`
+		Files               []string         `json:"files"`
+		Error               string           `json:"error,omitempty"`
+	}{release.Version, release.Specification, release.Status, release.ReleaseCommit, release.Bundle(), []string{}, ""}
+	if problem != nil {
+		result.Error = problem.Error()
+	} else if files, err := runner.LibraryFiles(); err != nil {
+		result.Error = err.Error()
+	} else {
+		result.Files = files
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) handleLibrarySourceIndex(w http.ResponseWriter, r *http.Request) {
+	runner, err := s.projectRunner()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
 		return
 	}
-	content, err := s.native.ReadLibrarySource(r.URL.Query().Get("file"))
+	index, err := runner.IndexLibrarySource(r.Context(), r.URL.Query().Get("file"))
+	writeSourceIndex(w, index, err)
+}
+
+func (s *Server) handleReadLibrarySource(w http.ResponseWriter, r *http.Request) {
+	runner, err := s.projectRunner()
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
+		return
+	}
+	content, err := runner.ReadLibrarySource(r.URL.Query().Get("file"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "The requested source is unavailable in the verified library", nil)
 		return

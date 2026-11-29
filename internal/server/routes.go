@@ -9,6 +9,11 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		method, path string
 		handle       func(*Server, http.ResponseWriter, *http.Request)
 	}{
+		{"GET", "/standards", (*Server).handleStandardsIdentity},
+		{"PUT", "/standards", (*Server).handleSelectStandards},
+		{"GET", "/standards/libraries", (*Server).handleLibraryCatalog},
+		{"GET", "/standards/library", (*Server).handleReadLibrarySource},
+		{"GET", "/standards/library-index", (*Server).handleLibrarySourceIndex},
 		{"GET", "/files", (*Server).handleListFiles},
 		{"POST", "/files", (*Server).handleCreateFile},
 		{"GET", "/files/{name}", (*Server).handleGetFile},
@@ -18,6 +23,8 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		{"POST", "/files/{name}/validate", (*Server).handleValidate},
 		{"POST", "/files/{name}/validate-native", (*Server).handleValidateNative},
 		{"POST", "/files/{name}/source-index", (*Server).handleSourceIndex},
+		{"POST", "/files/{name}/rename-preview", (*Server).handleSourceRenamePreview},
+		{"POST", "/files/{name}/rename", (*Server).handleApplySourceRename},
 		{"GET", "/files/{name}/readonly-source", (*Server).handleReadProjectKerML},
 		{"POST", "/files/{name}/element", (*Server).handleAddElement},
 		{"PATCH", "/files/{name}/element", (*Server).handlePatchElement},

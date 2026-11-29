@@ -99,7 +99,7 @@ Enlarge a box to show more compartments. Group boundaries have one consistent vi
 The palette is optional `skyview.palette.json` at the project root, included in project ZIP exports.
 Use CLI `render -palette skyview.palette.json` for matching offline output when that file exists.
 
-Source and Native check remain available. Pan/zoom, minimap and fit controls are shared. The cursor
+Code and its **Validate project** action remain available. Pan/zoom, minimap and fit controls are shared. The cursor
 shows an open hand for panning, move for movable nodes/frames, a closed hand during dragging,
 a crosshair for connection handles and a pointer for selectable locked children. Header projection diagnostics are not native validation
 results; the footer separately identifies the running official checker release and integrity.
@@ -111,13 +111,16 @@ saved view of that element in the current source, then its resolved type or spec
 with the shortest owner path opens as the overview. Choose from the available diagrams if several
 views share that level. A part without a saved view opens its automatic model scope.
 
-Single-click a diagram in the project tree or picker to browse it. Double-click a part to follow its
-related diagram in a tab. Right-click a model, package, or view in **Projects** and choose **Open in
-new tab** to keep that diagram open. The dot marks an unsaved layout. Switching tabs keeps drafts
+Single-click a model or diagram to browse it in the italic preview tab. The next single-click reuses
+that slot. Double-click a project entry or the preview tab to keep it open. Double-click a part on
+the canvas to keep its related diagram open. **Open in new tab** in **Projects** and **Keep open**
+on the preview tab also keep tabs open. Editing a preview keeps it open automatically.
+**Diagram**, **Split**, and **Code** share the same tabs, and refreshing restores them.
+The dot marks unsaved source or layout changes. Switching tabs keeps diagram drafts
 while you work, including across source files in the same project. **Save views** saves the layouts for
 that source file. **Reset to last save** restores the selected view's reset point. Right-click a tab for **Close**, **Close others**,
 and **Close all**. SkyView asks before a close would discard a draft. The diagram picker and project tree
-can reopen closed diagrams. Source edits in Split stay open while switching diagrams for the same file.
+can reopen closed diagrams. Source edits stay open while switching tabs for the same file in Code or Split.
 
 ### Drawing and export ownership
 

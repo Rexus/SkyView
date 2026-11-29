@@ -1,15 +1,19 @@
-# Viewer design reference
+# SkyView design language
 
-[Back to SkyView](../README.md) · [Standards](standards.md) · [Custom diagram views](model-exchange.md)
+[Back to SkyView](../README.md) · [Standards](standards.md) · [Custom diagram views](shared-presentation.md)
 
-Tom Sawyer SysML v2 Viewer is SkyView's agreed reference for appearance and interaction, reviewed
-2026-11-27. This is a product direction, not a claim of feature parity or a dependency on its SDK.
+SkyView is a diagram-first SysML v2 workbench. Its design makes model structure, relationships,
+and requirements easy to read and edit. The same model identity follows the user between diagrams,
+tables, the inspector, and code.
 
 ## Contents
 
 - [Visual direction](#visual-direction)
+- [Workbench interactions](#workbench-interactions)
 - [Sequence diagrams](#sequence-diagrams)
 - [Behavior targets](#behavior-targets)
+- [Model view coverage](#model-view-coverage)
+- [Review requirements](#review-requirements)
 - [Acceptance journeys](#acceptance-journeys)
 - [References](#references)
 
@@ -29,17 +33,11 @@ The opening description is **An open-source graphical design tool for SysML v2**
 for working graphically on native SysML v2 models. Diagrams, requirements tables and source editing
 operate on the same model; native source owns meaning while saved views own selection and layout.
 Keep the wording formal, focused on that purpose and within the documented language-support limits.
-The README's logo, badges and welcoming opening take inspiration from
-[SysArx's introduction](https://github.com/CodeOOf/SysArx/tree/alpha) and the screenshot-led
-[eShopOnContainers front page](https://github.com/dotnet-architecture/eShopOnContainers/tree/b9aae670e6c8ef61cf30879446283fd8e56ebcf5).
-[bootc](https://github.com/bootc-dev/bootc) also informs the concise purpose, honest status and
-contributor entry points. Reference projects supply inspiration, not bundled artwork or claims
-about SkyView's maturity.
 Brand colours identify SkyView, while the project keyword palette continues to own model colours.
 
 **Graphite Paper** gives SkyView a drafting-table appearance: neutral surfaces, compact controls
 and restrained blue/cyan accents that belong with its name and emblem. Light mode uses a light top
-bar, warm off-white canvas, white detail compartments and a white Source editing surface. Dark
+bar, warm off-white canvas, white detail compartments and a white code editing surface. Dark
 mode uses neutral graphite panels and a charcoal canvas, with lighter grey detail compartments.
 Blue/cyan identifies links, actions, selection and focus. Keyword colours distinguish model
 elements in both themes.
@@ -53,8 +51,8 @@ The project keyword palette supplies the same colours in light and dark themes.
 Fine orthogonal connectors use dark grey in light mode and light grey on charcoal.
 Light-mode scope frames use a stronger graphite outline with a closed caption border. Warning
 indicators use saturated amber, paired with darker amber text for readable counts and labels.
-Unsaved edits use bright yellow dots and source-line marks in both themes. In light mode the marks
-have a darker edge for contrast, and draft-status text uses a darker shade for legibility.
+Bright yellow dots mark unsaved files, diagrams, and settings in both themes. The Code gutter uses
+green for added lines, blue for modified lines, and red for the location of deleted lines.
 
 Grid and Requirements use workbench sans-serif typography, aligned columns and subtle horizontal
 row separators. Requirement prose uses high-contrast neutral ink; names and references use blue.
@@ -69,17 +67,10 @@ in SVG exports. Automatic and saved views use the same native glyphs. Browser SV
 the current workbench theme without changing drawing geometry or project colours; CLI and direct
 API exports default to light. Theme preferences remain browser-local, separate from portable view JSON.
 
-The canvas separation draws on Blender, Maya, ZBrush and the supplied VSDC editing-workspace
-reference. [VS Code](https://code.visualstudio.com/docs/configure/themes) and
-[GitHub's Primer](https://primer.style/product/getting-started/foundations/color-usage/) inform compact
-panels and restrained surfaces. These are visual references, not dependencies or copied assets.
+## Workbench interactions
 
-The reference uses a compact model tree and properties panel beside a large diagram canvas, with
-nested compartments, fine connectors and restrained colors. Its documented interaction includes
-selective expansion, tree/nested structures, automatic orthogonal layouts and sequence views. [1]
-
-For SkyView, retain readable light/dark themes, a persistent project identity and a large canvas.
-Use model-kind labels, visible selection/focus, compact contextual controls and consistent role colors.
+Keep project identity visible and use a compact navigator and properties panel to give the canvas room.
+Use model-kind labels, visible selection and focus, and consistent role colours.
 Diagram opens first and remains the main work area. Choose the automatic layout or a saved view
 from one **Diagram view** picker. Both use the same glyphs, project language colours and compact
 viewport controls for selecting, panning, zooming and fitting. **Escape** cancels an unfinished drag
@@ -104,12 +95,15 @@ Model diagrams store the manual route with their positions. Choose **… → Res
 and routes** to reuse that layout. In saved views, use **Save views** to publish route edits.
 A thin titled frame follows the
 canvas and identifies the displayed scope. Presentation boundaries inside the frame group selected
-elements. The left navigator holds **Projects**, **Elements**, **Settings** and, by default,
-**Properties**. Open **Properties** to inspect the selection in the full sidebar. Use **Properties
+elements. The left navigator puts **Projects**, **Elements** and, by default, **Properties**
+before **Settings**. Select an entry in **Elements** to highlight it and see its read-only metadata below
+the tree. The panel shows the element kind, owner, type and source location when available.
+Open **Properties** to edit the selected element's name, documentation and other supported fields.
+**Save** writes those edits to the SysML source. Use **Properties
 position** to move it to the right, below the workbench, or into a floating panel. SkyView remembers
-the position. The toolbar's **Element properties** button reopens an external dock. Closing
-Properties keeps the selection, and clicking the empty canvas clears it. Put actions beside the
-selector they affect.
+the position. **Element properties** in the view toolbar opens the inspector in its chosen dock.
+Closing Properties keeps the selection, and clicking the empty canvas clears it. Put actions beside
+the selector they affect.
 Use **+** to add an item and **…** for settings
 and other actions. Reuse the same button, menu, tooltip and dialog behavior wherever these controls
 appear. The sidebar toggle sits where the navigator meets the view toolbar. When the sidebar is
@@ -118,19 +112,21 @@ toggles it, and SkyView remembers your choice. The sidebar slides in and out and
 browser’s reduced-motion setting. The diagram toolbar groups **Undo**, **Redo**,
 **Save views** for saved views, and **Auto layout** beside the selector. Find **Layout properties**
 under **…**. The **Overview map** starts visible and remembers your choice for the browser tab session. Expand a file in the project map
-to find its packages and views. Choose **Grid**,
-**Requirements** or **Source** beside **Diagram** to work with the same model in the main area.
-**Split** puts source and the selected diagram side by side. With an element selected in the diagram,
-**Source** and **Split** scroll to its declaration in the saved model and shade its lines as a block.
-Moving the caret follows the enclosing element. In Source, open Properties from the sidebar or the
-editor toolbar. Use the arrows beside the line numbers to fold and expand nested blocks.
+to find its packages and views. **Diagram**, **Split** and **Code** sit together in that order,
+followed by **Grid** and **Requirements**. Refresh restores the active mode and open tabs in the
+same browser tab. [Model tab behavior](shared-presentation.md#open-related-diagrams)
+**Split** puts the code editor and the selected diagram side by side. The Code toolbar begins with a
+fold toggle above the line-number gutter, then **Undo**, **Redo**, **Revert** and **Save** on the
+left. The file name, sync status and line count sit on the right.
+With an element selected in the diagram, **Code** and **Split** scroll to its declaration in the
+saved model and shade its lines as a block.
+Moving the caret follows the enclosing element. Use the arrows beside the line numbers to fold
+and expand individual blocks.
 The editor also provides an 80-column ruler and a clickable diagnostic overview beside the scrollbar.
-Yellow dots identify unsaved diagrams, source files, and settings in the tabs and project tree.
-Source also highlights lines with unsaved edits.
 **Search** expands from its compact header control over a blurred workbench. The dropdown
 shows suggested commands and keyboard hints, then filters commands and model elements as you type.
 **Issues** lists the active model's diagnostics. Select an
-issue to open its line in Source. **Notices** links to the installed version's release notes or,
+issue to open its line in Code. **Notices** links to the installed version's release notes or,
 for a development build, the release history. Future administrator announcements about
 maintenance or downtime belong to hosted multi-user deployments.
 
@@ -149,12 +145,8 @@ group native elements. Both modes share cards, relationship lines and labels, to
 Fit-to-view can produce different zoom levels when model extents differ.
 Imported legacy appearance fields are accepted as compatibility data and have no drawing effect.
 
-Keep source navigation close to the selected element. Colors reinforce meaning; labels and line styles
-must remain understandable without color. Preserve identity while switching views and inspecting source.
-
-Implement SkyView's own controls, icons and rendering. No Tom Sawyer logos, screenshots, code or
-commercial libraries are bundled. The public product page and its illustrations were inspected; a
-licensed interactive product evaluation has not been performed.
+Keep source navigation close to the selected element. Labels and line styles carry meaning alongside
+colour. Use SkyView's shared controls, icons and renderer to preserve identity across modes and exports.
 
 ## Sequence diagrams
 
@@ -167,7 +159,7 @@ that distinction. Sequence rendering remains planned.
 
 ## Behavior targets
 
-| Reference behavior | SkyView implementation direction | Baseline status |
+| Capability | SkyView design rule | Current coverage |
 | --- | --- | --- |
 | Tree and nested presentation | Connected navigation and scoped views of the same model identities | Partial: tree, containment and custom diagram views exist |
 | Load one element, children or descendants; remove only from view | Explicit, portable selections; separate hide from semantic deletion | Model elements can add existing parts/items/packages to custom views; full contextual expansion remains planned |
@@ -176,9 +168,7 @@ that distinction. Sequence rendering remains planned.
 | Sequence view with lifelines, events and messages | Derive diagrams from native occurrences and messages | Native behavior is partly projected; interactive sequence rendering remains planned |
 | Consistent keyword coloring | Shared notation/palette with deliberate project overrides | Project language colours feed both diagram modes and SVG export. Settings is the only colour editor. |
 
-The table is a design backlog, not an implementation checklist completed by this standards change.
-Native semantics live in SysML. Store saved geometry beside its model and share keyword colours
-through the project palette.
+Store saved geometry beside its model and share keyword colours through the project palette.
 
 ## Model view coverage
 
@@ -186,7 +176,7 @@ Start at System Overall and follow the same native element identities into focus
 Use Logical design for responsibilities and interactions, and Solution design for selected elements and
 connections. These labels describe engineering concerns. The SysML StandardViewDefinitions library
 specifies General, Interconnection, ActionFlow, StateTransition, Sequence, Geometry, Grid and Browser
-views and what each may contain. [2]
+views and what each may contain. [1]
 
 | View or workflow | Current coverage |
 | --- | --- |
@@ -199,14 +189,14 @@ views and what each may contain. [2]
 An isolated two-file model passed the pinned native checker while the projection missed a cross-file
 verification reference, an implicit satisfier, a negated satisfaction assertion and a message without an
 explicit payload. The official View, State, Use Case and Verification examples exercise additional known
-projection gaps. Keep their source intact when filling these gaps. [2–3]
+projection gaps. Keep their source intact when filling these gaps. [1–2]
 
 ## Review requirements
 
 Open **Requirements** for the current model file. Use the quick filter to search titles, IDs, text,
 subjects, and linked cases. **All coverage** can narrow the table to missing IDs, projected
 constraints, satisfaction assertions, or verification plans. Review flags describe the data available
-from the model. An authored requirement can also use informal documentation. [2]
+from the model. An authored requirement can also use informal documentation. [1]
 
 Sort by clicking a column heading. Hold Shift or use **Sort** to add a second key. Turn on **Column
 filters** to search individual fields. Use **Columns** to show the subject, owner, assumptions,
@@ -215,7 +205,7 @@ right edge to resize it. The focused grip and resize handle also accept the left
 **Export CSV** writes the filtered rows in the displayed sort and column order, including full cell text.
 
 Select a row and use **Details** to read linked model elements and edit its Markdown documentation.
-**Source** opens the declaration. **Add satisfaction link** records a SysML assertion for a requirement
+**Show in Code** opens the declaration. **Add satisfaction link** records a SysML assertion for a requirement
 usage. The **Planned verification** column links to the relevant cases and objectives. Actual verification
 outcomes need separate evidence.
 
@@ -223,10 +213,10 @@ outcomes need separate evidence.
 
 Use the inspection drone to move between structure, requirements, source and a future mission sequence
 without changing model meaning. Use the inverted pendulum to follow sensing, controller and actuator
-connections while preserving the cart/rail boundary and signal directions. Use the accepted Homelab
-views to exercise dense nested boundaries and stable saved layouts.
+connections while preserving the cart/rail boundary and signal directions. Use a disposable model
+with nested boundaries to exercise dense diagrams and stable saved layouts.
 
-Check Graphite Paper with populated automatic and saved diagrams, Grid, Requirements, Source, menus
+Check Graphite Paper with populated automatic and saved diagrams, Grid, Requirements, Code, menus
 and properties in both themes. Exercise a selected item's hover, filled-button hover/press/disabled
 states and keyboard focus. `web/tests/theme.test.mjs` checks action and table contrast and preserves
 the drawing when selecting an SVG download theme. `internal/views/theme_test.go` checks theme-aware
@@ -240,7 +230,5 @@ model element owns the represented boundary. A dependency is not automatically a
 
 ## References
 
-1. Tom Sawyer Software, [SysML v2 Viewer](https://www.tomsawyer.com/sysml-v2-viewer), public description
-   and nested-structure illustration reviewed 2026-11-27.
-2. OMG, [SysML 2.0 Part 1](https://www.omg.org/spec/SysML/2.0/Language/PDF), §7.26, §8.2.3 and §9.2.20.
-3. Systems Modeling Community, [official 2026-04 examples](https://github.com/Systems-Modeling/SysML-v2-Release/tree/2026-04/sysml/src/examples).
+1. OMG, [SysML 2.0 Part 1](https://www.omg.org/spec/SysML/2.0/Language/PDF), §7.26, §8.2.3 and §9.2.20.
+2. Systems Modeling Community, [official 2026-04 examples](https://github.com/Systems-Modeling/SysML-v2-Release/tree/2026-04/sysml/src/examples).

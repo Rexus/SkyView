@@ -41,6 +41,7 @@ export interface SysmlElement {
   isDef: boolean
   type?: string
   specializes?: string
+  redefines?: string
   doc?: string
   docResolved?: string
   parentId: string

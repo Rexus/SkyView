@@ -7,8 +7,9 @@ import type {
 } from './types'
 
 import type { DiagramPortConnection } from './diagramConnections'
-import type { SourceIndex, SourceLocation } from './sourceIntelligence'
+import type { SourceIndex, SourceLocation, SourceRenamePreview } from './sourceIntelligence'
 import type { LayoutChoice } from './flowLayout'
+import type { StandardsBundle } from './standards'
 
 const selection = new URLSearchParams(location.search)
 export const WORKSPACE_ID = selection.get('workspace') || 'default'
@@ -50,14 +51,60 @@ export async function listFiles(): Promise<FileInfo[]> {
   return data.files ?? []
 }
 
-export function getFile(name: string): Promise<FileResponse> {
-  return request<FileResponse>(`/files/${encodeURIComponent(name)}`)
+export function getFile(name: string, signal?: AbortSignal): Promise<FileResponse> {
+  return request<FileResponse>(`/files/${encodeURIComponent(name)}`, { signal })
 }
 
 export function getSourceIndex(name: string, content: string, signal: AbortSignal): Promise<SourceIndex> {
-  return request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
+  return retrySourceIndex(() => request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
     method: 'POST', body: JSON.stringify({ content }), signal,
+  }), signal)
+}
+
+export interface LibraryCatalog {
+  release: string
+  specification: string
+  specificationStatus: string
+  commit: string
+  bundle: StandardsBundle
+  files: string[]
+  error?: string
+}
+
+export async function getLibraryCatalog(signal: AbortSignal): Promise<LibraryCatalog> {
+  const response = await fetch(`${PROJECT_ID ? API_BASE : '/api'}/standards/libraries`, { signal })
+  if (!response.ok) throw new Error('Standard libraries could not be loaded.')
+  return response.json()
+}
+
+export function getLibrarySourceIndex(file: string, signal: AbortSignal): Promise<SourceIndex> {
+  return retrySourceIndex(async () => {
+    const response = await fetch(`${PROJECT_ID ? API_BASE : '/api'}/standards/library-index?file=${encodeURIComponent(file)}`, { signal })
+    const body = await response.json()
+    if (!response.ok) throw new ApiError(body.error ?? 'Library references are unavailable.', response.status)
+    return body
+  }, signal)
+}
+
+async function retrySourceIndex(load: () => Promise<SourceIndex>, signal: AbortSignal) {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted()
+    try { return await load() }
+    catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 429 || attempt >= 8) throw error
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+  }
+}
+
+export function previewSourceRename(file: string, revision: string, line: number, column: number, name: string, signal: AbortSignal) {
+  return request<SourceRenamePreview>(`/files/${encodeURIComponent(file)}/rename-preview`, {
+    method: 'POST', headers: { 'If-Match': revision }, body: JSON.stringify({ line, column, name }), signal,
   })
+}
+
+export function applySourceRename(file: string, token: string) {
+  return request<FileResponse>(`/files/${encodeURIComponent(file)}/rename`, { method: 'POST', body: JSON.stringify({ token }) })
 }
 
 export async function readReferenceSource(location: SourceLocation, signal: AbortSignal): Promise<string> {
@@ -65,15 +112,16 @@ export async function readReferenceSource(location: SourceLocation, signal: Abor
     const result = await request<{ content: string }>(`/files/${encodeURIComponent(location.file)}/readonly-source`, { signal })
     return result.content
   }
-  const response = await fetch(`/api/standards/library?file=${encodeURIComponent(location.file)}`, { signal })
+  const response = await fetch(`${PROJECT_ID ? API_BASE : '/api'}/standards/library?file=${encodeURIComponent(location.file)}`, { signal })
   const result = await response.json() as { error?: string; content?: string }
   if (!response.ok || result.content === undefined) throw new Error(result.error ?? 'Library source is unavailable')
   return result.content
 }
 
-export function saveFile(name: string, content: string): Promise<FileResponse> {
+export function saveFile(name: string, content: string, revision?: string): Promise<FileResponse> {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}`, {
     method: 'PUT',
+    headers: revision ? { 'If-Match': revision } : undefined,
     body: JSON.stringify({ content }),
   })
 }

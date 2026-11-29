@@ -39,11 +39,10 @@ interface Props {
   onLayoutChange?: (update: (config: ViewConfig) => ViewConfig) => void
   onLayoutSaving?: (busy: boolean) => void
   onOpenElementDiagram?: (id: string) => void
-  tabs?: ReactNode
   empty?: boolean
 }
 
-export default function DiagramWorkspace({ file, view, catalog, catalogError, onOpen, onSelected, onSaved, children, tabs, empty, ...tools }: Props) {
+export default function DiagramWorkspace({ file, view, catalog, catalogError, onOpen, onSelected, onSaved, children, empty, ...tools }: Props) {
   const picker = (choices: SharedView[] = tools.layoutDraft?.config.views ?? catalog?.config.views ?? []) => <div className="diagram-picker">
     <Network size={15} aria-hidden="true" />
     <select className="select input-sm" aria-label="Diagram view" value={empty ? 'closed' : view === null ? 'model' : 'view:' + view}
@@ -61,7 +60,6 @@ export default function DiagramWorkspace({ file, view, catalog, catalogError, on
       aria-label="New saved view" data-tip="New saved view"><Plus size={15} /></button>
   </div>
   return <section className="diagram-workspace" aria-label="Diagram workspace">
-    {tabs}
     {empty ? <DiagramToolbar navigation={picker()} historyControls={tools.historyControls} /> : view === null ? children(picker()) : catalog ? (
       <CustomViews {...tools} file={file} initial={catalog} selected={view} onSelected={onSelected}
         onSaved={onSaved} navigation={picker} />

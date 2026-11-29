@@ -17,7 +17,7 @@ other upstream dependencies. SkyView does not invoke its diagram renderer. The J
 its bundled third-party license/notice resources. Setup installs the release license and source
 links in the toolchain's `licenses/` directory; retain them when redistributing the toolchain/image.
 The original SkyView Java adapter is MIT licensed and communicates with the Go app through a
-separate process. No Tom Sawyer SDK or branded assets are included.
+separate process.
 
 - [Pilot source and license](https://github.com/Systems-Modeling/SysML-v2-Pilot-Implementation/tree/20897e3122f2c2f8b29389745f0caaaeb7c6e21a)
 - [Release libraries and license](https://github.com/Systems-Modeling/SysML-v2-Release/tree/9baca5908ca28b53da085de69336fde48420ea8f)

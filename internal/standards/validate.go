@@ -51,13 +51,14 @@ type Runner struct {
 	StrictLibrary bool
 	Timeout       time.Duration
 	active        chan struct{}
+	release       Release
 }
 
 func NewRunner(home, java string) *Runner {
 	if java == "" {
 		java = "java"
 	}
-	return &Runner{Home: home, Java: java, Timeout: 120 * time.Second, active: make(chan struct{}, 1)}
+	return &Runner{Home: home, Java: java, Timeout: 120 * time.Second, active: make(chan struct{}, 1), release: Pinned()}
 }
 func ValidateSnapshot(files map[string]string) error {
 	if len(files) == 0 || len(files) > MaxFiles {
@@ -99,7 +100,17 @@ func SnapshotHash(files map[string]string) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 func (r *Runner) Check(ctx context.Context, files map[string]string) (result Result, err error) {
-	result = Result{Status: "unavailable", Identity: BuildIdentity(), Release: Pinned(), SourceSHA256: SnapshotHash(files), Diagnostics: []Diagnostic{}, LibraryDiagnostics: []Diagnostic{}}
+	return r.check(ctx, files, "", nil)
+}
+
+func (r *Runner) CheckSource(ctx context.Context, files map[string]string, name string) (Result, SourceIndex, error) {
+	var index SourceIndex
+	result, err := r.check(ctx, files, name, &index)
+	return result, index, err
+}
+
+func (r *Runner) check(ctx context.Context, files map[string]string, activeFile string, index *SourceIndex) (result Result, err error) {
+	result = Result{Status: "unavailable", Identity: identity(r.release), Release: r.release, SourceSHA256: SnapshotHash(files), Diagnostics: []Diagnostic{}, LibraryDiagnostics: []Diagnostic{}}
 	defer func() {
 		if err != nil {
 			result.Error = err.Error()
@@ -108,17 +119,30 @@ func (r *Runner) Check(ctx context.Context, files map[string]string) (result Res
 	if err = ValidateSnapshot(files); err != nil {
 		return
 	}
-	response, err := r.runPilot(ctx, map[string]any{"files": files})
+	request := map[string]any{"files": files}
+	if index != nil {
+		request["sourceIndex"] = activeFile
+		request["validate"] = true
+	}
+	response, err := r.runPilot(ctx, request)
 	if err != nil {
 		return
 	}
 	var checked struct {
 		Diagnostics  []Diagnostic `json:"diagnostics"`
 		FilesChecked int          `json:"filesChecked"`
+		Index        *SourceIndex `json:"index"`
 	}
 	if e := json.Unmarshal(response, &checked); e != nil || checked.FilesChecked != len(files) || checked.Diagnostics == nil {
 		err = fmt.Errorf("incomplete native checker response")
 		return
+	}
+	if index != nil {
+		if checked.Index == nil || checked.Index.Sites == nil || checked.Index.Symbols == nil {
+			err = fmt.Errorf("incomplete native source index")
+			return
+		}
+		*index = *checked.Index
 	}
 	result.Identity.State = "verified"
 	result.FilesChecked = checked.FilesChecked
@@ -157,7 +181,7 @@ func (r *Runner) runPilot(ctx context.Context, request map[string]any) ([]byte, 
 	default:
 		return nil, ErrBusy
 	}
-	if err := Verify(r.Home); err != nil {
+	if err := verifyRelease(r.Home, r.release); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.Timeout)

@@ -2,6 +2,10 @@
 
 [Project overview](README.md) · [Development setup](README.md#development) · [Deployment options](deployment/README.md)
 
+Use the [repository map](docs/repository-layout.md) to find the code and tests for your change, and
+the [contributor and agent guide](AGENTS.md) for project guardrails and verification commands.
+These apply to all changes, including contributions made with AI assistance.
+
 ## Branch and pull request workflow
 
 Start from the current upstream `main` and make changes on a branch.

@@ -283,7 +283,7 @@ function GridRow({
           <button
             className="icon-button row-action"
             style={{ width: 24, height: 24 }}
-            title="Show in source"
+            title="Show in Code"
             onClick={(e) => {
               e.stopPropagation()
               onShowInSource(el.line)

@@ -53,6 +53,9 @@ export default function BuildStatus({ about, unavailable, standards, modelRevisi
       lockSHA256: standards.lockSHA256,
       adapterSHA256: standards.adapterSHA256,
       checkerState: standards.state,
+      publishedAt: standards.bundle?.publishedAt,
+      editions: standards.bundle?.editions,
+      projectPin: standards.pin?.release || undefined,
     } : null,
     modelRevision,
   }

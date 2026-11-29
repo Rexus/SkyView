@@ -348,7 +348,7 @@ export default function Inspector({
           <Save size={13} /> {saving ? 'Saving…' : 'Save'}
         </button>
         <button className="btn" onClick={onShowInSource}>
-          <Code2 size={13} /> Source
+          <Code2 size={13} /> Show in Code
         </button>
         {capabilities.delete && (
           <button

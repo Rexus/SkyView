@@ -16,7 +16,7 @@ go run ./cmd/skyview -addr 127.0.0.1:8081
 ```
 
 Open [SkyView](http://127.0.0.1:8081). Use **Projects → Examples** to start an editable example, then
-open Grid, Diagram, Requirements or Source. Stop the server with Ctrl+C.
+open Grid, Diagram, Requirements or Code. Stop the server with Ctrl+C.
 See [projects](../../docs/projects.md) for ZIP uploads, repository snapshots and local folders.
 
 `-workspace ./my-workspace` chooses the persistent workspace root (default `./workspace`).

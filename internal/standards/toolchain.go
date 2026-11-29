@@ -45,6 +45,7 @@ type Release struct {
 	JarSHA256         string            `json:"jarSHA256"`
 	LibraryTreeSHA256 string            `json:"libraryTreeSHA256"`
 	Corpus            map[string]string `json:"corpus"`
+	Editions          []Edition         `json:"editions,omitempty"`
 }
 
 func Pinned() Release {
@@ -130,7 +131,9 @@ func treeHash(root string) (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 func Verify(home string) error {
-	r := Pinned()
+	return verifyRelease(home, Pinned())
+}
+func verifyRelease(home string, r Release) error {
 	data, e := os.ReadFile(filepath.Join(home, "release.json"))
 	if e != nil {
 		return fmt.Errorf("official release manifest unavailable: %w (run skyview standards-setup)", e)
@@ -154,19 +157,22 @@ func Verify(home string) error {
 
 // Install downloads immutable, checksum-pinned archives. It never runs upstream setup scripts.
 func Install(ctx context.Context, home, cache string, log io.Writer) error {
+	return InstallRelease(ctx, Pinned(), home, cache, log)
+}
+
+func InstallRelease(ctx context.Context, r Release, home, cache string, log io.Writer) error {
 	if _, e := os.Stat(home); e == nil {
-		if err := Verify(home); err != nil {
+		if err := verifyRelease(home, r); err != nil {
 			return err
 		}
 		return installNotices(home)
 	} else if !os.IsNotExist(e) {
 		return e
 	}
-	cache = filepath.Join(cache, Pinned().Version)
+	cache = filepath.Join(cache, r.Version)
 	if e := os.MkdirAll(cache, 0755); e != nil {
 		return e
 	}
-	r := Pinned()
 	for _, a := range []struct{ name, url, hash string }{{"kernel.zip", r.KernelURL, r.KernelSHA256}, {"release.zip", r.LibraryURL, r.LibrarySHA256}} {
 		path := filepath.Join(cache, a.name)
 		if _, e := os.Stat(path); os.IsNotExist(e) {
@@ -212,10 +218,14 @@ func Install(ctx context.Context, home, cache string, log io.Writer) error {
 	}); e != nil {
 		return e
 	}
-	if e = os.WriteFile(filepath.Join(stage, "release.json"), releaseJSON, 0644); e != nil {
+	manifest, e := json.MarshalIndent(r, "", "  ")
+	if e != nil {
 		return e
 	}
-	if e = Verify(stage); e != nil {
+	if e = os.WriteFile(filepath.Join(stage, "release.json"), append(manifest, '\n'), 0644); e != nil {
+		return e
+	}
+	if e = verifyRelease(stage, r); e != nil {
 		return e
 	}
 	notice := "Official unmodified SysML pilot and release libraries: Eclipse Public License 2.0.\nSource: https://github.com/Systems-Modeling/SysML-v2-Pilot-Implementation/tree/" + r.PilotCommit + "\nLibrary source: https://github.com/Systems-Modeling/SysML-v2-Release/tree/" + r.ReleaseCommit + "\nKeep the JAR's bundled third-party licenses and the release license with redistribution.\nBundled PlantUML 1.2022.7 uses EPL-1.0; source: https://github.com/plantuml/plantuml/tree/v1.2022.7\nSkyView's original adapter remains MIT licensed.\n"

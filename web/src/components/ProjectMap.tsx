@@ -12,8 +12,11 @@ export type OpenModel = (file: string, view?: string | null, element?: string, n
 type ProjectTarget = { file: string; view?: string; element?: string; modelFile?: boolean }
 type ProjectMenu = ProjectTarget & { x: number; y: number; trigger: HTMLButtonElement }
 
-function tabActions(target: ProjectTarget, onMenu: (menu: ProjectMenu) => void) {
+function tabActions(target: ProjectTarget, onMenu: (menu: ProjectMenu) => void, open: OpenModel) {
   return {
+    onDoubleClick() {
+      open(target.file, target.view ?? null, target.element, true)
+    },
     onContextMenu(event: MouseEvent<HTMLButtonElement>) {
       event.preventDefault()
       onMenu({ ...target, x: event.clientX, y: event.clientY, trigger: event.currentTarget })
@@ -66,7 +69,7 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
       </button>
       <button type="button" className="project-file explorer-row" title={path}
         data-active={Boolean(active)} onClick={() => { setOpen(true); onOpen(path) }}
-        {...tabActions({ file: path, modelFile: true }, onMenu)}>
+        {...tabActions({ file: path, modelFile: true }, onMenu, onOpen)}>
         <FileCode2 size={15} /><span>{name}</span>
         {(sourceDirty || draft) && <UnsavedDot label={sourceDirty && draft ? 'Unsaved source and views'
           : sourceDirty ? 'Unsaved source edits' : 'Unsaved views'} />}
@@ -87,12 +90,12 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
           {draft && <UnsavedDot label="Unsaved views" />}
         </summary>
         <div className="project-tree-level">
-          <button type="button" className="explorer-row" onClick={() => onOpen(path)} {...tabActions({ file: path }, onMenu)}
+          <button type="button" className="explorer-row" onClick={() => onOpen(path)} {...tabActions({ file: path }, onMenu, onOpen)}
             aria-current={active && view === null ? 'page' : undefined}><Network size={14} /><span>Model diagram</span></button>
           {availableViews?.map(item => <button type="button" className="explorer-row" key={item.id}
             title={item.owner === '.' ? item.title : item.owner + ' / ' + item.title}
             aria-current={active && view === item.id ? 'page' : undefined}
-            onClick={() => onOpen(path, item.id)} {...tabActions({ file: path, view: item.id }, onMenu)}>
+            onClick={() => onOpen(path, item.id)} {...tabActions({ file: path, view: item.id }, onMenu, onOpen)}>
             <PanelsTopLeft size={14} /><span>{item.title}</span>
             {layoutDirty(draft, item.id) && <UnsavedDot label="Unsaved view" />}
           </button>)}
@@ -100,16 +103,16 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
           {!availableViews && !catalogError && <p className="explorer-message">Loading saved views…</p>}
         </div>
       </details>
-      {model && <Packages model={model} file={path} onPick={id => onOpen(path, null, id)} onMenu={onMenu} />}
+      {model && <Packages model={model} file={path} onOpen={onOpen} onMenu={onMenu} />}
       {error && !model && <p className="explorer-message" role="status">{error}</p>}
     </div>}
   </div>
 }
 
-function Packages({ model, file, onPick, onMenu }: {
+function Packages({ model, file, onOpen, onMenu }: {
   model: SysmlModel
   file: string
-  onPick: (id: string) => void
+  onOpen: OpenModel
   onMenu: (menu: ProjectMenu) => void
 }) {
   const map = new Map<string, typeof model.elements>()
@@ -124,7 +127,7 @@ function Packages({ model, file, onPick, onMenu }: {
     return map.get(parent)?.map(element => {
       const children = rows(element.id)
       const pick = <button type="button" key={element.id} className="explorer-row" title={element.qname}
-        onClick={() => onPick(element.id)} {...tabActions({ file, element: element.id }, onMenu)}><Folder size={14} /><span>{displayName(element)}</span></button>
+        onClick={() => onOpen(file, null, element.id)} {...tabActions({ file, element: element.id }, onMenu, onOpen)}><Folder size={14} /><span>{displayName(element)}</span></button>
       return children?.length ? <details key={element.id}>
         <summary className="explorer-row" title={element.qname}>{displayName(element)}</summary>
         <div className="project-tree-level">{pick}{children}</div>

@@ -25,7 +25,7 @@ See [projects](projects.md) to upload a directory, import a repository or export
    link to inspect the test intent. This example records verification plans.
 4. Use **Grid** or the outline to inspect `Mission` and `Verification`. Select a message for its payload
    and resolved event endpoints, a constraint for its expression, or a verification reference for its
-   target. Use **Source** for behavior edits that have no structured editor.
+   target. Use **Code** for behavior edits that have no structured editor.
 
 ## What is modeled
 
@@ -100,8 +100,8 @@ editing path has passed:
 | Break a connection endpoint on the copy | A diagnostic appears; restore the source and revalidate |
 | Change a message endpoint or ordering | Native validation and regenerated preview reflect the change |
 
-Revalidate the complete model with **Native check** or the [CLI gate](standards.md) after edits.
-SkyView's **Quick check** remains a bounded rendering projection. Unsupported
+Revalidate the complete model with **Validation → Validate project** or the [CLI gate](standards.md)
+after edits. **Check current file** reports what SkyView's diagram parser can read. Unsupported
 structured field operations are disabled; the full native source remains available for editing.
 
 ## Regenerate the sequence preview
@@ -111,7 +111,7 @@ Run `go run ./cmd/skyview standards-setup` first. Set `SYSML_JAVA` to the Java e
 `SYSML_KERNEL` to the installed `kernel.jar`, and `SYSML_LIBRARY` to the installed `sysml.library`.
 The default toolchain directory is `~/.cache/skyview/sysml/2026-04` on Linux/WSL or
 `%LOCALAPPDATA%/skyview/sysml/2026-04` on Windows; `SKYVIEW_SYSML_HOME` can override it.
-These preview tools are optional; the same pinned checker is used by **Native check** and CI.
+These preview tools are optional. **Validate project** and CI use the same pinned checker.
 
 From the repository root in PowerShell:
 
@@ -132,7 +132,7 @@ The generated preview was checked locally; GitHub rendering has not yet been che
 To refresh the README screenshot, open the bundled Inspection Drone example in light mode. Choose
 **Split**, set the diagram scope to **InspectionDrone::Drone**, and choose **Interconnection**.
 Use **Fit diagram to window** to show all five nodes and select the controller to reveal its
-declaration in Source. Hide the sidebar and use **Element properties** in the Source toolbar to
+declaration in Code. Hide the sidebar and use **Element properties** in the view toolbar to
 hide the panel if it obscures the diagram. Capture the application viewport to `docs/images/skyview-drone.jpg`,
 including the footer and its diagnostics. Update the README caption with the capture date, app
 version and revision from **Copy build report**. Identify the recorded revision as the base

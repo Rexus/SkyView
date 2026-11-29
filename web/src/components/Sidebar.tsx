@@ -107,7 +107,7 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
         <div
           className={cx('tree-row', el.id === selectedId && 'selected')}
           style={{ paddingLeft: 4 + depth * 13 }}
-          role="button" tabIndex={0}
+          role="button" tabIndex={0} aria-pressed={el.id === selectedId}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(el.id) } }}
           onClick={() => onSelect(el.id)}
           title={el.qname}
@@ -175,7 +175,7 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
               key={el.id}
               className={cx('tree-row', el.id === selectedId && 'selected')}
               style={{ paddingLeft: 6 }}
-              role="button" tabIndex={0}
+              role="button" tabIndex={0} aria-pressed={el.id === selectedId}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(el.id) } }}
           onClick={() => onSelect(el.id)}
               title={el.qname}

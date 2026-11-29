@@ -17,7 +17,7 @@ test('Project panels navigate files and authored endpoints without inferring dep
   const {createElement,act}=await import('react'),{createRoot}=await import('react-dom/client'),{default:Sidebar}=await import(pathToFileURL(`${temp}/Sidebar.mjs`).href)
   const host=document.querySelector('#root');root=createRoot(host)
   let opened,selected,added,panel
-  const elements=[{id:'root',name:'root',kind:'root'}, {id:'pkg',name:'Architecture',kind:'package',qname:'Architecture',parentId:'root'}, {id:'p',name:'A',kind:'part',qname:'A',parentId:'root'}, {id:'q',name:'B',kind:'part',qname:'B',parentId:'root'}, {id:'d',name:'uses B',kind:'dependency',sourceId:'p',targetId:'q'}, {id:'u',name:'unknown',kind:'dependency',source:'external',targetId:'q'}]
+  const elements=[{id:'root',name:'root',kind:'root'}, {id:'pkg',name:'Architecture',kind:'package',qname:'Architecture',parentId:'root'}, {id:'p',name:'A',kind:'part',qname:'Architecture::A',shortName:'PartA',parentId:'pkg',type:'B',typeId:'q',doc:'Editable documentation'}, {id:'q',name:'B',kind:'part',qname:'Architecture::B',isDef:true,parentId:'pkg'}, {id:'d',name:'uses B',kind:'dependency',sourceId:'p',targetId:'q'}, {id:'u',name:'unknown',kind:'dependency',source:'external',targetId:'q'}]
   elements.forEach(e=>{e.spans={bodyOpen:-1,bodyClose:-1};e.line=1;e.qname??=e.name})
   const props={panel:'projects',onPanel:value=>panel=value,files:[{name:'models/A.sysml'},{name:'models/nested/B.sysml'}],file:{name:'models/A.sysml',model:{rootId:'root',elements,diagnostics:[],imports:['External::*']}},selectedId:'p',onSelect:id=>selected=id,onOpenFile:(...args)=>opened=args,view:null,catalog:{ config:{views:[{id:'overview',title:'System Overall',owner:'.'}]},etag:'one' },settingsPage:'colours',settingsHost:()=>{},actions:{addElement:id=>added=id},projectBar:createElement('div',null,'Project picker')}
   await act(async()=>root.render(createElement(Sidebar,props)))
@@ -47,6 +47,19 @@ test('Project panels navigate files and authored endpoints without inferring dep
   assert.equal(panel,'elements')
   await act(async()=>root.render(createElement(Sidebar,{...props,panel:'elements'})))
   assert.equal(host.querySelector('.elements-panel').hidden,false)
+  const metadata = host.querySelector('[aria-labelledby="element-metadata-heading"]')
+  const rows = () => Object.fromEntries([...metadata.querySelectorAll('dl > div')].map(row =>
+    [row.querySelector('dt').textContent, row.querySelector('dd').textContent]))
+  assert.deepEqual(rows(), {
+    Kind: 'Part', Name: 'A', 'Short name': 'PartA', 'Qualified name': 'Architecture::A',
+    Owner: 'Architecture', Type: 'Architecture::B', Source: 'models/A.sysml:1',
+  })
+  assert.equal(metadata.querySelector('button,input,textarea,[contenteditable]'), null)
+  assert.doesNotMatch(metadata.textContent, /Editable documentation/)
+  await act(async()=>root.render(createElement(Sidebar,{...props,panel:'elements',selectedId:'q'})))
+  assert.equal(rows().Kind, 'Part def')
+  assert.equal(rows().Type, undefined)
+  await act(async()=>root.render(createElement(Sidebar,{...props,panel:'elements'})))
   await act(async()=>{ const links = host.querySelector('.model-links'); links.open = true; links.dispatchEvent(new dom.window.Event('toggle')) })
   assert.equal(host.querySelectorAll('.model-link [aria-label="to"]').length,1,'only resolved relationships have arrows')
   await act(async()=>host.querySelector('.model-link button').click());assert.equal(selected,'p')

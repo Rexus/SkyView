@@ -28,7 +28,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
       outfile: `${temp}/SourceView.mjs`, bundle: true, packages: 'external',
       format: 'esm', platform: 'node', jsx: 'automatic',
     })
-    const { createElement, act } = await import('react')
+    const { createElement, act, useState } = await import('react')
     const { createRoot } = await import('react-dom/client')
     const { EditorView } = await import('@codemirror/view')
     const { diagnosticCount } = await import('@codemirror/lint')
@@ -53,7 +53,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
         } },
       ] } },
       linkedElement: { id: 'rover' }, onCaretElement: id => { caretElement = id },
-      diagramVisible: true, propertiesAvailable: true, propertiesOpen: false, onToggleProperties: () => {},
+      diagramVisible: true,
       jumpLine: null, jumpNonce: 0, saving: false,
       onSave: async () => { saves++ }, onDirtyChange: () => {},
       onNativeValidate: content => new Promise((resolve, reject) => nativeRequests.push({ content, resolve, reject })),
@@ -61,8 +61,8 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     }
     const pause = ms => act(() => new Promise(resolve => setTimeout(resolve, ms)))
     const validate = async () => {
-      const button = [...host.querySelectorAll('button')].find(b => /^(Quick check|Checking…)$/.test(b.textContent.trim()))
-      await act(async () => button.click())
+      await act(async () => host.querySelector('summary[aria-label="Validation"]').click())
+      await act(async () => host.querySelector('button[aria-label="Check current file"]').click())
       await pause(20)
     }
     const edit = async text => {
@@ -125,26 +125,29 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     view = EditorView.findFromDOM(host.querySelector('.cm-editor'))
     assert.equal(view.state.doc.toString(), 'package Second {}')
     assert.equal(diagnosticCount(view.state), 0, 'switching projects discards the previous file result')
-    const nativeButton = () => [...host.querySelectorAll('button')].find(b => b.textContent.trim() === 'Native check')
-    const nativeStatus = () => host.querySelector('[data-testid=native-status]').textContent
-    assert.match(nativeStatus(), /not checked/)
+    const runNative = async () => {
+      await act(async () => host.querySelector('summary[aria-label="Validation"]').click())
+      await act(async () => host.querySelector('button[aria-label="Validate project"]').click())
+    }
+    const nativeStatus = () => host.querySelector('[data-testid=native-status]')?.textContent ?? ''
+    assert.equal(nativeStatus(), '', 'there is no status row before project validation')
     const nativeResult = { status: 'passed', release: { release: '2026-09.1', releaseContents: 'Pilot baseline' },
       sourceSHA256: '0123456789', filesChecked: 2, diagnostics: [] }
-    await act(async () => nativeButton().click())
+    await runNative()
     assert.equal(nativeRequests[0].content, 'package Second {}')
     await act(async () => nativeRequests[0].resolve(nativeResult))
     assert.match(nativeStatus(), /Official release 2026-09.1: passed.*2 files/)
     await edit('package Third {}')
-    assert.match(nativeStatus(), /not checked/, 'editing immediately invalidates the native pass')
-    await act(async () => nativeButton().click())
+    assert.equal(nativeStatus(), '', 'editing immediately invalidates the native pass')
+    await runNative()
     await edit('package Fourth {}')
     await act(async () => nativeRequests[1].resolve(nativeResult))
-    assert.match(nativeStatus(), /not checked/, 'a late native response cannot validate a different draft')
-    await act(async () => nativeButton().click())
+    assert.equal(nativeStatus(), '', 'a late native response cannot validate a different draft')
+    await runNative()
     await act(async () => nativeRequests[2].resolve({ ...nativeResult, status: 'unavailable', error: 'Missing toolchain' }))
     assert.match(nativeStatus(), /unavailable: Missing toolchain/)
     assert.doesNotMatch(nativeStatus(), /passed/)
-    await act(async () => nativeButton().click())
+    await runNative()
     await act(async () => nativeRequests[3].resolve({ ...nativeResult, status: 'failed', diagnostics: [
       { ...diagnostic, file: 'Elsewhere.sysml', severity: 'error', source: 'Official SysML pilot' },
     ] }))
@@ -153,7 +156,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.equal(diagnosticCount(view.state), 0, 'errors in another file never underline the active document')
     await pause(40)
     assert.equal(host.querySelectorAll('.source-overview-marker').length, 0)
-    await act(async () => nativeButton().click())
+    await runNative()
     await act(async () => nativeRequests[4].resolve({ ...nativeResult, status: 'failed', diagnostics: [
       { ...diagnostic, file: 'Example.sysml', line: 1, range: { start: 8, end: 14 }, severity: 'error' },
     ] }))
@@ -189,6 +192,12 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
       'accept the suggestion before the editor handles Tab as indentation')
 
     const sourceButton = label => host.querySelector(`.source-toolbar button[aria-label="${label}"]`)
+    const toolbar = host.querySelector('.source-toolbar')
+    const editGroup = toolbar.querySelector('.view-history')
+    assert.equal(editGroup.getAttribute('aria-label'), 'Code edit history')
+    assert.deepEqual([...editGroup.querySelectorAll('button')].map(button => button.getAttribute('aria-label') || button.textContent.trim()),
+      ['Undo', 'Redo', 'Revert', 'Save'])
+    assert.equal(toolbar.lastElementChild.querySelector('.section-title').textContent.trim(), 'Code')
     await act(async () => sourceButton('Undo').click())
     assert.equal(view.state.doc.toString(), completionDraft)
     await act(async () => sourceButton('Redo').click())
@@ -197,11 +206,177 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
 
     const nested = 'package Example {\n  part component {\n    attribute length;\n  }\n}'
     await edit(nested)
-    await act(async () => sourceButton('Fold all').click())
+    const foldToggle = sourceButton('Fold all')
+    assert.equal(toolbar.firstElementChild.firstElementChild, foldToggle, 'the fold control is at the gutter end of the toolbar')
+    await act(async () => foldToggle.click())
     assert.equal(foldedRanges(view.state).size, 2, 'both the package and its nested block are folded')
-    await act(async () => sourceButton('Unfold all').click())
+    assert.equal(sourceButton('Unfold all'), foldToggle, 'the same control unfolds everything')
+    await act(async () => foldToggle.click())
     assert.equal(foldedRanges(view.state).size, 0)
     assert.equal(view.state.doc.toString(), nested, 'folding and unfolding preserve the draft')
+
+    const model = 'package Example { part rover : Vehicle; part spare : Vehicle; }'
+    const rover = model.indexOf('rover')
+    const start = model.indexOf('Vehicle')
+    const next = model.lastIndexOf('Vehicle')
+    const first = { file: 'Example.sysml', from: start, to: start + 7, line: 1, column: start + 1, symbol: 1 }
+    let applied, contextDefinition
+    function WithReferences(props) {
+      const [selection, setSelection] = useState()
+      return createElement(SourceView, { ...props, referenceSelection: selection, onReferenceSelection: setSelection })
+    }
+    await act(async () => root.render(createElement(WithReferences, {
+      ...props, key: 'rename/Example.sysml', linkedElement: null, file: { ...props.file, content: model },
+      onIndexSource: async () => ({
+        symbols: [
+          { id: 1, name: 'Vehicle', qualifiedName: 'Types::Vehicle', kind: 'PartDefinition', location: { file: 'Types.sysml', line: 1, column: 1, library: false } },
+          { id: 2, name: 'rover', qualifiedName: 'Example::rover', types: ['Types::Vehicle'], kind: 'PartUsage',
+            location: { file: 'Example.sysml', line: 1, column: rover + 1, library: false } },
+          { id: 3, name: 'camera', qualifiedName: 'Types::Vehicle::camera', kind: 'PartUsage', documentation: 'Captures inspection images.',
+            location: { file: 'Types.sysml', line: 3, column: 5, library: false } },
+          { id: 4, name: 'Example', qualifiedName: 'Example', kind: 'Package',
+            location: { file: 'Example.sysml', line: 1, column: 9, library: false } },
+        ],
+        sites: [first, { ...first, from: next, to: next + 7, column: next + 1 }, { ...first, from: rover, to: rover + 5, symbol: 2 }],
+        scopes: [{ from: 0, to: model.length, owner: 4, symbols: [1, 2] },
+          { from: model.indexOf('part'), to: start + 8, owner: 2, symbols: [] }], truncated: false,
+      }),
+      onPreviewRename: async (line, column, name) => {
+        assert.deepEqual([line, column, name], [1, start + 1, 'Aircraft'])
+        return { token: 'approved', changes: [{ ...first, before: 'Vehicle', after: 'Aircraft' },
+          { ...first, file: 'Types.sysml', from: 0, before: 'Vehicle', after: 'Aircraft' }] }
+      },
+      onApplyRename: async token => { applied = token },
+      onOpenSource: location => { contextDefinition = location },
+    })))
+    view = EditorView.findFromDOM(host.querySelector('.cm-editor'))
+    await pause(310)
+    await act(async () => view.dispatch({ selection: { anchor: rover + 1 } }))
+    const breadcrumbs = host.querySelector('[aria-label="Code location"]')
+    assert.deepEqual([...breadcrumbs.querySelectorAll('button')].map(button => button.textContent), ['Example', 'rover'])
+    await act(async () => breadcrumbs.querySelector('button').click())
+    assert.equal(view.state.selection.main.head, model.indexOf('Example'))
+    await act(async () => view.dispatch({ selection: { anchor: rover + 1 } }))
+    const savedHitTest = view.posAtCoords
+    const savedCharBounds = view.coordsForChar
+    view.posAtCoords = () => start
+    view.coordsForChar = position => ({
+      left: position === start ? 32 : 20, right: position === start ? 44 : 32, top: 15, bottom: 30,
+    })
+    const openContext = async x => {
+      const event = new dom.window.MouseEvent('contextmenu', { button: 2, clientX: x, clientY: 20, bubbles: true, cancelable: true })
+      await act(async () => view.contentDOM.dispatchEvent(event))
+      return event.defaultPrevented
+    }
+    const menu = () => document.querySelector('[role="menu"][aria-label="Code symbol actions"]')
+    const menuButton = label => [...menu().querySelectorAll('button')].find(button => button.firstElementChild.textContent === label)
+    assert.equal(await openContext(26), false, 'whitespace keeps the browser menu')
+    assert.equal(await openContext(36), true, 'right click on a symbol opens code actions')
+    assert.equal(view.state.selection.main.head, rover + 1, 'the menu uses the pointer and preserves the caret')
+    assert.equal(document.activeElement, menuButton('Rename symbol'))
+    await act(async () => menuButton('Find all references').click())
+    assert.equal(document.querySelector('[role="dialog"]'), null)
+    const references = host.querySelector('[aria-label="References"]')
+    assert.match(references.textContent, /Types::Vehicle/)
+    assert.equal(references.querySelectorAll('details li').length, 2)
+    await act(async () => references.querySelector('li button').click())
+    assert.equal(view.state.selection.main.head, start)
+    assert.ok(references.isConnected)
+    await act(async () => references.querySelector('[aria-label="Close references"]').click())
+    await openContext(36)
+    await act(async () => menuButton('Peek references').click())
+    const peek = host.querySelector('.cm-editor [aria-label="Peek references"]')
+    assert.equal(peek.querySelector('mark').textContent, 'Vehicle')
+    await act(async () => peek.querySelector('[aria-label="Next reference"]').click())
+    assert.match(peek.querySelector('[aria-current="location"]').getAttribute('title'), new RegExp(`:${next + 1}$`))
+    await act(async () => peek.querySelector('[aria-label="Close peek"]').click())
+    assert.equal(host.querySelector('[aria-label="Peek references"]'), null)
+    await openContext(36)
+    await act(async () => menuButton('Go to definition').click())
+    assert.deepEqual(contextDefinition, { file: 'Types.sysml', line: 1, column: 1, library: false })
+    await openContext(36)
+    await act(async () => menuButton('Rename symbol').click())
+    const contextDialog = document.querySelector('[role="dialog"]')
+    assert.match(contextDialog.textContent, /Rename symbol.*Types::Vehicle/)
+    await act(async () => contextDialog.querySelector('[aria-label="Close"]').click())
+    contextDefinition = undefined
+    view.posAtCoords = () => rover
+    view.coordsForChar = position => ({ left: position === rover ? 32 : 20, right: position === rover ? 44 : 32, top: 15, bottom: 30 })
+    await openContext(36)
+    await act(async () => menuButton('Go to type definition').click())
+    assert.deepEqual(contextDefinition, { file: 'Types.sysml', line: 1, column: 1, library: false })
+    view.posAtCoords = savedHitTest
+    view.coordsForChar = savedCharBounds
+    await act(async () => {
+      view.dispatch({ selection: { anchor: start + 1 } })
+      view.contentDOM.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }))
+    })
+    assert.equal(host.querySelectorAll('.cm-semantic-occurrence').length, 2)
+    assert.ok(document.querySelector('[role="dialog"]'), 'F2 opens semantic rename')
+    await act(async () => document.querySelector('[role="dialog"] button[aria-label="Close"]').click())
+    await act(async () => [...host.querySelectorAll('.source-toolbar button')].find(button =>
+      button.textContent.trim() === 'Rename symbol').click())
+    const rename = document.querySelector('[role="dialog"]')
+    const name = rename.querySelector('input')
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(name, 'Aircraft')
+      name.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+    })
+    await act(async () => rename.querySelector('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })))
+    assert.match(rename.textContent, /2 changes in 2 files/)
+    assert.equal(applied, undefined, 'preview does not save files')
+    await act(async () => [...rename.querySelectorAll('button')].find(button => button.textContent === 'Apply and save').click())
+    assert.equal(applied, 'approved')
+    await act(async () => view.dispatch({ changes: { from: rover + 5, insert: '.' }, selection: { anchor: rover + 6 }, userEvent: 'input.type' }))
+    await pause(250)
+    const camera = currentCompletions(view.state).find(option => option.label === 'camera')
+    assert.ok(camera, 'dot opens members of the resolved feature type')
+    assert.match(camera.info(camera).textContent, /Captures inspection images.*Source Types.sysml:3:5/)
+    const importing = 'package Example { private import ScalarValues::*; private import Missing::*; }'
+    const scalar = importing.indexOf('ScalarValues')
+    const missing = importing.indexOf('Missing')
+    const library = { file: 'Kernel Libraries/Kernel Data Type Library/ScalarValues.kerml', library: true, line: 8, column: 1 }
+    let openedImport
+    await act(async () => root.render(createElement(SourceView, {
+      ...props, key: 'imports/Example.sysml', linkedElement: null,
+      file: { ...props.file, content: importing },
+      onOpenSource: location => { openedImport = location },
+      onIndexSource: async () => ({
+        sites: [
+          { file: props.file.name, from: scalar, to: scalar + 'ScalarValues'.length, symbol: 1, isImport: true },
+          { file: props.file.name, from: missing, to: missing + 'Missing'.length, symbol: 0, isImport: true },
+        ],
+        symbols: [{ id: 1, name: 'ScalarValues', kind: 'LibraryPackage', location: library }],
+        scopes: [], truncated: false,
+      }),
+    })))
+    await pause(310)
+    const link = host.querySelector('.cm-source-import')
+    assert.equal(link?.textContent, 'ScalarValues')
+    assert.equal(host.querySelectorAll('.cm-source-import').length, 1, 'unresolved imports receive no link')
+    await act(async () => link.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true })))
+    assert.deepEqual(openedImport, library, 'plain click opens the resolved read-only source')
+    const saved = 'package Example {\n  part removed;\n  part kept;\n  part changed;\n  part alsoKept;\n}'
+    await act(async () => root.render(createElement(SourceView, {
+      ...props, key: 'changes/Example.sysml', linkedElement: null, file: { ...props.file, content: saved },
+    })))
+    view = EditorView.findFromDOM(host.querySelector('.cm-editor'))
+    const removed = view.state.doc.line(2).from
+    const changed = saved.indexOf('changed')
+    const added = view.state.doc.line(6).from
+    await act(async () => view.dispatch({ changes: [
+      { from: removed, to: view.state.doc.line(3).from },
+      { from: changed, to: changed + 'changed'.length, insert: 'renamed' },
+      { from: added, insert: '  part added;\n' },
+    ] }))
+    assert.equal(host.querySelectorAll('.cm-source-change--modified').length, 1)
+    assert.equal(host.querySelectorAll('.cm-source-change--added').length, 1)
+    assert.equal(host.querySelectorAll('.cm-source-change[data-deleted="above"]').length, 1)
+    await act(async () => [...host.querySelectorAll('.source-toolbar .view-history button')]
+      .find(button => button.textContent.trim() === 'Revert').click())
+    for (let attempt = 0; attempt < 20 && view.state.doc.toString() !== saved; attempt++) await pause(75)
+    assert.equal(view.state.doc.toString(), saved)
+    assert.equal(host.querySelector('.cm-source-change'), null)
     await act(async () => root.unmount())
     root = null
   } finally {

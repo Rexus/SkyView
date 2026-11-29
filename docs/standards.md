@@ -10,6 +10,7 @@ rendering and supported edits; its quick diagnostics are separate from native va
 
 - [Authority and baseline](#authority-and-baseline)
 - [Build channels](#build-channels)
+- [Project bundles and updates](#project-bundles-and-updates)
 - [Run locally](#run-locally)
 - [Editor and API](#editor-and-api)
 - [Repository gate](#repository-gate)
@@ -33,14 +34,15 @@ the intended language version, not proof that the implementation enforces every 
 
 The runtime verifies the installed manifest, JAR and complete library tree against its embedded lock.
 A mismatch is unavailable, never a passing check. Results identify the exact model snapshot, lock and
-SkyView adapter hashes. The footer reads `/api/standards` from the running backend and shows the actual
-release. The checker tooltip gives its integrity state, release commit and hashes. A warning icon marks
-an unavailable checker, and preview releases carry a preview label.
+SkyView adapter hashes. Open **Standards** in the footer or **Standards & libraries** in Projects to
+see each language edition, its specification link, the bundle's publication date, and its source revision.
+The footer also shows whether the checker is verified and whether the project uses a pin. Copy the
+build report for the exact hashes. A warning icon marks an unavailable checker, and previews are labeled.
 Source edits invalidate model-check results independently of toolchain integrity.
 
-Native project files own model meaning; view JSON owns presentation. [Tom Sawyer](viewer-design.md)
-guides interaction and appearance, while OMG governs meaning. Grammar files alone do not implement
-metamodel validation. Disagreements with the specification remain defects or documented gaps.
+Native project files own model meaning and view JSON owns presentation. The
+[SkyView design language](viewer-design.md) guides interaction and appearance. Disagreements with
+OMG language rules remain defects or documented gaps in metamodel validation.
 
 ## Build channels
 
@@ -69,7 +71,7 @@ SYSML_CHANNEL=locked bash deployment/go/build.sh
 
 `make build SYSML_CHANNEL=latest` uses the same workflow inside the Nix environment, which includes JDK21.
 The pure `nix build` package embeds the recorded lock and leaves native-tool setup separate, like raw `go build`.
-On Windows, use the [AlmaLinux WSL path](local-development.md#windows-with-almalinux-wsl), retaining
+On Windows, use the [AlmaLinux WSL path](../deployment/go/README.md#windows-with-almalinux-wsl), retaining
 Smart App Control. A raw `go build` embeds the current lock without checking the internet or installing
 the native dependencies; use the build script for a complete local bundle.
 
@@ -95,6 +97,35 @@ the selected update should also be reviewable in Git. CI validates the checked-i
 `--target minimal` builds the Go-only runtime without a checker or JDK. It still shows the compiled
 language version, with native checking unavailable. The default image includes both.
 
+## Project bundles and updates
+
+Projects use the build default unless they have a `skyview.standards.json` pin. A pin travels with the
+project ZIP and records the release tag and exact lock hash. If the destination lacks that lock, SkyView
+reports the checker as unavailable for that project. Library navigation, native checks and source
+assistance use the same chosen bundle.
+
+When an administrator has provisioned multiple bundles, open **Standards** in the footer, choose a
+**Project bundle**, then select **Check and switch**. SkyView validates the complete saved project
+against that bundle before saving the pin. A failed check leaves the prior selection in place and
+shows the project errors. **Build default** clears the explicit pin after the same check.
+
+The footer looks up published standards and stable SkyView releases independently. It labels any
+upstream preview separately. Unreachable listings show **Unknown**. Update checks use a short,
+cached request to GitHub for public release metadata. Set `SKYVIEW_OFFLINE=1` on the server to disable
+outbound discovery for air-gapped deployments.
+
+To make an additional release selectable, prepare a reviewed lock with **standards-update** and
+install it in a server-managed directory. For example, for an explicitly chosen preview:
+
+```sh
+skyview standards-update -channel latest -lock additional.release.json
+skyview standards-setup -profile-lock additional.release.json -toolchain /srv/skyview/standards/2026-09.1
+```
+
+Use the actual locked release tag as the directory name. Start SkyView with
+`SKYVIEW_SYSML_PROFILES=/srv/skyview/standards`. Keep this directory outside workspaces and writable
+only by administrators. For an offline server, copy the verified directory from a connected build host.
+
 ## Run locally
 
 For `go run` or an ordinary executable build, install the pinned checker once:
@@ -117,8 +148,9 @@ the selected release explicitly; an existing directory failing integrity checks 
 
 ## Editor and API
 
-**Quick check** reports partial Go rendering diagnostics. **Native check** validates every `.sysml` and
-`.kerml` source in the selected project with the current unsaved draft overlaid, without saving it.
+Under **Validation**, **Check current file** reports diagnostics from the Go rendering parser.
+**Validate project** checks every `.sysml` and `.kerml` source in the selected project, including the
+current unsaved draft.
 The official parser indexes the complete project before resolution and runs `CheckMode.ALL`. SkyView's
 documented supplementary rules operate on that resolved native model, not regular expressions.
 
@@ -212,7 +244,7 @@ outcomes. Hosted CI is distinct from local verification and runs only after a fu
 SkyView's original Go code and adapter remain MIT. The official pilot/libraries use EPL-2.0. Setup retains
 their license, immutable source links and the unchanged JAR's notices. Its bundled PlantUML 1.2022.7 uses
 EPL-1.0 and is not used for SkyView rendering. Keep notices and upstream source availability with distributed
-bundles/images; see [third-party notices](../THIRD_PARTY_NOTICES.md). No Tom Sawyer SDK is included. [4–6]
+bundles and images. See [third-party notices](../THIRD_PARTY_NOTICES.md). [4–6]
 
 ## References
 

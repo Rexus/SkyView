@@ -3,8 +3,10 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.regex.Pattern;
 import com.google.gson.*;
 import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.common.util.URI;
 import org.eclipse.xtext.CrossReference;
 import org.eclipse.xtext.nodemodel.INode;
 import org.eclipse.xtext.nodemodel.util.NodeModelUtils;
@@ -20,6 +22,7 @@ import org.omg.sysml.lang.sysml.Element;
 import org.omg.sysml.lang.sysml.Import;
 import org.omg.sysml.lang.sysml.Membership;
 import org.omg.sysml.lang.sysml.Namespace;
+import org.omg.sysml.lang.sysml.OwningMembership;
 import org.omg.sysml.util.FeatureUtil;
 
 public class SkyViewValidator {
@@ -32,6 +35,18 @@ public class SkyViewValidator {
         var engine = SysMLInteractive.getInstance();
         engine.setVerbose(false);
         engine.loadLibrary(args[0]);
+        var library = Path.of(args[0]).toAbsolutePath().normalize();
+        if (request.has("librarySourceIndex")) {
+            String name = request.get("librarySourceIndex").getAsString();
+            var file = library.resolve(name).normalize();
+            if (!file.startsWith(library)) throw new IllegalArgumentException("Invalid library path");
+            // Get the existing loaded library resource from the pilot's resource set.
+            var anchor = engine.createResource(Path.of("snapshot", "anchor.sysml").toAbsolutePath().toString());
+            var source = anchor.getResourceSet().getResource(URI.createFileURI(file.toString()), true);
+            var index = new SkyViewSourceIndex(library, Map.of(name, source), true);
+            output.println(new Gson().toJson(index.build(name)));
+            return;
+        }
         var resources = new LinkedHashMap<String, Resource>();
         var sources = new LinkedHashMap<String, String>();
         // Parse and index the complete project before resolving any reference, regardless of filename order.
@@ -44,10 +59,14 @@ public class SkyViewValidator {
             resources.put(entry.getKey(), resource);
             sources.put(entry.getKey(), source);
         }
+        SkyViewSourceIndex.Index sourceIndex = null;
         if (request.has("sourceIndex")) {
-            var index = new SkyViewSourceIndex(Path.of(args[0]).toAbsolutePath().normalize(), resources);
-            output.println(new Gson().toJson(index.build(request.get("sourceIndex").getAsString())));
-            return;
+            var index = new SkyViewSourceIndex(library, resources, false);
+            sourceIndex = index.build(request.get("sourceIndex").getAsString());
+            if (!request.has("validate")) {
+                output.println(new Gson().toJson(sourceIndex));
+                return;
+            }
         }
         var diagnostics = new JsonArray();
         for (var entry : resources.entrySet()) {
@@ -84,6 +103,7 @@ public class SkyViewValidator {
         var result = new JsonObject();
         result.add("diagnostics", diagnostics);
         result.addProperty("filesChecked", resources.size());
+        if (sourceIndex != null) result.add("index", new Gson().toJsonTree(sourceIndex));
         output.println(new Gson().toJson(result));
     }
     // OMG SysML 2.0 clauses 8.3.7 and 8.3.17. The pinned pilot leaves these
@@ -173,10 +193,13 @@ public class SkyViewValidator {
 // columns and offsets so they can be consumed directly by the browser editor.
 class SkyViewSourceIndex {
     record Location(String file, boolean library, int line, int column) {}
-    record Symbol(int id, String name, String qualifiedName, String kind, String documentation, Location location) {}
-    record Site(String file, int from, int to, int line, int column, int symbol, boolean isImport, boolean declaration) {}
-    record Scope(int from, int to, List<Integer> symbols) {}
-    record Index(List<Symbol> symbols, List<Site> sites, List<Scope> scopes, boolean truncated) {}
+    record Symbol(int id, String name, String qualifiedName, String kind, String documentation, Location location, List<String> types) {}
+    record Site(String file, int from, int to, int line, int column, int symbol, boolean isImport, boolean declaration, boolean alias) {}
+    record Scope(int from, int to, int owner, List<Integer> symbols) {}
+    record Index(List<Symbol> symbols, List<Site> sites, List<Scope> scopes, boolean truncated, boolean referencesIncomplete) {}
+    record NameToken(String text, int start, int end) {}
+    private static final Pattern qualifiedTokens = Pattern.compile(
+        "(?s)(\\s+|/\\*.*?\\*/|//[^\\r\\n]*)|(::)|('(?:[^'\\\\]|\\\\.)*'|[\\p{L}_][\\p{L}\\p{N}_]*)|.");
 
     private final Path library;
     private final Map<String, Resource> resources;
@@ -186,11 +209,12 @@ class SkyViewSourceIndex {
     private final List<Site> sites = new ArrayList<>();
     private final List<Scope> scopes = new ArrayList<>();
     private boolean truncated;
+    private boolean referencesIncomplete;
 
-    SkyViewSourceIndex(Path library, Map<String, Resource> resources) {
+    SkyViewSourceIndex(Path library, Map<String, Resource> resources, boolean libraryDocument) {
         this.library = library;
         this.resources = resources;
-        resources.forEach((name, resource) -> projectNames.put(resource, name));
+        if (!libraryDocument) resources.forEach((name, resource) -> projectNames.put(resource, name));
     }
 
     Index build(String activeFile) {
@@ -201,36 +225,37 @@ class SkyViewSourceIndex {
             var root = resource.getParseResult().getRootNode();
             for (INode node : root.getAsTreeIterable()) {
                 if (!(node.getGrammarElement() instanceof CrossReference)) continue;
-                if (sites.size() >= 20000) { truncated = true; break; }
+                if (sites.size() >= 20000) { referencesIncomplete = true; break; }
                 var owner = NodeModelUtils.findActualSemanticObjectFor(node);
                 var resolved = helper.getCrossReferencedElement(node);
+                boolean alias = resolved instanceof Membership member && !(member instanceof OwningMembership);
                 if (resolved instanceof Membership member && !member.eIsProxy()) resolved = member.getMemberElement();
-                int id = resolved instanceof Element element ? symbol(element) : 0;
-                String text = node.getText();
-                int from = node.getTotalOffset() + text.length() - text.stripLeading().length();
-                int to = from + text.strip().length();
-                if (to <= from) continue;
-                var position = NodeModelUtils.getLineAndColumn(root, from);
-                sites.add(new Site(entry.getKey(), from, to, position.getLine(), position.getColumn(), id, owner instanceof Import, false));
+                addReference(entry.getKey(), root, node, resolved instanceof Element element ? element : null, owner instanceof Import, alias);
             }
         }
         for (var entry : resources.entrySet()) {
             var active = entry.getKey().equals(activeFile);
-            entry.getValue().getAllContents().forEachRemaining(object -> {
+            var contents = new ArrayList<org.eclipse.emf.ecore.EObject>();
+            entry.getValue().getAllContents().forEachRemaining(contents::add);
+            contents.forEach(object -> {
                 if (!(object instanceof Element element) || element.eIsProxy()) return;
                 var name = nameNode(element);
                 int id = symbol(element);
-                if (id != 0 && name != null && sites.size() < 20000) {
-                    var at = NodeModelUtils.getLineAndColumn(name, name.getOffset());
-                    sites.add(new Site(entry.getKey(), name.getOffset(), name.getEndOffset(), at.getLine(), at.getColumn(), id, false, true));
+                if (id != 0 && name != null) {
+                    if (sites.size() >= 20000) referencesIncomplete = true;
+                    else {
+                        var at = NodeModelUtils.getLineAndColumn(name, name.getOffset());
+                        sites.add(new Site(entry.getKey(), name.getOffset(), name.getEndOffset(), at.getLine(), at.getColumn(), id, false, true, false));
+                    }
                 }
                 if (active && element instanceof Namespace namespace && scopes.size() < 2500) {
                     var node = NodeModelUtils.getNode(namespace);
                     if (node != null) {
                         var candidates = new LinkedHashSet<Integer>();
-                        for (var member : namespace.getOwnedMembership()) addCandidate(candidates, member);
-                        for (var member : namespace.getImportedMembership()) addCandidate(candidates, member);
-                        scopes.add(new Scope(node.getOffset(), node.getEndOffset(), List.copyOf(candidates)));
+                        // Resolving a member can change the pilot's derived EMF lists.
+                        for (var member : List.copyOf(namespace.getOwnedMembership())) addCandidate(candidates, member);
+                        for (var member : List.copyOf(namespace.getImportedMembership())) addCandidate(candidates, member);
+                        scopes.add(new Scope(node.getOffset(), node.getEndOffset(), id, List.copyOf(candidates)));
                     }
                 }
             });
@@ -245,7 +270,52 @@ class SkyViewSourceIndex {
                 }
             }
         }
-        return new Index(symbols, sites, scopes, truncated);
+        return new Index(symbols, sites, scopes, truncated || referencesIncomplete, referencesIncomplete);
+    }
+
+    private void addReference(String file, INode root, INode node, Element target, boolean imported, boolean alias) {
+        // The pilot usually returns one cross-reference for a complete qualified name.
+        // Record each spelled segment at its own range, using native ownership for qualifiers.
+        var tokens = new ArrayList<NameToken>();
+        var text = node.getText();
+        var matcher = qualifiedTokens.matcher(text);
+        boolean expectsName = true;
+        while (matcher.find()) {
+            if (matcher.group(1) != null) continue;
+            if (matcher.group(3) != null && expectsName) {
+                tokens.add(new NameToken(matcher.group(), matcher.start(), matcher.end()));
+                expectsName = false;
+            } else if (matcher.group(2) != null && !expectsName) {
+                expectsName = true;
+            } else {
+                tokens.clear();
+                break;
+            }
+        }
+        if (expectsName || tokens.isEmpty()) {
+            int start = text.length() - text.stripLeading().length();
+            int end = start + text.strip().length();
+            if (end > start) addSite(file, root, node.getTotalOffset() + start, node.getTotalOffset() + end, target, imported, alias);
+            return;
+        }
+        for (int i = tokens.size() - 1; i >= 0; i--) {
+            var token = tokens.get(i);
+            addSite(file, root, node.getTotalOffset() + token.start(), node.getTotalOffset() + token.end(), target, imported,
+                i == tokens.size() - 1 && alias);
+            if (target == null || target.eIsProxy() || i == 0) continue;
+            var owner = target.getOwningNamespace();
+            String previous = tokens.get(i - 1).text();
+            target = owner != null && (previous.equals(owner.escapedName()) || previous.equals(owner.getDeclaredShortName())) ? owner : null;
+        }
+    }
+
+    private void addSite(String file, INode root, int from, int to, Element element, boolean imported, boolean alias) {
+        if (sites.size() >= 20000) {
+            referencesIncomplete = true;
+            return;
+        }
+        var position = NodeModelUtils.getLineAndColumn(root, from);
+        sites.add(new Site(file, from, to, position.getLine(), position.getColumn(), element == null ? 0 : symbol(element), imported, false, alias));
     }
 
     private void addCandidate(Set<Integer> candidates, Membership member) {
@@ -261,14 +331,16 @@ class SkyViewSourceIndex {
         if (known != null) return known;
         var name = element.effectiveName();
         if (name == null || name.isBlank() || name.length() > 500) return 0;
-        if (symbols.size() >= 10000) { truncated = true; return 0; }
+        if (symbols.size() >= 10000) { referencesIncomplete = true; return 0; }
         var qualified = element.getQualifiedName();
         if (qualified != null && qualified.length() > 1200) qualified = name;
         var documentation = element.getDocumentation().stream().findFirst().map(doc -> doc.getBody()).orElse("");
         if (documentation.length() > 400) documentation = documentation.substring(0, 400) + "…";
         int id = symbols.size() + 1;
         var escaped = element.escapedName();
-        symbols.add(new Symbol(id, escaped == null ? name : escaped, qualified, element.eClass().getName(), documentation.strip(), location(element)));
+        var types = element instanceof Feature feature ? feature.getType().stream()
+            .map(type -> type.getQualifiedName()).filter(Objects::nonNull).limit(8).toList() : List.<String>of();
+        symbols.add(new Symbol(id, escaped == null ? name : escaped, qualified, element.eClass().getName(), documentation.strip(), location(element), types));
         identities.put(element, id);
         return id;
     }

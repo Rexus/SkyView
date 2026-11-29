@@ -4,12 +4,13 @@ import type { FileInfo, FileResponse } from '../types'
 import type { ModelViews } from '../modelViews'
 import type { LayoutDraft } from '../diagramTabs'
 import type { CustomViewActions } from './CustomViews'
-import { displayName } from '../utils'
+import { byId, displayName, kindLabel } from '../utils'
 import ActionMenu from './ActionMenu'
 import ProjectMap, { type OpenModel } from './ProjectMap'
 import Sidebar from './Sidebar'
 import { canPlaceElement } from '../elementDrag'
 import UnsavedDot from './UnsavedDot'
+import LibraryNavigator from './LibraryNavigator'
 
 export type NavigatorPanel = 'projects' | 'elements' | 'settings' | 'properties'
 export type SettingsPage = 'colours' | 'layout'
@@ -29,6 +30,8 @@ interface Props {
   selectedId: string | null
   onSelect: (id: string) => void
   onOpenFile: OpenModel
+  onOpenLibrary?: (file: string) => void
+  standardsVersion?: string
   settingsHost: (host: HTMLDivElement | null) => void
   settingsPage: SettingsPage
   onSettingsPage: (page: SettingsPage) => void
@@ -41,12 +44,12 @@ interface Props {
 
 const panels = [
   ['projects', 'Projects', FolderOpen], ['elements', 'Elements', Layers],
-  ['settings', 'Settings', Settings2], ['properties', 'Properties', List],
+  ['properties', 'Properties', List], ['settings', 'Settings', Settings2],
 ] as const
 
 export default function WorkbenchSidebar({
   hidden, canDragElements, panel, onPanel, files, file, view, catalog, catalogError, layoutDrafts, sourceDirty, paletteDirty, selectedId, onSelect, onOpenFile,
-  settingsHost, settingsPage, onSettingsPage, actions, projectBar, modelActions, colourSettings, propertiesDock,
+  settingsHost, settingsPage, onSettingsPage, actions, projectBar, modelActions, colourSettings, propertiesDock, onOpenLibrary, standardsVersion,
 }: Props) {
   const [partsOnly, setPartsOnly] = useState(false)
   const selected = file?.model.elements.find(e => e.id === selectedId)
@@ -71,6 +74,7 @@ export default function WorkbenchSidebar({
         {projectBar}
         <ProjectMap files={files} file={file} view={view} actions={modelActions} views={catalog} viewError={catalogError}
           layoutDrafts={layoutDrafts} sourceDirtyFile={sourceDirty ? file?.name : undefined} onOpen={onOpenFile} />
+        {onOpenLibrary && <LibraryNavigator onOpen={onOpenLibrary} version={standardsVersion} />}
       </div>
       <div className="workbench-panel elements-panel" hidden={!openElements}>
         <Sidebar canDrag={canDragElements} model={file?.model ?? null} fileKey={file?.name ?? ''} selectedId={selectedId}
@@ -84,6 +88,7 @@ export default function WorkbenchSidebar({
             </ActionMenu>
           } />
         {openElements && file && <Relationships model={file.model} onSelect={onSelect} />}
+        {openElements && file && <ElementMetadata file={file} element={selected} />}
       </div>
       <div className="workbench-panel settings-panel" hidden={panel !== 'settings'}>
         <div className="pane-switch" role="group" aria-label="Settings pages">
@@ -104,6 +109,36 @@ export default function WorkbenchSidebar({
       </div>}
     </div>
   </aside>
+}
+
+function ElementMetadata({ file, element }: { file: FileResponse; element?: FileResponse['model']['elements'][number] }) {
+  const owner = byId(file.model, element?.parentId)
+  const type = byId(file.model, element?.typeId)
+  const rows = element ? [
+    ['Kind', kindLabel(element)],
+    ['Name', element.name],
+    ['Short name', element.shortName],
+    ['Qualified name', element.qname !== element.name ? element.qname : undefined],
+    ['Owner', owner?.kind !== 'root' ? owner?.qname : undefined],
+    ['Type', type?.qname || element.type],
+    ['Specializes', element.specializes],
+    ['Redefines', element.redefines],
+    ['Multiplicity', element.multiplicity],
+    ['Direction', element.direction],
+    ['From', element.source],
+    ['To', element.target],
+    ['Source', element.line > 0 ? `${file.name}:${element.line}` : file.name],
+  ] : []
+
+  return <section className="element-metadata" aria-labelledby="element-metadata-heading">
+    <h3 id="element-metadata-heading">Element metadata</h3>
+    {element ? <dl>
+      {rows.map(([label, value]) => value && <div key={label}>
+        <dt>{label}</dt>
+        <dd>{value}</dd>
+      </div>)}
+    </dl> : <p className="explorer-message">Select a model element to see its metadata.</p>}
+  </section>
 }
 
 function Relationships({ model, onSelect }: { model: FileResponse['model']; onSelect: (id: string) => void }) {

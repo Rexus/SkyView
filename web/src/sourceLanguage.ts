@@ -1,4 +1,4 @@
-import { foldEffect, foldService, StreamLanguage, syntaxTree, syntaxTreeAvailable } from '@codemirror/language'
+import { foldEffect, foldedRanges, foldService, StreamLanguage, syntaxTree, syntaxTreeAvailable } from '@codemirror/language'
 import type { EditorState, Text } from '@codemirror/state'
 import type { EditorView } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
@@ -130,6 +130,12 @@ function sourceFoldRanges(state: EditorState) {
 }
 
 export const sysmlFolding = foldService.of((state, lineStart) => sourceFoldRanges(state).get(lineStart) ?? null)
+
+export function sourceFoldState(state: EditorState) {
+  const ranges = sourceFoldRanges(state)
+  if (!ranges.size) return 'none'
+  return foldedRanges(state).size >= ranges.size ? 'folded' : 'expanded'
+}
 
 export function foldAllSource(view: EditorView): boolean {
   const ranges = [...sourceFoldRanges(view.state).values()].sort((a, b) => a.from - b.from)

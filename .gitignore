@@ -13,9 +13,8 @@ examples/inverted-pendulum/simulation/__pycache__/
 # CaaS account configuration
 accounts.json
 
-# Local AI assistant guidance
-AGENTS.md
-agents.md
+# Private repository guidance
+AGENTS.local.md
 
 # Local Nix outputs
 /result

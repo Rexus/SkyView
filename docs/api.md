@@ -139,12 +139,30 @@ Invalid requests return HTTP 400. See [native checker details](standards.md#edit
 validation. It returns symbols, project reference and declaration sites, completion scopes for the
 active file, and a `truncated` flag for bounded results. Sites use zero-based UTF-16 offsets and
 one-based line and column numbers. A reference with symbol ID zero has no indexed target.
-`GET /api/standards/library?file={path}` returns read-only UTF-8 source from the verified installed
-library. `GET /api/projects/{project}/files/{name}/readonly-source` serves project KerML declarations
+Each completion scope may include an `owner` symbol ID for the declaration that owns it.
+`GET /api/projects/{project}/standards/libraries` lists browsable source and metadata paths and their pinned release.
+`GET /api/standards/library?file={path}` returns read-only UTF-8 source or release-supplied `.meta.json`
+and `.project.json` from the verified installation. `GET /api/standards/library-index?file={path}`
+uses the installed SysML or KerML resource to resolve the library file's references. Index requests
+return `429` with `Retry-After` while the shared native checker is busy.
+`GET /api/projects/{project}/files/{name}/readonly-source` serves project KerML declarations
 in the same read-only source format. The legacy `/api/files/{name}` namespace supports both project
 file routes.
 
-`GET /api/standards` returns the running build's `release`, `lockSHA256`, `adapterSHA256`,
+`POST /api/projects/{project}/files/{name}/rename-preview` accepts `{line, column, name}` and the
+active file revision in `If-Match`. The preview returns a token and the declaration and reference
+edits after native validation. `POST /api/projects/{project}/files/{name}/rename` accepts `{token}`
+and returns the active file after saving the previewed project changes. A changed project snapshot,
+changed saved view, or expired preview returns a conflict. The legacy file routes are also available.
+
+`GET /api/projects/{project}/standards` returns the effective `release`, `bundle` and its structured
+editions, the project pin, choices configured by the administrator, `lockSHA256`, `adapterSHA256`,
 `state` (`verified` or `unavailable`), validation `scope` and optional `error`. It verifies installed
-artifact hashes against the embedded release lock, uses `Cache-Control: no-store`, and supplies the
+artifact hashes against the selected lock, uses `Cache-Control: no-store`, and supplies the
 footer. A verified installation is not a model validation result or full-conformance claim.
+`PUT /api/projects/{project}/standards` accepts `{release}`. An empty release restores the build
+default. The server checks the complete saved snapshot and returns project diagnostics if the
+candidate fails. Successful selection saves the exact lock hash. The `/api/standards` routes without
+a project ID refer to Workspace files.
+`GET /api/standards/updates` reports the latest published bundle, an upstream preview where known,
+and the latest stable SkyView release. Each lookup can be missing independently.

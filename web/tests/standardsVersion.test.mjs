@@ -11,9 +11,26 @@ test('footer identifies the running standard and never hides a missing or mismat
  for(const name of ['window','document','navigator','HTMLElement','Element','Node','fetch','IS_REACT_ACT_ENVIRONMENT'])saved.set(name,Object.getOwnPropertyDescriptor(globalThis,name))
  for(const name of ['window','document','navigator','HTMLElement','Element','Node'])Object.defineProperty(globalThis,name,{configurable:true,value:dom.window[name]})
  globalThis.IS_REACT_ACT_ENVIRONMENT=true
- let result={release:{release:'2026-04',specification:'SysML 2.0 / KerML 1.0',specificationStatus:'published',releaseCommit:'commit-id'},state:'verified',lockSHA256:'lock-id',adapterSHA256:'adapter-id',scope:'Static checks'}
+ const published={release:'2026-04',status:'published',publishedAt:'2026-05-14T22:20:29Z',url:'https://github.com/Systems-Modeling/SysML-v2-Release/releases/tag/2026-04',
+  editions:[{name:'SysML',version:'2.0',document:'formal/26-03-02',url:'https://www.omg.org/spec/SysML/2.0/Language/PDF'},
+   {name:'KerML',version:'1.0',document:'formal/26-03-01',url:'https://www.omg.org/spec/KerML/1.0/PDF'}]}
+ const preview={release:'2026-09.1',status:'preview',publishedAt:'2026-10-30T21:58:00Z',
+  editions:[{name:'SysML',version:'2.1'},{name:'KerML',version:'1.1'}]}
+ let result={release:{release:'2026-04',specification:'SysML 2.0 / KerML 1.0',specificationStatus:'published',releaseCommit:'commit-id'},
+  bundle:published,pin:{release:''},defaultRelease:'2026-04',available:[published,preview],state:'verified',lockSHA256:'lock-id',adapterSHA256:'adapter-id',scope:'Static checks'}
  let fail=false
- globalThis.fetch=async(url)=>{assert.equal(url,'/api/standards');if(fail)throw new Error('Disconnected');return {ok:true,json:async()=>result}}
+ let attempt=0
+ globalThis.fetch=async(url,init)=>{
+  if(url==='/api/standards/updates')return {ok:true,json:async()=>({app:{version:'v0.4.0',newer:true,url:'https://github.com/Rexus/SkyView/releases/tag/v0.4.0'}})}
+  assert.equal(url,'/api/projects/example/standards')
+  if(fail)throw new Error('Disconnected')
+  if(init.method==='PUT'){
+   assert.deepEqual(JSON.parse(init.body),{release:'2026-09.1'})
+   if(++attempt===1)return {ok:false,json:async()=>({error:'Project has errors',diagnostics:[{file:'Demo.sysml',line:2,severity:'error',message:'Unknown type'}]})}
+   result={...result,bundle:preview,pin:{release:'2026-09.1'},release:{...result.release,release:'2026-09.1'}}
+  }
+  return {ok:true,json:async()=>result}
+ }
  const temp=await mkdtemp(fileURLToPath(new URL('./.standards-version-',import.meta.url)))
  let root
  try{
@@ -22,22 +39,30 @@ test('footer identifies the running standard and never hides a missing or mismat
   const {createRoot}=await import('react-dom/client')
   const {default:View}=await import(pathToFileURL(`${temp}/view.mjs`).href)
   const host=document.querySelector('#root');root=createRoot(host)
-  await act(async()=>root.render(createElement(View)))
+  await act(async()=>root.render(createElement(View,{projectId:'example'})))
   const badge = () => host.querySelector('[data-testid="standards-version"]')
-  assert.equal(host.textContent.trim(), 'SysML 2.0 · 2026-04')
+  assert.equal(badge().textContent.trim(), 'SysML 2.0 · 2026-04')
   assert.match(badge().getAttribute('aria-label'), /KerML 1.0.*Verified locally/)
-  assert.match(badge().title, /Lock: lock-id/)
+  assert.match(badge().title, /Published 2026-05-14/)
+  assert.match(badge().title, /SkyView v0.4.0 available/)
+  assert.equal(host.querySelector('a[href="https://www.omg.org/spec/KerML/1.0/PDF"]').textContent,'formal/26-03-01')
+  assert.match(host.textContent,/Latest published bundle\s+Unknown/)
+  const picker = host.querySelector('select')
+  await act(async()=>{picker.value='2026-09.1'; picker.dispatchEvent(new dom.window.Event('change',{bubbles:true}))})
+  const switchBundle = () => act(async()=>host.querySelector('form').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true})))
+  await switchBundle()
+  assert.match(host.textContent,/Demo.sysml:2 Unknown type/)
+  assert.match(badge().textContent,/2026-04/)
+  await switchBundle()
+  assert.match(badge().textContent,/2026-09.1Preview/)
   result={...result,state:'unavailable',error:'Checksum mismatch'}
   await act(async()=>window.dispatchEvent(new dom.window.Event('focus')))
   assert.match(badge().getAttribute('aria-label'), /Checker unavailable/)
   assert.match(badge().title, /Checksum mismatch/)
   assert.ok(badge().querySelector('svg.status-warning'))
-  result={...result,state:'verified',error:undefined,release:{...result.release,release:'2026-09.1',specification:'SysML 2.1 / KerML 1.1',specificationStatus:'preview'}}
-  await act(async()=>window.dispatchEvent(new dom.window.Event('focus')))
-  assert.match(host.textContent,/2026-09.1 \(preview\)/)
   fail=true
   await act(async()=>window.dispatchEvent(new dom.window.Event('focus')))
-  assert.match(host.textContent, /SysML unavailable/)
+  assert.match(host.textContent, /Standards unavailable/)
   assert.match(badge().title, /Disconnected/)
  }finally{
   if(root){const {act}=await import('react');await act(async()=>root.unmount())}

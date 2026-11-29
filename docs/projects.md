@@ -7,7 +7,7 @@ Use **+** beside either selector to add an item and **…** for its settings and
 The project map lists the selected project's files. Its **Model actions** menu handles model files.
 
 A project is a directory containing models, saved views and supporting files. Diagram, Grid,
-Requirements and Source work on the model open in that project.
+Requirements and Code work on the model open in that project.
 
 ![SkyView project picker with bundled examples and import options](images/skyview-projects.jpg)
 

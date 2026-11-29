@@ -66,7 +66,7 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 	}
 	child := s.projectServers[id]
 	if child == nil {
-		child = &Server{workspace: root, recursive: true, native: s.native}
+		child = &Server{workspace: root, recursive: true, native: s.native, standardProfiles: s.standardProfiles}
 		s.projectServers[id] = child
 	}
 	return child, info, nil

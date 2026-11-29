@@ -1,7 +1,7 @@
 package StandardsValidation {
     doc /* SkyView validation boundary. Published OMG specifications govern language meaning;
         the official release supplies pinned libraries, examples and a version-matched pilot checker.
-        Tom Sawyer Viewer guides the presentation, never language semantics.
+        SkyView's workbench presents the model while published OMG specifications govern its meaning.
         Native checking does not establish complete language, graphical or API conformance. */
     private import ScalarValues::*;
     part def ValidationRun {
@@ -12,6 +12,8 @@ package StandardsValidation {
         attribute evidenceMatchesInputs : Boolean;
         attribute versionMatchesInstalledInputs : Boolean;
         attribute previewRequiresOptIn : Boolean;
+        attribute projectPinVerified : Boolean;
+        attribute updateLookupIndependent : Boolean;
     }
     part def ProjectSnapshot {
         doc /* Collect bounded UTF-8 SysML/KerML sources within one project, with a draft overlay
@@ -22,9 +24,15 @@ package StandardsValidation {
             Parse and index all project files before validating. No model behavior execution.
             Time out, cancel and bound concurrent processes; failures never become a clean result. */
     }
+    part def StandardsCatalogue {
+        doc /* Resolve the project's portable bundle lock from operator-provisioned tools.
+            Report exact language editions separately from the bundle and the application release.
+            External update discovery is advisory and independent of selecting or verifying local tools. */
+    }
     part def ValidationService {
         part sources : ProjectSnapshot;
         part checker : OfficialChecker;
+        part catalogue : StandardsCatalogue;
         doc /* Shared Go capability used by the application and CLI/CI. Return source hash,
             release provenance and per-file diagnostics. The existing Go parser supplies only
             a partial rendering projection. Its findings remain separately identifiable. */
@@ -52,6 +60,13 @@ package StandardsValidation {
             doc /* SV-02: Native validation shall resolve the selected project's complete source
                 snapshot without leaking declarations from a previous or sibling project. */
             require constraint { run.completeSnapshotChecked }
+        }
+        requirement projectBundleSelection {
+            subject run : ValidationRun;
+            doc /* SV-06: A project may pin a configured bundle after its complete saved snapshot
+                passes validation against the candidate. Missing or mismatched pins are unavailable.
+                Offline update discovery does not change project pins or native tool availability. */
+            require constraint { run.projectPinVerified and run.updateLookupIndependent }
         }
         requirement preserveSource {
             subject run : ValidationRun;
@@ -90,5 +105,6 @@ package StandardsValidation {
         verification crossFileIsolation { subject run : ValidationRun; objective { verify Intent::projectSemantics; } }
         verification sourceIntegrity { subject run : ValidationRun; objective { verify Intent::preserveSource; } }
         verification failureCases { subject run : ValidationRun; objective { verify Intent::honestOutcome; } }
+        verification bundleSelection { subject run : ValidationRun; objective { verify Intent::projectBundleSelection; } }
     }
 }

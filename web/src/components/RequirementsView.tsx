@@ -191,7 +191,7 @@ export default function RequirementsView({ fileName, model, selectedId, onSelect
    <span title={selected.values.qualifiedName}>{selected.values.id ? `${selected.values.id} · ` : ''}{selected.values.name}</span>
    <span className="grow" />
    <button type="button" className="btn btn-sm" onClick={() => inspect(selected)}><SlidersHorizontal size={13} /> Details</button>
-   <button type="button" className="btn btn-sm" onClick={() => onShowInSource(selected.requirement.line)}><Code2 size={13} /> Source</button>
+   <button type="button" className="btn btn-sm" onClick={() => onShowInSource(selected.requirement.line)}><Code2 size={13} /> Show in Code</button>
    {!selected.requirement.isDef && <button type="button" className="btn btn-sm" onClick={() => onAddSatisfy(selected.requirement.id)}>Add satisfaction link</button>}
    {editCapabilities(selected.requirement).delete && <ActionMenu label="Requirement actions" iconOnly>
     <button type="button" className="menu-destructive" onClick={() => onDelete(selected.requirement.id)}>Delete requirement</button>
