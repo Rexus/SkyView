@@ -19,7 +19,7 @@ for os in linux windows; do
   exe=skyview
   if [[ "$os" == windows ]]; then exe=skyview.exe; fi
   CGO_ENABLED=0 GOOS="$os" GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags "$flags" -o "$dir/$exe" ./cmd/skyview
-  cp .version LICENSE THIRD_PARTY_NOTICES.md "$dir/"
+  cp .version LICENSE CREDITS.md THIRD_PARTY_NOTICES.md "$dir/"
   if [[ "$os" == linux ]]; then
     "$dir/$exe" version -json > "$out/build-info.json"
     jq -e --arg tag "$version" --arg sha "$revision" \

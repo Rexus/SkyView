@@ -21,10 +21,13 @@ func TestProjectColoursReachAutomaticSavedAndOfflineRenderers(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := s.Handler()
-	request := func(method, path string, body []byte, revision string, expected int) []byte {
+	request := func(method, path string, body []byte, revision string, expected int, draft ...string) []byte {
 		t.Helper()
 		r := httptest.NewRequest(method, path, bytes.NewReader(body))
 		r.Header.Set("If-Match", revision)
+		if len(draft) > 0 {
+			r.Header.Set(previewPaletteHeader, draft[0])
+		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		if w.Code != expected {
@@ -47,9 +50,22 @@ func TestProjectColoursReachAutomaticSavedAndOfflineRenderers(t *testing.T) {
 		t.Fatal(err)
 	}
 	request("PUT", model+"/views", raw, revisionOf(source), 200)
+	previewURL := model + "/views/preview?format=scene&view=design"
+	const draft = `{"version":1,"colours":{"part":"#26ad60"}}`
+	for _, drawing := range [][]byte{
+		request("GET", model+"/diagram/nodes", nil, revisionOf(source), 200, draft),
+		request("POST", previewURL, raw, revisionOf(source), 200, draft),
+	} {
+		if !bytes.Contains(drawing, []byte("#26ad60")) || bytes.Contains(drawing, []byte(chosen)) {
+			t.Fatal("draft colour was not reflected in the preview")
+		}
+	}
+	const invalidDraft = `{"version":1,"colours":{"part":"red"}}`
+	request("GET", model+"/diagram/nodes", nil, revisionOf(source), 422, invalidDraft)
+	request("POST", previewURL, raw, revisionOf(source), 422, invalidDraft)
 	saved := request("GET", model+"/views/design", nil, "", 200)
 	var scene views.Scene
-	if err := json.Unmarshal(request("POST", model+"/views/preview?format=scene&view=design", raw, revisionOf(source), 200), &scene); err != nil {
+	if err := json.Unmarshal(request("POST", previewURL, raw, revisionOf(source), 200), &scene); err != nil {
 		t.Fatal(err)
 	}
 	palette, err := views.ParsePalette(paletteRaw)

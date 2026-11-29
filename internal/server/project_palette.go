@@ -10,6 +10,17 @@ import (
 	"github.com/Rexus/SkyView/internal/views"
 )
 
+const previewPaletteHeader = "SkyView-Preview-Palette"
+
+// A colour draft uses the same palette format and validation as publication.
+func (s *Server) diagramPreviewPalette(r *http.Request) (views.Palette, error) {
+	if draft := r.Header.Get(previewPaletteHeader); draft != "" {
+		return views.ParsePalette([]byte(draft))
+	}
+	palette, _, err := s.readPalette()
+	return palette, err
+}
+
 // The caller holds the project write lock so palette reads match a whole saved version.
 func (s *Server) readPalette() (views.Palette, string, error) {
 	path, err := projects.Resolve(s.workspace, views.PaletteName)

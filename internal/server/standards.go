@@ -13,9 +13,16 @@ import (
 func (s *Server) nativeSnapshot(name string, draft *string) (map[string]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.nativeSnapshotLocked(name, draft)
+}
+
+// The caller holds the project write lock.
+func (s *Server) nativeSnapshotLocked(name string, draft *string) (map[string]string, error) {
 	// Resolve the active source through the same project boundary as all editing routes.
-	if _, err := s.readFile(name); err != nil {
-		return nil, err
+	if name != "" {
+		if _, err := s.readFile(name); err != nil {
+			return nil, err
+		}
 	}
 	var files map[string]string
 	if s.recursive {
@@ -74,23 +81,12 @@ func (s *Server) handleValidateNative(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error(), nil)
 		return
 	}
-	if s.native == nil {
-		writeError(w, 503, "Native checker is not configured", nil)
+	runner, err := s.projectRunner()
+	if err != nil {
+		writeError(w, 503, err.Error(), nil)
 		return
 	}
-	result, _ := s.native.Check(r.Context(), files)
+	result, _ := runner.Check(r.Context(), files)
 	// Availability is part of this typed result, never an empty successful lint response.
 	writeJSON(w, 200, result)
-}
-
-func (s *Server) handleStandardsIdentity(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	if s.native == nil {
-		info := standards.BuildIdentity()
-		info.State = "unavailable"
-		info.Error = "Native checker is not configured"
-		writeJSON(w, 200, info)
-		return
-	}
-	writeJSON(w, 200, s.native.Identity())
 }

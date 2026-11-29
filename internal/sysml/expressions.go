@@ -21,8 +21,11 @@ func (p *parser) parseConstraintBody(e *Element) {
 	}
 	e.Expression = strings.TrimSpace(p.src[start:end])
 	e.Spans.Expression = Span{start, end}
-	if e.Expression == "" {
-		p.diag(SeverityError, "Expected a constraint expression", p.cur(), e.ID)
+	if e.Expression == "" && e.Doc != "" && e.Spans.DocDecl.Start > e.Spans.BodyOpen &&
+		e.Type == "" && e.Specializes == "" && e.Redefines == "" && e.Value == "" {
+		start := e.Spans.DocDecl.Start
+		p.diagRange(SeverityInfo, "This constraint contains documentation without an explicit Boolean expression",
+			Span{start, start + len("doc")}, e.ID)
 	}
 	if !p.accept("}") {
 		p.diag(SeverityError, "Unclosed constraint body", p.cur(), e.ID)

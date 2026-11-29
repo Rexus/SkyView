@@ -16,8 +16,11 @@ import (
 //go:embed relationship.css
 var relationshipCSS string
 
-// RelationshipCSS is shared by the SVG export and the interactive canvas.
-func RelationshipCSS() string { return relationshipCSS }
+//go:embed diagram.css
+var diagramCSS string
+
+// RelationshipCSS includes the paper/ink tokens shared by exports and the canvas.
+func RelationshipCSS() string { return diagramCSS + "\n" + relationshipCSS }
 
 func renderPresentation(source string, v View) ([]byte, error) {
 	drawing, _, err := drawPresentation(source, v, sysml.Parse(source))
@@ -35,15 +38,15 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 	}{v, v.Styles, v.Palette.Colours})
 	var b bytes.Buffer
 	x, y := v.origin()
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="%g %g %g %g" role="img" aria-labelledby="title" data-view-id="%s">`+"\n", x, y, v.Width, v.Height, html.EscapeString(v.ID))
-	fmt.Fprintf(&b, "<title id=\"title\">%s</title>\n<metadata>renderer=skyview-svg-6; source-sha256=%x; view-sha256=%x</metadata>\n", html.EscapeString(v.Title), sha256.Sum256([]byte(source)), sha256.Sum256(config))
-	b.WriteString("<style>" + relationshipCSS + "</style>\n")
-	fmt.Fprintf(&b, "<rect x=\"%g\" y=\"%g\" width=\"%g\" height=\"%g\" fill=\"white\"/>\n", x, y, v.Width, v.Height)
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" data-theme="light" viewBox="%g %g %g %g" role="img" aria-labelledby="title" data-view-id="%s">`+"\n", x, y, v.Width, v.Height, html.EscapeString(v.ID))
+	fmt.Fprintf(&b, "<title id=\"title\">%s</title>\n<metadata>renderer=skyview-svg-8; source-sha256=%x; view-sha256=%x</metadata>\n", html.EscapeString(v.Title), sha256.Sum256([]byte(source)), sha256.Sum256(config))
+	b.WriteString("<style>" + RelationshipCSS() + "</style>\n")
+	fmt.Fprintf(&b, "<rect x=\"%g\" y=\"%g\" width=\"%g\" height=\"%g\" fill=\"var(--canvas-surface, #fcfcf9)\"/>\n", x, y, v.Width, v.Height)
 	b.WriteString(`<defs class="diagram-relationship">
 <marker id="flow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path class="relationship-arrow" d="M0 0 L8 4 L0 8 Z"/></marker>
 <marker id="dependency" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path class="relationship-open-arrow" d="M1 1 L7 4 L1 7"/></marker>
 </defs>` + "\n")
-	frameStyle := Style{Fill: "#fafafa", Stroke: "#a5adb5", Color: "#273340", Dash: "7 4"}
+	frameStyle := Style{Fill: "none", Stroke: "var(--scope-border, #7a8887)", Color: "var(--relationship-label, #617178)", Dash: "7 4"}
 	// Paint containers before descendants, then connectors over their backgrounds.
 	glyphs := make(map[string]SceneNode, len(v.Nodes))
 	var drawChildren func(string)
@@ -73,18 +76,23 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 	}
 	drawChildren("")
 	edges := make([]SceneEdge, 0, len(v.Edges))
+	portGroups := map[sharedPort][]portBranch{}
+	parents := viewParentIndex(v)
 	for _, edge := range v.Edges {
 		e, _ := m.Select(edge.Element)
 		points := slices.Clone(edge.Points)
+		var fromVisible, toVisible bool
 		label := e.Name
 		if e.Kind == "connection" && e.Spans.Name.Start == e.Spans.Name.End {
 			label = e.ShortName
 		}
 		if e.Kind == "connection" || e.Kind == "flow" {
-			var fromVisible, toVisible bool
-			points, fromVisible = attachPort(points, glyphs[edge.From], e.SourceID, x, x+v.Width)
+			clear := func(a, b [2]float64) bool {
+				return !edge.RouteMoved && portCorridorClear(v.Nodes, parents, edge.From, edge.To, a, b)
+			}
+			points, fromVisible = attachPort(points, glyphs[edge.From], e.SourceID, x, x+v.Width, clear)
 			slices.Reverse(points)
-			points, toVisible = attachPort(points, glyphs[edge.To], e.TargetID, x, x+v.Width)
+			points, toVisible = attachPort(points, glyphs[edge.To], e.TargetID, x, x+v.Width, clear)
 			slices.Reverse(points)
 			var suppressedPorts []string
 			if port := m.Element(e.SourceID); !fromVisible && port != nil && port.Kind == "port" {
@@ -102,17 +110,25 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 		slices.Reverse(points)
 		points = attachApproach(points, glyphs[edge.To], v)
 		slices.Reverse(points)
-		var leader *[2][2]float64
-		if edge.LabelMoved && label != "" {
-			leader = connectorLabelLeader(points, edge.Label, label)
+		if fromVisible && toVisible && !edge.RouteMoved {
+			collectPortBranches(portGroups, len(edges), edge, points, e.SourceID, e.TargetID, glyphs)
 		}
-		edges = append(edges, SceneEdge{Key: edge.Element, ElementID: e.ID, From: edge.From, To: edge.To, Points: points, Label: label, LabelLeader: leader})
+		edges = append(edges, SceneEdge{Key: edge.Element, ElementID: e.ID, From: edge.From, To: edge.To, Points: points, Label: label})
+	}
+	fanSavedPorts(edges, v, parents, portGroups)
+	for i, edge := range v.Edges {
+		scene := &edges[i]
+		e := m.Element(scene.ElementID)
+		label, points := scene.Label, scene.Points
+		if (edge.LabelMoved || scene.EditPoints != nil) && label != "" {
+			scene.LabelLeader = connectorLabelLeader(points, edge.Label, label)
+		}
 		fmt.Fprintf(&b, "<g class=\"diagram-relationship\" style=\"--flow-end:url(#flow);--dependency-end:url(#dependency)\" data-relation=\"%s\" data-kind=\"%s\" data-from=\"%s\" data-to=\"%s\"><title>%s</title><polyline class=\"relationship-line\" points=\"", html.EscapeString(edge.Element), e.Kind, html.EscapeString(edge.From), html.EscapeString(edge.To), html.EscapeString(e.QName))
 		for _, p := range points {
 			fmt.Fprintf(&b, "%g,%g ", p[0], p[1])
 		}
 		b.WriteString("\"/>\n")
-		if leader != nil {
+		if leader := scene.LabelLeader; leader != nil {
 			fmt.Fprintf(&b, "<path class=\"relationship-label-leader\" d=\"M%g %g L%g %g\"/>\n",
 				leader[0][0], leader[0][1], leader[1][0], leader[1][1])
 		}
@@ -163,7 +179,7 @@ func connectorLabelLeader(points [][2]float64, position [2]float64, label string
 
 // Saved routes govern placement, but only the native endpoint determines the
 // port. Keep the stored bends and join them from the actual boundary symbol.
-func attachPort(points [][2]float64, node SceneNode, portID string, leftBound, rightBound float64) ([][2]float64, bool) {
+func attachPort(points [][2]float64, node SceneNode, portID string, leftBound, rightBound float64, clear func(a, b [2]float64) bool) ([][2]float64, bool) {
 	for _, port := range node.Ports {
 		if port.ID != portID {
 			continue
@@ -179,10 +195,18 @@ func attachPort(points [][2]float64, node SceneNode, portID string, leftBound, r
 		if anchor == original {
 			return points, true
 		}
+		next := points[1]
+		outward := next[1] == original[1] && (stub < x && next[0] <= stub || stub > x && next[0] >= stub)
+		// Keep a route's established lane instead of putting every port
+		// correction on the same short vertical track beside the card.
+		if outward && original[0] == x && len(points) > 2 && points[2][0] == next[0] &&
+			clear([2]float64{x, original[1]}, [2]float64{next[0], anchor[1]}) {
+			points[0], points[1] = anchor, [2]float64{next[0], anchor[1]}
+			return slices.Compact(points), true
+		}
 		join := [2]float64{stub, original[1]}
 		first := [][2]float64{anchor, {stub, anchor[1]}, join}
-		next := points[1]
-		if next[1] == original[1] && (stub < x && next[0] <= stub || stub > x && next[0] >= stub) {
+		if outward {
 			points = points[1:]
 		}
 		return slices.Compact(append(first, points...)), true

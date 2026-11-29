@@ -104,8 +104,13 @@ func (s *Server) handleSaveFile(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.readFile(name); err != nil {
+	current, err := s.readFile(name)
+	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
+		return
+	}
+	if expected := r.Header.Get("If-Match"); expected != "" && expected != revisionOf(current) {
+		writeError(w, http.StatusConflict, "The saved source changed. Reopen it before saving.", nil)
 		return
 	}
 	if err := s.writeFile(name, req.Content); err != nil {
@@ -254,7 +259,7 @@ func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
 
 	// Apply non-identity edits first: renaming changes the element id, so it
 	// must come last.
-	if req.Type != nil && *req.Type != e.Type {
+	if req.Type != nil {
 		if err := apply(func(s string, mm *sysml.Model) (string, error) {
 			return sysml.SetType(s, mm, req.ID, *req.Type)
 		}); err != nil {
@@ -455,6 +460,34 @@ func (s *Server) handlePutLayout(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	current, err := s.readLayout(name)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error(), nil)
+		return
+	}
+	var previous map[string]json.RawMessage
+	// An explicit layout replacement can repair old malformed geometry.
+	_ = json.Unmarshal(current, &previous)
+	choices := previous["arrangements"]
+	var next map[string]json.RawMessage
+	_ = json.Unmarshal(body, &next)
+	if next == nil && choices != nil {
+		writeError(w, http.StatusBadRequest, "layout must be an object to keep model arrangements", nil)
+		return
+	}
+	if _, includesChoices := next["arrangements"]; choices != nil || includesChoices {
+		// The scoped PATCH owns arrangements, so a stale geometry write cannot replace them.
+		if choices != nil {
+			next["arrangements"] = choices
+		} else {
+			delete(next, "arrangements")
+		}
+		body, err = json.Marshal(next)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error(), nil)
+			return
+		}
+	}
 	if err := s.writeLayout(name, body); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return

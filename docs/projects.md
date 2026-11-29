@@ -7,7 +7,7 @@ Use **+** beside either selector to add an item and **…** for its settings and
 The project map lists the selected project's files. Its **Model actions** menu handles model files.
 
 A project is a directory containing models, saved views and supporting files. Diagram, Grid,
-Requirements and Source work on the model open in that project.
+Requirements and Code work on the model open in that project.
 
 ![SkyView project picker with bundled examples and import options](images/skyview-projects.jpg)
 
@@ -19,8 +19,10 @@ Requirements and Source work on the model open in that project.
 Use **Add project** in the selected workspace. You can add several projects and switch among them
 from the project selector. Switching workspaces or projects prompts before discarding unsaved edits.
 
-Open **Project actions → Project settings** to rename a managed project or choose its workspace.
-It stays open with the same model paths, history and direct links. **Export project** downloads a ZIP.
+Open **Project actions → Project settings** in the left **Projects** sidebar to review the active
+project's [standards bundle](standards.md#project-bundles-and-updates). For managed projects, you can
+also change the name or workspace here. Model paths, history and direct links stay the same.
+**Export project** downloads a ZIP.
 **Remove project** removes the entry from the catalog and retains its saved directory on the server.
 Save or discard drafts before removing the current project. The operator manages server folders and
 legacy workspace files.

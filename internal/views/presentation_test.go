@@ -29,6 +29,8 @@ func presentationFixture() Config {
 }
 func TestPresentationPreservesNativeContentAndPortableSettings(t *testing.T) {
 	c := presentationFixture()
+	c.Views[0].Layout = &Arrangement{Pattern: "flow", Direction: "RL"}
+	c.Views[0].Boundaries[0].Layout = &Arrangement{Pattern: "flow", Direction: "BT", Locked: true}
 	c.Views[0].Nodes[0].Layout = &Arrangement{PositionLocked: true}
 	raw, _ := json.Marshal(c)
 	config, err := Parse(raw)
@@ -44,7 +46,7 @@ func TestPresentationPreservesNativeContentAndPortableSettings(t *testing.T) {
 	if err != nil || !bytes.Equal(a, b) {
 		t.Fatal("rendering is not deterministic")
 	}
-	for _, want := range []string{`data-boundary="tier"`, `data-model="DATA"`, `data-kind="flow"`, `stroke="#a5adb5"`, `data-parent="B"`} {
+	for _, want := range []string{`data-boundary="tier"`, `data-model="DATA"`, `data-kind="flow"`, `stroke="var(--scope-border, #7a8887)"`, `data-parent="B"`} {
 		if !strings.Contains(string(a), want) {
 			t.Fatal("missing", want)
 		}
@@ -58,6 +60,9 @@ func TestPresentationPreservesNativeContentAndPortableSettings(t *testing.T) {
 	if !v.Boundaries[0].Layout.Locked || v.Boundaries[1].Layout.Pattern != "grid" || !v.Nodes[0].Layout.PositionLocked {
 		t.Fatal("local settings lost")
 	}
+	if v.Layout.Direction != "RL" || v.Boundaries[0].Layout.Direction != "BT" {
+		t.Fatal("flow direction lost")
+	}
 }
 func TestPresentationRejectsFalseMeaningAndInvalidGeometry(t *testing.T) {
 	cases := map[string]func(*View){
@@ -67,6 +72,7 @@ func TestPresentationRejectsFalseMeaningAndInvalidGeometry(t *testing.T) {
 		"overlap":                 func(v *View) { v.Nodes[0].X = 450 },
 		"missing frame":           func(v *View) { v.Nodes[0].Parent = "missing" },
 		"unsupported arrangement": func(v *View) { v.Boundaries[0].Layout.Pattern = "unknown" },
+		"unsupported direction":   func(v *View) { v.Boundaries[0].Layout.Direction = "unknown" },
 		"bad style":               func(v *View) { v.Styles["zone"] = Style{Fill: `red\" onload=\"alert(1)`} },
 	}
 	for name, change := range cases {

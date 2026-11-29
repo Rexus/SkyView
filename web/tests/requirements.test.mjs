@@ -64,15 +64,54 @@ test('Requirement review and CSV use the same projected values', () => {
  const layout = requirementLayout([{ id: 'name', visible: false, width: 10000 }, { id: 'name' }, { id: 'foreign' }])
  assert.deepEqual(layout[0], { id: 'name', visible: true, width: 720 })
  assert.equal(new Set(layout.map(column => column.id)).size, layout.length)
+ assert.deepEqual(layout.slice(1, 4).map(column => column.id), ['status', 'dependencies', 'subrequirements'])
+})
+
+test('Requirement coverage keeps dependency suppliers, nested usages and assertion polarity separate', () => {
+ const req = (id, fields) => make(id, 'requirement', fields)
+ const assertion = (id, target, negated = false, satisfierId = 'machine') =>
+  make(id, 'satisfy', { requirementId: target, satisfierId, negated })
+ const dependency = (id, sourceId, targetId, target = targetId) => make(id, 'dependency', { sourceId, targetId, target })
+ const elements = [
+  req('parent'), req('child', { parentId: 'parent' }), req('grandchild', { parentId: 'child' }),
+  req('referenced', { parentId: 'parent', direction: 'ref' }), req('type', { parentId: 'parent', isDef: true }),
+  req('supplier'), req('client'), req('other'), req('unknown'), make('machine', 'part'),
+  assertion('parent-positive', 'parent'), assertion('child-positive', 'child'), assertion('grandchild-negative', 'grandchild', true),
+  assertion('supplier-positive', 'supplier'), assertion('other-positive', 'other'), assertion('other-negative', 'other', true),
+  assertion('unknown-negative', 'unknown', true, 'missing'),
+  dependency('provide', 'parent', 'supplier'), dependency('duplicate', 'parent', 'supplier'),
+  dependency('consumer', 'client', 'parent'), dependency('nonRequirement', 'parent', 'machine'),
+  dependency('external', 'supplier', undefined, 'OtherFile::external'),
+ ]
+ const rows = new Map(projectRequirements({ ...model, elements }).map(row => [row.requirement.id, row]))
+ const parent = rows.get('parent')
+ assert.equal(parent.status, 'asserted')
+ assert.equal(parent.dependencies.tone, 'positive')
+ assert.deepEqual(parent.dependencies.links.map(link => link.requirement.id), ['supplier'])
+ assert.equal(parent.subrequirements.tone, 'negative')
+ assert.equal(parent.values.subrequirements, '1/2 asserted')
+ assert.deepEqual(parent.subrequirements.links.map(link => link.requirement.id), ['child', 'grandchild'])
+ assert.equal(rows.get('supplier').dependencies.links[0].status, 'unresolved')
+ assert.equal(rows.get('grandchild').status, 'negated')
+ assert.deepEqual(rows.get('grandchild').negativeAssertions.map(element => element.id), ['machine'])
+ assert.equal(rows.get('grandchild').gaps.includes('satisfaction'), false)
+ assert.equal(rows.get('other').status, 'mixed')
+ assert.equal(rows.get('unknown').status, 'unresolved')
+ assert.equal(rows.get('type').status, 'definition')
+ assert.equal(rows.get('client').status, 'unassessed')
+ assert.deepEqual(satisfiesFor({ elements }, rows.get('grandchild').requirement), [])
 })
 
 test('Requirements workbench filters, rearranges, exports, and edits the selected row', async () => {
- const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' })
+ const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/', pretendToBeVisual: true })
  const descriptors = new Map()
- for (const key of ['window', 'document', 'navigator', 'localStorage', 'HTMLElement', 'Element', 'Node']) {
+ for (const key of ['window', 'Window', 'document', 'navigator', 'localStorage', 'HTMLElement', 'Element', 'Node', 'Text', 'MutationObserver']) {
   descriptors.set(key, Object.getOwnPropertyDescriptor(globalThis, key))
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
  }
+ const rect = () => ({ x: 0, y: 0, top: 0, left: 0, bottom: 20, right: 300, width: 300, height: 20 })
+ dom.window.Range.prototype.getBoundingClientRect = rect
+ dom.window.Range.prototype.getClientRects = () => [rect()]
  const priorAct = globalThis.IS_REACT_ACT_ENVIRONMENT
  globalThis.IS_REACT_ACT_ENVIRONMENT = true
  const temp = await mkdtemp(fileURLToPath(new URL('./.requirements-', import.meta.url)))
@@ -89,6 +128,7 @@ test('Requirements workbench filters, rearranges, exports, and edits the selecte
   const { default: Workbench } = await import(pathToFileURL(output).href)
   const { act, createElement, useState } = await import('react')
   const { createRoot } = await import('react-dom/client')
+  const { EditorView } = await import('@codemirror/view')
   const host = document.querySelector('#root')
   let sourceLine, satisfied, added, patched, acceptSave = false
   root = createRoot(host)
@@ -100,7 +140,8 @@ test('Requirements workbench filters, rearranges, exports, and edits the selecte
     onPatch: async (id, patch) => { patched = [id, patch]; return acceptSave } })
   }
   const byText = (selector, label) => [...host.querySelectorAll(selector)].find(node => node.textContent.trim() === label)
-  const click = label => act(async () => byText('button', label).click())
+  const button = label => [...host.querySelectorAll('button')].find(node => (node.getAttribute('aria-label') ?? node.textContent.trim()) === label)
+  const click = label => act(async () => button(label).click())
   const change = (selector, value) => act(async () => {
    const field = host.querySelector(selector)
    const prototype = field.tagName === 'SELECT' ? dom.window.HTMLSelectElement.prototype : dom.window.HTMLInputElement.prototype
@@ -110,8 +151,14 @@ test('Requirements workbench filters, rearranges, exports, and edits the selecte
   const names = () => [...host.querySelectorAll('tbody th[scope="row"]')].map(element => element.textContent.trim())
   await act(async () => root.render(createElement(Harness)))
   assert.deepEqual(names(), ['Minimum flow', 'Maximum flow', 'Limit'])
+  const summary = host.querySelector('[aria-label="Requirement coverage summary"]')
+  assert.match(summary.textContent, /3 rows.*1 asserted.*1 need review.*0 negated.*1 definition/)
+  assert.equal(button('Details').disabled, true)
+  assert.ok(host.querySelector('.requirements-titlebar').contains(button('Details')))
   await change('[aria-label="Requirement coverage"]', 'verification')
   assert.deepEqual(names(), ['Maximum flow'])
+  assert.match(summary.textContent, /1 of 3 rows.*0 asserted.*1 need review/)
+  assert.equal(button('Export CSV').textContent.trim(), '')
   await click('Export CSV')
   assert.equal(downloaded, 'Pump-requirements.csv')
   assert.match(await blob.text(), /REQ-10/)
@@ -129,7 +176,8 @@ test('Requirements workbench filters, rearranges, exports, and edits the selecte
   assert.equal(Number(handle.getAttribute('aria-valuenow')), width + 16)
   assert.match(localStorage.getItem('skyview-requirement-columns'), /"width":216/)
   await click('Minimum flow')
-  await click('Source')
+  assert.equal(button('Details').disabled, false)
+  await click('Show in Code')
   assert.equal(sourceLine, 12)
   await click('Add satisfaction link')
   assert.equal(satisfied, 'minFlow')
@@ -137,17 +185,23 @@ test('Requirements workbench filters, rearranges, exports, and edits the selecte
   assert.equal(added, 'requirements')
   await click('Details')
   await click('Code')
-  const editor = host.querySelector('[aria-label="Documentation Markdown"]')
+  const editor = EditorView.findFromDOM(host.querySelector('.element-doc-editor .cm-editor'))
+  const updated = '**Updated rationale**'
   await act(async () => {
-   Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(editor, '**Updated rationale**')
-   editor.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+   editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: updated } })
   })
+  await click('Preview')
+  await click('Undo')
+  assert.equal(host.querySelector('.element-doc-preview').textContent.trim(), 'Reason for the limit.')
+  assert.equal(button('Save documentation').disabled, true)
+  await click('Redo')
+  assert.equal(host.querySelector('.element-doc-preview strong').textContent, 'Updated rationale')
   await click('Save documentation')
   assert.match(host.querySelector('[role="alert"]').textContent, /Save failed/)
   assert.ok(host.querySelector('[role="dialog"]'), 'failed saves leave the draft open')
   acceptSave = true
   await click('Save documentation')
-  assert.deepEqual(patched, ['minFlow', { id: 'minFlow', doc: '**Updated rationale**' }])
+  assert.deepEqual(patched, ['minFlow', { id: 'minFlow', doc: updated }])
   assert.equal(host.querySelector('[role="dialog"]'), null)
  } finally {
   const { act } = await import('react'); if (root) await act(async () => root.unmount())

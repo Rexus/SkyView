@@ -96,7 +96,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: go run ./cmd/skyview standards-setup -report bin/sysml-validation/setup.json
-      - run: SKYVIEW_NATIVE_TESTS=1 go test -timeout 300s ./internal/standards
+      - run: SKYVIEW_NATIVE_TESTS=1 go test -timeout 300s ./internal/standards ./internal/server
       - run: go run ./cmd/skyview lint -repository -timeout 5m -report bin/sysml-validation/latest.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

@@ -181,9 +181,26 @@ func (p *parser) parseMembers(parentID string, expectBrace bool) {
 
 func (p *parser) parseDoc(parentID string) {
 	docTok := p.next() // doc
+	p.shortName()
+	next := p.peek(1)
+	nextIsLocale := next.Kind == TokIdent && !next.Quoted && next.Text == "locale"
+	// Look ahead so a missing documentation body does not consume the next declaration.
+	if p.cur().Kind == TokIdent && !p.isIdent("locale") &&
+		(isComment(next) || nextIsLocale || next.Kind == TokEOF ||
+			next.Kind == TokPunct && (next.Text == "}" || next.Text == ";")) {
+		p.next()
+	}
+	if p.isIdent("locale") {
+		p.next()
+		if p.cur().Kind != TokString {
+			p.diag(SeverityError, "Expected a quoted locale in documentation", p.cur(), parentID)
+			return
+		}
+		p.next()
+	}
 	t := p.cur()
 	if !isComment(t) {
-		p.diag(SeverityError, "'doc' must be followed by a block comment", t, parentID)
+		p.diag(SeverityError, "Documentation is missing its block comment body", t, parentID)
 		return
 	}
 	p.next()
@@ -327,8 +344,15 @@ func (p *parser) parseDeclaration(parentID string) {
 		return
 	case "satisfy":
 		p.next() // satisfy
-		p.parseSatisfy(parentID, startTok)
+		p.parseSatisfy(parentID, startTok, false)
 		return
+	case "not":
+		if next := p.peek(1); next.Kind == TokIdent && !next.Quoted && next.Text == "satisfy" {
+			p.next() // not
+			p.next() // satisfy
+			p.parseSatisfy(parentID, startTok, true)
+			return
+		}
 	case "flow":
 		p.next()
 		p.parseFlow(parentID, startTok)
@@ -679,7 +703,7 @@ func (p *parser) parseConnection(parentID string, startTok Token, doc string, do
 	}
 }
 
-func (p *parser) parseSatisfy(parentID string, startTok Token) {
+func (p *parser) parseSatisfy(parentID string, startTok Token, negated bool) {
 	requirement := ""
 	requirementSpan := Span{}
 	for {
@@ -719,6 +743,7 @@ func (p *parser) parseSatisfy(parentID string, startTok Token) {
 		ID:              "",
 		Name:            fmt.Sprintf("satisfy_%d_%d", startTok.Line, startTok.Col),
 		Kind:            "satisfy",
+		Negated:         negated,
 		ParentID:        parentID,
 		Line:            startTok.Line,
 		Col:             startTok.Col,

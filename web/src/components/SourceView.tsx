@@ -1,27 +1,37 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import CodeMirror from '@uiw/react-codemirror'
+import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
 import { linter, lintGutter, lintKeymap, setDiagnostics } from '@codemirror/lint'
-import { clearEditedDiagnostics, editorDiagnostics, editorLocation, normalizeSource } from '../sourceDiagnostics'
-import { Decoration, EditorView, keymap, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { clearEditedDiagnostics, editorDiagnostics, editorLocation, normalizeSource, savedDiagnosticRange, type SavedDiagnosticFocus } from '../sourceDiagnostics'
+import { Decoration, EditorView, keymap, WidgetType, type Command, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { StateEffect, StateField } from '@codemirror/state'
 import type { Diagnostic as EditorDiagnostic } from '@codemirror/lint'
 import DiagnosticOverview from './DiagnosticOverview'
-import UnsavedDot from './UnsavedDot'
-import { setSavedSource, unsavedSourceLines } from '../sourceChanges'
-import { declarationAt, sourceDeclarations } from '../sourceNavigation'
-import { foldedRanges, HighlightStyle, syntaxHighlighting, unfoldEffect } from '@codemirror/language'
-import { sysmlFolding, sysmlLanguage } from '../sourceLanguage'
-import { tags } from '@lezer/highlight'
+import { setSavedSource, sourceChangeGutter, unsavedSourceLines } from '../sourceChanges'
+import { declarationAt, sourceBreadcrumbs, sourceDeclarations } from '../sourceNavigation'
+import { foldedRanges, unfoldAll, unfoldEffect } from '@codemirror/language'
+import { foldAllSource, sourceFoldState } from '../sourceLanguage'
+import { languageExtensions } from '../sourceEditorTheme'
+import { refreshSourceSymbols, sourceIntelligence, type EditorActions, type SourceIndex, type SourceLocation, type SourceRenamePreview, type SourceRenameTarget, type SourceSymbolMenuTarget } from '../sourceIntelligence'
+import { useSourceIndex } from '../useSourceIndex'
+import SourceReferences, { type ReferenceSelection } from './SourceReferences'
+import SourceRename from './SourceRename'
+import SourceSymbolMenu from './SourceSymbolMenu'
+import ActionMenu from './ActionMenu'
+import EditHistory from './EditHistory'
+import RevertButton from './RevertButton'
+import SaveButton from './SaveButton'
+import ToolbarButton from './ToolbarButton'
 import {
   CheckCircle2,
+  ChevronRight,
   CircleAlert,
-  Code2,
-  Download,
-  History,
+  CircleHelp,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Info,
-  PanelRight,
-  RotateCcw,
-  Save,
+  Loader2,
   TriangleAlert,
   XCircle,
 } from 'lucide-react'
@@ -29,84 +39,90 @@ import type { Diagnostic, FileResponse, NativeValidation } from '../types'
 import { cx, plural } from '../utils'
 
 interface Props {
-  historyControls?: ReactNode
   file: FileResponse
   linkedElement?: { id: string } | null
+  diagnosticFocus?: SavedDiagnosticFocus
   onCaretElement: (id: string | null) => void
   diagramVisible: boolean
-  propertiesAvailable: boolean
-  propertiesOpen: boolean
-  onToggleProperties: () => void
   jumpLine: number | null
+  jumpColumn?: number
   jumpNonce: number
   saving: boolean
   onSave: (content: string) => Promise<void>
   onValidate: (content: string) => Promise<Diagnostic[]>
   onNativeValidate?: (content: string) => Promise<NativeValidation>
+  onIndexSource?: (content: string, signal: AbortSignal) => Promise<SourceIndex>
+  referencesPending?: boolean
+  waitForReferences?: boolean
+  onWaitForReferences?: (wait: boolean) => void
+  onPreviewRename?: (line: number, column: number, name: string, signal: AbortSignal) => Promise<SourceRenamePreview>
+  onApplyRename?: (token: string, line: number, column: number) => Promise<void>
+  sourceIndexVersion?: string
+  onOpenSource?: (location: SourceLocation) => void
+  referenceSelection?: ReferenceSelection
+  onReferenceSelection?: (selection?: ReferenceSelection) => void
+  onReadReferenceSource?: (file: string, signal: AbortSignal) => Promise<string>
+  onAssistNotice?: (message: string) => void
   onDirtyChange: (dirty: boolean) => void
-  onOpenHistory: () => void
-  onDownload: () => void
+  versionHistory?: ReactNode
 }
 
-const highlightStyle = HighlightStyle.define([
-  { tag: tags.keyword, color: 'var(--syntax-keyword)', fontWeight: '600' },
-  { tag: tags.typeName, color: 'var(--syntax-type)' },
-  { tag: tags.string, color: 'var(--syntax-string)' },
-  { tag: tags.number, color: 'var(--syntax-number)' },
-  { tag: tags.comment, color: 'var(--syntax-comment)', fontStyle: 'italic' },
-  { tag: tags.variableName, color: 'var(--syntax-name)' },
-  { tag: tags.operator, color: 'var(--syntax-operator)' },
-  { tag: tags.bracket, color: 'var(--text-muted)' },
-])
-
-const cmTheme = EditorView.theme(
-  {
-    '&': { backgroundColor: 'transparent', color: 'var(--text)', height: '100%' },
-    '.cm-content': { caretColor: 'var(--accent)' },
-    '.cm-scroller': { overflow: 'auto' },
-    '.cm-gutters': {
-      backgroundColor: 'var(--bg-panel-2)',
-      color: 'var(--text-dim)',
-      borderRight: '1px solid var(--border)',
-    },
-    '.cm-activeLine': {
-      backgroundColor: 'color-mix(in srgb, var(--accent-soft) 45%, transparent)',
-    },
-    '.cm-activeLineGutter': { backgroundColor: 'var(--bg-hover)', color: 'var(--text)' },
-    '.cm-selectionBackground, .cm-content ::selection': {
-      backgroundColor: 'var(--accent-soft) !important',
-    },
-    '.cm-cursor': { borderLeftColor: 'var(--accent)' },
-    '.cm-foldPlaceholder': {
-      backgroundColor: 'var(--bg-hover)',
-      border: '1px solid var(--border)',
-      color: 'var(--text-muted)',
-    },
-    '.cm-tooltip': {
-      backgroundColor: 'var(--bg-elev)',
-      border: '1px solid var(--border-strong)',
-      color: 'var(--text)',
-    },
-  },
-  { dark: false },
-)
-
 const linkDeclaration = StateEffect.define<{ from: number; to: number } | null>()
+const linkedLine = Decoration.line({ class: 'cm-linked-declaration' })
 const linkedRange = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, transaction) {
     if (transaction.docChanged || transaction.selection) value = Decoration.none
     for (const effect of transaction.effects) {
       if (!effect.is(linkDeclaration)) continue
-      value = effect.value
-        ? Decoration.set([Decoration.mark({ class: 'cm-linked-declaration' }).range(effect.value.from, effect.value.to)])
-        : Decoration.none
+      if (!effect.value) {
+        value = Decoration.none
+        continue
+      }
+      const { from, to } = effect.value
+      const doc = transaction.newDoc
+      const first = doc.lineAt(from).number
+      const last = doc.lineAt(to - 1).number
+      const lines = []
+      for (let line = first; line <= last; line++) lines.push(linkedLine.range(doc.line(line).from))
+      value = Decoration.set(lines)
     }
     return value
   },
   provide: field => EditorView.decorations.from(field),
 })
 const emptyDiagnostics: Diagnostic[] = []
+
+const projectValidationIndicators = {
+  pending: { icon: CircleHelp, description: 'Project validation needed' },
+  checking: { icon: Loader2, description: 'Validating project…' },
+  passed: { icon: CheckCircle2, description: 'Project validation passed' },
+  failed: { icon: XCircle, description: 'Project validation found issues' },
+  unavailable: { icon: CircleAlert, description: 'Project validation unavailable' },
+}
+
+class ReferenceWidget extends WidgetType {
+  constructor(private host: HTMLElement) { super() }
+  eq(other: ReferenceWidget) { return this.host === other.host }
+  toDOM() { return this.host }
+}
+
+const setReferencePeek = StateEffect.define<{ at: number; host: HTMLElement } | null>()
+const referencePeekField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(previous, transaction) {
+    if (transaction.docChanged) previous = Decoration.none
+    for (const effect of transaction.effects) {
+      if (!effect.is(setReferencePeek)) continue
+      const peek = effect.value
+      return !peek ? Decoration.none : Decoration.set([
+        Decoration.widget({ widget: new ReferenceWidget(peek.host), block: true, side: 1 }).range(peek.at),
+      ])
+    }
+    return previous
+  },
+  provide: field => EditorView.decorations.from(field),
+})
 
 function revealSource(view: EditorView, from: number, to = from) {
   const effects: StateEffect<unknown>[] = [EditorView.scrollIntoView(from, { y: 'center', x: 'nearest' })]
@@ -119,21 +135,30 @@ function revealSource(view: EditorView, from: number, to = from) {
 export default function SourceView({
   file,
   linkedElement,
+  diagnosticFocus,
   onCaretElement,
   diagramVisible,
-  propertiesAvailable,
-  propertiesOpen,
-  onToggleProperties,
   jumpLine,
+  jumpColumn = 1,
   jumpNonce,
   saving,
   onSave,
   onValidate,
   onNativeValidate,
+  onIndexSource,
+  referencesPending,
+  waitForReferences,
+  onWaitForReferences,
+  onPreviewRename,
+  onApplyRename,
+  sourceIndexVersion,
+  onOpenSource,
+  referenceSelection,
+  onReferenceSelection,
+  onReadReferenceSource,
+  onAssistNotice,
   onDirtyChange,
-  onOpenHistory,
-  onDownload,
-  historyControls,
+  versionHistory,
 }: Props) {
   const [draft, setDraft] = useState(() => normalizeSource(file.content))
   const [dirty, setDirty] = useState(false)
@@ -151,7 +176,7 @@ export default function SourceView({
     setNativeError('')
     setNativeBusy(false)
     return () => { nativeGeneration.current++ }
-  }, [draft, file.name, file.revision])
+  }, [draft, file.name, file.revision, sourceIndexVersion])
   const nativeCheck = async () => {
     if (!onNativeValidate) return
     const generation = ++nativeGeneration.current
@@ -160,6 +185,8 @@ export default function SourceView({
     setNativeError('')
     setNativeBusy(true)
     try {
+      await waitForIndex()
+      if (generation !== nativeGeneration.current) return
       const result = await onNativeValidate(source)
       if (generation === nativeGeneration.current && source === draftRef.current) setNative({ source, result })
     } catch (err) {
@@ -171,17 +198,115 @@ export default function SourceView({
   const validateRef = useRef(onValidate)
   const manualValidation = useRef(false)
   validateRef.current = onValidate
+  const layoutRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const [editor, setEditor] = useState<EditorView | null>(null)
+  useLayoutEffect(() => {
+    const layout = layoutRef.current
+    const gutter = editor?.scrollDOM.querySelector<HTMLElement>('.cm-gutters')
+    if (!layout || !gutter) return
+    const alignFoldingControls = () => {
+      const width = gutter.getBoundingClientRect().width
+      if (width) layout.style.setProperty('--source-gutter-width', `${width}px`)
+    }
+    alignFoldingControls()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(alignFoldingControls)
+    observer.observe(gutter, { box: 'border-box' })
+    return () => observer.disconnect()
+  }, [editor])
+  const [caret, setCaret] = useState(0)
+  const [foldState, setFoldState] = useState<ReturnType<typeof sourceFoldState>>('none')
   const [overviewGeometry, setOverviewGeometry] = useState(0)
   const declarations = useMemo(() => sourceDeclarations(file), [file])
   const savedSource = useMemo(() => normalizeSource(file.content), [file.content])
+  const { latest, indexFor, waitForIndex, indexRevision, indexStatus, indexError } = useSourceIndex(draft, draft === savedSource, onIndexSource, sourceIndexVersion)
+  const [editorOpened, setEditorOpened] = useState(false)
+  const [indexNoticeVisible, setIndexNoticeVisible] = useState(false)
+  const indexLoading = referencesPending || (!!onIndexSource && indexStatus === 'loading')
+  const indexUnavailable = !!onIndexSource && indexStatus === 'unavailable'
+  const preparingEditor = Boolean(waitForReferences && !editorOpened && (indexLoading || indexUnavailable))
+  const showIndexNotice = indexUnavailable || (indexLoading && (waitForReferences || indexNoticeVisible))
+  useEffect(() => {
+    if (!indexLoading) {
+      setIndexNoticeVisible(false)
+      return
+    }
+    const timer = window.setTimeout(() => setIndexNoticeVisible(true), 250)
+    return () => window.clearTimeout(timer)
+  }, [indexLoading])
+  useEffect(() => { if (!preparingEditor) setEditorOpened(true) }, [preparingEditor])
+  const retryReferences = () => { void indexFor(draft).catch(() => {}) }
+  const indexed = latest.current?.document === draft ? latest.current.index : undefined
+  const sourceIsSaved = draft === savedSource
+  const breadcrumbTrail = useMemo(() => sourceBreadcrumbs(file, declarations, indexed, sourceIsSaved),
+    [file, declarations, indexed, sourceIsSaved])
+  const breadcrumbs = breadcrumbTrail(caret)
+  const [peek, setPeek] = useState<ReferenceSelection>()
+  const [peekHost] = useState(() => document.createElement('div'))
+  const [renameTarget, setRenameTarget] = useState<SourceRenameTarget>()
+  const [symbolMenu, setSymbolMenu] = useState<SourceSymbolMenuTarget>()
+  const closeSymbolMenu = useCallback(() => setSymbolMenu(undefined), [])
+  useEffect(closeSymbolMenu, [draft, sourceIndexVersion, closeSymbolMenu])
+  useEffect(() => {
+    setRenameTarget(undefined)
+    setPeek(undefined)
+    editor?.dispatch({ effects: setReferencePeek.of(null) })
+  }, [file.revision, sourceIndexVersion, editor])
+  useEffect(() => { editor?.dispatch({ effects: refreshSourceSymbols.of(null) }) }, [editor, indexRevision, sourceIndexVersion])
+  const openLocation = (location: SourceLocation, view: EditorView) => {
+    if (!location.library && location.file === file.name) {
+      jumpTo(view, location.line, location.column)
+    } else {
+      onOpenSource?.(location)
+    }
+  }
+  const closePeek = (view: EditorView) => {
+    setPeek(undefined)
+    view.dispatch({ effects: setReferencePeek.of(null) })
+  }
+  const closePeekFromEditor = useRef<(view: EditorView) => boolean>(() => false)
+  closePeekFromEditor.current = view => {
+    if (!peek) return false
+    closePeek(view)
+    return true
+  }
+  const intelligence = useRef<EditorActions>(null!)
+  intelligence.current = {
+    file: file.name,
+    get latest() { return latest.current },
+    indexFor,
+    navigate: openLocation,
+    references: (result, mode, from, view) => {
+      if (mode === 'references') {
+        closePeek(view)
+        onReferenceSelection?.({ result, selected: -1 })
+        return
+      }
+      const nearest = result.sites.findIndex(site => site.file === file.name && site.from >= from)
+      setPeek({ result, selected: result.sites.length ? Math.max(0, nearest) : -1 })
+      view.dispatch({ effects: [
+        ...revealSource(view, from),
+        setReferencePeek.of({ at: view.state.doc.lineAt(from).to, host: peekHost }),
+      ] })
+    },
+    rename: onPreviewRename && onApplyRename ? (symbol, line, column) => setRenameTarget({ symbol, line, column }) : undefined,
+    openSymbolMenu: setSymbolMenu,
+    renameBlocked: draft !== savedSource
+      ? 'Undo a manually typed rename before using Rename symbol. Save other draft edits first.'
+      : saving ? 'Wait for the file to finish saving.' : undefined,
+    notice: message => onAssistNotice?.(message),
+  }
   const dirtyRef = useRef(dirty)
   const draftRef = useRef(draft)
   const saveRef = useRef<() => void>(() => {})
   const navigation = useRef({ savedSource, declarations, onCaretElement })
   navigation.current = { savedSource, declarations, onCaretElement }
   const handleEditorUpdate = useCallback((update: ViewUpdate) => {
+    if (update.selectionSet || update.docChanged) setCaret(update.state.selection.main.head)
+    if (update.docChanged || foldedRanges(update.startState) !== foldedRanges(update.state)) {
+      setFoldState(sourceFoldState(update.state))
+    }
     if (update.heightChanged) setOverviewGeometry(value => value + 1)
     const link = navigation.current
     if (!update.selectionSet || update.docChanged || draftRef.current !== link.savedSource) return
@@ -248,14 +373,16 @@ export default function SourceView({
 
   useEffect(() => {
     if (!jumpLine || !editor) return
-    const view = editor
-    const line = view.state.doc.line(Math.max(1, Math.min(jumpLine, view.state.doc.lines)))
-    view.dispatch({
-      selection: { anchor: line.from },
-      effects: revealSource(view, line.from),
-    })
-    view.focus()
-  }, [jumpLine, jumpNonce, file.name, editor])
+    jumpTo(editor, jumpLine, jumpColumn)
+  }, [jumpLine, jumpColumn, jumpNonce, file.name, editor])
+
+  useEffect(() => {
+    if (!editor || !diagnosticFocus || diagnosticFocus.file !== file.name ||
+      diagnosticFocus.revision !== file.revision || draft !== savedSource ||
+      editor.state.doc.toString() !== savedSource) return
+    const { from, to } = savedDiagnosticRange(file.content, diagnosticFocus.diagnostic)
+    jumpToRange(editor, from, to)
+  }, [editor, diagnosticFocus, file.name, file.revision, file.content, draft, savedSource])
 
   const save = async () => {
     if (!dirty || saving) return
@@ -275,17 +402,18 @@ export default function SourceView({
 
   const extensions = useMemo(
     () => [
-      sysmlLanguage,
-      sysmlFolding,
-      syntaxHighlighting(highlightStyle),
-      cmTheme,
+      ...languageExtensions,
+      sourceIntelligence(() => intelligence.current),
       linkedRange,
+      referencePeekField,
       unsavedSourceLines,
+      sourceChangeGutter,
       linter(null),
       lintGutter({ hoverTime: 300 }),
       clearEditedDiagnostics,
       keymap.of(lintKeymap),
       keymap.of([
+        { key: 'Escape', run: view => closePeekFromEditor.current(view) },
         {
           key: 'Mod-s',
           run: () => {
@@ -300,6 +428,10 @@ export default function SourceView({
 
   const diagnostics = checked?.source === draft ? checked.diagnostics : emptyDiagnostics
   const activeNative = native?.source === draft ? native.result : null
+  const projectValidationState = nativeBusy ? 'checking'
+    : nativeError || !onNativeValidate ? 'unavailable'
+    : activeNative?.status ?? 'pending'
+  const { icon: ValidationIcon, description: validationDescription } = projectValidationIndicators[projectValidationState]
   const currentFileDiagnostics = useMemo(() =>
     activeNative?.diagnostics.filter(issue => issue.file === file.name) ?? emptyDiagnostics,
   [activeNative, file.name])
@@ -316,68 +448,87 @@ export default function SourceView({
   const jump = (marker?: EditorDiagnostic) => {
     const view = viewRef.current
     if (!view || !marker) return
-    view.dispatch({
-      selection: { anchor: marker.from, head: marker.to },
-      effects: revealSource(view, marker.from),
-    })
-    view.focus()
+    jumpToRange(view, marker.from, marker.to)
+  }
+
+  const runEditorCommand = (command: Command) => {
+    if (!editor) return
+    command(editor)
+    editor.focus()
   }
 
   return (
-    <div className="source-layout">
+    <div className="source-layout" ref={layoutRef}>
       <div className="source-toolbar">
-        {historyControls}
-        <span className="section-title">
-          <Code2 size={13} /> Source
-        </span>
-        <span className="badge badge-muted mono source-file" title={file.name}>
-          {file.name}{dirty && <UnsavedDot label="Unsaved source edits" />}
-        </span>
-        {dirty ? (
-          <span className="source-draft-status">{diagramVisible ? 'Diagram shows saved source' : 'Unsaved changes'}</span>
-        ) : (
-          <span className="badge badge-success source-sync-status">
-            <CheckCircle2 size={10} /> synced
-          </span>
-        )}
-        <div className="grow" style={{ flex: 1 }} />
-        <span className="source-line-count" style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-          {plural(draft.split('\n').length, 'line')}
-        </span>
-        <button className="btn btn-sm" onClick={onOpenHistory}>
-          <History size={13} /> History
-        </button>
-        <button className="btn btn-sm" onClick={onDownload}>
-          <Download size={13} /> Download
-        </button>
-        <button className="btn btn-sm" onClick={validate}>
-          <Info size={13} /> {validating ? 'Checking…' : 'Quick check'}
-        </button>
-        <button className="btn btn-sm" onClick={() => void nativeCheck()} disabled={nativeBusy || !onNativeValidate}
-          title="Check the complete project and this draft with the pinned official SysML pilot">
-          <CheckCircle2 size={13} /> {nativeBusy ? 'Native check…' : 'Native check'}
-        </button>
-        <button
-          className="btn btn-sm"
-          onClick={() => {
-            setDraft(normalizeSource(file.content))
-            setDirty(false)
-          }}
-          disabled={!dirty}
-        >
-          <RotateCcw size={13} /> Revert
-        </button>
-        <button className="btn btn-sm btn-primary" onClick={() => void save()} disabled={!dirty || saving}>
-          <Save size={13} /> {saving ? 'Saving…' : 'Save'}
-        </button>
-        <button type="button" className="icon-button tooltip" aria-label="Element properties"
-          aria-pressed={propertiesOpen} data-tip={propertiesOpen ? 'Hide element properties' : 'Show element properties'}
-          onClick={onToggleProperties} disabled={!propertiesAvailable && !propertiesOpen}>
-          <PanelRight size={15} aria-hidden="true" />
-        </button>
+        <div className="source-toolbar-main">
+          <div className="source-toolbar-actions">
+            <div className="source-fold-controls" role="group" aria-label="Code folding">
+              <ToolbarButton icon={ChevronsUpDown} label="Unfold all" disabled={foldState === 'none' || foldState === 'expanded'}
+                onClick={() => runEditorCommand(unfoldAll)} />
+              <ToolbarButton icon={ChevronsDownUp} label="Fold all" disabled={foldState === 'none' || foldState === 'folded'}
+                onClick={() => runEditorCommand(foldAllSource)} />
+            </div>
+            <EditHistory label="Code edit history"
+              onUndo={editor && !saving && undoDepth(editor.state) > 0 ? () => runEditorCommand(undo) : undefined}
+              onRedo={editor && !saving && redoDepth(editor.state) > 0 ? () => runEditorCommand(redo) : undefined}>
+              <RevertButton disabled={!dirty || saving} onClick={() => {
+                setDraft(normalizeSource(file.content))
+                setDirty(false)
+              }} />
+              <SaveButton disabled={!dirty} saving={saving} onClick={() => void save()} />
+            </EditHistory>
+            <ActionMenu label="Validation" description={validationDescription} iconOnly
+              className={`validation-menu validation-${projectValidationState}`}
+              trigger={<ValidationIcon size={15} aria-hidden="true" />}>
+              <button type="button" aria-label="Check current file" onClick={validate}>
+                <span>Check current file<small>Runs automatically as you type.</small></span>
+              </button>
+              <button type="button" aria-label="Validate project" onClick={() => void nativeCheck()} disabled={nativeBusy || !onNativeValidate}>
+                <span>{nativeBusy ? 'Validating project…' : 'Validate project'}<small>Checks all project files with the official SysML checker.</small></span>
+              </button>
+              {onWaitForReferences && <button type="button" aria-pressed={waitForReferences}
+                onClick={() => onWaitForReferences(!waitForReferences)}>
+                <span>Wait for reference index<small>Applies when opening Code or Split.</small></span>
+              </button>}
+            </ActionMenu>
+          </div>
+          <div className="source-toolbar-status">
+            {dirty ? (
+              <span className="source-draft-status">{diagramVisible ? 'Diagram shows saved source' : 'Unsaved changes'}</span>
+            ) : (
+              <span className="badge badge-success source-sync-status"><CheckCircle2 size={10} /> synced</span>
+            )}
+            <span className="source-line-count">{plural(draft.split('\n').length, 'line')}</span>
+          </div>
+        </div>
+        {versionHistory && <div className="source-toolbar-history">{versionHistory}</div>}
       </div>
 
-      <div className="source-editor">
+      {showIndexNotice && <div className="source-index-notice" data-unavailable={indexUnavailable || undefined}>
+        <div role="status">
+          {indexUnavailable ? <TriangleAlert size={15} aria-hidden="true" /> : <Loader2 size={15} className="spin" aria-hidden="true" />}
+          <strong>{indexUnavailable ? 'Reference index unavailable'
+            : referencesPending ? 'Checking project standards…' : 'Indexing references…'}</strong>
+          {indexUnavailable && indexError && <span>{indexError}</span>}
+        </div>
+        {(indexUnavailable || preparingEditor) && <div className="source-index-actions">
+          {indexUnavailable && <button type="button" className="btn btn-xs" onClick={retryReferences}>Retry</button>}
+          {preparingEditor && <button type="button" className="btn btn-xs" onClick={() => setEditorOpened(true)}>Open Code now</button>}
+        </div>}
+      </div>}
+
+      <nav className="source-breadcrumbs" aria-label="Code location" aria-hidden={!breadcrumbs.length || undefined}>
+        {breadcrumbs.map(({ id, name, path, line, column }, index) => <span className="source-crumb" key={id}>
+          {index > 0 && <ChevronRight size={11} aria-hidden="true" />}
+          <button className="source-crumb-link" type="button" title={path ?? name}
+            aria-current={index === breadcrumbs.length - 1 ? 'location' : undefined}
+            onClick={() => { if (editor) jumpTo(editor, line, column) }}>{name}</button>
+        </span>)}
+      </nav>
+
+      <div className={cx('source-workarea', referenceSelection && 'with-references')}>
+      <div className="source-editor" data-preparing={preparingEditor || undefined}
+        inert={preparingEditor || undefined} aria-hidden={preparingEditor || undefined}>
         <CodeMirror
           value={draft}
           height="100%"
@@ -390,37 +541,51 @@ export default function SourceView({
             foldGutter: true,
             highlightActiveLine: true,
             highlightActiveLineGutter: true,
-            bracketMatching: true,
+            bracketMatching: false,
             closeBrackets: true,
             autocompletion: false,
             searchKeymap: true,
           }}
           onChange={(value) => {
+            if (value !== draftRef.current) {
+              setPeek(undefined)
+              onReferenceSelection?.(undefined)
+            }
             setDraft(value)
             setDirty(value !== normalizeSource(file.content))
           }}
           onCreateEditor={(view) => {
             viewRef.current = view
             setEditor(view)
+            setFoldState(sourceFoldState(view.state))
           }}
         />
         <DiagnosticOverview editor={editor} diagnostics={overviewMarkers} geometry={overviewGeometry} onJump={jump} />
       </div>
+      {!preparingEditor && referenceSelection && <SourceReferences selection={referenceSelection} file={file.name} draft={draft} keyboard={!peek}
+        onPick={index => {
+          if (!editor) return
+          const site = referenceSelection.result.sites[index]
+          onReferenceSelection?.({ ...referenceSelection, selected: index })
+          openLocation({ file: site.file, library: false, line: site.line, column: site.column }, editor)
+        }}
+        onClose={() => { onReferenceSelection?.(undefined); editor?.focus() }} />}
+      </div>
 
       <div className="diag-panel">
-        <div className="diag-panel-head" role="status" aria-live="polite" data-testid="native-status">
+        {(nativeBusy || nativeError || native?.source === draft) && <div className="diag-panel-head" role="status" aria-live="polite" data-testid="native-status">
           <Info size={13} />
           <span>{nativeBusy ? 'Checking project with the official SysML pilot…'
-            : nativeError ? `Native check unavailable: ${nativeError}`
+            : nativeError ? `Project validation unavailable: ${nativeError}`
             : native?.source === draft ? native.result.status === 'unavailable'
-              ? `Native check unavailable: ${native.result.error ?? 'Checker did not complete'}`
+              ? `Project validation unavailable: ${native.result.error ?? 'Checker did not complete'}`
               : `Official release ${native.result.release.release}: ${native.result.status === 'passed' ? 'passed' : 'issues found'} · ${plural(native.result.filesChecked, 'file')} in this snapshot${native.result.libraryDiagnostics?.length ? ` · ${plural(native.result.libraryDiagnostics.length, 'official library issue')}` : ''}`
             : 'Native SysML validation: not checked for this draft.'}</span>
           {native?.source === draft && native.result.status !== 'unavailable' &&
             <span className="mono" title={`${native.result.release.releaseContents}. Snapshot ${native.result.sourceSHA256}`}>
               {native.result.sourceSHA256.slice(0, 8)}
             </span>}
-        </div>
+        </div>}
         {native?.source === draft && (native.result.libraryDiagnostics ?? []).map((d, i) => (
           <div className="diag-item" key={`library-${i}`}>
             <Info size={12} />
@@ -452,7 +617,7 @@ export default function SourceView({
               ? `Validation unavailable: ${validationError}`
               : diagnostics.length === 0
               ? 'No issues found by SkyView’s partial parser.'
-              : `Quick check: ${plural(errors, 'error')}, ${plural(warnings, 'warning')}`}
+              : `Current file: ${plural(errors, 'error')}, ${plural(warnings, 'warning')}`}
           </span>
           {diagnostics.length > 0 && (
             <span style={{ marginLeft: 'auto', color: 'var(--text-dim)' }}>click a row to jump</span>
@@ -472,11 +637,40 @@ export default function SourceView({
             <span className="where">
               {editorLocation(draft, markers[i]?.from ?? 0)}
             </span>
-            <span style={{ flex: 1 }}>{d.message}{d.hint && <span className="diag-hint">Suggested fix: {d.hint}</span>}</span>
+            <span style={{ flex: 1 }}>{d.message}{d.hint && <span className="diag-hint">Next step: {d.hint}</span>}</span>
             <CircleAlert size={11} style={{ color: 'var(--text-dim)' }} />
           </button>
         ))}
       </div>
+      {symbolMenu && <SourceSymbolMenu target={symbolMenu} onDismiss={closeSymbolMenu} />}
+      {renameTarget && onPreviewRename && onApplyRename && createPortal(
+        <SourceRename target={renameTarget} preview={onPreviewRename}
+          apply={token => onApplyRename(token, renameTarget.line, renameTarget.column)}
+          onClose={() => setRenameTarget(undefined)} />, document.body,
+      )}
+      {peek && editor && createPortal(<SourceReferences selection={peek} file={file.name} draft={draft} peek keyboard
+        read={onReadReferenceSource}
+        onPick={(index, open) => {
+          if (!open) {
+            setPeek({ ...peek, selected: index })
+            return
+          }
+          const site = peek.result.sites[index]
+          closePeek(editor)
+          openLocation({ file: site.file, library: false, line: site.line, column: site.column }, editor)
+        }}
+        onClose={() => { closePeek(editor); editor.focus() }} />, peekHost)}
     </div>
   )
+}
+
+function jumpTo(view: EditorView, lineNumber: number, column: number) {
+  const line = view.state.doc.line(Math.max(1, Math.min(lineNumber, view.state.doc.lines)))
+  const anchor = Math.min(line.to, line.from + Math.max(0, column - 1))
+  jumpToRange(view, anchor, anchor)
+}
+
+function jumpToRange(view: EditorView, from: number, to: number) {
+  view.dispatch({ selection: { anchor: from, head: to }, effects: revealSource(view, from, to) })
+  view.focus()
 }

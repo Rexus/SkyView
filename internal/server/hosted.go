@@ -61,6 +61,10 @@ func NewHosted(workspace, accountsFile, publicURL string) (http.Handler, error) 
 	}
 	// Share the process-wide limit on concurrent native Java checks across accounts.
 	native := standards.NewRunner(standards.DefaultHome(), os.Getenv("SKYVIEW_SYSML_JAVA"))
+	profiles, err := native.LoadProfiles(os.Getenv("SKYVIEW_SYSML_PROFILES"))
+	if err != nil {
+		return nil, fmt.Errorf("standards bundles: %w", err)
+	}
 	for name, account := range accounts {
 		root := workspace
 		if name != "root" {
@@ -70,6 +74,7 @@ func NewHosted(workspace, accountsFile, publicURL string) (http.Handler, error) 
 			}
 		}
 		app := newServer(root, native)
+		app.standardProfiles = profiles
 		if err := app.ensureWorkspace(); err != nil {
 			return nil, fmt.Errorf("initialize workspace for %q: %w", name, err)
 		}

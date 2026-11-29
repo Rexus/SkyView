@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { autoLayout, moveBox } from '../src/sharedLayout.ts'
 import { layoutFlow } from '../src/flowLayout.ts'
-import { routeOrthogonal, segments } from '../src/sharedRouting.ts'
-import { routeModelEdges } from '../src/modelDiagramRouting.ts'
+import { routeOrthogonal, routeOverlap, segments } from '../src/sharedRouting.ts'
+import { portHandle, routeModelEdges } from '../src/modelDiagramRouting.ts'
 import { placeRouteLabels } from '../src/relationshipLabels.ts'
 import { slideSegment, clearConnector, reattachConnector, shiftConnectorSegment, snapConnectorAttachment, snapConnectorSegment } from '../src/connectorRoutes.ts'
 import { snapPlacement } from '../src/layoutGuides.ts'
@@ -149,13 +149,51 @@ test('flow folds a long connected chain and preserves its directed edges in a sa
  assert.ok(shape(items, positions) >= .8 && shape(items, positions) <= 1.5)
  const view = fixture()
  view.boundaries = []
- view.layout = { pattern: 'flow', direction: 'LR', gap: 36 }
+ view.layout = { pattern: 'flow', gap: 36 }
  view.nodes = items.map(item => ({ ...item, element: item.id, x: 30, y: 40 }))
  view.edges = links.map((link, i) => ({ element: 'edge-' + i, from: link.source, to: link.target, points: [], label: [0, 0] }))
  const out = autoLayout(view)
  checkGeometry(out)
  assert.deepEqual(autoLayout(out), out, 'flow layout and connector routes are deterministic')
  assert.deepEqual(out.edges.map(({ from, to }) => ({ source: from, target: to })), links)
+})
+
+test('explicit flow directions keep connected boxes ordered around a pinned obstacle', () => {
+ const items = sampleBoxes(4)
+ const links = items.slice(1, 3).map((item, i) => ({ source: items[i].id, target: item.id }))
+ for (const direction of ['LR', 'RL', 'TB', 'BT']) {
+  const view = fixture()
+  view.boundaries = []
+  view.layout = { pattern: 'flow', direction, gap: 36 }
+  view.nodes = items.map((item, index) => ({
+   element: item.id, width: item.width, height: item.height, x: 24 + 180 * (index + 1), y: 64,
+  }))
+  const pinned = view.nodes[3]
+  Object.assign(pinned, { x: 24, layout: { positionLocked: true } })
+  view.edges = links.map(({ source, target }, i) => ({
+   element: 'edge-' + i, from: source, to: target, points: [], label: [0, 0],
+  }))
+  const out = autoLayout(view)
+  checkGeometry(out)
+  assert.deepEqual(out.nodes[3], pinned)
+  assert.deepEqual(out.edges.map(({ from, to }) => ({ source: from, target: to })), links)
+  for (let i = 0; i < 2; i++) {
+   const [from, to] = out.nodes.slice(i, i + 2)
+   if (direction === 'LR') assert.ok(from.x + from.width < to.x)
+   if (direction === 'RL') assert.ok(to.x + to.width < from.x)
+   if (direction === 'TB') assert.ok(from.y + from.height < to.y)
+   if (direction === 'BT') assert.ok(to.y + to.height < from.y)
+  }
+ }
+})
+
+test('Arrange contents uses the chosen direction inside a nested group', () => {
+ const view = fixture()
+ view.boundaries[1].layout = { pattern: 'flow', direction: 'BT' }
+ const out = autoLayout(view, 'zone')
+ checkGeometry(out)
+ assert.ok(out.nodes[1].y + out.nodes[1].height < out.nodes[0].y)
+ assert.deepEqual(out.boundaries[1].layout, view.boundaries[1].layout)
 })
 
 test('orthogonal routing chooses a short detour around an existing connector', () => {
@@ -211,10 +249,46 @@ test('independent relationships get separate card attachments, while a shared po
  const fromPort = routeModelEdges([make('b', 'port-out'), make('c', 'port-out')], boxes)
  for (const edge of fromPort) {
   assert.deepEqual(edge.data.points[0], [120, 170])
-  const [, [x, y], [u, v]] = edge.data.points
-  assert.ok(Math.abs(x - u) > 0)
-  assert.equal(Math.abs(x - u), Math.abs(y - v))
+  assert.ok(clearConnector(edge.data.points, [...boxes.values()]))
  }
+ const [upper, lower] = fromPort.map(edge => edge.data.points)
+ assert.equal(upper[1][1], 170, 'the more aligned connector leaves the port straight')
+ assert.ok(segments(upper).every(([[x, y], [u, v]]) => x === u || y === v))
+ assert.ok(segments(lower).some(([[x, y], [u, v]]) => u > x && v > y))
+})
+
+test('a shared input keeps the left connector straight and angles the connector from above', () => {
+ const card = (x, y, id) => ({ x, y, width: 224, height: 148, glyph: { ports: [{ id, y: 131 }] } })
+ const boxes = new Map([
+  ['left', card(48, 48, 'left-api')],
+  ['above', card(326, 48, 'above-api')],
+  ['engine', card(326, 250, 'engine-api')],
+ ])
+ const make = source => ({ id: source, source, target: 'engine',
+  sourceHandle: source + '-api-out', targetHandle: 'engine-api-in', data: { kind: 'connection' } })
+ const [above, left] = routeModelEdges([make('above'), make('left')], boxes)
+ const port = [326, 381]
+ assert.deepEqual(left.data.points.at(-1), port)
+ assert.deepEqual(above.data.points.at(-1), port)
+ assert.equal(left.data.points.at(-2)[1], port[1])
+ assert.ok(segments(left.data.points).every(([[x, y], [u, v]]) => x === u || y === v), 'the left connector stays orthogonal')
+ const [[x, y], [u, v]] = above.data.points.slice(-3, -1)
+ assert.ok(u > x && v > y, 'the upper connector joins the port from above')
+ assert.ok([above, left].every(edge => clearConnector(edge.data.points, [...boxes.values()])))
+})
+
+test('a shared input leaves aligned ports straight and fans farther rows at larger angles', () => {
+ const ports = (rows) => rows.map(([id, y]) => ({ id, y }))
+ const boxes = new Map([
+  ['proxy', { x: 0, y: 0, width: 120, height: 100, glyph: { ports: ports([['upper', 30], ['middle', 50], ['lower', 70]]) } }],
+  ['cache', { x: 235, y: 25, width: 120, height: 100, glyph: { ports: ports([['access', 45]]) } }],
+ ])
+ const edges = ['upper', 'middle', 'lower'].map(id => ({ id, source: 'proxy', target: 'cache',
+  sourceHandle: id + '-out', targetHandle: 'access-in', data: { kind: 'connection' } }))
+ const [upper, middle, lower] = routeModelEdges(edges, boxes).map(edge => edge.data.points)
+ assert.deepEqual(lower, [[120, 70], [235, 70]])
+ assert.deepEqual(middle, [[120, 50], [199, 50], [227, 70], [235, 70]])
+ assert.deepEqual(upper, [[120, 30], [199, 30], [227, 70], [235, 70]])
 })
 
 test('a remaining perpendicular crossing is marked on just one connector', () => {
@@ -226,6 +300,43 @@ test('a remaining perpendicular crossing is marked on just one connector', () =>
  ], boxes)
  assert.deepEqual(horizontal.data.gaps, [[340, 340]])
  assert.deepEqual(vertical.data.gaps, [])
+})
+
+test('stacked cards route different port pairs on separate lanes', () => {
+ const ports = [70, 84, 98, 112].map((y, index) => ({ id: `port${index}`, y }))
+ const boxes = new Map([
+  ['a', { x: 0, y: 0, width: 224, height: 150, glyph: { ports } }],
+  ['b', { x: 0, y: 160, width: 224, height: 150, glyph: { ports } }],
+ ])
+ const edges = ports.map(({ id }) => ({ id, source: 'a', target: 'b',
+  sourceHandle: id + '-out', targetHandle: id + '-in', data: { kind: 'connection' } }))
+ const routed = routeModelEdges(edges, boxes)
+ for (const [i, { data: { points } }] of routed.entries()) {
+  assert.ok(clearConnector(points, [...boxes.values()]))
+  assert.equal(points[0][1], ports[i].y)
+  assert.equal(points.at(-1)[1], 160 + ports[i].y)
+  assert.equal(routeOverlap(points, routed.slice(0, i).flatMap(edge => segments(edge.data.points))), 0)
+ }
+})
+
+test('the starter compute connections reach the engine from opposite sides without a crossing', () => {
+ const card = (x, y, height) => ({ x, y, width: 224, height, glyph: { ports: [{ id: 'api', y: 131 }] } })
+ const boxes = new Map([
+  ['node1', card(48, 274, 155)], ['node2', card(326, 274, 155)], ['engine', card(187, 48, 148)],
+ ])
+ const edges = ['node1', 'node2'].map(source => ({ id: source, source, target: 'engine',
+  sourceHandle: 'api-out', targetHandle: 'api-in', data: { kind: 'connection' } }))
+ const [left, right] = routeModelEdges(edges, boxes)
+ assert.equal(left.targetHandle, portHandle('api', 'target', 'left'))
+ assert.equal(right.targetHandle, portHandle('api', 'target', 'right'))
+ assert.deepEqual(left.data.points.at(-1), [187, 179])
+ assert.deepEqual(right.data.points.at(-1), [411, 179])
+ assert.ok(left.data.points.every(([x]) => x <= 187))
+ assert.ok(right.data.points.every(([x]) => x >= 411))
+ assert.ok([left, right].every(({ data }) => data.gaps.length === 0 && clearConnector(data.points, [...boxes.values()])))
+ // A user-selected side on the same named port can round-trip from saved route coordinates.
+ const manual = [[550, 405], [582, 405], [582, 179], [411, 179]]
+ assert.deepEqual(routeModelEdges(edges, boxes, [], { node2: manual })[1].data.points, manual)
 })
 
 test('routing aligns a slightly offset facing card and reserves room for the next arrowhead', () => {

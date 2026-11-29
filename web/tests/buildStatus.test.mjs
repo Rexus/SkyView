@@ -8,7 +8,7 @@ import { JSDOM } from 'jsdom'
 test('footer distinguishes publisher, version, model revision and hosting in its report', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' })
   const temp = await mkdtemp(fileURLToPath(new URL('./.build-status-', import.meta.url)))
-  const globals = new Map(['window', 'document', 'navigator', 'IS_REACT_ACT_ENVIRONMENT']
+  const globals = new Map(['window', 'document', 'navigator', 'fetch', 'IS_REACT_ACT_ENVIRONMENT']
     .map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
   for (const key of ['window', 'document', 'navigator']) {
     Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
@@ -16,12 +16,22 @@ test('footer distinguishes publisher, version, model revision and hosting in its
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   let root
   try {
-    const output = temp + '/BuildStatus.mjs'
-    await build({ entryPoints: [fileURLToPath(new URL('../src/components/BuildStatus.tsx', import.meta.url))],
-      outfile: output, bundle: true, packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic' })
-    const { act, createElement } = await import('react')
+    const components = ['BuildStatus', 'ProjectCredits']
+    await build({ entryPoints: components.map(name =>
+      fileURLToPath(new URL(`../src/components/${name}.tsx`, import.meta.url))),
+      outdir: temp, outExtension: { '.js': '.mjs' }, bundle: true, packages: 'external',
+      platform: 'node', format: 'esm', jsx: 'automatic' })
+    const { act, createElement, Fragment, useState } = await import('react')
     const { createRoot } = await import('react-dom/client')
-    const { default: BuildStatus } = await import(pathToFileURL(output).href)
+    const [{ default: BuildStatus }, { default: ProjectCredits }] = await Promise.all(components.map(name =>
+      import(pathToFileURL(`${temp}/${name}.mjs`).href)))
+    function Workbench(props) {
+      const [credits, setCredits] = useState(false)
+      return createElement(Fragment, null,
+        createElement(BuildStatus, { ...props, onOpenCredits: () => setCredits(true) }),
+        credits && createElement(ProjectCredits, { onClose: () => setCredits(false) }),
+      )
+    }
     const host = document.querySelector('#root')
     root = createRoot(host)
 
@@ -29,7 +39,7 @@ test('footer distinguishes publisher, version, model revision and hosting in its
       version: 'v0.2.0-beta.1', tag: 'v0.2.0-beta.1', official: true, channel: 'beta',
       revision: 'a'.repeat(40), sourceState: 'clean', executableSHA256: 'b'.repeat(64),
       platform: 'linux/amd64', goVersion: 'go1.24.0', repository: 'https://github.com/Rexus/SkyView',
-      copyright: '© 2026 Carl Maier and Viktor Ingre', license: 'MIT',
+      copyright: '© Example Creator', license: 'MIT',
     }
     const props = { about: { mode: 'multi-user', account: 'private-user', build: buildInfo },
       unavailable: false, modelRevision: 'c'.repeat(16),
@@ -39,28 +49,74 @@ test('footer distinguishes publisher, version, model revision and hosting in its
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
       async writeText(value) { copied = value },
     } })
-    await act(async () => root.render(createElement(BuildStatus, props)))
+    let creditsStatus = 200
+    let creditRequests = 0
+    globalThis.fetch = async path => {
+      assert.equal(path, '/CREDITS.md')
+      creditRequests++
+      return new Response('# SkyView credits\n\n## Project creators\n\n- Example Creator\n', { status: creditsStatus })
+    }
+    await act(async () => root.render(createElement(Workbench, props)))
     assert.match(host.textContent, /Official beta/)
     assert.match(host.textContent, /Hosted multi-user/)
     const attribution = host.querySelector('.build-copyright')
     const version = host.querySelector('summary')
     assert.equal(attribution.href, buildInfo.repository)
     assert.equal(attribution.textContent.trim(), '© SkyView')
-    assert.match(attribution.title, /Carl Maier and Viktor Ingre/)
-    assert.equal(version.textContent.trim(), 'v0.2.0-beta.1')
+    assert.equal(attribution.title, 'SkyView on GitHub')
+    assert.equal(version.firstElementChild.textContent, buildInfo.version)
+    assert.equal(version.querySelector('.badge-info').textContent, 'Preview')
     assert.match(version.getAttribute('aria-label'), /Official beta/)
     await act(async () => version.click())
     assert.equal(host.querySelector('details').open, true)
     assert.match(host.querySelector('.build-status-panel').textContent, new RegExp(props.modelRevision))
-    await act(async () => host.querySelector('button').click())
+    const license = host.querySelector('.build-attribution a')
+    assert.equal(license.textContent, 'MIT License')
+    assert.equal(license.pathname, '/LICENSE')
+    const creditsButton = host.querySelector('.build-attribution button')
+    assert.equal(creditsButton.textContent.trim(), 'Project credits')
+    assert.doesNotMatch(host.textContent, /Example Creator/)
+    assert.equal(creditRequests, 0, 'credits are loaded when requested')
+    const copyButton = host.querySelector('.build-status-panel > button')
+    const pointerDown = target => target.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
+    await act(async () => pointerDown(copyButton))
+    assert.equal(version.parentElement.open, true, 'clicking inside keeps the menu open')
+    await act(async () => copyButton.click())
     const report = JSON.parse(copied)
     assert.equal(report.build.revision, buildInfo.revision)
+    assert.equal(report.build.copyright, '© SkyView')
     assert.equal(report.modelRevision, props.modelRevision)
     assert.equal(report.sysml.lockSHA256, 'lock-hash')
     assert.equal(report.deployment, 'multi-user')
     assert.doesNotMatch(copied, /private-user/)
+    await act(async () => pointerDown(document.body))
+    assert.equal(version.parentElement.open, false, 'clicking elsewhere dismisses the menu')
 
-    await act(async () => root.render(createElement(BuildStatus, {
+    await act(async () => version.click())
+    await act(async () => copyButton.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    assert.equal(version.parentElement.open, false)
+    assert.equal(document.activeElement, version)
+    await act(async () => version.click())
+    await act(async () => creditsButton.click())
+    assert.equal(version.parentElement.open, false)
+    const dialog = host.querySelector('[role="dialog"]')
+    assert.equal(dialog.querySelector('h2').id, dialog.getAttribute('aria-labelledby'))
+    assert.equal(dialog.querySelector('li').textContent, 'Example Creator')
+    assert.equal(creditRequests, 1)
+    await act(async () => dialog.querySelector('button[aria-label="Close"]').click())
+    assert.equal(host.querySelector('[role="dialog"]'), null)
+    assert.equal(document.activeElement, version)
+    assert.doesNotMatch(host.textContent, /Example Creator/)
+    assert.equal(dom.window.location.href, 'http://localhost/')
+
+    creditsStatus = 503
+    await act(async () => version.click())
+    await act(async () => creditsButton.click())
+    assert.match(host.querySelector('[role="alert"]').textContent, /could not be loaded/)
+    await act(async () => dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape' })))
+    assert.equal(host.querySelector('[role="dialog"]'), null)
+
+    await act(async () => root.render(createElement(Workbench, {
       ...props, about: { ...props.about, mode: 'single-user',
         build: { ...buildInfo, tag: undefined, official: false, revision: undefined, sourceState: 'unknown' } },
     })))
@@ -68,6 +124,15 @@ test('footer distinguishes publisher, version, model revision and hosting in its
     assert.match(host.textContent, /Local single-user/)
     assert.match(host.textContent, /Unknown/)
     assert.doesNotMatch(host.textContent, /Official beta/)
+    assert.equal(version.querySelector('.badge-danger').textContent, 'Unofficial')
+    assert.match(version.getAttribute('aria-label'), /Unofficial build · beta base/)
+
+    await act(async () => root.render(createElement(Workbench, {
+      ...props, about: { ...props.about,
+        build: { ...buildInfo, version: 'v0.2.0', tag: 'v0.2.0', channel: 'stable' } },
+    })))
+    assert.equal(version.querySelector('.badge-success').textContent, 'Official')
+    assert.match(version.getAttribute('aria-label'), /Official release/)
   } finally {
     if (root) {
       const { act } = await import('react')

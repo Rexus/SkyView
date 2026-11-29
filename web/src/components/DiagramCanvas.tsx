@@ -162,7 +162,8 @@ function CanvasTools({ title, fitRevision, split, hand, onHand, includeRoutes, o
 
 /** One interactive canvas, viewport and scope frame for automatic and saved views. */
 export default function DiagramCanvas<N extends Node = Node, E extends Edge = Edge>({
-  frameTitle, fitRevision = 0, split = false, elementDrop, includeRoutes = false, onConnectorRouteChange, onConnectorLabelChange, onClearSelection, ...props
+  frameTitle, fitRevision = 0, split = false, elementDrop, includeRoutes = false, onConnectorRouteChange,
+  onConnectorLabelChange, onClearSelection, onElementsInView, ...props
 }: ReactFlowProps<N, E> & {
   frameTitle?: string
   fitRevision?: number
@@ -170,12 +171,40 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
   onConnectorRouteChange?: ChangeConnectorRoute
   onConnectorLabelChange?: ChangeConnectorLabel
   onClearSelection?: () => void
+  onElementsInView?: (ids: ReadonlySet<string> | undefined) => void
   split?: boolean
   elementDrop?: { file: string; place: (id: string, position: DropPosition) => void }
 }) {
   const instance = useRef<ReactFlowInstance<N, E> | null>(null)
   const [hand, setHand] = useState(false)
   const [guides, setGuides] = useState<PlacementGuide[]>([])
+  const reportedElements = useRef<ReadonlySet<string> | undefined>(undefined)
+  useEffect(() => () => {
+    reportedElements.current = undefined
+    onElementsInView?.(undefined)
+  }, [onElementsInView])
+  useEffect(() => {
+    if (!onElementsInView) return
+    const cards = new Set<string>()
+    const shown = new Set<string>()
+    for (const node of props.nodes ?? []) {
+      if (node.hidden || node.type !== 'sysml') continue
+      const { element, glyph } = node.data as Partial<SysmlNodeData>
+      if (!element || !glyph) continue
+      cards.add(node.id)
+      shown.add(element.id)
+      for (const port of glyph.ports) shown.add(port.id)
+    }
+    for (const edge of props.edges ?? []) {
+      if (!edge.hidden && typeof edge.data?.elementId === 'string' && cards.has(edge.source) && cards.has(edge.target)) {
+        shown.add(edge.data.elementId)
+      }
+    }
+    const previous = reportedElements.current
+    if (previous?.size === shown.size && [...shown].every(id => previous.has(id))) return
+    reportedElements.current = shown
+    onElementsInView(shown)
+  }, [onElementsInView, props.nodes, props.edges])
   const drag = useRef<{ initial: NodePositionChange[]; cancelled: boolean } | undefined>(undefined)
   const connectionCancelled = useRef(false)
   const cancelDrag = () => {
@@ -266,7 +295,7 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
       nodeTypes={nodeTypes} edgeTypes={edgeTypes}
       minZoom={.0001} maxZoom={2.5} proOptions={{ hideAttribution: true }} deleteKeyCode={null}
       defaultEdgeOptions={{ type: 'smoothstep' }}>
-      <Background variant={BackgroundVariant.Dots} gap={21} size={.8} color="var(--grid-dot)" />
+      <Background variant={BackgroundVariant.Lines} gap={40} lineWidth={.65} color="var(--grid-line)" />
       {!!guides.length && <ViewportPortal><svg className="placement-guides" aria-hidden="true">
         {guides.map(({ kind, from: [x1, y1], to: [x2, y2] }, index) => {
           const dx = x1 === x2 ? 4 : 0, dy = y1 === y2 ? 4 : 0

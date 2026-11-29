@@ -16,7 +16,7 @@ go run ./cmd/skyview -addr 127.0.0.1:8081
 ```
 
 Open [SkyView](http://127.0.0.1:8081). Use **Projects → Examples** to start an editable example, then
-open Grid, Diagram, Requirements or Source. Stop the server with Ctrl+C.
+open Grid, Diagram, Requirements or Code. Stop the server with Ctrl+C.
 See [projects](../../docs/projects.md) for ZIP uploads, repository snapshots and local folders.
 
 `-workspace ./my-workspace` chooses the persistent workspace root (default `./workspace`).
@@ -43,7 +43,7 @@ For a build that checks for a newer published OMG release and bundles the local 
 or `SYSML_CHANNEL=locked` for the recorded release. See [build channels](../../docs/standards.md#build-channels).
 Raw `go build` uses the current lock and leaves native-check setup separate.
 
-Keep `LICENSE` and `THIRD_PARTY_NOTICES.md` with copies of the executable.
+Keep `LICENSE`, `CREDITS.md` and `THIRD_PARTY_NOTICES.md` with copies of the executable.
 See [Development](../../README.md#development) before changing or rebuilding the interface.
 
 ## Windows with AlmaLinux WSL

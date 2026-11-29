@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, Upload, GitBranch, Download, Boxes, Settings2, Trash2 } from 'lucide-react'
+import { Plus, Upload, GitBranch, Download, Boxes, Settings2, Trash2, X } from 'lucide-react'
 import { PROJECT_ID, WORKSPACE_ID } from '../api'
 import { createProject, createWorkspace, importRepository, projectRequest, removeProject, removeWorkspace, renameWorkspace, updateProject, uploadProject, type ExampleInfo, type ProjectInfo, type WorkspaceInfo } from '../projects'
 import Modal from './Modal'
 import { ConfirmModal } from './modals'
 import ActionMenu from './ActionMenu'
+import ToolbarButton from './ToolbarButton'
 import './ProjectBar.css'
 
 type Mode = 'examples' | 'new' | 'upload' | 'git'
@@ -33,7 +34,12 @@ function CatalogControls({ kind, onAdd, addDisabled, menu, children }: {
   </div>
 }
 
-export default function ProjectBar({ sourceDirty, saving, workspaceHost }: { sourceDirty: boolean; saving: boolean; workspaceHost?: HTMLElement | null }) {
+export default function ProjectBar({ sourceDirty, saving, workspaceHost, projectStandards }: {
+  sourceDirty: boolean
+  saving: boolean
+  workspaceHost?: HTMLElement | null
+  projectStandards?: ReactNode
+}) {
   const [projects, setProjects] = useState<ProjectInfo[]>([])
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([defaultWorkspace])
   const [catalogReady, setCatalogReady] = useState(false)
@@ -50,8 +56,21 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost }: { sou
   const [archive, setArchive] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [projectSaved, setProjectSaved] = useState(false)
   const [pending, setPending] = useState<Selection | null>(null)
+  const projectBar = useRef<HTMLDivElement>(null)
+  const projectSettingsHeading = useRef<HTMLHeadingElement>(null)
   const close = useCallback(() => { if (!busy) setDialog(null) }, [busy])
+  const closeProjectSettings = () => {
+    if (busy) return
+    setError('')
+    close()
+    projectBar.current?.querySelector('summary')?.focus()
+  }
+
+  useEffect(() => {
+    if (dialog === 'projectSettings') projectSettingsHeading.current?.focus()
+  }, [dialog])
 
   useEffect(() => {
     let active = true
@@ -109,6 +128,7 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost }: { sou
   }
   const openDialog = (next: Dialog) => {
     setError('')
+    setProjectSaved(false)
     setSettingsName(next === 'workspaceSettings' ? activeWorkspace?.name ?? '' :
       next === 'projectSettings' ? current?.name ?? '' : '')
     setDestination(workspaceId)
@@ -119,6 +139,7 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost }: { sou
     if (busy || saving) return
     setBusy(true)
     setError('')
+    setProjectSaved(false)
     try {
       if (dialog === 'addWorkspace') {
         const workspace = await createWorkspace(settingsName)
@@ -133,6 +154,8 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost }: { sou
         const url = new URL(location.href)
         url.searchParams.set('workspace', projectWorkspace(updated))
         window.history.replaceState(null, '', url)
+        setProjectSaved(true)
+        return
       }
       setDialog(null)
     } catch (e) {
@@ -196,11 +219,11 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost }: { sou
         </select>
       </CatalogControls>
     </div>, workspaceHost)}
-    <div className="project-bar">
+    <div className="project-bar" ref={projectBar}>
       <label className="pane-heading" htmlFor="active-project">Project</label>
       <CatalogControls kind="project" onAdd={() => openDialog('addProject')} addDisabled={controlsDisabled || !activeWorkspace}
         menu={<>
-          <button disabled={controlsDisabled || !managedProject} onClick={() => openDialog('projectSettings')}>
+          <button disabled={controlsDisabled || !current} onClick={() => openDialog('projectSettings')}>
             <Settings2 size={14} /> Project settings
           </button>
           <button disabled={controlsDisabled || !current} onClick={() => void exportSaved()}>
@@ -222,6 +245,36 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost }: { sou
       {current?.origin.kind === 'local' && <span className="project-origin">Server folder · edits saved directly</span>}
       {error && !dialog && <span role="alert" className="form-error">{error}</span>}
     </div>
+    <section className="project-settings" hidden={dialog !== 'projectSettings'} aria-labelledby="project-settings-title"
+      onKeyDown={event => {
+        if (event.key === 'Escape' && !event.defaultPrevented) {
+          event.stopPropagation()
+          closeProjectSettings()
+        }
+      }}>
+      <div className="project-settings-heading">
+        <h3 id="project-settings-title" ref={projectSettingsHeading} tabIndex={-1}>Project settings</h3>
+        <ToolbarButton icon={X} label="Close project settings" onClick={closeProjectSettings} disabled={busy} />
+      </div>
+      {managedProject && <form className="project-form" onSubmit={event => void submitSettings(event)}>
+        <label className="field">
+          <span className="field-label">Project name</span>
+          <input className="input" required maxLength={120} disabled={busy} value={settingsName}
+            onChange={event => { setSettingsName(event.target.value); setProjectSaved(false) }} />
+        </label>
+        <label className="field">
+          <span className="field-label">Workspace</span>
+          <select className="input" required disabled={busy} value={destination}
+            onChange={event => { setDestination(event.target.value); setProjectSaved(false) }}>
+            {workspaces.map(workspace => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+          </select>
+        </label>
+        {error && dialog === 'projectSettings' && <p role="alert" className="form-error">{error}</p>}
+        <button className="btn btn-primary" type="submit" disabled={busy || saving}>Save changes</button>
+        {projectSaved && <small role="status">Project settings saved.</small>}
+      </form>}
+      {projectStandards}
+    </section>
     {dialog === 'addProject' && <Modal title="Add project" subtitle={`Add a project to ${activeWorkspace?.name ?? workspaceId}.`} wide onClose={close}>
       <div className="project-tabs" role="tablist" aria-label="Add a project">
         {([['examples', Boxes, 'Examples'], ['new', Plus, 'New project'], ['upload', Upload, 'Upload ZIP'], ['git', GitBranch, 'Git snapshot']] as const).map(([value, Icon, title]) =>
@@ -253,21 +306,15 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost }: { sou
       {error && <p className="form-error" role="alert">{error}</p>}
       <p className="form-hint project-local-note">Server folders and existing Git checkouts can also be made available by the person running SkyView.</p>
     </Modal>}
-    {dialog && dialog !== 'addProject' && <Modal
-      title={dialog === 'addWorkspace' ? 'New workspace' : dialog === 'workspaceSettings' ? 'Workspace settings' : 'Project settings'}
+    {(dialog === 'addWorkspace' || dialog === 'workspaceSettings') && <Modal
+      title={dialog === 'addWorkspace' ? 'New workspace' : 'Workspace settings'}
       onClose={close}>
       <form className="project-form" onSubmit={event => void submitSettings(event)}>
         <label className="field">
-          <span className="field-label">{dialog === 'projectSettings' ? 'Project name' : 'Workspace name'}</span>
+          <span className="field-label">Workspace name</span>
           <input className="input" required maxLength={120} disabled={busy}
             value={settingsName} onChange={event => setSettingsName(event.target.value)} />
         </label>
-        {dialog === 'projectSettings' && <label className="field">
-          <span className="field-label" id="project-settings-workspace-label">Workspace</span>
-          <select className="input" aria-labelledby="project-settings-workspace-label" required disabled={busy} value={destination} onChange={event => setDestination(event.target.value)}>
-            {workspaces.map(workspace => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
-          </select>
-        </label>}
         {error && <p role="alert" className="form-error">{error}</p>}
         <button className="btn btn-primary" type="submit" disabled={busy || saving}>
           {dialog === 'addWorkspace' ? 'Create workspace' : 'Save changes'}

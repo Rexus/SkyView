@@ -27,7 +27,7 @@ async function loadDraft(file: string, signal: AbortSignal) {
   return { ...draft, etag: response.headers.get('ETag') ?? '' }
 }
 
-export function useModelViews(file?: string, recoverDraft = false) {
+export function useModelViews(file?: string, recoverDraft = false, revision?: number) {
   const [state, setState] = useState<Record<string, { data?: ModelViews; error?: string }>>({})
   const published = useRef(new Map<string, ModelViews>())
   const draftRevisions = useRef(new Map<string, { base: string; etag: string }>())
@@ -55,7 +55,7 @@ export function useModelViews(file?: string, recoverDraft = false) {
       }
     })
     return () => request.abort()
-  }, [file, recoverDraft])
+  }, [file, recoverDraft, revision])
   const autosave = useCallback((name: string, revision: string, base: string, config?: ViewConfig) => {
     const publication = published.current.get(name)
     const previous = pendingDrafts.current.get(name)

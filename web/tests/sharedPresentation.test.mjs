@@ -48,12 +48,12 @@ test('boundary controls save local settings, detect conflicts and reopen without
   const original=previews.at(-1).views[0]
   await click('Auto layout'); await pause()
   assert.notDeepEqual(previews.at(-1).views[0], original)
-  const menu=host.querySelector('.diagram-toolbar .action-menu')
+  const menu=host.querySelector('.diagram-toolbar [aria-label="Diagram actions"]').closest('details')
   await act(async () => menu.querySelector('summary').click())
   await click('Undo last move', menu); await pause()
   assert.deepEqual(previews.at(-1).views[0], original, 'Auto layout is reversible')
   const openProperties=async()=>{
-   const actions=host.querySelector('.diagram-toolbar .action-menu')
+   const actions=host.querySelector('.diagram-toolbar [aria-label="Diagram actions"]').closest('details')
    await act(async()=>actions.querySelector('summary').click())
    await click('Layout properties', actions)
    await act(async()=>host.querySelector('[data-view-key="zone"]').click())
@@ -74,6 +74,10 @@ test('boundary controls save local settings, detect conflicts and reopen without
   assert.equal(previews.at(-1).views[0].nodes[0].layout,undefined)
   await act(async()=>host.querySelector('[data-view-key="zone"]').click())
   assert.equal(editTarget().value,'zone')
+  await select('Arrangement','BT');await pause()
+  assert.equal(previews.at(-1).views[0].boundaries[0].layout.direction,'BT')
+  await click('Arrange contents');await pause()
+  assert.equal(previews.at(-1).views[0].boundaries[0].layout.pattern,'flow')
   holdPreview=true
   await select('Arrangement','grid');await pause()
   assert.match(host.querySelector('[role="status"]').textContent,/Updating preview/)
@@ -86,6 +90,7 @@ test('boundary controls save local settings, detect conflicts and reopen without
   assert.ok([...host.querySelectorAll('button')].find(b=>b.textContent==='Arrange contents').disabled)
   await click('Save views')
   assert.equal(stored.views[0].boundaries[0].layout.pattern,'grid')
+  assert.equal(stored.views[0].boundaries[0].layout.direction,undefined)
   assert.equal(stored.views[0].boundaries[0].layout.locked,true)
   assert.equal(saves[0].headers['If-Match'],'source-one');assert.equal(saves[0].headers['If-View-Match'],'view-one')
   assert.equal(file.content,'package S { part a; }')

@@ -4,11 +4,10 @@
 
 Prepared on 2026-11-27 for the public `Rexus/SkyView` repository.
 
-## Origin and scope
+## Baseline scope
 
-The original commit `e6a038f5446484a7760b66ce90468f8021846fc0` is retained in the Git history.
-Carl Maier created the initial workbench. The public baseline adds the MIT license naming
-Carl Maier and Viktor Ingre, third-party notices, documentation and local startup packaging.
+The public baseline builds on commit `e6a038f5446484a7760b66ce90468f8021846fc0` and adds
+MIT licensing, third-party notices, documentation and local startup packaging.
 
 The Go module path is `github.com/Rexus/SkyView`. The container creates `/data` with ownership
 for UID/GID 65532; without this change the original image exited with a permission error.

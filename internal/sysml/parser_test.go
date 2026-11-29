@@ -6,6 +6,32 @@ import (
 	"testing"
 )
 
+func TestSetTypeAcceptsQualifiedQuotedName(t *testing.T) {
+	const source = "package Review {\n" +
+		"  package 'Shared types' { part def 'Motor controller'; }\n" +
+		"  part def Previous;\n" +
+		"  part controller : Previous;\n" +
+		"}"
+	model := Parse(source)
+	const id = "Review::controller"
+	const reference = "Review::'Shared types'::'Motor controller'"
+	edited, err := SetType(source, model, id, reference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(edited, "part controller : "+reference+";") {
+		t.Fatalf("expected a quoted type reference in %s", edited)
+	}
+	if got := Parse(edited).Element(id).TypeID; got != "Review::Shared types::Motor controller" {
+		t.Fatalf("type resolved to %q", got)
+	}
+	for _, invalid := range []string{"Previous; part extra", "'unclosed", "'bad\\q'", "Previous::"} {
+		if _, err := SetType(source, model, id, invalid); err == nil {
+			t.Errorf("accepted invalid type %q", invalid)
+		}
+	}
+}
+
 func TestAnonymousBinaryConnection(t *testing.T) {
 	const source = `package Wiring {
 	port def Signal;
@@ -181,5 +207,37 @@ func TestBrokenInput(t *testing.T) {
 	m := Parse("package X {\n  part def A {\n    part b : Missing;\n")
 	if len(m.Diagnostics) == 0 {
 		t.Errorf("expected diagnostics for broken input")
+	}
+}
+
+func TestSatisfactionAssertionPolarity(t *testing.T) {
+	source := `package Review {
+    part candidate;
+    requirement groupReq { requirement failingReq; }
+    requirement supplierReq;
+    dependency from groupReq to supplierReq;
+    satisfy supplierReq by candidate;
+    not satisfy groupReq.failingReq by candidate;
+    not satisfy groupReq by missing;
+}`
+	model := Parse(source)
+	assertions := map[string]*Element{}
+	for _, element := range model.Elements {
+		if element.Kind == "satisfy" {
+			assertions[element.RequirementID] = element
+		}
+	}
+	positive := assertions["Review::supplierReq"]
+	negative := assertions["Review::groupReq::failingReq"]
+	unresolved := assertions["Review::groupReq"]
+	if positive == nil || positive.Negated || positive.SatisfierID != "Review::candidate" {
+		t.Fatalf("positive assertion: %+v", positive)
+	}
+	if negative == nil || !negative.Negated || negative.SatisfierID != "Review::candidate" ||
+		!strings.HasPrefix(source[negative.Spans.Decl.Start:negative.Spans.Decl.End], "not satisfy") {
+		t.Fatalf("negative assertion: %+v", negative)
+	}
+	if unresolved == nil || !unresolved.Negated || unresolved.SatisfierID != "" {
+		t.Fatalf("unresolved assertion: %+v", unresolved)
 	}
 }

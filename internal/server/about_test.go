@@ -49,5 +49,24 @@ func TestAboutShowsAuthenticatedDeploymentAndSharedBuild(t *testing.T) {
 			out.Account != tc.account || out.Mode != tc.mode || out.Build != skyview.Current() {
 			t.Fatalf("unexpected about data for %q: %+v %v", tc.name, out, err)
 		}
+		if out.Build.Copyright != "© SkyView" {
+			t.Fatalf("unexpected copyright label: %q", out.Build.Copyright)
+		}
+		for _, file := range []string{"LICENSE", "CREDITS.md"} {
+			want, err := skyview.LegalNotices.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodGet, "/"+file, nil)
+			if tc.name != "" {
+				req.SetBasicAuth(tc.name, tc.password)
+			}
+			w := httptest.NewRecorder()
+			tc.h.ServeHTTP(w, req)
+			if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" ||
+				w.Body.String() != string(want) {
+				t.Fatalf("unexpected notice response for %q: %s returned %d", tc.name, file, w.Code)
+			}
+		}
 	}
 }

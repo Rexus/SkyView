@@ -15,7 +15,7 @@ import (
 )
 
 const Repository = "https://github.com/Rexus/SkyView"
-const Copyright = "© 2026 Carl Maier and Viktor Ingre"
+const Copyright = "© SkyView"
 
 //go:embed .version
 var versionFile string

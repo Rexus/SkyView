@@ -3,6 +3,7 @@ web/node_modules/
 web/dist/
 web/*.tsbuildinfo
 workspace/
+**/.skyview/cache/
 *.log
 .DS_Store
 .env
@@ -13,9 +14,8 @@ examples/inverted-pendulum/simulation/__pycache__/
 # CaaS account configuration
 accounts.json
 
-# Local AI assistant guidance
-AGENTS.md
-agents.md
+# Private repository guidance
+AGENTS.local.md
 
 # Local Nix outputs
 /result

@@ -17,14 +17,31 @@ test('Project panels navigate files and authored endpoints without inferring dep
   const {createElement,act}=await import('react'),{createRoot}=await import('react-dom/client'),{default:Sidebar}=await import(pathToFileURL(`${temp}/Sidebar.mjs`).href)
   const host=document.querySelector('#root');root=createRoot(host)
   let opened,selected,added,panel
-  const elements=[{id:'root',name:'root',kind:'root'}, {id:'pkg',name:'Architecture',kind:'package',qname:'Architecture',parentId:'root'}, {id:'p',name:'A',kind:'part',qname:'A',parentId:'root'}, {id:'q',name:'B',kind:'part',qname:'B',parentId:'root'}, {id:'d',name:'uses B',kind:'dependency',sourceId:'p',targetId:'q'}, {id:'u',name:'unknown',kind:'dependency',source:'external',targetId:'q'}]
+  const elements=[{id:'root',name:'root',kind:'root'}, {id:'pkg',name:'Architecture',kind:'package',qname:'Architecture',parentId:'root'}, {id:'p',name:'A',kind:'part',qname:'Architecture::A',shortName:'PartA',parentId:'pkg',type:'B',typeId:'q',doc:'Editable documentation'}, {id:'q',name:'B',kind:'part',qname:'Architecture::B',isDef:true,parentId:'pkg'}, {id:'d',name:'uses B',kind:'dependency',sourceId:'p',targetId:'q'}, {id:'u',name:'unknown',kind:'dependency',source:'external',targetId:'q'}]
+  elements.push({id:'sub',name:'Subsystem',kind:'package',qname:'Architecture::Subsystem',parentId:'pkg'})
+  elements.push({id:'nested',name:'Nested part',kind:'part',qname:'Architecture::Subsystem::nested',parentId:'sub'})
+  elements.push({id:'req',name:'Availability',kind:'requirement',parentId:'pkg'})
+  elements.find(e => e.id === 'd').parentId = 'pkg'
   elements.forEach(e=>{e.spans={bodyOpen:-1,bodyClose:-1};e.line=1;e.qname??=e.name})
   const props={panel:'projects',onPanel:value=>panel=value,files:[{name:'models/A.sysml'},{name:'models/nested/B.sysml'}],file:{name:'models/A.sysml',model:{rootId:'root',elements,diagnostics:[],imports:['External::*']}},selectedId:'p',onSelect:id=>selected=id,onOpenFile:(...args)=>opened=args,view:null,catalog:{ config:{views:[{id:'overview',title:'System Overall',owner:'.'}]},etag:'one' },settingsPage:'colours',settingsHost:()=>{},actions:{addElement:id=>added=id},projectBar:createElement('div',null,'Project picker')}
   await act(async()=>root.render(createElement(Sidebar,props)))
   assert.equal(host.querySelectorAll('.project-file').length,2)
+  const fileActions = host.querySelector('[aria-label="Actions for models/nested/B.sysml"]')
+  await act(async () => fileActions.click())
+  const download = document.querySelector('[aria-label="File actions"] [download]')
+  assert.equal(download.getAttribute('href'), '/api/projects/workspace/files/models%2Fnested%2FB.sysml/download')
+  assert.equal(download.getAttribute('download'), 'B.sysml')
+  assert.equal(opened, undefined, 'file actions can target a model without opening it')
+  await act(async () => fileActions.click())
+  assert.equal(document.querySelector('[aria-label="File actions"]'), null)
   const button = text => [...host.querySelectorAll('button')].find(b => b.textContent.trim() === text)
   await act(async()=>button('System Overall').click())
   assert.deepEqual(opened,['models/A.sysml','overview'])
+  const packageToggle = host.querySelector('[aria-label="Expand Architecture"]')
+  await act(async()=>packageToggle.click())
+  assert.equal(packageToggle.getAttribute('aria-expanded'), 'true')
+  assert.ok(button('Subsystem'))
+  assert.equal([...host.querySelectorAll('.project-tree .explorer-row')].filter(row => row.textContent.trim() === 'Architecture').length, 1)
   await act(async()=>button('Architecture').click())
   assert.deepEqual(opened,['models/A.sysml',null,'pkg'])
   globalThis.fetch = async (url) => Response.json(url.endsWith('/views')
@@ -35,15 +52,67 @@ test('Project panels navigate files and authored endpoints without inferring dep
   assert.deepEqual(opened,['models/nested/B.sysml','detail'])
   await act(async()=>button('B.sysml').click())
   assert.deepEqual(opened,['models/nested/B.sysml'])
-  await act(async()=>button('Elements').click())
+  await act(async()=>button('Model').click())
   assert.equal(panel,'elements')
   await act(async()=>root.render(createElement(Sidebar,{...props,panel:'elements'})))
   assert.equal(host.querySelector('.elements-panel').hidden,false)
+  for (const [name, icon] of [
+    ['Architecture', 'folder'], ['Architecture::A', 'box'], ['Architecture::B', 'boxes'],
+    ['Availability', 'clipboard-list'], ['uses B', 'corner-down-right'],
+  ]) {
+    const graphic = host.querySelector(`.tree-row[title="${name}"] .model-kind-icon`)
+    assert.ok(graphic?.classList.contains(`lucide-${icon}`), `Expected ${icon} for ${name}`)
+    assert.equal(graphic.getAttribute('aria-hidden'), 'true')
+  }
+  const metadata = () => host.querySelector('[aria-labelledby="element-metadata-heading"]')
+  const rows = () => Object.fromEntries([...metadata().querySelectorAll('dl > div')].map(row =>
+    [row.querySelector('dt').textContent, row.querySelector('dd').textContent]))
+  assert.deepEqual(rows(), {
+    Kind: 'Part', Name: 'A', 'Short name': 'PartA', 'Qualified name': 'Architecture::A',
+    Owner: 'Architecture', Type: 'Architecture::B', Source: 'models/A.sysml:1',
+  })
+  assert.equal(metadata().querySelector('button,input,textarea,[contenteditable]'), null)
+  assert.doesNotMatch(metadata().textContent, /Editable documentation/)
+  await act(async()=>root.render(createElement(Sidebar,{...props,panel:'elements',selectedId:'q'})))
+  assert.equal(rows().Kind, 'Part def')
+  assert.equal(rows().Type, undefined)
+  const diagnostic = { elementId: 'p', line: 4, column: 13, severity: 'warning',
+    message: 'Unresolved type', hint: 'Check its namespace.' }
+  const diagnosedFile = { ...props.file, model: { ...props.file.model, diagnostics: [diagnostic] } }
+  let shown
+  await act(async () => root.render(createElement(Sidebar, { ...props, file: diagnosedFile, panel: 'elements',
+    onShowDiagnostic: issue => { shown = issue } })))
+  assert.match(host.querySelector('.tree-row[title="Architecture::A"]').getAttribute('aria-description'), /warning: Unresolved type/)
+  assert.match(metadata().querySelector('.element-diagnostics').textContent, /Unresolved typeCheck its namespace/)
+  await act(async () => metadata().querySelector('[aria-label="Open issue in Code at line 4, column 13"]').click())
+  assert.equal(shown, diagnostic)
+  await act(async()=>root.render(createElement(Sidebar,{...props,panel:'elements'})))
   await act(async()=>{ const links = host.querySelector('.model-links'); links.open = true; links.dispatchEvent(new dom.window.Event('toggle')) })
+  assert.ok(host.querySelector('.model-link-label .lucide-corner-down-right'))
   assert.equal(host.querySelectorAll('.model-link [aria-label="to"]').length,1,'only resolved relationships have arrows')
   await act(async()=>host.querySelector('.model-link button').click());assert.equal(selected,'p')
-  await act(async()=>[...host.querySelectorAll('button')].find(b=>b.textContent.includes('Add selected to view')).click());assert.equal(added,'p')
+  await act(async()=>button('Place selected in view').click());assert.equal(added,'p')
   assert.equal(host.querySelector('[aria-label="Element properties"]'), null)
+  const row = name => host.querySelector(`.tree-row[title="${name}"]`)
+  const branch = name => row(name)?.querySelector('.tree-contains-in-view')
+  const directMarker = name => row(name)?.querySelector('.tree-in-view')
+  const visible = ids => act(async()=>root.render(createElement(Sidebar,{...props,panel:'elements',diagramElementIds:new Set(ids)})))
+  await visible(['pkg','nested'])
+  assert.ok(branch('Architecture::Subsystem'), 'a collapsed child branch leads to a shown grandchild')
+  assert.equal(branch('Architecture'), null, 'expanded branches expose the markers inside them')
+  assert.equal(branch('Architecture::B'), null, 'an unrelated sibling has no branch marker')
+  await act(async()=>row('Architecture').querySelector('.tree-toggle').click())
+  assert.ok(branch('Architecture') && directMarker('Architecture'), 'a collapsed branch can itself be shown')
+  assert.match(row('Architecture').getAttribute('aria-description'), /Shown in the current diagram.*Contains elements shown/)
+  assert.equal(row('Architecture::Subsystem'), null)
+  await visible(['d'])
+  assert.ok(branch('Architecture'), 'a visible connector marks its collapsed owner')
+  await act(async()=>button('Show parts and items').click())
+  assert.equal(branch('Architecture'), null, 'filtered connectors have no path through the parts tree')
+  await visible(['nested'])
+  assert.ok(branch('Architecture'), 'deep matches remain visible under the parts filter')
+  await visible([])
+  assert.equal(branch('Architecture'), null, 'clearing diagram membership removes the marker')
  } finally {
   const {act}=await import('react');if(root) await act(async()=>root.unmount())
   dom.window.close();await rm(temp,{recursive:true,force:true});globalThis.IS_REACT_ACT_ENVIRONMENT=oldAct;globalThis.fetch=oldFetch

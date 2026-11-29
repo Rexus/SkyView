@@ -1,51 +1,61 @@
-import { useState } from 'react'
-import MarkdownIt from 'markdown-it'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { defaultKeymap } from '@codemirror/commands'
+import { EditorView, keymap } from '@codemirror/view'
+import CodeMirror, { ExternalChange } from '@uiw/react-codemirror'
+import { renderDocumentation } from '../documentationMarkdown'
 
-const markdown = new MarkdownIt({ html: false })
-const safeLink = markdown.validateLink.bind(markdown)
-markdown.validateLink = href => safeLink(href) && !/^data:/i.test(href)
+const editorExtensions = [
+  keymap.of(defaultKeymap),
+  EditorView.lineWrapping,
+  EditorView.contentAttributes.of({ 'aria-label': 'Documentation Markdown', spellcheck: 'false' }),
+]
 
-// A documentation preview must never download an image on behalf of its reader.
-markdown.renderer.rules.image = (tokens, index) => {
-  const token = tokens[index]
-  const url = markdown.utils.escapeHtml(String(token.attrGet('src') ?? ''))
-  const label = markdown.utils.escapeHtml(token.content || 'Image')
-  return `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
-}
-const renderLink = markdown.renderer.rules.link_open
-markdown.renderer.rules.link_open = (tokens, index, options, env, renderer) => {
-  const href = tokens[index].attrGet('href')
-  if (typeof href === 'string' && !href.startsWith('#')) {
-    tokens[index].attrSet('target', '_blank')
-    tokens[index].attrSet('rel', 'noopener noreferrer')
-  }
-  return renderLink?.(tokens, index, options, env, renderer) ?? renderer.renderToken(tokens, index, options)
+export function DocumentationPreview({ value }: { value: string }) {
+  return <div className="element-doc-preview" dangerouslySetInnerHTML={{ __html: renderDocumentation(value) }} />
 }
 
-export default function ElementDocumentation({ value, onChange }: {
+export default function ElementDocumentation({ value, onChange, disabled = false, actions }: {
   value: string
   onChange?: (value: string) => void
+  disabled?: boolean
+  actions?: ReactNode
 }) {
   const [mode, setMode] = useState<'code' | 'preview'>('preview')
+  const [editor, setEditor] = useState<EditorView>()
+  const initialValue = useRef(value)
+  const editing = mode === 'code'
+  const canEdit = !!onChange && !disabled
+
+  useLayoutEffect(() => {
+    if (!editor || value === editor.state.doc.toString()) return
+    // Undo and redo must reach the editor immediately, even during the wrapper's typing delay.
+    editor.dispatch({
+      changes: { from: 0, to: editor.state.doc.length, insert: value },
+      annotations: ExternalChange.of(true),
+    })
+  }, [editor, value])
+
   return (
     <section className="field element-doc" aria-label="Documentation">
       <div className="element-doc-header">
         <span className="field-label">Documentation</span>
-        <div className="segmented" role="group" aria-label="Documentation view">
-          <button type="button" aria-pressed={mode === 'code'} className={mode === 'code' ? 'active' : ''}
-            onClick={() => setMode('code')}>Code</button>
-          <button type="button" aria-pressed={mode === 'preview'} className={mode === 'preview' ? 'active' : ''}
-            onClick={() => setMode('preview')}>Preview</button>
+        <div className="element-doc-actions">
+          {actions}
+          <div className="segmented" role="group" aria-label="Documentation view">
+            <button type="button" aria-pressed={editing} className={editing ? 'active' : ''}
+              onClick={() => { setMode('code'); editor?.requestMeasure() }}>Code</button>
+            <button type="button" aria-pressed={!editing} className={!editing ? 'active' : ''}
+              onClick={() => setMode('preview')}>Preview</button>
+          </div>
         </div>
       </div>
-      {mode === 'code' ? (
-        <textarea className="textarea mono" aria-label="Documentation Markdown" value={value} rows={3}
-          placeholder="Write Markdown…" readOnly={!onChange} onChange={e => onChange?.(e.target.value)} />
-      ) : value.trim() ? (
-        <div className="element-doc-preview" dangerouslySetInnerHTML={{ __html: markdown.render(value) }} />
-      ) : (
-        <p className="element-doc-preview element-doc-empty">No documentation</p>
-      )}
+      <div hidden={!editing}>
+        {(editing || editor) && <CodeMirror className="element-doc-editor" value={initialValue.current}
+          placeholder="Write Markdown…" readOnly={!canEdit} theme="none" basicSetup={false}
+          extensions={editorExtensions} onCreateEditor={setEditor} onChange={onChange} />}
+      </div>
+      {!editing && (value.trim() ? <DocumentationPreview value={value} />
+        : <p className="element-doc-preview element-doc-empty">No documentation</p>)}
     </section>
   )
 }

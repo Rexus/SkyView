@@ -103,6 +103,10 @@ func Lex(src string) []Token {
 						escaped = '\r'
 					case 't':
 						escaped = '\t'
+					case 'b':
+						escaped = '\b'
+					case 'f':
+						escaped = '\f'
 					}
 					decoded.WriteByte(escaped)
 					i += 2

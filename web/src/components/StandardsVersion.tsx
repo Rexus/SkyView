@@ -1,40 +1,188 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
+import { bundleLabel, releaseDate, type ReleaseUpdates, type StandardsBundle } from '../standards'
+import StandardsBundleDetails from './StandardsBundleDetails'
 
 export interface StandardsIdentity {
- release: { release: string; specification: string; specificationStatus: string; releaseCommit: string }
- lockSHA256: string
- adapterSHA256: string
- state: string
- error?: string
- scope: string
+  release: { release: string; specification: string; specificationStatus: string; releaseCommit: string }
+  bundle: StandardsBundle
+  pin: { release: string; lockSHA256: string }
+  defaultRelease: string
+  available: StandardsBundle[]
+  lockSHA256: string
+  adapterSHA256: string
+  state: string
+  error?: string
+  scope: string
 }
-export default function StandardsVersion({ onIdentity }: { onIdentity?: (info: StandardsIdentity | null) => void }) {
- const [info,setInfo]=useState<StandardsIdentity|null>(null)
- const [error,setError]=useState('')
- useEffect(()=>{
-  let active=true
-  const refresh=()=>{fetch('/api/standards',{cache:'no-store'}).then(async response=>{
-   if(!response.ok)throw new Error('Version could not be verified')
-   const value=await response.json() as StandardsIdentity
-   if(!value.release?.release || !value.release.specification || !value.lockSHA256)throw new Error('Incomplete version information')
-   if(active){setInfo(value);setError('')}
-  }).catch(e=>{if(active){setInfo(null);setError(String(e.message))}})}
-  refresh()
-  window.addEventListener('focus',refresh)
-  return ()=>{active=false;window.removeEventListener('focus',refresh)}
- },[])
- useEffect(() => onIdentity?.(info), [info, onIdentity])
- if (!info) return <span className="status-standard" title={error || 'Checking the SysML version'} data-testid="standards-version">
-  {error ? 'SysML unavailable' : 'SysML…'}
- </span>
- const verified = info.state === 'verified'
- const state = verified ? 'Verified locally' : 'Checker unavailable'
- const release = info.release.release + (info.release.specificationStatus === 'preview' ? ' (preview)' : '')
- const label = `${info.release.specification} · ${release}`
- return <span className="status-standard" role="img" aria-label={`${label} · ${state}`} data-testid="standards-version"
-  title={`${label} · ${state}\n${info.error ?? info.scope}\nRelease commit: ${info.release.releaseCommit}\nLock: ${info.lockSHA256}\nChecker adapter: ${info.adapterSHA256}`}>
-  {info.release.specification.split(' / ')[0]} · {release}
-  {!verified && <TriangleAlert className="status-warning" size={13} aria-hidden="true" />}
- </span>
+
+type SwitchIssue = { file: string; line: number; message: string; severity: string }
+
+async function identityRequest(url: string, init: RequestInit) {
+  const response = await fetch(url, { ...init, cache: 'no-store' })
+  const body = await response.json()
+  if (!response.ok) return { error: body.error ?? 'Standards could not be verified.', issues: body.diagnostics as SwitchIssue[] | undefined }
+  if (!body.release?.release || !body.bundle || !body.lockSHA256) return { error: 'Incomplete standards information.' }
+  return { info: body as StandardsIdentity }
+}
+
+const checkerStatus = (info: StandardsIdentity) => info.state === 'verified' ? 'Verified locally' : 'Checker unavailable'
+const bundleSource = (info: StandardsIdentity) => info.pin.release ? 'Project pin' : 'Build default'
+
+export default function StandardsVersion({ info }: { info?: StandardsIdentity | null }) {
+  if (!info) return <span className="status-standard" data-testid="standards-version">
+    {info === null ? 'Standards unavailable' : 'Standards…'}
+  </span>
+  const label = bundleLabel(info.bundle) || info.release.specification || 'Standards'
+  const sysml = info.bundle.editions?.find(item => item.name === 'SysML')
+  const status = `${label} · ${info.bundle.release} · ${checkerStatus(info)} · ${bundleSource(info)}`
+  return <span className="status-standard" data-testid="standards-version" aria-label={status}
+    title={status}>
+    {sysml ? `SysML ${sysml.version} · ` : 'Standards · '}{info.bundle.release}
+    {info.bundle.status === 'preview' && <span className="badge badge-info">Preview</span>}
+    {info.state !== 'verified' && <TriangleAlert className="status-warning" size={13} aria-hidden="true" />}
+  </span>
+}
+
+export function ProjectStandards({ projectId, sourceBusy, onIdentity, onSwitch }: {
+  projectId?: string
+  sourceBusy?: boolean
+  onIdentity?: (info: StandardsIdentity | null) => void
+  onSwitch?: () => void
+}) {
+  const [info, setInfo] = useState<StandardsIdentity | null>()
+  const [error, setError] = useState('')
+  const [updates, setUpdates] = useState<ReleaseUpdates>()
+  const [candidate, setCandidate] = useState<string>()
+  const [switchMessage, setSwitchMessage] = useState('')
+  const [switchError, setSwitchError] = useState('')
+  const [issues, setIssues] = useState<SwitchIssue[]>([])
+  const [switching, setSwitching] = useState(false)
+  const mutation = useRef<AbortController | undefined>(undefined)
+  const identityLoad = useRef<AbortController | undefined>(undefined)
+  const path = projectId ? `/api/projects/${encodeURIComponent(projectId)}/standards` : '/api/standards'
+
+  useEffect(() => {
+    const refresh = async () => {
+      if (mutation.current) return
+      identityLoad.current?.abort()
+      const load = new AbortController()
+      identityLoad.current = load
+      try {
+        const result = await identityRequest(path, { signal: load.signal })
+        if (!load.signal.aborted) {
+          setInfo(result.info ?? null)
+          setError(result.error ?? '')
+        }
+      } catch (err) {
+        if (!load.signal.aborted) { setInfo(null); setError(String(err instanceof Error ? err.message : err)) }
+      }
+    }
+    void refresh()
+    window.addEventListener('focus', refresh)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      identityLoad.current?.abort()
+      mutation.current?.abort()
+    }
+  }, [path])
+
+  useEffect(() => {
+    const load = new AbortController()
+    const refresh = () => fetch('/api/standards/updates', { signal: load.signal, cache: 'no-store' })
+      .then(response => response.ok ? response.json() : {})
+      .then(value => { if (!load.signal.aborted) setUpdates(value) })
+      .catch(() => { if (!load.signal.aborted) setUpdates({}) })
+    void refresh()
+    const interval = window.setInterval(refresh, 30 * 60 * 1000)
+    return () => { load.abort(); window.clearInterval(interval) }
+  }, [])
+  useEffect(() => { if (info !== undefined) onIdentity?.(info) }, [info, onIdentity])
+
+  async function apply() {
+    if (!info || candidate === undefined || sourceBusy || mutation.current) return
+    identityLoad.current?.abort()
+    const request = new AbortController()
+    mutation.current = request
+    setSwitching(true)
+    setSwitchMessage('Checking the project with the selected bundle…')
+    setSwitchError('')
+    setIssues([])
+    try {
+      const result = await identityRequest(path, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ release: candidate }), signal: request.signal,
+      })
+      if (result.info) {
+        setInfo(result.info)
+        setCandidate(undefined)
+        setSwitchMessage(`Now using ${result.info.bundle.release}.`)
+        onSwitch?.()
+      } else {
+        setSwitchMessage('')
+        setSwitchError(result.error ?? 'Bundle selection could not be verified.')
+        setIssues(result.issues?.filter(issue => issue.severity === 'error') ?? [])
+      }
+    } catch (err) {
+      if (!request.signal.aborted) {
+        setSwitchMessage('')
+        setSwitchError(String(err instanceof Error ? err.message : err))
+      }
+    } finally {
+      mutation.current = undefined
+      if (!request.signal.aborted) setSwitching(false)
+    }
+  }
+
+  const officialUpdate = info && updates?.published && Date.parse(updates.published.publishedAt) > Date.parse(info.bundle.publishedAt)
+  const appUpdate = updates?.app?.newer
+  const value = candidate ?? info?.pin.release
+  return <section className="standards-panel" aria-label="Project standards">
+    <h4>Standards</h4>
+    {!info ? <p role={error ? 'alert' : 'status'}>{error || 'Checking the standards bundle…'}</p> : <>
+      <StandardsBundleDetails bundle={info.bundle} commit={info.release.releaseCommit} />
+      <div className="standards-checker" title={info.scope}>{checkerStatus(info)} · {bundleSource(info)}</div>
+      {info.error && <p role="alert">{info.error}</p>}
+      {projectId && (info.available.length > 1 || info.pin.release) && <form className="standards-picker"
+        onSubmit={event => { event.preventDefault(); void apply() }}>
+        <label htmlFor="standards-choice">Project bundle</label>
+        <div>
+          <select id="standards-choice" value={value} disabled={switching || sourceBusy} onChange={event => {
+            setCandidate(event.target.value); setSwitchError(''); setSwitchMessage(''); setIssues([])
+          }}>
+            <option value="">Build default ({info.defaultRelease})</option>
+            {info.pin.release && !info.available.some(bundle => bundle.release === info.pin.release) &&
+              <option value={info.pin.release} disabled>{info.pin.release} (unavailable)</option>}
+            {info.available.map(bundle => <option key={bundle.release} value={bundle.release}>
+              {bundle.release} · {bundleLabel(bundle)}{bundle.status === 'preview' ? ' (Preview)' : ''}
+            </option>)}
+          </select>
+          <button type="submit" className="btn btn-sm" disabled={switching || sourceBusy || value === info.pin.release}>Check and switch</button>
+        </div>
+        {sourceBusy && <small>Save or revert source edits before switching.</small>}
+        {switchMessage && <small role="status">{switchMessage}</small>}
+        {switchError && <p role="alert">{switchError}</p>}
+        {!!issues.length && <ul>{issues.slice(0, 5).map((issue, index) => <li key={index}>
+          {issue.file}:{issue.line} {issue.message}
+        </li>)}{issues.length > 5 && <li>{issues.length - 5} more project errors</li>}</ul>}
+      </form>}
+    </>}
+    <section className="standards-updates" aria-label="Release updates">
+      <strong>Release updates</strong>
+      {!updates ? <p>Checking for updates…</p> : updates.disabled ? <p>Update checks are off.</p> : <ul title={updates.checkedAt ? `Checked ${updates.checkedAt}` : undefined}>
+        <li>{officialUpdate ? 'Update available' : 'Latest published bundle'}{' '}
+          {updates.published
+            ? <a href={updates.published.url} target="_blank" rel="noreferrer" title={bundleLabel(updates.published)}>{updates.published.release}</a>
+            : 'Unknown'}
+          {updates.published && <span> · {releaseDate(updates.published.publishedAt)}</span>}
+        </li>
+        {updates.preview && <li>Preview bundle <a href={updates.preview.url} target="_blank" rel="noreferrer"
+          title={bundleLabel(updates.preview)}>{updates.preview.release}</a> · {releaseDate(updates.preview.publishedAt)}</li>}
+        <li>{appUpdate ? 'SkyView update' : 'Latest SkyView release'}{' '}
+          {updates.app ? <a href={updates.app.url} target="_blank" rel="noreferrer">{updates.app.version}</a> : 'Unknown'}
+          {updates.app && <span> · {releaseDate(updates.app.publishedAt)}</span>}
+        </li>
+      </ul>}
+    </section>
+  </section>
 }

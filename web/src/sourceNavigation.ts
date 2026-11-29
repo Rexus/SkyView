@@ -1,4 +1,5 @@
 import type { FileResponse, SysmlModel } from './types'
+import type { SourceIndex } from './sourceIntelligence'
 
 type Range = { from: number; to: number }
 type Declaration = Range & { id: string; name: Range }
@@ -38,6 +39,39 @@ export function sourceDeclarations(file: FileResponse): Declaration[] {
 
 export function declarationAt(declarations: Declaration[], position: number) {
   return declarations.find(({ from, to }) => position >= from && position < to)?.id ?? null
+}
+
+export function sourceBreadcrumbs(file: FileResponse, declarations: Declaration[], index: SourceIndex | undefined, saved: boolean) {
+  const symbols = new Map(index?.symbols.map(symbol => [symbol.id, symbol]))
+  const scopes = index?.scopes.flatMap(scope => {
+    const symbol = scope.owner ? symbols.get(scope.owner) : undefined
+    const location = symbol?.location
+    return symbol && location?.file === file.name && !location.library
+      ? [{ from: scope.from, to: scope.to, crumb: {
+          id: symbol.id, name: symbol.name, path: symbol.qualifiedName, line: location.line, column: location.column,
+        } }]
+      : []
+  }).sort((a, b) => a.from - b.from || b.to - a.to) ?? []
+  const authored = new Set(saved ? declarations.map(declaration => declaration.id) : [])
+  const elements = new Map(saved ? file.model?.elements.map(element => [element.id, element]) : [])
+  return (position: number) => {
+    const native = new Map<number, typeof scopes[number]['crumb']>()
+    for (const scope of scopes) {
+      if (scope.from <= position && position < scope.to) native.set(scope.crumb.id, scope.crumb)
+    }
+    if (native.size || !saved) return [...native.values()]
+    const trail = []
+    let id = declarationAt(declarations, position)
+    const visited = new Set<string>()
+    while (id && authored.has(id) && !visited.has(id)) {
+      visited.add(id)
+      const element = elements.get(id)
+      if (!element) break
+      if (element.name) trail.unshift({ id: element.id, name: element.name, path: element.qname, line: element.line, column: element.col })
+      id = element.parentId
+    }
+    return trail
+  }
 }
 
 export function visibleOwner(model: SysmlModel, id: string | null | undefined, visible: Set<string>) {

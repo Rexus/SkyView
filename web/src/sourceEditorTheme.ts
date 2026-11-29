@@ -1,0 +1,74 @@
+import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { EditorView, tooltips } from '@codemirror/view'
+import { tags } from '@lezer/highlight'
+import { sysmlBraceMatching, sysmlFolding, sysmlLanguage } from './sourceLanguage'
+
+const highlightStyle = HighlightStyle.define([
+  { tag: tags.keyword, color: 'var(--syntax-keyword)', fontWeight: '600' },
+  { tag: tags.modifier, color: 'var(--syntax-modifier)' },
+  { tag: tags.controlKeyword, color: 'var(--syntax-control)', fontWeight: '600' },
+  { tag: tags.namespace, color: 'var(--syntax-namespace)' },
+  { tag: tags.definition(tags.typeName), color: 'var(--syntax-type)', fontWeight: '600' },
+  { tag: tags.typeName, color: 'var(--syntax-type)' },
+  { tag: tags.propertyName, color: 'var(--syntax-property)' },
+  { tag: tags.labelName, color: 'var(--syntax-label)' },
+  { tag: tags.string, color: 'var(--syntax-string)' },
+  { tag: tags.number, color: 'var(--syntax-number)' },
+  { tag: tags.bool, color: 'var(--syntax-number)' },
+  { tag: tags.comment, color: 'var(--syntax-comment)', fontStyle: 'italic' },
+  { tag: tags.variableName, color: 'var(--syntax-name)' },
+  { tag: tags.operator, color: 'var(--syntax-operator)' },
+  { tag: tags.bracket, color: 'var(--text-muted)' },
+])
+
+const cmTheme = EditorView.theme(
+  {
+    '&': { backgroundColor: 'transparent', color: 'var(--text)', height: '100%' },
+    '.cm-content': { caretColor: 'var(--accent)' },
+    '.cm-scroller': { overflow: 'auto' },
+    '.cm-gutters': {
+      backgroundColor: 'var(--source-surface)',
+      color: 'var(--text-dim)',
+      borderRight: '1px solid var(--border)',
+    },
+    '.cm-activeLine': {
+      backgroundColor: 'color-mix(in srgb, var(--accent-soft) 45%, transparent)',
+    },
+    '.cm-activeLineGutter': { backgroundColor: 'var(--bg-hover)', color: 'var(--text)' },
+    '.cm-selectionBackground, .cm-content ::selection': {
+      backgroundColor: 'var(--accent-soft) !important',
+    },
+    '.cm-cursor': { borderLeftColor: 'var(--accent)' },
+    '.cm-content .cm-matchingBracket': {
+      backgroundColor: 'var(--accent-soft)',
+      boxShadow: 'inset 0 0 0 1px var(--accent)',
+      color: 'var(--text)',
+    },
+    '.cm-content .cm-nonmatchingBracket': {
+      backgroundColor: 'var(--danger-soft)',
+      boxShadow: 'inset 0 0 0 1px var(--danger)',
+      color: 'var(--danger)',
+    },
+    '.cm-foldPlaceholder': {
+      backgroundColor: 'var(--bg-hover)',
+      border: '1px solid var(--border)',
+      color: 'var(--text-muted)',
+    },
+    '.cm-tooltip': {
+      backgroundColor: 'var(--bg-elev)',
+      border: '1px solid var(--border-strong)',
+      color: 'var(--text)',
+    },
+    '.cm-tooltip-autocomplete ul li[aria-selected]': {
+      backgroundColor: 'var(--accent-soft)',
+      color: 'var(--text)',
+    },
+  },
+  { dark: false },
+)
+export const sourceEditorTheme = cmTheme
+export const languageExtensions = [
+  sysmlLanguage, sysmlFolding, sysmlBraceMatching, bracketMatching({ brackets: '()[]' }),
+  syntaxHighlighting(highlightStyle), sourceEditorTheme,
+  tooltips({ tooltipSpace: view => view.scrollDOM.getBoundingClientRect() }),
+]

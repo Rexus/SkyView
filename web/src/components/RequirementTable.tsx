@@ -1,19 +1,42 @@
-import { useRef } from 'react'
-import { ArrowDown, ArrowUp, ChevronsUpDown, GripVertical } from 'lucide-react'
+import { useRef, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, ChevronsUpDown, CircleCheck, CircleX, GripVertical, TriangleAlert } from 'lucide-react'
 import type { SysmlElement } from '../types'
 import { displayName } from '../utils'
+import { satisfactionStatus, type LinkedRequirementCoverage, type StatusTone } from '../requirementCoverage'
 import { columnWidth, constraintText, maxColumnWidth, minColumnWidth, requirementColumns,
  type Column, type ColumnId, type RequirementRow, type Sort } from '../requirementTable'
 
-export function RequirementLinks({ entries, onSelect, constraint = false }: {
+const statusIcons = { positive: CircleCheck, pending: TriangleAlert, negative: CircleX, neutral: undefined }
+
+export function RequirementStatus({ tone, children, title }: { tone: StatusTone; children: ReactNode; title?: string }) {
+ const Icon = statusIcons[tone]
+ return <span className="requirement-status" data-tone={tone} title={title}>
+  {Icon && <Icon size={13} aria-hidden="true" />}{children}
+ </span>
+}
+
+export function RequirementCoverageLinks({ coverage, onSelect }: {
+ coverage: LinkedRequirementCoverage
+ onSelect: (element: string) => void
+}) {
+ return <ul className="requirement-links requirement-coverage-links">
+  {coverage.links.map(({ key, name, requirement, status }) => <li key={key}>
+   {requirement ? <button type="button" title={requirement.qname} onClick={() => onSelect(requirement.id)}>{name}</button> : <span>{name}</span>}
+   <RequirementStatus tone={satisfactionStatus[status].tone}>{satisfactionStatus[status].label}</RequirementStatus>
+  </li>)}
+ </ul>
+}
+
+export function RequirementLinks({ entries, onSelect, constraint = false, negated = false }: {
  entries: SysmlElement[]
  onSelect: (element: string) => void
  constraint?: boolean
+ negated?: boolean
 }) {
  return <ul className="requirement-links">
   {entries.map(entry => {
-   const text = constraint ? constraintText(entry) : displayName(entry)
-   return <li key={entry.id}><button type="button" className={constraint && entry.expression && !entry.doc ? 'requirement-expression' : undefined}
+   const text = constraint ? constraintText(entry) : `${negated ? 'Not satisfied by ' : ''}${displayName(entry)}`
+   return <li key={entry.id}><button type="button" className={constraint ? `requirement-constraint${entry.expression && !entry.doc ? ' requirement-expression' : ''}` : undefined}
     title={constraint ? text : entry.qname} onClick={event => { event.stopPropagation(); onSelect(entry.id) }}>{text}</button></li>
   })}
  </ul>
@@ -29,7 +52,18 @@ function RequirementCell({ row, id, onSelect, onInspect }: {
  if (id === 'name') return <button type="button" className="requirement-name" title={row.requirement.qname}
   onClick={event => { event.stopPropagation(); onSelect(row.requirement.id) }}
   onDoubleClick={event => { event.stopPropagation(); onInspect(row) }}>{value}</button>
- const links = { constraint: row.constraints, assumptions: row.assumptions, satisfaction: row.satisfaction, verification: row.verification }
+ if (id === 'status') return <RequirementStatus tone={satisfactionStatus[row.status].tone}>{value}</RequirementStatus>
+ if (id === 'dependencies' || id === 'subrequirements') {
+  const coverage = row[id]
+  const title = coverage.links.map(link => `${link.name} · ${satisfactionStatus[link.status].label}`).join('\n')
+  return value ? <RequirementStatus tone={coverage.tone} title={title}>{value}</RequirementStatus>
+   : <span className="requirement-cell-empty">—</span>
+ }
+ if (id === 'satisfaction' && value) return <>
+  {!!row.satisfaction.length && <RequirementLinks entries={row.satisfaction} onSelect={onSelect} />}
+  {!!row.negativeAssertions.length && <RequirementLinks entries={row.negativeAssertions} onSelect={onSelect} negated />}
+ </>
+ const links = { constraint: row.constraints, assumptions: row.assumptions, verification: row.verification }
  if (id in links && value) return <RequirementLinks entries={links[id as keyof typeof links]} onSelect={onSelect} constraint={id === 'constraint' || id === 'assumptions'} />
  if (id === 'subject' && row.subject) return <button type="button" className="requirement-name" title={value}
   onClick={event => { event.stopPropagation(); onSelect(row.subject!.id) }}>{value}</button>

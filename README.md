@@ -22,8 +22,8 @@ stored as plain `.sysml` files.
 
 [![SkyView Split view in light mode showing the inspection drone's SysML source and interconnection diagram](docs/images/skyview-drone.jpg)](docs/images/skyview-drone.jpg)
 
-_Captured 28 November 2026 · SkyView v0.2.0 development build · base revision `9ac970f45c76`
-with v0.3 workbench changes._
+_Captured 29 November 2026 · SkyView v0.3.0 development build · base revision `bd3003a5c0d0`
+with uncommitted workbench changes._
 
 > **Experimental:** SkyView implements a subset of SysML v2. OMG conformance has not been established.
 > See [language support](#language-support) and the [initial baseline record](docs/baseline.md) for known limits.
@@ -38,7 +38,7 @@ and an optional runnable scientific simulation.
 
 **Contents:** [Features](#features) · [Quick start](#quick-start) · [Development](#development) ·
 [Documentation](#documentation) · [Language support](#language-support) ·
-[Project layout](#project-layout) · [Contributing](#contributing) · [Origins](#origins)
+[Project layout](#project-layout) · [Contributing](#contributing) · [License](#license)
 
 ## Features
 
@@ -49,7 +49,7 @@ and an optional runnable scientific simulation.
   documentation. Export the current table as CSV. [Requirements guide](docs/viewer-design.md#review-requirements)
 - **Native validation:** project-wide checks against the pinned official SysML pilot, including unsaved drafts,
   with source hashes and per-file diagnostics. [Set up the native checker](docs/standards.md#run-locally).
-- **Source editing:** syntax highlighting, [inline diagnostics and suggested fixes](docs/local-development.md#source-validation), and direct access to the model text.
+- **Code editor:** syntax highlighting, [inline diagnostics and suggested fixes](docs/local-development.md#source-validation), and direct access to the model text.
 - **File workflows:** import and download `.sysml` files, undo and redo visual model edits,
   and restore saved model snapshots.
 - **Custom diagram views:** import/export native model bundles and render selected views consistently in the
@@ -58,8 +58,8 @@ and an optional runnable scientific simulation.
 - **Workspaces and projects:** choose a workspace in the header and a project in the left panel.
   Projects support nested models and views, bundled examples, ZIP upload/export,
   public GitHub/GitLab snapshots and configured local folders. See the [project guide](docs/projects.md).
-- **Workspace UI:** diagram-first navigation with Projects, Model elements and Settings on the left,
-  floating or docked properties on the right, portable role palettes, a command palette, and light and dark themes.
+- **Workspace UI:** diagram-first navigation with Projects, Model and Settings on the left,
+  dockable element properties, portable role palettes, a command palette, and light and dark themes.
 
 Structured edits modify the source text and reparse the model. Diagram positions and notes are stored
 separately. Reliable preservation of arbitrary SysML models across edits remains to be verified.
@@ -75,9 +75,9 @@ go run ./cmd/skyview -addr 127.0.0.1:8081
 Open [SkyView](http://127.0.0.1:8081), choose **Projects → Examples**, and use the inspection drone,
 inverted pendulum or starter system. Each opens as an independent editable project.
 The repository includes a built web interface, so this first run does not require Node.js or Nix.
-Port 8081 lets SkyView run alongside SysON on 8080. See the [Go setup guide](deployment/go/) for
-Windows, AlmaLinux WSL and standalone executables. For a container, follow the
-[Docker or Podman guide](deployment/docker/). Both run a single-user workspace on localhost.
+See the [Go setup guide](deployment/go/) for Windows, AlmaLinux WSL and standalone executables.
+For a container, follow the [Docker or Podman guide](deployment/docker/).
+Both run a single-user workspace on localhost.
 
 For hosted multi-user access, use the [hosted Kubernetes deployment](deployment/caas/).
 Browse [all deployment options](deployment/) or [all example projects](examples/).
@@ -124,8 +124,9 @@ To build a standalone executable after building the interface, use
 `go build -o bin/skyview.exe ./cmd/skyview` on Windows or
 `go build -o bin/skyview ./cmd/skyview` on Linux and macOS.
 
-The footer shows the current app version and SysML release. Select the app version to see deployment
-and build details or copy a build report. See [contributing and releases](CONTRIBUTING.md) for the version and release workflow.
+The footer shows the current app version and SysML release. Open the version menu to see build and
+deployment details, copy a build report, or read the project credits in the workbench.
+See [contributing and releases](CONTRIBUTING.md) for the version and release workflow.
 
 A Nix development environment is also provided in [flake.nix](flake.nix). On a host with Nix flakes
 enabled, run `nix develop`, install the frontend dependencies with `npm --prefix web ci`,
@@ -145,10 +146,8 @@ See [build channels](docs/standards.md#build-channels).
 | Import a project or move my models | [Projects and workspaces](docs/projects.md) · [Model exchange](docs/model-exchange.md) |
 | Arrange and share a diagram | [Custom diagram views](docs/shared-presentation.md) |
 | Understand the checker and language limits | [Standards and validation](docs/standards.md) |
-| Work on the code | [Contributing](CONTRIBUTING.md) · [Architecture](architecture/README.md) · [HTTP API](docs/api.md) |
-
-[Tom Sawyer SysML v2 Viewer](docs/viewer-design.md) is the agreed reference for SkyView's design,
-behavior and appearance. SkyView uses its own code and assets.
+| Understand the workbench design | [SkyView design language](docs/viewer-design.md) |
+| Work on the code | [Contributing](CONTRIBUTING.md) · [Repository map](docs/repository-layout.md) · [Architecture](architecture/README.md) · [HTTP API](docs/api.md) |
 
 ## Language support
 
@@ -182,19 +181,8 @@ API and Services specification has not been established [3].
 
 ## Project layout
 
-| Path | Responsibility |
-| --- | --- |
-| `cmd/skyview/` | Application entry point |
-| `internal/sysml/` | Partial rendering parser, model representation, diagnostics and source edits |
-| `internal/standards/` | Pinned official validator, library integrity, native project checks |
-| `internal/server/` | HTTP API, workspace storage, history and embedded interface |
-| `web/` | React, TypeScript and Vite frontend |
-| `internal/projects/` | Project directories, archive safety and Git snapshot import |
-| `examples/` | Versioned, embedded example project templates |
-| `workspace/` | Ignored runtime projects and legacy files |
-| `architecture/` | Native project design contract and implementation map |
-| `deployment/` | Go, Docker/Podman and Kubernetes files and guides |
-| `scripts/` | Shared native model validation and export tooling |
+The [repository map](docs/repository-layout.md) identifies the owning code, tests, deployment
+files, and generated assets.
 
 ## Contributing
 
@@ -206,19 +194,13 @@ help us reproduce it. See [how to report a bug](CONTRIBUTING.md#report-a-bug) be
 or follow the [contributor guide](CONTRIBUTING.md) to open a pull request against `main`.
 See the [security policy](SECURITY.md) for private vulnerability reporting.
 
-## Origins
-
-SkyView began as an experiment created by Carl Maier with assistance from a locally hosted language model,
-inspired by a demonstration of SysON. Its continued development aims to combine approachable visual
-modeling with dependable SysML v2 support.
-
-We use AI assistance in ongoing development and documentation. Project maintainers review changes
-and run the project checks before releases.
+SkyView uses AI assistance in development and documentation. The [contributor and agent guide](AGENTS.md)
+defines the project’s engineering guardrails. Maintainers review changes and run project checks before release.
 
 ## License
 
-[MIT](LICENSE), copyright (c) 2026 Carl Maier and Viktor Ingre.
-Bundled dependencies retain their own licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
+SkyView is available under the [MIT License](LICENSE). See the [project credits](CREDITS.md)
+and [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## References
 

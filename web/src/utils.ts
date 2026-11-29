@@ -7,6 +7,7 @@ export function cx(...parts: Array<string | false | null | undefined>): string {
 export function kindLabel(el: SysmlElement): string {
   if (el.kind === 'root') return 'Root'
   if (el.kind === 'package') return 'Package'
+  if (el.kind === 'satisfy' && el.negated) return 'Not satisfy'
   const base = el.kind.charAt(0).toUpperCase() + el.kind.slice(1)
   return el.isDef ? `${base} def` : base
 }
@@ -15,14 +16,17 @@ export function shortKind(el: SysmlElement): string {
   if (el.kind === 'root') return 'root'
   if (el.kind === 'package') return 'pkg'
   if (el.kind === 'connection') return 'conn'
-  if (el.kind === 'satisfy') return 'satisfy'
+  if (el.kind === 'satisfy' && el.negated) return 'not satisfy'
   return el.isDef ? `${el.kind} def` : el.kind
 }
 
 export function kindColor(el: SysmlElement): string {
   const kind = el.kind.replaceAll(' ', '-')
-  return el.isDef ? `var(--keyword-${kind}-def, var(--keyword-${kind}, var(--text-dim)))`
+  const colour = el.isDef ? `var(--keyword-${kind}-def, var(--keyword-${kind}, var(--text-dim)))`
     : `var(--keyword-${kind}, var(--text-dim))`
+  // Palette strokes identify kinds; mix with workbench ink so small labels and
+  // icons also remain readable on dark panels and selected table rows.
+  return `color-mix(in srgb, ${colour} 40%, var(--text) 60%)`
 }
 
 export function byId(model: SysmlModel, id: string | undefined): SysmlElement | undefined {
@@ -313,7 +317,7 @@ export function satisfiesFor(model: SysmlModel, req: SysmlElement): SysmlElement
   const links = model.elements.filter((e) => e.kind === 'satisfy')
   const ids = new Set<string>()
   for (const link of links) {
-    if (link.requirementId === req.id) {
+    if (link.requirementId === req.id && !link.negated) {
       if (link.satisfierId) ids.add(link.satisfierId)
     }
   }
@@ -325,7 +329,11 @@ export function requirementsOf(model: SysmlModel): SysmlElement[] {
 }
 
 export function diagnosticsFor(model: SysmlModel, elementId: string): number {
-  return model.diagnostics.filter((d) => d.elementId === elementId).length
+  return elementDiagnostics(model, elementId).length
+}
+
+export function elementDiagnostics(model: SysmlModel, elementId: string) {
+  return model.diagnostics.filter(diagnostic => diagnostic.elementId === elementId)
 }
 
 export function isRelationship(el: SysmlElement): boolean {

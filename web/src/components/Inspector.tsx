@@ -1,22 +1,31 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import {
   ArrowRight,
-  CircleAlert,
   Code2,
   Link2,
-  Pin,
-  PinOff,
-  Save,
+  PanelBottom,
+  PanelLeft,
+  PanelRight,
+  Square,
   Trash2,
   X,
 } from 'lucide-react'
+import ActionMenu from './ActionMenu'
+import { ElementDiagnostics } from './DiagnosticDetails'
+import EditHistory from './EditHistory'
 import ElementDocumentation from './ElementDocumentation'
+import RevertButton from './RevertButton'
+import SaveButton from './SaveButton'
+import ToolbarButton from './ToolbarButton'
+import TypeReferenceField, { type TypeSource } from './TypeReferenceField'
 import type { ElementPatch } from '../api'
-import type { SysmlElement, SysmlModel } from '../types'
+import { typeText } from '../modelTypes'
+import type { Diagnostic, SysmlElement, SysmlModel } from '../types'
+import useDraftHistory from '../useDraftHistory'
 import {
   byId,
   cx,
-  diagnosticsFor,
+  elementDiagnostics,
   displayName,
   kindColor,
   kindLabel,
@@ -27,50 +36,70 @@ import {
   verificationCasesFor,
 } from '../utils'
 
+const placements = [
+  ['left', 'Dock left', PanelLeft],
+  ['right', 'Dock right', PanelRight],
+  ['bottom', 'Dock below', PanelBottom],
+  ['floating', 'Float', Square],
+] as const
+export type PropertiesPlacement = typeof placements[number][0]
+
 interface Props {
   model: SysmlModel
   element: SysmlElement
-  docked?: boolean
-  onToggleDock?: () => void
+  source?: TypeSource
+  standardsVersion?: string
+  placement?: PropertiesPlacement
+  onPlacementChange?: (placement: PropertiesPlacement) => void
   onClose: () => void
   onPatch: (id: string, patch: ElementPatch) => Promise<boolean | void>
   onDelete: (id: string) => void
   onShowInSource: () => void
+  onShowDiagnostic?: (diagnostic: Diagnostic) => void
   onSelect: (id: string) => void
 }
 
 export default function Inspector({
   model,
   element,
-  docked,
-  onToggleDock,
+  source,
+  standardsVersion,
+  placement = 'left',
+  onPlacementChange,
   onClose,
   onPatch,
   onDelete,
   onShowInSource,
+  onShowDiagnostic,
   onSelect,
 }: Props) {
-  const [name, setName] = useState(element.name)
-  const [type, setType] = useState(element.type ?? '')
-  const [value, setValue] = useState(element.value ?? '')
-  const [doc, setDoc] = useState(element.doc ?? '')
   const [saving, setSaving] = useState(false)
-
-  useEffect(() => {
-    setName(element.name)
-    setType(element.type ?? '')
-    setValue(element.value ?? '')
-    setDoc(element.doc ?? '')
-  }, [element.id, element.name, element.type, element.value, element.doc])
+  const typeSpan = element.spans.type
+  const savedType = useMemo(() => typeText(element, source?.content),
+    [element.type, typeSpan?.start, typeSpan?.end, source?.content])
+  const saved = useMemo(() => ({
+    name: element.name,
+    type: savedType,
+    value: element.value ?? '',
+    doc: element.doc ?? '',
+  }), [element.id, element.name, savedType, element.value, element.doc])
+  const history = useDraftHistory(saved, saving)
+  const { edit } = history
+  const { name, type, value, doc } = history.draft
+  const editField = useCallback((field: keyof typeof saved, text: string) => {
+    edit(field, draft => draft[field] === text ? draft : { ...draft, [field]: text })
+  }, [edit])
+  const editDoc = useCallback((text: string) => editField('doc', text), [editField])
 
   const isSatisfy = element.kind === 'satisfy'
   const isRequirement = element.kind === 'requirement'
   const capabilities = editCapabilities(element)
-  const { name: canName, type: canType, value: canValue, doc: canDoc } = capabilities
+  const { name: canName, value: canValue, doc: canDoc } = capabilities
+  const canType = capabilities.type && !element.isDef
   const constraints = isRequirement ? requirementConstraints(model, element) : []
   const verifications = isRequirement ? verificationCasesFor(model, element) : []
   const hasEndpoints = ['connection', 'dependency', 'flow', 'message', 'succession', 'first'].includes(element.kind)
-  const diagCount = diagnosticsFor(model, element.id)
+  const issues = elementDiagnostics(model, element.id)
   const parent = byId(model, element.parentId)
   const satisfies = useMemo(
     () => (isRequirement ? satisfiesFor(model, element) : []),
@@ -79,7 +108,7 @@ export default function Inspector({
 
   const dirty =
     (canName && name !== element.name) ||
-    (canType && type !== (element.type ?? '')) ||
+    (canType && type !== saved.type) ||
     (canValue && value !== (element.value ?? '')) ||
     (canDoc && doc !== (element.doc ?? ''))
 
@@ -87,7 +116,7 @@ export default function Inspector({
     if (!dirty || saving) return
     const patch: ElementPatch = { id: element.id }
     if (canName && name !== element.name) patch.name = name
-    if (canType && type !== (element.type ?? '')) patch.type = type
+    if (canType && type !== saved.type) patch.type = type
     if (canValue && value !== (element.value ?? '')) patch.value = value
     if (canDoc && doc !== (element.doc ?? '')) patch.doc = doc
     setSaving(true)
@@ -98,10 +127,11 @@ export default function Inspector({
     }
   }
 
-  const dockLabel = docked ? 'Float properties' : 'Dock properties'
+  const PositionIcon = placements.find(([position]) => position === placement)![2]
 
   return (
-    <aside className="inspector" aria-label="Element properties" data-docked={docked || undefined}>
+    <aside id="element-properties" className="inspector" aria-label="Element properties" data-placement={placement}
+      onBlur={history.finishEdit} onKeyDownCapture={history.onKeyDown}>
       <div className="inspector-head">
         <span
           className="kind-dot"
@@ -118,13 +148,25 @@ export default function Inspector({
           <h3>{displayName(element)}</h3>
           <div className="qname">{element.qname || 'root'}</div>
         </div>
-        {onToggleDock && <button type="button" className="icon-button tooltip inspector-pin" onClick={onToggleDock}
-          aria-label="Dock properties" aria-pressed={!!docked} data-tip={dockLabel}>
-          {docked ? <PinOff size={15} aria-hidden="true" /> : <Pin size={15} aria-hidden="true" />}
-        </button>}
+        {onPlacementChange && <ActionMenu label="Properties position" iconOnly className="inspector-position"
+          trigger={<PositionIcon size={15} aria-hidden="true" />}>
+          {placements.map(([position, label, Icon]) =>
+            <button key={position} type="button" aria-pressed={position === placement} onClick={event => {
+              event.currentTarget.closest('details')?.querySelector('summary')?.focus()
+              onPlacementChange(position)
+            }}><Icon size={14} aria-hidden="true" />{label}</button>)}
+        </ActionMenu>}
         <button type="button" className="icon-button tooltip" onClick={onClose} aria-label="Close properties" data-tip="Close properties">
           <X size={15} aria-hidden="true" />
         </button>
+      </div>
+
+      <div className="inspector-toolbar" role="toolbar" aria-label="Element actions">
+        <EditHistory label="Properties edit history" onUndo={history.onUndo} onRedo={history.onRedo}>
+          <RevertButton disabled={!dirty || saving} onClick={() => edit('revert', () => saved)} />
+          <SaveButton disabled={!dirty} saving={saving} onClick={() => void save()} />
+        </EditHistory>
+        <ToolbarButton icon={Code2} label="Show in Code" onClick={onShowInSource} />
       </div>
 
       <div className="inspector-body">
@@ -132,13 +174,9 @@ export default function Inspector({
           <span className="badge badge-kind" style={{ ['--kind-color' as string]: kindColor(element) }}>
             {kindLabel(element)}
           </span>
-          {diagCount > 0 && (
-            <span className="badge badge-warning">
-              <CircleAlert size={10} /> {diagCount} diagnostic{diagCount === 1 ? '' : 's'}
-            </span>
-          )}
           {element.line > 0 && <span className="badge badge-muted">line {element.line}</span>}
         </div>
+        <ElementDiagnostics issues={issues} onOpen={onShowDiagnostic} />
 
         {parent && (
           <div className="field">
@@ -161,7 +199,8 @@ export default function Inspector({
             <input
               className="input"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              disabled={saving}
+              onChange={event => editField('name', event.target.value)}
               spellCheck={false}
               placeholder="SysML identifier"
             />
@@ -169,16 +208,9 @@ export default function Inspector({
         )}
 
         {canType && (
-          <label className="field">
-            <span className="field-label">Type</span>
-            <input
-              className="input mono"
-              value={type}
-              onChange={(e) => setType(e.target.value)}
-              spellCheck={false}
-              placeholder="e.g. AIStack::DGXSpark"
-            />
-          </label>
+          <TypeReferenceField key={JSON.stringify([source?.revision, standardsVersion])}
+            element={element} model={model} value={type} disabled={saving}
+            source={source} standardsVersion={standardsVersion} onChange={text => editField('type', text)} />
         )}
 
         {!canType && element.type && (
@@ -225,7 +257,8 @@ export default function Inspector({
             <input
               className="input mono"
               value={value}
-              onChange={(e) => setValue(e.target.value)}
+              disabled={saving}
+              onChange={event => editField('value', event.target.value)}
               spellCheck={false}
               placeholder='e.g. "EXL3 4 bpw" or 1048576'
             />
@@ -233,7 +266,8 @@ export default function Inspector({
         )}
 
         {(canDoc || element.doc) && (
-          <ElementDocumentation key={element.id} value={doc} onChange={canDoc ? setDoc : undefined} />
+          <ElementDocumentation key={element.id} value={doc} disabled={saving}
+            onChange={canDoc ? editDoc : undefined} />
         )}
 
         {isRequirement && element.docResolved && element.docResolved !== element.doc && (
@@ -328,24 +362,10 @@ export default function Inspector({
 
       </div>
 
-      <div className="inspector-actions">
-        <button className="btn btn-primary" onClick={save} disabled={!dirty || saving}>
-          <Save size={13} /> {saving ? 'Saving…' : 'Save'}
-        </button>
-        <button className="btn" onClick={onShowInSource}>
-          <Code2 size={13} /> Source
-        </button>
-        {capabilities.delete && (
-          <button
-            className="btn btn-danger"
-            style={{ marginLeft: 'auto' }}
-            onClick={() => onDelete(element.id)}
-            title="Delete element"
-          >
-            <Trash2 size={13} />
-          </button>
-        )}
-      </div>
+      {capabilities.delete && <div className="inspector-footer">
+        <ToolbarButton icon={Trash2} label="Delete element" className="inspector-delete" disabled={saving}
+          onClick={() => onDelete(element.id)} />
+      </div>}
     </aside>
   )
 }

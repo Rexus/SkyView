@@ -1,21 +1,19 @@
 import {
   Bell,
   BookOpen,
-  CircleAlert,
   CircleDot,
-  Info,
   Moon,
-  Search,
   Sun,
-  TriangleAlert,
   CircleHelp,
   UserRound,
 } from 'lucide-react'
+import type { ReactNode } from 'react'
 import type { BuildInfo } from '../about'
 import type { Diagnostic } from '../types'
 import { plural } from '../utils'
 import BrandMark, { brandDescription } from './BrandMark'
 import ActionMenu from './ActionMenu'
+import DiagnosticDetails, { diagnosticKinds } from './DiagnosticDetails'
 import UnsavedDot from './UnsavedDot'
 
 interface Props {
@@ -25,19 +23,12 @@ interface Props {
   theme: 'dark' | 'light'
   account?: string
   build?: BuildInfo
-  useMacShortcut: boolean
+  search: ReactNode
   diagnostics: Diagnostic[]
   onToggleTheme: () => void
-  onOpenPalette: () => void
   onOpenHelp: () => void
-  onShowDiagnostic: (line: number) => void
+  onShowDiagnostic: (diagnostic: Diagnostic) => void
 }
-
-const diagnosticKinds = [
-  { severity: 'error', name: 'error', icon: CircleAlert },
-  { severity: 'warning', name: 'warning', icon: TriangleAlert },
-  { severity: 'info', name: 'note', icon: Info },
-] as const
 
 export default function Header(props: Props) {
   const {
@@ -47,10 +38,9 @@ export default function Header(props: Props) {
     theme,
     account,
     build,
-    useMacShortcut,
+    search,
     diagnostics,
     onToggleTheme,
-    onOpenPalette,
     onOpenHelp,
     onShowDiagnostic,
   } = props
@@ -85,12 +75,7 @@ export default function Header(props: Props) {
           {saveLabel}
         </span>}
 
-        <button type="button" className="cmd-trigger" aria-label="Search" aria-haspopup="dialog"
-          aria-keyshortcuts="Control+K Meta+K" onClick={onOpenPalette}>
-          <Search size={15} aria-hidden="true" />
-          <span className="cmd-trigger-label">Search</span>
-          <kbd className="kbd" aria-hidden="true">{useMacShortcut ? '⌘ K' : 'Ctrl K'}</kbd>
-        </button>
+        {search}
 
         <ActionMenu className="header-menu header-issues" label={summary ? `Issues, ${summary}` : 'Issues'} iconOnly
           trigger={<><CircleDot size={16} aria-hidden="true" />{groups.length > 0 && <span className="issue-count"
@@ -99,19 +84,16 @@ export default function Header(props: Props) {
             <strong>Issues</strong>
             {summary && <span>{summary}</span>}
           </div>
-          {groups.length ? <ul className="header-menu-list">
-            {groups.flatMap(({ severity, name, issues, icon: Icon }) => issues.map((issue, index) => (
-              <li key={`${severity}-${index}`}>
-                <button type="button" onClick={() => onShowDiagnostic(issue.line)}>
-                  <Icon className={`diag-icon ${severity}`} size={14} aria-hidden="true" />
-                  <span>
-                    <span className="header-menu-detail">{name}{issue.line > 0 && ` · Line ${issue.line}`}</span>
-                    <span className="header-menu-message">{issue.message}</span>
-                  </span>
-                </button>
-              </li>
-            )))}
-          </ul> : <p className="header-menu-empty">No model issues.</p>}
+          {groups.length ? <>
+            <p className="header-issues-source">SkyView model check · Saved file</p>
+            <ul className="header-menu-list">
+              {groups.flatMap(({ severity, issues }) => issues.map((issue, index) => (
+                <li key={`${severity}-${index}`}>
+                  <DiagnosticDetails diagnostic={issue} onOpen={onShowDiagnostic} />
+                </li>
+              )))}
+            </ul>
+          </> : <p className="header-menu-empty">No model issues.</p>}
         </ActionMenu>
 
         <ActionMenu className="header-menu header-notices" label="Notices" iconOnly

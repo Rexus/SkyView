@@ -25,19 +25,26 @@ var sampleModel = examples.Starter()
 
 // Server is the SkyView HTTP application.
 type Server struct {
-	workspace      string
-	mu             sync.Mutex
-	catalogMu      sync.Mutex
-	projectServers map[string]*Server
-	localProjects  map[string]localProject
-	recursive      bool
-	native         *standards.Runner
+	workspace        string
+	mu               sync.Mutex
+	catalogMu        sync.Mutex
+	projectServers   map[string]*Server
+	localProjects    map[string]localProject
+	recursive        bool
+	native           *standards.Runner
+	standardProfiles map[string]*standards.Runner
+	sourceIndexMu    sync.Mutex
+	renamePreview    *sourceRename
 }
 
 // New creates a server rooted at the given workspace directory. If the
 // workspace has no SysML files, the bundled example sample is seeded.
 func New(workspace string) *Server {
 	s := newServer(workspace, standards.NewRunner(standards.DefaultHome(), os.Getenv("SKYVIEW_SYSML_JAVA")))
+	var err error
+	if s.standardProfiles, err = s.native.LoadProfiles(os.Getenv("SKYVIEW_SYSML_PROFILES")); err != nil {
+		log.Printf("standards bundles: %v", err)
+	}
 	if err := s.ensureWorkspace(); err != nil {
 		log.Printf("workspace: %v", err)
 	}
@@ -58,7 +65,9 @@ func (s *Server) handler(allowCORS bool, mode, account string) http.Handler {
 
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("GET /api/about", aboutHandler(mode, account))
-	mux.HandleFunc("GET /api/standards", s.handleStandardsIdentity)
+	mux.HandleFunc("GET /LICENSE", legalNoticeHandler("LICENSE"))
+	mux.HandleFunc("GET /CREDITS.md", legalNoticeHandler("CREDITS.md"))
+	mux.HandleFunc("GET /api/standards/updates", handleReleaseUpdates)
 	mux.HandleFunc("GET /api/diagram/relationship.css", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		_, _ = w.Write([]byte(views.RelationshipCSS()))

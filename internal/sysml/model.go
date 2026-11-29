@@ -48,6 +48,7 @@ type Element struct {
 	ConstraintRole  string   `json:"constraintRole,omitempty"`
 	ValueID         string   `json:"valueId,omitempty"`
 	Implicit        bool     `json:"implicit,omitempty"`
+	Negated         bool     `json:"negated,omitempty"`
 	ShortName       string   `json:"shortName,omitempty"`
 	ID              string   `json:"id"`
 	Name            string   `json:"name"`

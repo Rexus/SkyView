@@ -8,7 +8,7 @@ npm --prefix web run build
 mkdir -p bin/local
 go build -trimpath -o bin/local/skyview ./cmd/skyview
 bin/local/skyview standards-setup -toolchain "bin/local/sysml-$(bin/local/skyview standards-version)" -cache bin/sysml-downloads
-cp LICENSE THIRD_PARTY_NOTICES.md bin/local/
+cp LICENSE CREDITS.md THIRD_PARTY_NOTICES.md bin/local/
 cp internal/standards/release.json bin/local/standards-release.json
 bin/local/skyview standards-info >/dev/null
 printf 'Local bundle ready: bin/local/skyview\n'

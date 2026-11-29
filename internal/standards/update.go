@@ -66,7 +66,7 @@ func selectRelease(releases []upstreamRelease, channel string) (upstreamRelease,
 	}
 	sort.SliceStable(releases, func(i, j int) bool { return releases[i].Published > releases[j].Published })
 	for _, r := range releases {
-		if r.Draft || (r.Prerelease && channel == "published") || !regexp.MustCompile(`^\d{4}-\d{2}(\.\d+)?$`).MatchString(r.Tag) {
+		if r.Draft || (r.Prerelease && channel == "published") || !bundleTag.MatchString(r.Tag) {
 			continue
 		}
 		spec, status, err := specificationProfile(r.Body)
@@ -84,12 +84,16 @@ func selectRelease(releases []upstreamRelease, channel string) (upstreamRelease,
 }
 
 func githubJSON(ctx context.Context, path string, target any) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/Systems-Modeling/"+path, nil)
+	return githubReleaseJSON(ctx, "Systems-Modeling/"+path, target)
+}
+
+func githubReleaseJSON(ctx context.Context, path string, target any) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/"+path, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "SkyView-standards-build")
+	req.Header.Set("User-Agent", "SkyView-release-discovery")
 	client := &http.Client{Timeout: 60 * time.Second}
 	res, err := client.Do(req)
 	if err != nil {

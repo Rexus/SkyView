@@ -21,20 +21,23 @@ does not run auto layout; other SkyView instances display its saved geometry.
    presentation elements without adding a SysML part. Drag its background to move its contents together.
 3. Open **Settings → Layout properties** and select a box or group on the canvas. The panel follows
    the selection. Use **Layout target** to select another box by name or **Whole view** to edit the
-   outer arrangement, title and owner folder. Choose **Flow**, **Horizontal**, **Vertical** or
-   **Grid** for a container. Flow offers direction and Grid offers columns.
+   outer arrangement, title and owner folder. Choose **Automatic (compact)**, a flow direction
+   (**Top to bottom**, **Bottom to top**, **Left to right**, or **Right to left**), **Single row**,
+   **Single column**, or **Grid**. Grid also offers a column count.
 4. Click the top-right padlock on any box to pin or unpin it. The padlock is open and amber when
    unlocked, and closed and red when locked. A pinned box's position and size stay fixed relative
    to its containing group or the canvas. Pinned groups also preserve their contents. To preserve
    a group's interior while allowing the group to move as a unit, use **Lock contents** in the panel.
    An inherited lock stays in effect while the containing group is locked. Use **Go to locking group**
    to edit that lock. A child can also have its own placement lock.
-5. **Auto layout** arranges unlocked boxes around pinned siblings, starting inside each group. It then
-   sizes and arranges unlocked containers and outside elements. Flow groups connected elements, folds long chains, and favours a
-   square to 4:3 canvas with fewer connector crossings and overlaps. Direction guides the reading
-   order. Horizontal, Vertical and Grid still specify deliberate arrangements. **Arrange contents**
-   applies the selected container
-   locally, then fits its ancestors and surrounding groups while preserving peers' internal layouts.
+5. Use the arrow beside **Auto layout** to choose the whole view's arrangement. The checkmark shows
+   the current choice. Click the wand to arrange unlocked boxes around pinned siblings. This starts
+   inside each group and then sizes and arranges unlocked containers and outside elements. **Automatic (compact)** groups
+   connected elements and folds long chains to favour a square to 4:3 canvas with fewer connector
+   crossings and overlaps. A flow direction places connected, unlocked boxes in that reading
+   direction. Loops and pinned placements can constrain individual connectors. **Arrange contents**
+   applies the selected container's arrangement locally, then fits its ancestors and surrounding
+   groups while preserving peers' internal layouts.
 6. Drag a box to place it. The canvas expands in any direction. A drop that overlaps another box
    or leaves its containing group returns that box to its previous position. Valid layout edits
    are autosaved to a recoverable draft. Select **Undo** in the diagram toolbar
@@ -53,15 +56,23 @@ identify invalid nesting, overlaps, missing identities or detached routes. A fai
 replace the saved file. Saving detects changed source and changed existing view revisions.
 
 The **Diagram view** picker begins with **Model diagram** for the automatic layout and lists saved
-diagrams beneath it. A link with `?view=` opens the named saved diagram directly. The canvas, titled
-frame, native elements and shared keyword colours apply to both.
+diagrams beneath it. In **Model diagram**, choose an arrangement from the arrow beside **Auto layout**,
+then click the wand to arrange and fit the current scope. SkyView remembers the
+applied arrangement for that scope in its model layout metadata and reuses it across projections,
+view switches, and project reopening. Your browser remembers the last open scope for each model in
+each project. Links and tabs for a specific scope open that scope. A link with `?view=` opens the
+named saved diagram directly.
+Dragging a box records a placement step for that model scope and projection. Use **Undo** or
+**Redo** in the diagram toolbar to move the affected boxes back or forward in Diagram or Split.
+Placement history lasts for the workbench session and changes are saved as model layout metadata.
+The canvas, titled frame, native elements and shared keyword colours apply to both.
 
 ## Diagram workspace
 
 Diagram is the initial workspace. The left navigator provides three tabs.
 
 - **Projects** lets you switch, import and export projects and browse model files, views and packages.
-- **Elements** lets you browse or search the open model and inspect its relationships and imports.
+- **Model** lets you browse or search the open model and inspect its relationships and imports.
   Drag a part, item, package or requirement onto the canvas. A saved view places it near the
   drop point in open space. **Add selected to view** is the keyboard alternative for saved views.
   The model diagram positions the card in its native scope and shows that scope on drop.
@@ -74,19 +85,31 @@ same native owner. SkyView writes the connection into the SysML file immediately
 choose **Save views** to keep the resulting connector and other placement changes. Unlock a group
 before adding an internal connector to its layout.
 
+Connectors sharing a native port can meet at one junction. The aligned connector stays straight.
+Nearby branches fan out at progressively steeper angles as their ports move away from that axis.
+Saved diagrams and SVG exports apply this to clear, simple port routes and preserve manually routed
+connectors.
+
+Automatic routing prefers separate lanes for distinct connections, including at adjacent ports.
+Routes between stacked cards can approach a named port from either side. A small gap identifies a
+remaining crossing without a junction.
+
 Choose **Grid** beside **Diagram** to work in the editable model table.
 
-Selecting a native box or connector opens its [properties](viewer-design.md#visual-direction)
-on the right. A presentation boundary has layout settings in the left navigator.
-**Language colours** in Settings is the sole colour editor. Saving a swatch updates all diagram
-views of the model and their exports. Every diagram uses native cards, names and ports. Small saved
-boxes show the detail that fits using the same type sizes as automatic diagrams. Enlarge a box to
-show more compartments. Group boundaries have one consistent visual style.
+Selecting a native box or connector updates the dedicated **Properties** tab when it is open.
+See [element properties](viewer-design.md#visual-direction) for other docking options.
+A presentation boundary has layout settings in the left navigator.
+**Language colours** in Settings is the sole colour editor. Changes preview across Model diagram and
+saved views. **Save colours** applies them to all project diagrams and their exports. The keyword
+tint fills compact native cards and colours the header of cards with detail compartments or nested
+contents. Detail compartments use theme paper.
+Small saved boxes show the detail that fits using the same type sizes as automatic diagrams.
+Enlarge a box to show more compartments. Group boundaries have one consistent visual style.
 
 The palette is optional `skyview.palette.json` at the project root, included in project ZIP exports.
 Use CLI `render -palette skyview.palette.json` for matching offline output when that file exists.
 
-Source and Native check remain available. Pan/zoom, minimap and fit controls are shared. The cursor
+Code and its **Validate project** action remain available. Pan/zoom, minimap and fit controls are shared. The cursor
 shows an open hand for panning, move for movable nodes/frames, a closed hand during dragging,
 a crosshair for connection handles and a pointer for selectable locked children. Header projection diagnostics are not native validation
 results; the footer separately identifies the running official checker release and integrity.
@@ -98,13 +121,16 @@ saved view of that element in the current source, then its resolved type or spec
 with the shortest owner path opens as the overview. Choose from the available diagrams if several
 views share that level. A part without a saved view opens its automatic model scope.
 
-Single-click a diagram in the project tree or picker to browse it. Double-click a part to follow its
-related diagram in a tab. Right-click a model, package, or view in **Projects** and choose **Open in
-new tab** to keep that diagram open. The dot marks an unsaved layout. Switching tabs keeps drafts
+Single-click a model or diagram to browse it in the italic preview tab. The next single-click reuses
+that slot. Double-click a project entry or the preview tab to keep it open. Double-click a part on
+the canvas to keep its related diagram open. **Open in new tab** in **Projects** and **Keep open**
+on the preview tab also keep tabs open. Editing a preview keeps it open automatically.
+**Diagram**, **Split**, and **Code** share the same tabs, and refreshing restores them.
+The dot marks unsaved source or layout changes. Switching tabs keeps diagram drafts
 while you work, including across source files in the same project. **Save views** saves the layouts for
 that source file. **Reset to last save** restores the selected view's reset point. Right-click a tab for **Close**, **Close others**,
 and **Close all**. SkyView asks before a close would discard a draft. The diagram picker and project tree
-can reopen closed diagrams. Source edits in Split stay open while switching diagrams for the same file.
+can reopen closed diagrams. Source edits stay open while switching tabs for the same file in Code or Split.
 
 ### Drawing and export ownership
 
@@ -139,7 +165,7 @@ Version 1 supports flat selections. Version 2 adds nested placement and arrangem
 | `boundaries[]` | Annotation `id`, `label`, optional `kind` (`tier`, `zone`, `network`, `group`), geometry and parent |
 | `origin`, `width`, `height` | View extent. The optional `origin` coordinate pair defaults to `[0, 0]`. |
 | `nodes[].x`, `nodes[].y` and boundary coordinates | Absolute positions, including nested members. Positions may be negative. |
-| `layout` | Local `pattern`, `direction`, `columns`, `gap`, `padding`, `locked`, and `positionLocked`; root settings belong to the view |
+| `layout` | Local `pattern`, `direction`, `columns`, `gap`, `padding`, `locked`, and `positionLocked`. Flow with an omitted direction is compact. Explicit flow directions are `TB`, `BT`, `LR`, and `RL`. |
 | `styles` | File-level named palettes with six-digit hex `fill`, `stroke`, `color` and optional numeric `dash` |
 | `nodes[].style`, `boundaries[].style` | Reference to one named palette |
 | `nodes[].detail` | Native compartment card, drawn by the same definition as an automatic diagram node |

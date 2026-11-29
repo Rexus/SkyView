@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, FileCode2, Folder, Network, PanelsTopLeft } from 'lucide-react'
-import { getFile } from '../api'
+import { ChevronDown, ChevronRight, Ellipsis, FileCode2, Folder, Network, PanelsTopLeft } from 'lucide-react'
+import { downloadUrl, getFile } from '../api'
 import { useModelViews, type ModelViews } from '../modelViews'
-import type { FileInfo, FileResponse, SysmlModel } from '../types'
+import type { FileInfo, FileResponse, SysmlElement, SysmlModel } from '../types'
 import { displayName } from '../utils'
 import { layoutDirty, type LayoutDraft } from '../diagramTabs'
 import UnsavedDot from './UnsavedDot'
 
 export type OpenModel = (file: string, view?: string | null, element?: string, newTab?: boolean) => void
-type ProjectDiagram = { file: string; view?: string; element?: string }
-type ProjectMenu = ProjectDiagram & { x: number; y: number; trigger: HTMLButtonElement }
+type ProjectTarget = { file: string; view?: string; element?: string; modelFile?: boolean }
+type ProjectMenu = ProjectTarget & { x: number; y: number; trigger: HTMLButtonElement }
 
-function tabActions(target: ProjectDiagram, onMenu: (menu: ProjectMenu) => void) {
+function tabActions(target: ProjectTarget, onMenu: (menu: ProjectMenu) => void, open: OpenModel) {
   return {
+    onDoubleClick() {
+      open(target.file, target.view ?? null, target.element, true)
+    },
     onContextMenu(event: MouseEvent<HTMLButtonElement>) {
       event.preventDefault()
       onMenu({ ...target, x: event.clientX, y: event.clientY, trigger: event.currentTarget })
@@ -27,7 +30,7 @@ function tabActions(target: ProjectDiagram, onMenu: (menu: ProjectMenu) => void)
   }
 }
 
-function ModelEntry({ name, path, active, view, views, viewError, draft, sourceDirty, onOpen, onMenu }: {
+function ModelEntry({ name, path, active, view, views, viewError, draft, sourceDirty, onOpen, onMenu, actionsOpen }: {
   name: string
   path: string
   active?: FileResponse
@@ -37,7 +40,8 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
   draft?: LayoutDraft
   sourceDirty: boolean
   onOpen: OpenModel
-  onMenu: (menu: ProjectMenu) => void
+  onMenu: (menu: ProjectMenu | null) => void
+  actionsOpen: boolean
 }) {
   const [open, setOpen] = useState(Boolean(active))
   const [summary, setSummary] = useState<FileResponse>()
@@ -64,10 +68,20 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
       <button type="button" className="project-file explorer-row" title={path}
-        data-active={Boolean(active)} onClick={() => { setOpen(true); onOpen(path) }} {...tabActions({ file: path }, onMenu)}>
+        data-active={Boolean(active)} onClick={() => { setOpen(true); onOpen(path) }}
+        {...tabActions({ file: path, modelFile: true }, onMenu, onOpen)}>
         <FileCode2 size={15} /><span>{name}</span>
         {(sourceDirty || draft) && <UnsavedDot label={sourceDirty && draft ? 'Unsaved source and views'
           : sourceDirty ? 'Unsaved source edits' : 'Unsaved views'} />}
+      </button>
+      <button type="button" className="icon-button project-file-actions" aria-label={`Actions for ${path}`}
+        aria-haspopup="menu" aria-expanded={actionsOpen} title="File actions" onClick={event => {
+          if (actionsOpen) { onMenu(null); return }
+          const trigger = event.currentTarget
+          const bounds = trigger.getBoundingClientRect()
+          onMenu({ file: path, modelFile: true, x: bounds.left, y: bounds.bottom + 4, trigger })
+        }}>
+        <Ellipsis size={14} aria-hidden="true" />
       </button>
     </div>
     {open && <div className="project-tree-level">
@@ -76,12 +90,12 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
           {draft && <UnsavedDot label="Unsaved views" />}
         </summary>
         <div className="project-tree-level">
-          <button type="button" className="explorer-row" onClick={() => onOpen(path)} {...tabActions({ file: path }, onMenu)}
+          <button type="button" className="explorer-row" onClick={() => onOpen(path)} {...tabActions({ file: path }, onMenu, onOpen)}
             aria-current={active && view === null ? 'page' : undefined}><Network size={14} /><span>Model diagram</span></button>
           {availableViews?.map(item => <button type="button" className="explorer-row" key={item.id}
             title={item.owner === '.' ? item.title : item.owner + ' / ' + item.title}
             aria-current={active && view === item.id ? 'page' : undefined}
-            onClick={() => onOpen(path, item.id)} {...tabActions({ file: path, view: item.id }, onMenu)}>
+            onClick={() => onOpen(path, item.id)} {...tabActions({ file: path, view: item.id }, onMenu, onOpen)}>
             <PanelsTopLeft size={14} /><span>{item.title}</span>
             {layoutDirty(draft, item.id) && <UnsavedDot label="Unsaved view" />}
           </button>)}
@@ -89,16 +103,40 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
           {!availableViews && !catalogError && <p className="explorer-message">Loading saved views…</p>}
         </div>
       </details>
-      {model && <Packages model={model} file={path} onPick={id => onOpen(path, null, id)} onMenu={onMenu} />}
+      {model && <Packages model={model} file={path} onOpen={onOpen} onMenu={onMenu} />}
       {error && !model && <p className="explorer-message" role="status">{error}</p>}
     </div>}
   </div>
 }
 
-function Packages({ model, file, onPick, onMenu }: {
+function PackageEntry({ element, file, onOpen, onMenu, children }: {
+  element: SysmlElement
+  file: string
+  onOpen: OpenModel
+  onMenu: (menu: ProjectMenu) => void
+  children?: ReactNode[]
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const name = displayName(element)
+  return <>
+    <div className="model-tree-line package-tree-line">
+      {!!children?.length && <button type="button" className="tree-toggle" aria-expanded={expanded}
+        aria-label={(expanded ? 'Collapse ' : 'Expand ') + name} onClick={() => setExpanded(value => !value)}>
+        {expanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+      </button>}
+      <button type="button" className="explorer-row" title={element.qname}
+        onClick={() => onOpen(file, null, element.id)} {...tabActions({ file, element: element.id }, onMenu, onOpen)}>
+        <Folder size={14} aria-hidden="true" /><span>{name}</span>
+      </button>
+    </div>
+    {expanded && <div className="project-tree-level">{children}</div>}
+  </>
+}
+
+function Packages({ model, file, onOpen, onMenu }: {
   model: SysmlModel
   file: string
-  onPick: (id: string) => void
+  onOpen: OpenModel
   onMenu: (menu: ProjectMenu) => void
 }) {
   const map = new Map<string, typeof model.elements>()
@@ -110,15 +148,10 @@ function Packages({ model, file, onPick, onMenu }: {
     else map.set(parent, [element])
   }
   function rows(parent: string): ReactNode[] | undefined {
-    return map.get(parent)?.map(element => {
-      const children = rows(element.id)
-      const pick = <button type="button" key={element.id} className="explorer-row" title={element.qname}
-        onClick={() => onPick(element.id)} {...tabActions({ file, element: element.id }, onMenu)}><Folder size={14} /><span>{displayName(element)}</span></button>
-      return children?.length ? <details key={element.id}>
-        <summary className="explorer-row" title={element.qname}>{displayName(element)}</summary>
-        <div className="project-tree-level">{pick}{children}</div>
-      </details> : pick
-    })
+    return map.get(parent)?.map(element =>
+      <PackageEntry key={element.id} element={element} file={file} onOpen={onOpen} onMenu={onMenu}>
+        {rows(element.id)}
+      </PackageEntry>)
   }
   const packages = rows(model.rootId)
   return packages?.length ? <details open>
@@ -146,7 +179,8 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
     if (!menu) return
     menuRef.current?.querySelector('button')?.focus()
     const outside = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenu(null)
+      const target = event.target as Node
+      if (!menuRef.current?.contains(target) && !menu.trigger.contains(target)) setMenu(null)
     }
     const escape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return
@@ -175,19 +209,24 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
         const path = prefix + name
         return <ModelEntry key={path} name={name} path={path} active={file?.name === path ? file : undefined}
           view={view} views={views} viewError={viewError} draft={layoutDrafts?.[path]}
-          sourceDirty={sourceDirtyFile === path} onOpen={onOpen} onMenu={setMenu} />
+          sourceDirty={sourceDirtyFile === path} onOpen={onOpen} onMenu={setMenu}
+          actionsOpen={Boolean(menu?.modelFile && menu.file === path)} />
       })}
     </>
   }
   return <section className="project-tree" aria-label="Project map">
     <div className="project-tree-heading"><h3 className="pane-heading">Project map</h3>{actions}</div>
     {files.length ? rowsAt('') : <p className="explorer-message">No models in this project.</p>}
-    {menu && createPortal(<div ref={menuRef} className="diagram-tab-menu project-tab-menu" role="menu" aria-label="Project diagram actions"
-      style={{ left: Math.max(4, Math.min(menu.x, window.innerWidth - 168)), top: Math.max(4, Math.min(menu.y, window.innerHeight - 45)) }}>
+    {menu && createPortal(<div ref={menuRef} className="diagram-tab-menu project-tab-menu" role="menu"
+      aria-label={menu.modelFile ? 'File actions' : 'Project diagram actions'}
+      style={{ left: Math.max(4, Math.min(menu.x, window.innerWidth - 168)),
+        top: Math.max(4, Math.min(menu.y, window.innerHeight - (menu.modelFile ? 74 : 45))) }}>
       <button type="button" role="menuitem" onClick={() => {
         setMenu(null)
         onOpen(menu.file, menu.view ?? null, menu.element, true)
       }}>Open in new tab</button>
+      {menu.modelFile && <a role="menuitem" href={downloadUrl(menu.file)} download={menu.file.split('/').at(-1)}
+        onClick={() => { setMenu(null); menu.trigger.focus() }}>Download .sysml</a>}
     </div>, document.body)}
   </section>
 }

@@ -8,6 +8,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react'
+import ToolbarButton from './ToolbarButton'
 import type { ElementPatch } from '../api'
 import type { SysmlElement, SysmlModel } from '../types'
 import {
@@ -90,48 +91,44 @@ export default function GridEditor(props: Props) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
 
+  const elements = useMemo(() => model.elements.filter(e => e.kind !== 'root'), [model])
   const rows = useMemo(() => {
-    const all = model.elements.filter((e) => e.kind !== 'root')
-    return all.filter((el) => {
+    return elements.filter((el) => {
       if (!matchesFilter(el, filter)) return false
       if (!query.trim()) return true
       return score(query, `${el.name} ${el.qname} ${el.kind} ${el.type ?? ''} ${el.doc ?? ''}`) > 0
     })
-  }, [model, query, filter])
+  }, [elements, query, filter])
 
   return (
     <>
-      <div className="view-toolbar">
+      <div className="view-toolbar grid-toolbar" role="group" aria-label="Grid controls">
         {props.historyControls}
+        <ToolbarButton icon={Plus} label="Add element" onClick={() => onAddElement(selectedId ?? undefined)} />
+        <ToolbarButton icon={Link2} label="Add connection" onClick={() => onAddConnection(selectedId ?? undefined)} />
+        <ToolbarButton icon={CheckCheck} label="Add satisfaction link" onClick={() => onAddSatisfy()} />
+        <div className="grow" />
         <div className="toolbar-search">
           <Search size={13} />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search elements, types, docs…"
+            aria-label="Search model grid"
             spellCheck={false}
           />
         </div>
-        <select className="select input-sm" style={{ width: 160 }} value={filter} onChange={(e) => setFilter(e.target.value)}>
+        <select className="select input-sm" aria-label="Filter by element kind"
+          value={filter} onChange={(e) => setFilter(e.target.value)}>
           {kindFilters.map((f) => (
             <option key={f.value} value={f.value}>
               {f.label}
             </option>
           ))}
         </select>
-        <div className="grow" />
-        <span style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-          {rows.length} of {model.elements.length - 1}
+        <span className="grid-count">
+          {rows.length} of {elements.length}
         </span>
-        <button className="btn btn-sm" onClick={() => onAddConnection(selectedId ?? undefined)}>
-          <Link2 size={13} /> Connection
-        </button>
-        <button className="btn btn-sm" onClick={() => onAddSatisfy()}>
-          <CheckCheck size={13} /> Satisfy
-        </button>
-        <button className="btn btn-sm btn-primary" onClick={() => onAddElement(selectedId ?? undefined)}>
-          <Plus size={13} /> Element
-        </button>
       </div>
 
       <div className="grid-wrap">
@@ -283,7 +280,7 @@ function GridRow({
           <button
             className="icon-button row-action"
             style={{ width: 24, height: 24 }}
-            title="Show in source"
+            title="Show in Code"
             onClick={(e) => {
               e.stopPropagation()
               onShowInSource(el.line)

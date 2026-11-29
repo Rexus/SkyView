@@ -7,11 +7,15 @@ import type {
 } from './types'
 
 import type { DiagramPortConnection } from './diagramConnections'
+import type { SourceIndex, SourceLocation, SourceRenamePreview } from './sourceIntelligence'
+import type { LayoutChoice } from './flowLayout'
+import type { StandardsBundle } from './standards'
 
 const selection = new URLSearchParams(location.search)
 export const WORKSPACE_ID = selection.get('workspace') || 'default'
 export const PROJECT_ID = selection.get('project') ?? (WORKSPACE_ID === 'default' ? 'workspace' : '')
 export const API_BASE = `/api/projects/${encodeURIComponent(PROJECT_ID)}`
+export const PALETTE_PREVIEW_HEADER = 'SkyView-Preview-Palette'
 
 class ApiError extends Error {
   diagnostics?: unknown
@@ -47,13 +51,88 @@ export async function listFiles(): Promise<FileInfo[]> {
   return data.files ?? []
 }
 
-export function getFile(name: string): Promise<FileResponse> {
-  return request<FileResponse>(`/files/${encodeURIComponent(name)}`)
+export function getFile(name: string, signal?: AbortSignal): Promise<FileResponse> {
+  return request<FileResponse>(`/files/${encodeURIComponent(name)}`, { signal })
 }
 
-export function saveFile(name: string, content: string): Promise<FileResponse> {
+export function getSourceIndex(name: string, content: string, signal: AbortSignal): Promise<SourceIndex> {
+  return retrySourceIndex(() => request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
+    method: 'POST', body: JSON.stringify({ content }), signal,
+  }), signal)
+}
+
+export interface LibraryCatalog {
+  release: string
+  specification: string
+  specificationStatus: string
+  commit: string
+  bundle: StandardsBundle
+  files: string[]
+  error?: string
+}
+
+export async function getLibraryCatalog(signal: AbortSignal): Promise<LibraryCatalog> {
+  const response = await fetch(`${PROJECT_ID ? API_BASE : '/api'}/standards/libraries`, { signal })
+  if (!response.ok) throw new Error('Standard libraries could not be loaded.')
+  return response.json()
+}
+
+export function getLibrarySourceIndex(file: string, signal: AbortSignal): Promise<SourceIndex> {
+  return retrySourceIndex(async () => {
+    const response = await fetch(`${PROJECT_ID ? API_BASE : '/api'}/standards/library-index?file=${encodeURIComponent(file)}`, { signal })
+    const body = await response.json()
+    if (!response.ok) throw new ApiError(body.error ?? 'Library references are unavailable.', response.status)
+    return body
+  }, signal)
+}
+
+async function retrySourceIndex(load: () => Promise<SourceIndex>, signal: AbortSignal) {
+  // A saved index may still be running after the original editor was closed.
+  const retryUntil = Date.now() + 120_000
+  for (;;) {
+    signal.throwIfAborted()
+    try { return await load() }
+    catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 429 || Date.now() >= retryUntil) throw error
+      signal.throwIfAborted()
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(wake, 1000)
+        function wake() {
+          clearTimeout(timer)
+          signal.removeEventListener('abort', wake)
+          resolve()
+        }
+        signal.addEventListener('abort', wake, { once: true })
+      })
+    }
+  }
+}
+
+export function previewSourceRename(file: string, revision: string, line: number, column: number, name: string, signal: AbortSignal) {
+  return request<SourceRenamePreview>(`/files/${encodeURIComponent(file)}/rename-preview`, {
+    method: 'POST', headers: { 'If-Match': revision }, body: JSON.stringify({ line, column, name }), signal,
+  })
+}
+
+export function applySourceRename(file: string, token: string) {
+  return request<FileResponse>(`/files/${encodeURIComponent(file)}/rename`, { method: 'POST', body: JSON.stringify({ token }) })
+}
+
+export async function readReferenceSource(location: SourceLocation, signal: AbortSignal): Promise<string> {
+  if (!location.library) {
+    const result = await request<{ content: string }>(`/files/${encodeURIComponent(location.file)}/readonly-source`, { signal })
+    return result.content
+  }
+  const response = await fetch(`${PROJECT_ID ? API_BASE : '/api'}/standards/library?file=${encodeURIComponent(location.file)}`, { signal })
+  const result = await response.json() as { error?: string; content?: string }
+  if (!response.ok || result.content === undefined) throw new Error(result.error ?? 'Library source is unavailable')
+  return result.content
+}
+
+export function saveFile(name: string, content: string, revision?: string): Promise<FileResponse> {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}`, {
     method: 'PUT',
+    headers: revision ? { 'If-Match': revision } : undefined,
     body: JSON.stringify({ content }),
   })
 }
@@ -143,19 +222,39 @@ export function addSatisfy(name: string, link: NewSatisfy): Promise<FileResponse
   })
 }
 
-export function getLayout(name: string): Promise<LayoutFile> {
+const layoutWrites = new Map<string, Promise<void>>()
+
+export async function getLayout(name: string): Promise<LayoutFile> {
+  await layoutWrites.get(name)?.catch(() => {})
   return request<LayoutFile>(`/files/${encodeURIComponent(name)}/layout`)
 }
 
+function writeLayout(name: string, init: RequestInit): Promise<void> {
+  const previous = layoutWrites.get(name) ?? Promise.resolve()
+  const write = previous.catch(() => {}).then(() => request<void>(`/files/${encodeURIComponent(name)}/layout`, init))
+  layoutWrites.set(name, write)
+  const clear = () => { if (layoutWrites.get(name) === write) layoutWrites.delete(name) }
+  void write.then(clear, clear)
+  return write
+}
+
+export function rememberLayoutArrangement(name: string, scope: string, arrangement: LayoutChoice): Promise<void> {
+  return writeLayout(name, {
+    method: 'PATCH',
+    body: JSON.stringify({ scope, arrangement: { ...arrangement, pattern: arrangement.pattern ?? 'flow' } }),
+    keepalive: true,
+  })
+}
+
 export function putLayout(name: string, layout: LayoutFile): Promise<void> {
-  return request<void>(`/files/${encodeURIComponent(name)}/layout`, {
+  return writeLayout(name, {
     method: 'PUT',
     body: JSON.stringify(layout),
   })
 }
 
-export function getHistory(name: string): Promise<Revision[]> {
-  return request<{ revisions: Revision[] }>(`/files/${encodeURIComponent(name)}/history`).then(
+export function getHistory(name: string, signal?: AbortSignal): Promise<Revision[]> {
+  return request<{ revisions: Revision[] }>(`/files/${encodeURIComponent(name)}/history`, { signal }).then(
     (d) => d.revisions ?? [],
   )
 }

@@ -9,6 +9,11 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		method, path string
 		handle       func(*Server, http.ResponseWriter, *http.Request)
 	}{
+		{"GET", "/standards", (*Server).handleStandardsIdentity},
+		{"PUT", "/standards", (*Server).handleSelectStandards},
+		{"GET", "/standards/libraries", (*Server).handleLibraryCatalog},
+		{"GET", "/standards/library", (*Server).handleReadLibrarySource},
+		{"GET", "/standards/library-index", (*Server).handleLibrarySourceIndex},
 		{"GET", "/files", (*Server).handleListFiles},
 		{"POST", "/files", (*Server).handleCreateFile},
 		{"GET", "/files/{name}", (*Server).handleGetFile},
@@ -17,6 +22,10 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		{"GET", "/files/{name}/download", (*Server).handleDownloadFile},
 		{"POST", "/files/{name}/validate", (*Server).handleValidate},
 		{"POST", "/files/{name}/validate-native", (*Server).handleValidateNative},
+		{"POST", "/files/{name}/source-index", (*Server).handleSourceIndex},
+		{"POST", "/files/{name}/rename-preview", (*Server).handleSourceRenamePreview},
+		{"POST", "/files/{name}/rename", (*Server).handleApplySourceRename},
+		{"GET", "/files/{name}/readonly-source", (*Server).handleReadProjectKerML},
 		{"POST", "/files/{name}/element", (*Server).handleAddElement},
 		{"PATCH", "/files/{name}/element", (*Server).handlePatchElement},
 		{"DELETE", "/files/{name}/element", (*Server).handleDeleteElement},
@@ -25,6 +34,7 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		{"GET", "/files/{name}/diagram/nodes", (*Server).handleDiagramNodes},
 		{"GET", "/files/{name}/layout", (*Server).handleGetLayout},
 		{"PUT", "/files/{name}/layout", (*Server).handlePutLayout},
+		{"PATCH", "/files/{name}/layout", (*Server).handlePatchLayoutArrangement},
 		{"GET", "/files/{name}/history", (*Server).handleHistory},
 		{"POST", "/files/{name}/restore", (*Server).handleRestore},
 		{"GET", "/files/{name}/views", (*Server).handleViews},

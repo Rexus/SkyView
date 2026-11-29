@@ -52,7 +52,8 @@ func validArrangement(a *Arrangement) bool {
 		return true
 	}
 	return (a.Pattern == "" || a.Pattern == "flow" || a.Pattern == "horizontal" || a.Pattern == "vertical" || a.Pattern == "grid") &&
-		(a.Direction == "" || a.Direction == "LR" || a.Direction == "TB") && a.Columns >= 0 && a.Columns <= 20 &&
+		(a.Direction == "" || a.Direction == "LR" || a.Direction == "RL" || a.Direction == "TB" || a.Direction == "BT") &&
+		a.Columns >= 0 && a.Columns <= 20 &&
 		finite(a.Gap) && a.Gap >= 0 && a.Gap <= 200 && finite(a.Padding) && a.Padding >= 0 && a.Padding <= 100
 }
 

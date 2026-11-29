@@ -5,6 +5,16 @@ import type { Diagnostic } from './types'
 
 export const normalizeSource = (source: string) => source.replace(/\r\n?/g, '\n')
 
+export type SavedDiagnosticFocus = { file: string; revision: string; diagnostic: Diagnostic }
+
+export function savedDiagnosticRange(content: string, diagnostic: Diagnostic) {
+  const [marker] = editorDiagnostics(content, [diagnostic])
+  return {
+    from: normalizeSource(content.slice(0, marker.from)).length,
+    to: normalizeSource(content.slice(0, marker.to)).length,
+  }
+}
+
 // Remove old markers in the same transaction as the edit, before revalidation.
 export const clearEditedDiagnostics = EditorState.transactionExtender.of(tr =>
   tr.docChanged ? { effects: setDiagnosticsEffect.of([]) } : null,
@@ -38,7 +48,7 @@ export function editorDiagnostics(source: string, diagnostics: Diagnostic[]): Ma
     }
     return {
       from, to, severity: d.severity, source: d.source ?? 'SkyView projection',
-      message: d.message + (d.hint ? `\n\nSuggested fix: ${d.hint}` : ''),
+      message: d.message + (d.hint ? `\n\nNext step: ${d.hint}` : ''),
     }
   })
 }

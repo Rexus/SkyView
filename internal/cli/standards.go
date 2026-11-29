@@ -27,6 +27,7 @@ func runStandards(args []string, out, errOut io.Writer) error {
 	strictLibrary := f.Bool("strict-library", false, "also fail on constraint defects inherited from official libraries")
 	channel := f.String("channel", "published", "build update: published, latest (including previews), or locked (offline)")
 	lock := f.String("lock", "internal/standards/release.json", "version lock to update during a source build")
+	profileLock := f.String("profile-lock", "", "trusted additional release lock (setup only, requires -toolchain)")
 	report := f.String("report", "", "write the current attempt as JSON, including failed attempts")
 	if e := f.Parse(args[1:]); e != nil {
 		if e == flag.ErrHelp {
@@ -51,11 +52,22 @@ func runStandards(args []string, out, errOut io.Writer) error {
 		return nil
 	}
 	if args[0] == "standards-setup" {
-		result := standards.Result{Status: "running", Release: standards.Pinned(), Diagnostics: []standards.Diagnostic{}}
+		release := standards.Pinned()
+		if *profileLock != "" {
+			if *home == standards.DefaultHome() {
+				return fmt.Errorf("additional release setup requires a separate -toolchain directory")
+			}
+			var err error
+			release, err = standards.ReadProfileLock(*profileLock)
+			if err != nil {
+				return err
+			}
+		}
+		result := standards.Result{Status: "running", Release: release, Diagnostics: []standards.Diagnostic{}}
 		if e := emitReport(*report, result, nil); e != nil {
 			return e
 		}
-		e := standards.Install(context.Background(), *home, *cache, errOut)
+		e := standards.InstallRelease(context.Background(), release, *home, *cache, errOut)
 		result.Status = "passed"
 		if e != nil {
 			result.Status = "unavailable"

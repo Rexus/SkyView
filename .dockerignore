@@ -15,6 +15,7 @@ flake.nix
 flake.lock
 **/AGENTS.md
 **/agents.md
+**/AGENTS.local.md
 **/.env
 result
 result-*

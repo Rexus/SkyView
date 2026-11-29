@@ -1,32 +1,34 @@
 import { useEffect, useMemo, useState, type ReactNode, type DragEvent } from 'react'
 import {
-  Box,
-  Layers,
-  Folder,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  CircleCheck,
+  ListTree,
   Search,
   X,
 } from 'lucide-react'
 import type { SysmlElement, SysmlModel } from '../types'
 import { PROJECT_ID } from '../api'
 import { canPlaceElement, startElementDrag } from '../elementDrag'
+import ModelKindIcon from './ModelKindIcon'
+import { diagnosticKind } from './DiagnosticDetails'
 import {
   ancestors,
   childrenOf,
   cx,
-  diagnosticsFor,
+  elementDiagnostics,
   displayName,
   isContainer,
-  kindColor,
+  kindLabel,
   score,
 } from '../utils'
 
 interface Props {
   partsOnly?: boolean
   canDrag?: boolean
+  diagramElementIds?: ReadonlySet<string>
   controls?: ReactNode
   model: SysmlModel | null
   fileKey: string
@@ -34,7 +36,9 @@ interface Props {
   onSelect: (id: string) => void
 }
 
-export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnly = false, controls, canDrag }: Props) {
+const partTreeKinds = new Set(['root', 'package', 'part', 'item'])
+
+export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnly = false, controls, canDrag, diagramElementIds }: Props) {
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const root = model?.elements.find((e) => e.kind === 'root')
@@ -70,6 +74,23 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
       .slice(0, 120)
   }, [model, query, partsOnly])
 
+  const branchesInView = useMemo(() => {
+    const branches = new Set<string>()
+    if (!model || !diagramElementIds?.size) return branches
+
+    const parents = new Map(model.elements
+      .filter(element => !partsOnly || partTreeKinds.has(element.kind))
+      .map(element => [element.id, element.parentId]))
+    for (const id of diagramElementIds) {
+      let parent = parents.get(id)
+      while (parent && parents.has(parent) && !branches.has(parent)) {
+        branches.add(parent)
+        parent = parents.get(parent)
+      }
+    }
+    return branches
+  }, [model, diagramElementIds, partsOnly])
+
   const toggle = (id: string) => {
     setExpanded((prev) => {
       const next = new Set(prev)
@@ -96,18 +117,23 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
     }),
   } : {}
 
-  function renderNode(el: SysmlElement, depth: number) {
-    if (partsOnly && !['root', 'package', 'part', 'item'].includes(el.kind)) return null
-    const kids = childrenOf(model!, el.id).filter(e => !partsOnly || ['package', 'part', 'item'].includes(e.kind))
+  function renderRow(el: SysmlElement, paddingLeft: number, hasKids = false) {
     const open = expanded.has(el.id)
-    const hasKids = kids.length > 0
-    const diag = diagnosticsFor(model!, el.id)
+    const issues = elementDiagnostics(model!, el.id)
+    const firstIssue = issues.find(issue => issue.severity === 'error') ??
+      issues.find(issue => issue.severity === 'warning') ?? issues[0]
+    const kind = firstIssue && diagnosticKind(firstIssue)
+    const shown = diagramElementIds?.has(el.id) && 'Shown in the current diagram'
+    const containsShown = hasKids && !open && branchesInView.has(el.id) && 'Contains elements shown in the current diagram'
+    const description = [shown, containsShown, kind && `${kind.name}: ${firstIssue.message}`]
+      .filter(Boolean).join('. ')
     return (
-      <div key={el.id}>
         <div
+          key={el.id}
           className={cx('tree-row', el.id === selectedId && 'selected')}
-          style={{ paddingLeft: 4 + depth * 13 }}
-          role="button" tabIndex={0}
+          style={{ paddingLeft }}
+          role="button" tabIndex={0} aria-pressed={el.id === selectedId}
+          aria-description={description || undefined}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(el.id) } }}
           onClick={() => onSelect(el.id)}
           title={el.qname}
@@ -120,18 +146,32 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
               toggle(el.id)
             }}>{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button>
             : <span className="twisty" />}
-          <span className="tree-kind" style={{ color: kindColor(el) }}>{el.kind === 'package' || el.kind === 'root' ? <Folder size={14} /> : el.isDef ? <Layers size={14} /> : <Box size={14} />}</span>
+          <ModelKindIcon element={el} />
           <span className="label">
             {displayName(el)}
-            {el.kind !== 'root' && <span className="tree-keyword">«{el.kind}{el.isDef && el.kind !== 'package' ? ' def' : ''}»</span>}
+            {el.kind !== 'root' && <span className="tree-keyword">«{kindLabel(el).toLowerCase()}»</span>}
           </span>
-          {diag > 0 && (
-            <span className="row-badge" style={{ color: 'var(--warning)' }} title={`${diag} diagnostics`}>
-              !
+          {(shown || containsShown) && <span className="tree-diagram-status" aria-hidden="true">
+            {containsShown && <span className="tree-contains-in-view" title={containsShown}><ListTree size={14} /></span>}
+            {shown && <span className="tree-in-view" title={shown}><CircleCheck size={13} /></span>}
+          </span>}
+          {kind && (
+            <span className={`row-badge diag-icon ${firstIssue.severity}`} title={`${firstIssue.message} · Select to see details`} aria-hidden="true">
+              <kind.icon size={13} />
+              {issues.length > 1 && <span>{issues.length}</span>}
             </span>
           )}
         </div>
-        {open && kids.map((child) => renderNode(child, depth + 1))}
+    )
+  }
+
+  function renderNode(el: SysmlElement, depth: number) {
+    if (partsOnly && !partTreeKinds.has(el.kind)) return null
+    const kids = childrenOf(model!, el.id).filter(e => !partsOnly || partTreeKinds.has(e.kind))
+    return (
+      <div key={el.id}>
+        {renderRow(el, 4 + depth * 13, kids.length > 0)}
+        {expanded.has(el.id) && kids.map(child => renderNode(child, depth + 1))}
       </div>
     )
   }
@@ -168,27 +208,7 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
         {model && !root && <div className="tree-empty">No root element found.</div>}
         {model && root && !query && childrenOf(model, root.id).map(element => renderNode(element, 0))}
         {model && query && results.length === 0 && <div className="tree-empty">No matches for “{query}”.</div>}
-        {model &&
-          query &&
-          results.map(({ el }) => (
-            <div
-              key={el.id}
-              className={cx('tree-row', el.id === selectedId && 'selected')}
-              style={{ paddingLeft: 6 }}
-              role="button" tabIndex={0}
-          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(el.id) } }}
-          onClick={() => onSelect(el.id)}
-              title={el.qname}
-              {...dragProps(el)}
-            >
-              <span className="twisty" />
-              <span className="tree-kind" style={{ color: kindColor(el) }}>{el.kind === 'package' || el.kind === 'root' ? <Folder size={14} /> : el.isDef ? <Layers size={14} /> : <Box size={14} />}</span>
-              <span className="label">
-                {displayName(el)}
-                <span className="tree-keyword">{el.kind}</span>
-              </span>
-            </div>
-          ))}
+        {model && query && results.map(({ el }) => renderRow(el, 6))}
       </div>
 
     </aside>
