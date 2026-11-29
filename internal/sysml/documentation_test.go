@@ -42,3 +42,31 @@ func TestDocumentationLegacyAndAuthoredFormatting(t *testing.T) {
 		}
 	}
 }
+
+func TestNamedDocumentationAndTextOnlyConstraint(t *testing.T) {
+	const source = "package Review { requirement evidence {\n" +
+		"  doc <'REV'> SatisfactionReview locale \"en\" /* Review notes. */\n" +
+		"  require constraint { doc /* Clients shall verify artifacts before use. */ }\n" +
+		"} }"
+	model := Parse(source)
+	requirement := model.Element("Review::evidence")
+	if requirement == nil || requirement.Doc != "Review notes." || len(requirement.Children) != 1 {
+		t.Fatalf("incorrect requirement projection: %+v", requirement)
+	}
+	constraint := model.Element(requirement.Children[0])
+	if constraint == nil || constraint.Kind != "constraint" || constraint.Doc == "" || constraint.Expression != "" {
+		t.Fatalf("incorrect constraint projection: %+v", constraint)
+	}
+	if len(model.Diagnostics) != 1 || model.Diagnostics[0].Severity != SeverityInfo ||
+		model.Diagnostics[0].ElementID != constraint.ID || model.Diagnostics[0].Hint == "" {
+		t.Fatalf("expected a single actionable note: %+v", model.Diagnostics)
+	}
+	if d := model.Diagnostics[0]; d.Range == nil || source[d.Range.Start:d.Range.End] != "doc" {
+		t.Fatalf("incorrect note range: %+v", d)
+	}
+	edited, err := SetDoc(source, model, requirement.ID, "Updated review.")
+	if err != nil || !strings.Contains(edited, "doc <'REV'> SatisfactionReview locale \"en\"") ||
+		Parse(edited).Element(requirement.ID).Doc != "Updated review." {
+		t.Fatalf("editing did not preserve documentation identity and locale: %v\n%s", err, edited)
+	}
+}

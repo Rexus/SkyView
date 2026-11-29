@@ -47,12 +47,12 @@ Type `::` for members of an indexed namespace or type. Type `.` after a resolved
 its indexed members and the members of its declared type. The editor highlights resolved occurrences
 of the symbol at the caret, including its declaration when the declaration is in that file.
 The native index uses the active draft and the saved sources in the rest of the project.
-The **Indexing references…** notice above the editor shows when the official checker is preparing links.
+The **Indexing references…** notice above the editor appears when preparing links takes more than a moment.
 Under **Validation**, enable **Wait for reference index** to show Code or Split after links are
 ready. Choose **Open Code now** to keep working while the index runs. Switching away from Code
-keeps an in-progress saved-file index available when you return. SkyView reuses recent indexes
-when the complete source snapshot and verified bundle match. Editing a dependency requires a
-fresh index, even when the open file has not changed.
+keeps an in-progress saved-file index available when you return. Saved project indexes survive
+page refreshes and app restarts. SkyView rebuilds an index when the source snapshot, standards
+bundle or index format changes. Unsaved drafts are indexed in memory.
 
 Under **Projects → Standards & libraries**, browse or search the pinned release outside the project
 file tree. You can open KerML Kernel libraries, SysML Systems and Domain libraries, and their
@@ -77,6 +77,15 @@ to run either check on demand.
 - **Validate project** uses the pinned official SysML v2 and KerML checker on the whole project,
   including the draft in the editor. Use it to check language rules and references across files.
 
+The **Validation** icon shows the official check status. Amber means a check is needed or unavailable,
+blue means it is running, green means it passed, and red means it found issues. Editing the draft
+clears the result. Hover over the icon for the current status.
+
+- Select a marked element in **Model** to see the saved model check's message and guidance in its
+  metadata. The same details appear in **Properties** and the header's **Issues** menu. Select the
+  line and column to open the marked source in **Code**.
+- A text-only constraint is valid SysML. SkyView shows a note when it sees documentation without
+  an explicit Boolean expression. Add an expression if the constraint needs to be evaluated.
 - Errors and warnings underline the affected text and appear in the gutter and scrollbar overview.
 - Hover over the marked text or gutter marker for the reason and a suggested fix when available.
 - Click a diagnostic row or scrollbar marker to select its exact source range. **F8** moves to the next diagnostic;

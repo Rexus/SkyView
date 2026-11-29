@@ -96,19 +96,28 @@ Model diagrams store the manual route with their positions. Choose **… → Res
 and routes** to reuse that layout. In saved views, use **Save views** to publish route edits.
 A thin titled frame follows the
 canvas and identifies the displayed scope. Presentation boundaries inside the frame group selected
-elements. The left navigator puts **Projects**, **Elements** and, by default, **Properties**
-before **Settings**. Select an entry in **Elements** to highlight it and see its read-only metadata below
+elements. The left navigator puts **Projects**, **Model** and, by default, **Properties**
+before **Settings**. Select an entry in **Model** to highlight it and see its read-only metadata below
 the tree. The panel shows the element kind, owner, type and source location when available.
 Open **Properties** to edit the selected element's name, documentation and other supported fields.
-**Save** writes those edits to the SysML source. Use **Properties
+Its top toolbar groups **Undo**, **Redo**, **Save**, and **Show in Code**. Undo and redo follow the
+order of draft edits across fields, including Markdown while Preview is open. **Save** writes the
+draft to the SysML source. Use the workbench's model history for saved edits. **Delete element**
+is in the lower-right corner of Properties. Use **Properties
 position** to move it to the right, below the workbench, or into a floating panel. SkyView remembers
 the position. **Element properties** in the view toolbar opens the inspector in its chosen dock.
 Closing Properties keeps the selection, and clicking the empty canvas clears it. Put actions beside
 the selector they affect.
+**Type** on a usage takes a reference to a definition or data type. Type a name to filter suggestions
+from the current model, indexed scope and, for attributes, the installed ScalarValues library.
+Use the arrow keys and **Enter** to insert a qualified reference, or enter a reference directly.
+Use **Validate project** to check kind compatibility and resolve references against the project's bundle.
 Use **+** to add an item and **…** for settings
 and other actions. Reuse the same button, menu, tooltip and dialog behavior wherever these controls
-appear. The sidebar toggle sits where the navigator meets the view toolbar. When the sidebar is
-hidden, use the same button at the left edge of the view. **Ctrl+B** (**Cmd+B** on macOS) also
+appear. Use icon buttons with tooltips for common actions in compact toolbars, including **Save**,
+**Undo**, **Redo**, and **Show in Code**. Keep visible labels for filters, settings with counts,
+and dialog confirmations. The sidebar toggle sits where the navigator meets the view toolbar.
+When the sidebar is hidden, use the same button at the left edge of the view. **Ctrl+B** (**Cmd+B** on macOS) also
 toggles it, and SkyView remembers your choice. The sidebar slides in and out and respects the
 browser’s reduced-motion setting. The diagram toolbar groups **Undo**, **Redo**,
 **Save views** for saved views, and **Auto layout** beside the selector. Find **Layout properties**
@@ -118,42 +127,52 @@ beside it to browse nested packages. **Diagram**, **Split** and **Code** sit tog
 followed by **Grid** and **Requirements**. Refresh restores the active mode and open tabs in the
 same browser tab. [Model tab behavior](shared-presentation.md#open-related-diagrams)
 
-**Model elements** follows source ownership. Use **+** to create an element in the SysML file, or
-drag an existing element onto the diagram. A check beside a row marks a card, port, or connector
-shown in the current diagram. The check also appears in tree search results.
+The **Model** tab follows source ownership. Use **+** to create an element in the SysML file, or
+drag an existing element onto the diagram. Icons beside names distinguish model kinds in the tree
+and search results. A folder marks a package, a cube marks a part usage, stacked cubes mark a part
+definition, and a clipboard marks a requirement. Dependencies, connections, and flows use distinct
+symbols in the tree and the **Relationships and imports** section. The keyword gives the exact kind.
+A separate check at the end of a row marks a card, port, or connector shown in the current diagram.
 **Grid** is the model-wide table for comparing and editing names, types, values, and documentation.
 Its edit history and creation actions are on the left, with search, kind filter, and row count on the right.
-**Requirements** follows the same order for edit history and **Add requirement**, with its count and
-CSV export on the right. The table filters and column controls occupy their own row.
+**Requirements** puts edit history, **Add requirement**, and the selected row’s actions on the left,
+with CSV export on the right. Table filters occupy their own row. Coverage counts sit below the table.
 
-**Split** puts the code editor and the selected diagram side by side. The Code toolbar begins with
-**Unfold all** and **Fold all** above the line-number gutter, then **Undo**, **Redo**, **Revert** and **Save** on the
-left. The sync status and line count sit on the right. Keep **History** at the right edge of any
-toolbar that offers saved versions, including the Code pane in **Split**. The file name and current
-declaration sit in a separate breadcrumb row above the code. Narrow Code panes use icons with
-tooltips for **Revert**, **Save**, and **History**.
+**Split** puts the code editor and the selected diagram side by side. **Unfold all** and **Fold all**
+sit directly above the line-number gutter. The boundary between those controls and **Undo**, **Redo**,
+**Revert**, and **Save** follows the gutter’s right edge. The sync status and line count sit on the right.
+Keep **History** at the right edge of any toolbar that offers saved versions, including the Code pane
+in **Split**. The file name appears in
+the model tab, with the declaration path in a breadcrumb row above the code. **Revert**, **Save**,
+and **History** use icons with tooltips at every width.
 With an element selected in the diagram, **Code** and **Split** scroll to its declaration in the
 saved model and shade its lines as a block.
 Moving the caret follows the enclosing element. Use the arrows beside the line numbers to fold
 and expand individual blocks.
 The editor also provides an 80-column ruler and a clickable diagnostic overview beside the scrollbar.
-**Search** expands from its compact header control over a blurred workbench. The dropdown
-shows suggested commands and keyboard hints, then filters commands and model elements as you type.
+**Search** expands left from its compact header control over a blurred workbench. Long results wrap
+within the dropdown, which scrolls vertically. Click outside or press **Escape** to collapse Search
+back into the header. Suggested commands and keyboard hints give way to matching commands and model
+elements as you type.
 **Issues** lists the active model's diagnostics. Select an
 issue to open its line in Code. **Notices** links to the installed version's release notes or,
 for a development build, the release history. Future administrator announcements about
 maintenance or downtime belong to hosted multi-user deployments.
 
-Use **Documentation → Code** in the element inspector to edit Markdown and **Preview** to read
-the rendered draft. **Save** writes the Markdown back to native SysML documentation.
+Use **Documentation → Code** in Properties or requirement details to edit Markdown. The editor expands
+as you type and scrolls once it reaches the available height. **Undo** and **Redo** also work while
+viewing the rendered draft. **Preview** highlights fenced code when you specify a supported language,
+such as `sysml`, `kerml`, `bash` or `json`. **Save** writes the Markdown to native SysML documentation.
 
 
 **Settings → Language colours** lists SkyView's supported projected keywords as editable swatches.
 Defaults use muted blue-grey for structure, rose for behaviour, cyan for ports and items,
 lavender for requirements and constraints, and green or teal for attributes and analyses.
 The swatch tints a compact card or the header of a detailed card. Detail compartments use
-theme paper and their own text colour. The diagram previews colour changes as you pick them.
-**Save colours** applies the swatches to the project. **Revert** restores its saved colours.
+theme paper and their own text colour. Colour previews keep the diagram's current pan and zoom.
+**Custom** marks colours that differ from their defaults. Use the reset button beside a swatch to
+restore only that colour, or **Reset all** to restore the whole palette. **Save colours** applies
+the swatches to the project. **Revert** restores its saved colours.
 The project palette applies to every model and both diagram modes. Custom views select, place and
 group native elements. Both modes share cards, relationship lines and labels, toolbar styling and zoom limits.
 Fit-to-view can produce different zoom levels when model extents differ.
@@ -176,7 +195,7 @@ that distinction. Sequence rendering remains planned.
 | Capability | SkyView design rule | Current coverage |
 | --- | --- | --- |
 | Tree and nested presentation | Connected navigation and scoped views of the same model identities | Partial: tree, containment and custom diagram views exist |
-| Load one element, children or descendants; remove only from view | Explicit, portable selections; separate hide from semantic deletion | Model elements can add existing parts/items/packages to custom views; full contextual expansion remains planned |
+| Load one element, children or descendants; remove only from view | Explicit, portable selections; separate hide from semantic deletion | The Model tab can add existing parts/items/packages to custom views; full contextual expansion remains planned |
 | Hierarchical/orthogonal, incremental layout | Keep Auto layout; preserve saved geometry and intentional grouping | Shared layout compares layered and folded arrangements. Model diagrams reserve space for labels, and fit includes connectors and labels. |
 | Ports, crossing cues and readable multi-ended relationships | Correct endpoints and relationship meaning before routing decoration | Model diagrams separate independent attachments and fan out connections sharing a native port. A small gap marks a clear crossing without a junction. N-ary relationship diagrams remain planned. |
 | Sequence view with lifelines, events and messages | Derive diagrams from native occurrences and messages | Native behavior is partly projected; interactive sequence rendering remains planned |
@@ -196,13 +215,13 @@ views and what each may contain. [1]
 | --- | --- |
 | Automatic and saved structural diagrams | Plain connections, directed flows, dashed dependencies and owner-side containment have distinct notation. Saved routes meet visible native ports. A connector to a port inside a collapsed card includes the native path. Reference usage labels preserve `ref`. |
 | Saved view navigation | Shared SysML identities, view-local positions and annotation boundaries. Double-click follows a part into its saved overview or automatic scope in a tab. Project entries can open tabs from their context menu. Native `view`, `expose`, and viewpoint conditions remain open. |
-| Requirements | The table shows authored IDs, projected constraints and assumptions, documentation, satisfaction assertions, and planned verification. Review flags expose gaps in the open source. Native refinement, cross-file targets, satisfaction polarity, and execution evidence have incomplete coverage. |
+| Requirements | The table shows authored IDs, projected constraints and assumptions, documentation, explicit satisfaction assertions, and planned verification. It reports separate coverage for declared dependencies and owned subrequirements. Native refinement, cross-file targets, and execution evidence have incomplete coverage. |
 | Behavior and allocation | Sequence, activity, state, use-case and allocation views remain open. The drone sequence preview covers its selected scenario outside the workbench. |
 | Multi-file projects | The native checker loads the whole project. The visible element and relationship projection currently resolves a single source file. An imported type or relationship can pass the native check and remain unresolved in a diagram. |
 
 An isolated two-file model passed the pinned native checker while the projection missed a cross-file
-verification reference, an implicit satisfier, a negated satisfaction assertion and a message without an
-explicit payload. The official View, State, Use Case and Verification examples exercise additional known
+verification reference, an implicit satisfier, and a message without an explicit payload.
+The official View, State, Use Case and Verification examples exercise additional known
 projection gaps. Keep their source intact when filling these gaps. [1–2]
 
 ## Review requirements
@@ -218,10 +237,17 @@ satisfaction assertions, kind, or qualified name. Drag a header grip to move a c
 right edge to resize it. The focused grip and resize handle also accept the left and right arrow keys.
 **Export CSV** writes the filtered rows in the displayed sort and column order, including full cell text.
 
-Select a row and use **Details** to read linked model elements and edit its Markdown documentation.
-**Show in Code** opens the declaration. **Add satisfaction link** records a SysML assertion for a requirement
-usage. The **Planned verification** column links to the relevant cases and objectives. Actual verification
-outcomes need separate evidence.
+Select a row to enable **Details**, **Show in Code**, and **Add satisfaction link** in the top toolbar.
+**Details** shows the linked elements and lets you edit Markdown documentation. The footer counts
+the displayed rows by satisfaction status. Green means a positive model assertion is recorded,
+amber means the assertion is missing, mixed, or unresolved, and red means a negative assertion is
+recorded. Definitions appear separately. **Planned verification** links to cases and objectives.
+Use execution evidence to establish real-world verification outcomes. [1]
+
+**Dependencies** counts the requirements named by outgoing dependency links. **Subrequirements**
+counts authored, nested requirement usages. Each column reports its own assertion coverage, with
+individual statuses in **Details**. Cross-file targets can show as unresolved in the current file.
+The rollups summarize modeled coverage and leave the parent requirement’s own status independent. [1,3]
 
 ## Acceptance journeys
 
@@ -244,5 +270,6 @@ model element owns the represented boundary. A dependency is not automatically a
 
 ## References
 
-1. OMG, [SysML 2.0 Part 1](https://www.omg.org/spec/SysML/2.0/Language/PDF), §7.26, §8.2.3 and §9.2.20.
+1. OMG, [SysML 2.0 Part 1](https://www.omg.org/spec/SysML/2.0/Language/PDF), §7.21, §7.26, §8.2.3 and §9.2.20.
 2. Systems Modeling Community, [official 2026-04 examples](https://github.com/Systems-Modeling/SysML-v2-Release/tree/2026-04/sysml/src/examples).
+3. OMG, [KerML 1.0](https://www.omg.org/spec/KerML/1.0/PDF), §8.3.2.2.

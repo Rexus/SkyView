@@ -13,6 +13,7 @@ func TestDiagnosticTokenRangesAndHints(t *testing.T) {
 		{"dependency source", "package P { part a; dependency d from missing to a; }", "Unresolved dependency source", "missing"},
 		{"duplicate", "package P { part a; part a; }", "Duplicate name", "a"},
 		{"short name", "package P { part <'ID' p; }", "Expected '>'", "p"},
+		{"missing named documentation body", "package P { part a { doc Review } }", "Documentation is missing its block comment body", "}"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

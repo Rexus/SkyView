@@ -15,7 +15,11 @@ type Edit struct {
 }
 
 var identRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-var typeRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)*$`)
+
+// KerML names can be basic or single-quoted. A type edit replaces one qualified reference.
+const typeName = `(?:[A-Za-z_][A-Za-z0-9_]*|'(?:[^'\\\p{C}]|\\['"bftn\\])*')`
+
+var typeRe = regexp.MustCompile(`^` + typeName + `(?:[ \t]*::[ \t]*` + typeName + `)*$`)
 var pathRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)?(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
 
 // ApplyEdits applies non-overlapping edits to src.

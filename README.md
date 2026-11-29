@@ -22,8 +22,8 @@ stored as plain `.sysml` files.
 
 [![SkyView Split view in light mode showing the inspection drone's SysML source and interconnection diagram](docs/images/skyview-drone.jpg)](docs/images/skyview-drone.jpg)
 
-_Captured 29 November 2026 · SkyView v0.3.0 development build · base revision `c2833833145e`
-with the workbench changes in this update._
+_Captured 29 November 2026 · SkyView v0.3.0 development build · base revision `817400521b4b`
+with uncommitted workbench changes._
 
 > **Experimental:** SkyView implements a subset of SysML v2. OMG conformance has not been established.
 > See [language support](#language-support) and the [initial baseline record](docs/baseline.md) for known limits.
@@ -58,7 +58,7 @@ and an optional runnable scientific simulation.
 - **Workspaces and projects:** choose a workspace in the header and a project in the left panel.
   Projects support nested models and views, bundled examples, ZIP upload/export,
   public GitHub/GitLab snapshots and configured local folders. See the [project guide](docs/projects.md).
-- **Workspace UI:** diagram-first navigation with Projects, Model elements and Settings on the left,
+- **Workspace UI:** diagram-first navigation with Projects, Model and Settings on the left,
   dockable element properties, portable role palettes, a command palette, and light and dark themes.
 
 Structured edits modify the source text and reparse the model. Diagram positions and notes are stored

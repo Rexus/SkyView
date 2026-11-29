@@ -19,6 +19,8 @@ test('Project panels navigate files and authored endpoints without inferring dep
   let opened,selected,added,panel
   const elements=[{id:'root',name:'root',kind:'root'}, {id:'pkg',name:'Architecture',kind:'package',qname:'Architecture',parentId:'root'}, {id:'p',name:'A',kind:'part',qname:'Architecture::A',shortName:'PartA',parentId:'pkg',type:'B',typeId:'q',doc:'Editable documentation'}, {id:'q',name:'B',kind:'part',qname:'Architecture::B',isDef:true,parentId:'pkg'}, {id:'d',name:'uses B',kind:'dependency',sourceId:'p',targetId:'q'}, {id:'u',name:'unknown',kind:'dependency',source:'external',targetId:'q'}]
   elements.push({id:'sub',name:'Subsystem',kind:'package',qname:'Architecture::Subsystem',parentId:'pkg'})
+  elements.push({id:'req',name:'Availability',kind:'requirement',parentId:'pkg'})
+  elements.find(e => e.id === 'd').parentId = 'pkg'
   elements.forEach(e=>{e.spans={bodyOpen:-1,bodyClose:-1};e.line=1;e.qname??=e.name})
   const props={panel:'projects',onPanel:value=>panel=value,files:[{name:'models/A.sysml'},{name:'models/nested/B.sysml'}],file:{name:'models/A.sysml',model:{rootId:'root',elements,diagnostics:[],imports:['External::*']}},selectedId:'p',onSelect:id=>selected=id,onOpenFile:(...args)=>opened=args,view:null,catalog:{ config:{views:[{id:'overview',title:'System Overall',owner:'.'}]},etag:'one' },settingsPage:'colours',settingsHost:()=>{},actions:{addElement:id=>added=id},projectBar:createElement('div',null,'Project picker')}
   await act(async()=>root.render(createElement(Sidebar,props)))
@@ -49,24 +51,43 @@ test('Project panels navigate files and authored endpoints without inferring dep
   assert.deepEqual(opened,['models/nested/B.sysml','detail'])
   await act(async()=>button('B.sysml').click())
   assert.deepEqual(opened,['models/nested/B.sysml'])
-  await act(async()=>button('Model elements').click())
+  await act(async()=>button('Model').click())
   assert.equal(panel,'elements')
   await act(async()=>root.render(createElement(Sidebar,{...props,panel:'elements'})))
   assert.equal(host.querySelector('.elements-panel').hidden,false)
-  const metadata = host.querySelector('[aria-labelledby="element-metadata-heading"]')
-  const rows = () => Object.fromEntries([...metadata.querySelectorAll('dl > div')].map(row =>
+  for (const [name, icon] of [
+    ['Architecture', 'folder'], ['Architecture::A', 'box'], ['Architecture::B', 'boxes'],
+    ['Availability', 'clipboard-list'], ['uses B', 'corner-down-right'],
+  ]) {
+    const graphic = host.querySelector(`.tree-row[title="${name}"] .model-kind-icon`)
+    assert.ok(graphic?.classList.contains(`lucide-${icon}`), `Expected ${icon} for ${name}`)
+    assert.equal(graphic.getAttribute('aria-hidden'), 'true')
+  }
+  const metadata = () => host.querySelector('[aria-labelledby="element-metadata-heading"]')
+  const rows = () => Object.fromEntries([...metadata().querySelectorAll('dl > div')].map(row =>
     [row.querySelector('dt').textContent, row.querySelector('dd').textContent]))
   assert.deepEqual(rows(), {
     Kind: 'Part', Name: 'A', 'Short name': 'PartA', 'Qualified name': 'Architecture::A',
     Owner: 'Architecture', Type: 'Architecture::B', Source: 'models/A.sysml:1',
   })
-  assert.equal(metadata.querySelector('button,input,textarea,[contenteditable]'), null)
-  assert.doesNotMatch(metadata.textContent, /Editable documentation/)
+  assert.equal(metadata().querySelector('button,input,textarea,[contenteditable]'), null)
+  assert.doesNotMatch(metadata().textContent, /Editable documentation/)
   await act(async()=>root.render(createElement(Sidebar,{...props,panel:'elements',selectedId:'q'})))
   assert.equal(rows().Kind, 'Part def')
   assert.equal(rows().Type, undefined)
+  const diagnostic = { elementId: 'p', line: 4, column: 13, severity: 'warning',
+    message: 'Unresolved type', hint: 'Check its namespace.' }
+  const diagnosedFile = { ...props.file, model: { ...props.file.model, diagnostics: [diagnostic] } }
+  let shown
+  await act(async () => root.render(createElement(Sidebar, { ...props, file: diagnosedFile, panel: 'elements',
+    onShowDiagnostic: issue => { shown = issue } })))
+  assert.match(host.querySelector('.tree-row[title="Architecture::A"]').getAttribute('aria-description'), /warning: Unresolved type/)
+  assert.match(metadata().querySelector('.element-diagnostics').textContent, /Unresolved typeCheck its namespace/)
+  await act(async () => metadata().querySelector('[aria-label="Open issue in Code at line 4, column 13"]').click())
+  assert.equal(shown, diagnostic)
   await act(async()=>root.render(createElement(Sidebar,{...props,panel:'elements'})))
   await act(async()=>{ const links = host.querySelector('.model-links'); links.open = true; links.dispatchEvent(new dom.window.Event('toggle')) })
+  assert.ok(host.querySelector('.model-link-label .lucide-corner-down-right'))
   assert.equal(host.querySelectorAll('.model-link [aria-label="to"]').length,1,'only resolved relationships have arrows')
   await act(async()=>host.querySelector('.model-link button').click());assert.equal(selected,'p')
   await act(async()=>button('Place selected in view').click());assert.equal(added,'p')

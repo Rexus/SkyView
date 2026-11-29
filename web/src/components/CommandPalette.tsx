@@ -22,6 +22,12 @@ interface Props {
 export default function CommandPalette({ open, commands, useMacShortcut, onOpen, onClose }: Props) {
   const trigger = useRef<HTMLButtonElement>(null)
   const dialogId = useId()
+  const [mounted, setMounted] = useState(false)
+
+  useLayoutEffect(() => {
+    if (open) setMounted(true)
+  }, [open])
+
   return (
     <>
       <button ref={trigger} type="button" className="cmd-trigger" aria-label="Search" aria-haspopup="dialog"
@@ -31,16 +37,19 @@ export default function CommandPalette({ open, commands, useMacShortcut, onOpen,
         <span className="cmd-trigger-label">Search</span>
         <kbd className="kbd" aria-hidden="true">{useMacShortcut ? '⌘ K' : 'Ctrl K'}</kbd>
       </button>
-      {open && <SearchDialog trigger={trigger} id={dialogId} commands={commands} onClose={onClose} />}
+      {(open || mounted) && <SearchDialog trigger={trigger} id={dialogId} open={open} commands={commands}
+        onClose={onClose} setMounted={setMounted} />}
     </>
   )
 }
 
-function SearchDialog({ trigger, id, commands, onClose }: {
+function SearchDialog({ trigger, id, open, commands, onClose, setMounted }: {
   trigger: RefObject<HTMLButtonElement | null>
   id: string
+  open: boolean
   commands: PaletteCommand[]
   onClose: () => void
+  setMounted: (mounted: boolean) => void
 }) {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
@@ -58,10 +67,12 @@ function SearchDialog({ trigger, id, commands, onClose }: {
       const bounds = anchor.getBoundingClientRect()
       const viewport = document.documentElement.clientWidth
       const margin = 8
-      const right = viewport <= 520 ? margin : Math.max(margin, viewport - bounds.right)
+      const triggerRight = viewport - bounds.right
+      const right = viewport <= 520 ? margin : Math.max(margin, triggerRight)
       panel.style.setProperty('--palette-top', `${bounds.top}px`)
       panel.style.setProperty('--palette-right', `${right}px`)
       panel.style.setProperty('--palette-available', `${viewport - right - margin}px`)
+      panel.style.setProperty('--palette-trigger-right', `${triggerRight}px`)
       panel.style.setProperty('--palette-trigger-width', `${bounds.width}px`)
       panel.style.setProperty('--palette-input-height', `${bounds.height}px`)
     }
@@ -78,6 +89,26 @@ function SearchDialog({ trigger, id, commands, onClose }: {
     }
   }, [trigger])
 
+  useLayoutEffect(() => {
+    const panel = dialog.current
+    if (open || !panel?.open) return
+
+    const finish = () => {
+      panel.close()
+      setMounted(false)
+    }
+    const animations = panel.getAnimations()
+    if (animations.length === 0) {
+      finish()
+      return
+    }
+    let cancelled = false
+    void Promise.allSettled(animations.map(animation => animation.finished)).then(() => {
+      if (!cancelled) finish()
+    })
+    return () => { cancelled = true }
+  }, [open, setMounted])
+
   const filtered = query.trim() ? commands
     .map(command => ({ command, rank: score(query, `${command.label} ${command.hint ?? ''} ${command.group}`) }))
     .filter(result => result.rank > 0)
@@ -86,6 +117,8 @@ function SearchDialog({ trigger, id, commands, onClose }: {
   const selected = Math.min(active, filtered.length - 1)
 
   const run = (command: PaletteCommand) => {
+    dialog.current?.close()
+    setMounted(false)
     onClose()
     command.run()
   }
@@ -107,7 +140,8 @@ function SearchDialog({ trigger, id, commands, onClose }: {
   }
 
   return (
-    <dialog ref={dialog} id={id} className="palette" aria-modal="true" aria-label="Search"
+    <dialog ref={dialog} id={id} className="palette" data-closing={open ? undefined : ''}
+      aria-modal={open || undefined} aria-label="Search" inert={!open}
       onCancel={event => { event.preventDefault(); onClose() }}
       onClick={event => { if (event.target === event.currentTarget) onClose() }}>
       <div className="palette-input">
@@ -132,7 +166,7 @@ function SearchDialog({ trigger, id, commands, onClose }: {
               <div id={optionId(index)} role="option" aria-selected={index === selected} className="palette-item"
                 onMouseMove={() => setActive(index)} onClick={() => run(command)}>
                 {command.icon && <span className="icon" aria-hidden="true">{command.icon}</span>}
-                <span>{command.label}</span>
+                <span className="palette-label">{command.label}</span>
                 {command.hint && <span className="meta">{command.hint}</span>}
               </div>
             </div>

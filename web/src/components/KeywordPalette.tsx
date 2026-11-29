@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react'
+import { RotateCcw } from 'lucide-react'
 import { saveProjectPalette, type ProjectPalette } from '../api'
+import RevertButton from './RevertButton'
+import SaveButton from './SaveButton'
+import ToolbarButton from './ToolbarButton'
 
 interface Props {
   palette: ProjectPalette
@@ -20,6 +24,16 @@ export default function KeywordPalette({ palette, onSave, onPreview, onDirtyChan
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
   useEffect(() => { onPreview(dirty ? draft : undefined) }, [dirty, draft, onPreview])
   useEffect(() => () => onPreview(undefined), [onPreview])
+
+  const changeColour = (keyword: string, fill?: string) => {
+    setDraft(current => {
+      if (current[keyword] === fill) return current
+      const next = { ...current }
+      if (fill === undefined) delete next[keyword]
+      else next[keyword] = fill
+      return next
+    })
+  }
 
   const save = async () => {
     setSaving(true)
@@ -42,25 +56,34 @@ export default function KeywordPalette({ palette, onSave, onPreview, onDirtyChan
         onChange={event => setFilter(event.target.value)} />
     </div>
     <div className="keyword-actions">
-      <button className="btn btn-sm btn-primary" disabled={!dirty || saving} onClick={() => void save()}>{saving ? 'Saving…' : 'Save colours'}</button>
-      {dirty && <button className="btn btn-sm" disabled={saving} onClick={() => { setDraft(palette.colours); setError('') }}>Revert</button>}
-      {!!Object.keys(draft).length && <button className="btn btn-sm" disabled={saving} onClick={() => setDraft({})}>Defaults</button>}
+      <RevertButton disabled={!dirty || saving} onClick={() => { setDraft(palette.colours); setError('') }} />
+      <SaveButton label="Save colours" disabled={!dirty} saving={saving} onClick={() => void save()} />
+      {!!Object.keys(draft).length && <button type="button" className="btn btn-sm" disabled={saving} onClick={() => setDraft({})}>Reset all</button>}
     </div>
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="keyword-list">
-      {matches.map(entry => <label className="keyword-row" key={entry.keyword}>
-        <input type="color" aria-label={`${entry.keyword} colour`} disabled={saving}
-          value={draft[entry.keyword] ?? entry.default} onInput={event => {
-            const fill = event.currentTarget.value
-            setDraft(current => {
-              const next = { ...current }
-              if (fill === entry.default) delete next[entry.keyword]
-              else next[entry.keyword] = fill
-              return next
-            })
-          }} />
-        <span>«{entry.keyword}»</span>
-      </label>)}
+      {matches.map(entry => {
+        const fill = draft[entry.keyword] ?? entry.default
+        const custom = fill !== entry.default
+        return <div className="keyword-row" key={entry.keyword}>
+          <label>
+            <input type="color" aria-label={`${entry.keyword} colour`} aria-description={custom ? 'Custom colour' : undefined} disabled={saving}
+              value={fill} onInput={event => {
+                const next = event.currentTarget.value
+                changeColour(entry.keyword, next === entry.default ? undefined : next)
+              }} />
+            <span>«{entry.keyword}»</span>
+          </label>
+          {custom && <>
+            <span className="keyword-custom" title={`Default colour ${entry.default}`}>Custom</span>
+            <ToolbarButton icon={RotateCcw} label={`Reset ${entry.keyword} colour to default`} disabled={saving}
+              onClick={event => {
+                event.currentTarget.parentElement?.querySelector('input')?.focus()
+                changeColour(entry.keyword)
+              }} />
+          </>}
+        </div>
+      })}
     </div>
     {!matches.length && <p className="explorer-message">No matching keywords.</p>}
   </section>

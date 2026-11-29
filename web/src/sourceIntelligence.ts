@@ -64,7 +64,7 @@ export interface EditorActions {
 
 export const symbolKind = (kind: string) => kind.replace(/([a-z])([A-Z])/g, '$1 $2')
 
-const visibleSymbols = (index: SourceIndex, position: number) => {
+export const visibleSymbols = (index: SourceIndex, position: number) => {
   const symbols = new Map(index.symbols.map(symbol => [symbol.id, symbol]))
   const visible = index.scopes.filter(scope => scope.from <= position && position <= scope.to)
     .sort((a, b) => (a.to - a.from) - (b.to - b.from))

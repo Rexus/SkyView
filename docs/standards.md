@@ -167,9 +167,12 @@ busy checks, timeout, process failure and incomplete output never become empty s
 
 Messages underline UTF-8 source ranges mapped into the editor's UTF-16 positions. Other-file messages
 retain their project-relative path. Editing, reverting or changing documents invalidates old results.
-Each uncached native request starts an isolated Java run. The editor may reuse a recent index for the
-same project, full source snapshot, active file and verified bundle. Matching saved-file requests
-share one run, which can finish after the editor closes. Superseded draft requests are cancelled.
+Each uncached native request starts an isolated Java run. The editor reuses indexes for the same
+project, full source snapshot, active file, verified bundle and index implementation. Saved-file
+requests share one run, which can finish after the editor closes. Their results are stored in the
+project’s `.skyview/cache/source-index/` directory across app restarts, up to 32 indexes and 64 MiB
+per project. The cache is excluded from project imports and exports. Missing or damaged entries are
+rebuilt. Unsaved indexes stay in memory, and superseded draft requests are cancelled.
 The checker limits concurrency to
 one native run per application, with a 120-second
 deadline and 1 GB Java heap. Projects are bounded to 1,000 files, 32 MB total and 16 MB per file. No model
@@ -235,7 +238,7 @@ modeling tools. Concrete syntax (textual or graphical) and semantic conformance 
 | Obligation | Implementation and evidence |
 | --- | --- |
 | SV-01: exact tools, source and visible version | `toolchain.go`, `identity.go`, manifest/hash tests, footer/API tests |
-| SV-02: complete isolated project | Java parse/index/validate phases; native cross-file and isolation controls |
+| SV-02: complete isolated project | Native cross-file controls and `TestProjectSourceIndexPersistsOnlySavedSnapshots` |
 | SV-03: preserve source/drafts | Server snapshot and source-editor tests |
 | SV-04: honest outcomes | Missing-tool, timeout, range, draft-staleness and invalid-model controls |
 | SV-05: published default and explicit preview | `update.go`, build-channel/offline tests, local build script and Docker args |

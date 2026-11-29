@@ -63,7 +63,8 @@ import type {
   NewElement,
   NewSatisfy,
 } from './api'
-import type { FileInfo, FileResponse, Tab, Toast } from './types'
+import type { Diagnostic, FileInfo, FileResponse, Tab, Toast } from './types'
+import type { SavedDiagnosticFocus } from './sourceDiagnostics'
 import {
   byId,
   cx,
@@ -343,7 +344,7 @@ export default function App() {
     if (focused instanceof window.HTMLElement && propertiesMount.contains(focused)) focused.focus()
   }, [propertiesInSidebar, propertiesMount])
   useLayoutEffect(() => () => propertiesMount.remove(), [propertiesMount])
-  const [sourceFocus, setSourceFocus] = useState<{ id: string } | null>(null)
+  const [sourceFocus, setSourceFocus] = useState<{ id: string } | SavedDiagnosticFocus | null>(null)
   const [jumpLine, setJumpLine] = useState<number | null>(null)
   const [jumpColumn, setJumpColumn] = useState(1)
   const [jumpNonce, setJumpNonce] = useState(0)
@@ -1043,7 +1044,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey)) return
+      if (e.defaultPrevented || !(e.metaKey || e.ctrlKey)) return
       const target = e.target as HTMLElement | null
       if (
         target &&
@@ -1078,6 +1079,17 @@ export default function App() {
     setJumpColumn(1)
     setJumpNonce((n) => n + 1)
   }, [pushToast, setTab])
+
+  const showDiagnosticInSource = (diagnostic: Diagnostic) => {
+    if (!file) return
+    if (activeDraft.current.sourceDirty) {
+      pushToast('info', 'Save or revert the draft to open a saved issue. Use Validation in Code to check the current draft.')
+      return
+    }
+    if (!showsSource(activeDraft.current.tab) && !setTab('source')) return
+    setJumpLine(null)
+    setSourceFocus({ file: file.name, revision: file.revision, diagnostic })
+  }
 
   const showSelectedDeclaration = () => {
     if (!selectedElement) return
@@ -1377,7 +1389,7 @@ export default function App() {
         diagnostics={file?.diagnostics ?? []}
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
         onOpenHelp={() => setModal({ type: 'help' })}
-        onShowDiagnostic={handleShowInSource}
+        onShowDiagnostic={showDiagnosticInSource}
       />
 
       <div className="shell">
@@ -1388,6 +1400,7 @@ export default function App() {
           view={diagramView} catalog={modelViews.data} catalogError={modelViews.error}
           settingsPage={settingsPage} onSettingsPage={setSettingsPage}
           files={files} file={file} selectedId={selectedId} onSelect={id => selectElement(id, false)}
+          onShowDiagnostic={showDiagnosticInSource}
           onOpenFile={requestOpenFile} layoutDrafts={layoutDrafts} sourceDirty={sourceDirty} paletteDirty={paletteDirty} settingsHost={setSettingsHost}
           onOpenLibrary={file => setReferenceDocument({ file, library: true, line: 1, column: 1 })}
           standardsVersion={standards?.lockSHA256}
@@ -1506,7 +1519,8 @@ export default function App() {
                     <SourceView
                       key={`${PROJECT_ID}:${file.name}:${sourceRenameRevision}`}
                       file={file}
-                      linkedElement={sourceFocus}
+                      linkedElement={sourceFocus && 'id' in sourceFocus ? sourceFocus : undefined}
+                      diagnosticFocus={sourceFocus && 'diagnostic' in sourceFocus ? sourceFocus : undefined}
                       onCaretElement={selectFromSource}
                       diagramVisible={tab === 'split'}
                       jumpLine={jumpLine}
@@ -1566,8 +1580,11 @@ export default function App() {
         location={referenceDocument} read={readReferenceSource} onNavigate={requestSourceLocation}
         onClose={() => setReferenceDocument(undefined)} />, document.body)}
       {file && selectedElement && (propertiesInSidebar || inspectorOpen) && createPortal(<Inspector
+        key={JSON.stringify([PROJECT_ID, file.name])}
         model={file.model}
         element={selectedElement}
+        source={file}
+        standardsVersion={standards?.lockSHA256}
         placement={propertiesPlacement}
         onPlacementChange={moveInspector}
         onClose={() => {
@@ -1578,6 +1595,7 @@ export default function App() {
         onPatch={handlePatch}
         onDelete={openDeleteElement}
         onShowInSource={showSelectedDeclaration}
+        onShowDiagnostic={showDiagnosticInSource}
         onSelect={selectElement}
       />, propertiesMount)}
 

@@ -33,6 +33,7 @@ type Server struct {
 	recursive        bool
 	native           *standards.Runner
 	standardProfiles map[string]*standards.Runner
+	sourceIndexMu    sync.Mutex
 	renamePreview    *sourceRename
 }
 

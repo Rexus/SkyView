@@ -54,26 +54,26 @@ func writeSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceInde
 		}
 		return json.Marshal(index)
 	}
-	payload := editorIndexes.lookup(key)
-	if payload == nil && !saved {
-		var err error
+	var payload []byte
+	var err error
+	verify := saved
+	if saved {
+		payload, err = editorIndexes.buildSaved(ctx, key, encode)
+	} else if payload = editorIndexes.lookup(key); payload == nil {
 		payload, err = encode(ctx)
-		if err != nil {
-			writeSourceIndexError(w, err)
-			return
+		if err == nil {
+			editorIndexes.remember(key, payload, false)
 		}
-		editorIndexes.remember(key, payload)
 	} else {
-		if payload == nil {
-			var err error
-			payload, err = editorIndexes.buildSaved(ctx, key, encode)
-			if err != nil {
-				if ctx.Err() == nil {
-					writeSourceIndexError(w, err)
-				}
-				return
-			}
+		verify = true
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			writeSourceIndexError(w, err)
 		}
+		return
+	}
+	if verify {
 		identity := key.runner.Identity()
 		if identity.State != "verified" {
 			writeError(w, http.StatusServiceUnavailable, identity.Error, nil)

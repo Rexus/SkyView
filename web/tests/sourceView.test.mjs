@@ -60,8 +60,15 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
       onValidate: content => new Promise((resolve, reject) => requests.push({ content, resolve, reject })),
     }
     const pause = ms => act(() => new Promise(resolve => setTimeout(resolve, ms)))
+    const validationMenu = () => host.querySelector('summary[aria-label="Validation"]')
+    const projectState = (state, description) => {
+      const trigger = validationMenu()
+      assert.ok(trigger.parentElement.classList.contains(`validation-${state}`))
+      assert.equal(trigger.getAttribute('aria-description'), description)
+      assert.equal(trigger.title, description)
+    }
     const validate = async () => {
-      await act(async () => host.querySelector('summary[aria-label="Validation"]').click())
+      await act(async () => validationMenu().click())
       await act(async () => host.querySelector('button[aria-label="Check current file"]').click())
       await pause(20)
     }
@@ -87,7 +94,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     await pause(350)
     const tooltip = host.querySelector('.cm-tooltip-lint')
     assert.match(tooltip?.textContent ?? '', /Unresolved type Vehcle/)
-    assert.match(tooltip.textContent, /Suggested fix: Check the type name\./)
+    assert.match(tooltip.textContent, /Next step: Check the type name\./)
     const overview = host.querySelector('[aria-label="Scrollbar diagnostics"]')
     assert.match(overview.querySelector('.warning').getAttribute('aria-label'), /Line 2.*Unresolved type Vehcle/)
     await act(async () => overview.querySelector('.warning').click())
@@ -109,6 +116,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     await act(async () => requests[1].resolve([diagnostic]))
     assert.equal(diagnosticCount(view.state), 0, 'a delayed older response cannot restore diagnostics')
     assert.match(host.querySelector('[data-testid=projection-status]').textContent, /No issues found/)
+    projectState('pending', 'Project validation needed')
 
     await validate()
     await act(async () => requests[3].reject(new Error('Server disconnected')))
@@ -126,7 +134,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.equal(view.state.doc.toString(), 'package Second {}')
     assert.equal(diagnosticCount(view.state), 0, 'switching projects discards the previous file result')
     const runNative = async () => {
-      await act(async () => host.querySelector('summary[aria-label="Validation"]').click())
+      await act(async () => validationMenu().click())
       await act(async () => host.querySelector('button[aria-label="Validate project"]').click())
     }
     const nativeStatus = () => host.querySelector('[data-testid=native-status]')?.textContent ?? ''
@@ -134,24 +142,30 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     const nativeResult = { status: 'passed', release: { release: '2026-09.1', releaseContents: 'Pilot baseline' },
       sourceSHA256: '0123456789', filesChecked: 2, diagnostics: [] }
     await runNative()
+    projectState('checking', 'Validating project…')
     assert.equal(nativeRequests[0].content, 'package Second {}')
     await act(async () => nativeRequests[0].resolve(nativeResult))
     assert.match(nativeStatus(), /Official release 2026-09.1: passed.*2 files/)
+    projectState('passed', 'Project validation passed')
     await edit('package Third {}')
     assert.equal(nativeStatus(), '', 'editing immediately invalidates the native pass')
+    projectState('pending', 'Project validation needed')
     await runNative()
     await edit('package Fourth {}')
     await act(async () => nativeRequests[1].resolve(nativeResult))
     assert.equal(nativeStatus(), '', 'a late native response cannot validate a different draft')
+    projectState('pending', 'Project validation needed')
     await runNative()
     await act(async () => nativeRequests[2].resolve({ ...nativeResult, status: 'unavailable', error: 'Missing toolchain' }))
     assert.match(nativeStatus(), /unavailable: Missing toolchain/)
     assert.doesNotMatch(nativeStatus(), /passed/)
+    projectState('unavailable', 'Project validation unavailable')
     await runNative()
     await act(async () => nativeRequests[3].resolve({ ...nativeResult, status: 'failed', diagnostics: [
       { ...diagnostic, file: 'Elsewhere.sysml', severity: 'error', source: 'Official SysML pilot' },
     ] }))
     assert.match(nativeStatus(), /issues found/)
+    projectState('failed', 'Project validation found issues')
     assert.match(host.textContent, /Elsewhere.sysml:2/)
     assert.equal(diagnosticCount(view.state), 0, 'errors in another file never underline the active document')
     await pause(40)
@@ -197,10 +211,14 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.equal(editGroup.getAttribute('aria-label'), 'Code edit history')
     assert.deepEqual([...editGroup.querySelectorAll('button')].map(button => button.getAttribute('aria-label') || button.textContent.trim()),
       ['Undo', 'Redo', 'Revert', 'Save'])
+    assert.equal(sourceButton('Revert').textContent.trim(), '')
+    assert.equal(sourceButton('Save').textContent.trim(), '')
+    assert.equal(sourceButton('Save').dataset.tip, 'Save')
+    assert.equal(sourceButton('Save').disabled, false)
     const breadcrumbBar = host.querySelector('[aria-label="Code location"]')
     assert.equal(toolbar.contains(breadcrumbBar), false)
     assert.equal(breadcrumbBar.nextElementSibling, host.querySelector('.source-workarea'))
-    assert.equal(breadcrumbBar.querySelector('.source-file').textContent.trim(), 'Example.sysml')
+    assert.doesNotMatch(breadcrumbBar.textContent, /Example\.sysml/)
     assert.ok(toolbar.querySelector('.source-toolbar-status .source-line-count'))
     await act(async () => sourceButton('Undo').click())
     assert.equal(view.state.doc.toString(), completionDraft)
@@ -294,6 +312,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     await act(async () => view.dispatch({ selection: { anchor: rover + 1 } }))
     const breadcrumbs = host.querySelector('[aria-label="Code location"]')
     assert.deepEqual([...breadcrumbs.querySelectorAll('button')].map(button => button.textContent), ['Example', 'rover'])
+    assert.equal(breadcrumbs.firstElementChild.firstElementChild.tagName, 'BUTTON')
     await act(async () => breadcrumbs.querySelector('button').click())
     assert.equal(view.state.selection.main.head, model.indexOf('Example'))
     await act(async () => view.dispatch({ selection: { anchor: rover + 1 } }))
@@ -393,6 +412,8 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     })))
     await pause(25)
     const notice = () => host.querySelector('.source-index-notice')
+    assert.equal(notice(), null, 'quick index loads do not flash the notice')
+    await pause(250)
     assert.match(notice().textContent, /Indexing references/)
     assert.ok(notice().nextElementSibling.matches('.source-breadcrumbs'), 'the notice stays above the code breadcrumb')
     assert.equal(host.querySelector('.source-editor').hasAttribute('inert'), false, 'Code opens while indexing by default')
@@ -443,8 +464,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.equal(host.querySelectorAll('.cm-source-change--modified').length, 1)
     assert.equal(host.querySelectorAll('.cm-source-change--added').length, 1)
     assert.equal(host.querySelectorAll('.cm-source-change[data-deleted="above"]').length, 1)
-    await act(async () => [...host.querySelectorAll('.source-toolbar .view-history button')]
-      .find(button => button.textContent.trim() === 'Revert').click())
+    await act(async () => sourceButton('Revert').click())
     for (let attempt = 0; attempt < 20 && view.state.doc.toString() !== saved; attempt++) await pause(75)
     assert.equal(view.state.doc.toString(), saved)
     assert.equal(host.querySelector('.cm-source-change'), null)

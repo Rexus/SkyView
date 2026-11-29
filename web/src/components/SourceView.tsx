@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import CodeMirror from '@uiw/react-codemirror'
 import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
 import { linter, lintGutter, lintKeymap, setDiagnostics } from '@codemirror/lint'
-import { clearEditedDiagnostics, editorDiagnostics, editorLocation, normalizeSource } from '../sourceDiagnostics'
+import { clearEditedDiagnostics, editorDiagnostics, editorLocation, normalizeSource, savedDiagnosticRange, type SavedDiagnosticFocus } from '../sourceDiagnostics'
 import { Decoration, EditorView, keymap, WidgetType, type Command, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { StateEffect, StateField } from '@codemirror/state'
 import type { Diagnostic as EditorDiagnostic } from '@codemirror/lint'
 import DiagnosticOverview from './DiagnosticOverview'
-import UnsavedDot from './UnsavedDot'
 import { setSavedSource, sourceChangeGutter, unsavedSourceLines } from '../sourceChanges'
 import { declarationAt, sourceBreadcrumbs, sourceDeclarations } from '../sourceNavigation'
 import { foldedRanges, unfoldAll, unfoldEffect } from '@codemirror/language'
@@ -21,16 +20,18 @@ import SourceRename from './SourceRename'
 import SourceSymbolMenu from './SourceSymbolMenu'
 import ActionMenu from './ActionMenu'
 import EditHistory from './EditHistory'
+import RevertButton from './RevertButton'
+import SaveButton from './SaveButton'
+import ToolbarButton from './ToolbarButton'
 import {
   CheckCircle2,
   ChevronRight,
   CircleAlert,
+  CircleHelp,
   ChevronsDownUp,
   ChevronsUpDown,
   Info,
   Loader2,
-  RotateCcw,
-  Save,
   TriangleAlert,
   XCircle,
 } from 'lucide-react'
@@ -40,6 +41,7 @@ import { cx, plural } from '../utils'
 interface Props {
   file: FileResponse
   linkedElement?: { id: string } | null
+  diagnosticFocus?: SavedDiagnosticFocus
   onCaretElement: (id: string | null) => void
   diagramVisible: boolean
   jumpLine: number | null
@@ -91,6 +93,14 @@ const linkedRange = StateField.define<DecorationSet>({
 })
 const emptyDiagnostics: Diagnostic[] = []
 
+const projectValidationIndicators = {
+  pending: { icon: CircleHelp, description: 'Project validation needed' },
+  checking: { icon: Loader2, description: 'Validating project…' },
+  passed: { icon: CheckCircle2, description: 'Project validation passed' },
+  failed: { icon: XCircle, description: 'Project validation found issues' },
+  unavailable: { icon: CircleAlert, description: 'Project validation unavailable' },
+}
+
 class ReferenceWidget extends WidgetType {
   constructor(private host: HTMLElement) { super() }
   eq(other: ReferenceWidget) { return this.host === other.host }
@@ -125,6 +135,7 @@ function revealSource(view: EditorView, from: number, to = from) {
 export default function SourceView({
   file,
   linkedElement,
+  diagnosticFocus,
   onCaretElement,
   diagramVisible,
   jumpLine,
@@ -187,8 +198,23 @@ export default function SourceView({
   const validateRef = useRef(onValidate)
   const manualValidation = useRef(false)
   validateRef.current = onValidate
+  const layoutRef = useRef<HTMLDivElement>(null)
   const viewRef = useRef<EditorView | null>(null)
   const [editor, setEditor] = useState<EditorView | null>(null)
+  useLayoutEffect(() => {
+    const layout = layoutRef.current
+    const gutter = editor?.scrollDOM.querySelector<HTMLElement>('.cm-gutters')
+    if (!layout || !gutter) return
+    const alignFoldingControls = () => {
+      const width = gutter.getBoundingClientRect().width
+      if (width) layout.style.setProperty('--source-gutter-width', `${width}px`)
+    }
+    alignFoldingControls()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(alignFoldingControls)
+    observer.observe(gutter, { box: 'border-box' })
+    return () => observer.disconnect()
+  }, [editor])
   const [caret, setCaret] = useState(0)
   const [foldState, setFoldState] = useState<ReturnType<typeof sourceFoldState>>('none')
   const [overviewGeometry, setOverviewGeometry] = useState(0)
@@ -196,10 +222,19 @@ export default function SourceView({
   const savedSource = useMemo(() => normalizeSource(file.content), [file.content])
   const { latest, indexFor, waitForIndex, indexRevision, indexStatus, indexError } = useSourceIndex(draft, draft === savedSource, onIndexSource, sourceIndexVersion)
   const [editorOpened, setEditorOpened] = useState(false)
-  const preparingEditor = Boolean(waitForReferences && !editorOpened &&
-    (referencesPending || (onIndexSource && indexStatus !== 'ready')))
-  const showIndexNotice = referencesPending || (onIndexSource && indexStatus !== 'ready')
-  const indexUnavailable = indexStatus === 'unavailable'
+  const [indexNoticeVisible, setIndexNoticeVisible] = useState(false)
+  const indexLoading = referencesPending || (!!onIndexSource && indexStatus === 'loading')
+  const indexUnavailable = !!onIndexSource && indexStatus === 'unavailable'
+  const preparingEditor = Boolean(waitForReferences && !editorOpened && (indexLoading || indexUnavailable))
+  const showIndexNotice = indexUnavailable || (indexLoading && (waitForReferences || indexNoticeVisible))
+  useEffect(() => {
+    if (!indexLoading) {
+      setIndexNoticeVisible(false)
+      return
+    }
+    const timer = window.setTimeout(() => setIndexNoticeVisible(true), 250)
+    return () => window.clearTimeout(timer)
+  }, [indexLoading])
   useEffect(() => { if (!preparingEditor) setEditorOpened(true) }, [preparingEditor])
   const retryReferences = () => { void indexFor(draft).catch(() => {}) }
   const indexed = latest.current?.document === draft ? latest.current.index : undefined
@@ -341,6 +376,14 @@ export default function SourceView({
     jumpTo(editor, jumpLine, jumpColumn)
   }, [jumpLine, jumpColumn, jumpNonce, file.name, editor])
 
+  useEffect(() => {
+    if (!editor || !diagnosticFocus || diagnosticFocus.file !== file.name ||
+      diagnosticFocus.revision !== file.revision || draft !== savedSource ||
+      editor.state.doc.toString() !== savedSource) return
+    const { from, to } = savedDiagnosticRange(file.content, diagnosticFocus.diagnostic)
+    jumpToRange(editor, from, to)
+  }, [editor, diagnosticFocus, file.name, file.revision, file.content, draft, savedSource])
+
   const save = async () => {
     if (!dirty || saving) return
     try {
@@ -385,6 +428,10 @@ export default function SourceView({
 
   const diagnostics = checked?.source === draft ? checked.diagnostics : emptyDiagnostics
   const activeNative = native?.source === draft ? native.result : null
+  const projectValidationState = nativeBusy ? 'checking'
+    : nativeError || !onNativeValidate ? 'unavailable'
+    : activeNative?.status ?? 'pending'
+  const { icon: ValidationIcon, description: validationDescription } = projectValidationIndicators[projectValidationState]
   const currentFileDiagnostics = useMemo(() =>
     activeNative?.diagnostics.filter(issue => issue.file === file.name) ?? emptyDiagnostics,
   [activeNative, file.name])
@@ -401,11 +448,7 @@ export default function SourceView({
   const jump = (marker?: EditorDiagnostic) => {
     const view = viewRef.current
     if (!view || !marker) return
-    view.dispatch({
-      selection: { anchor: marker.from, head: marker.to },
-      effects: revealSource(view, marker.from),
-    })
-    view.focus()
+    jumpToRange(view, marker.from, marker.to)
   }
 
   const runEditorCommand = (command: Command) => {
@@ -415,36 +458,28 @@ export default function SourceView({
   }
 
   return (
-    <div className="source-layout">
+    <div className="source-layout" ref={layoutRef}>
       <div className="source-toolbar">
         <div className="source-toolbar-main">
           <div className="source-toolbar-actions">
             <div className="source-fold-controls" role="group" aria-label="Code folding">
-              <button type="button" className="icon-button tooltip" aria-label="Unfold all" data-tip="Unfold all"
-                disabled={foldState === 'none' || foldState === 'expanded'} onClick={() => runEditorCommand(unfoldAll)}>
-                <ChevronsUpDown size={15} aria-hidden="true" />
-              </button>
-              <button type="button" className="icon-button tooltip" aria-label="Fold all" data-tip="Fold all"
-                disabled={foldState === 'none' || foldState === 'folded'} onClick={() => runEditorCommand(foldAllSource)}>
-                <ChevronsDownUp size={15} aria-hidden="true" />
-              </button>
+              <ToolbarButton icon={ChevronsUpDown} label="Unfold all" disabled={foldState === 'none' || foldState === 'expanded'}
+                onClick={() => runEditorCommand(unfoldAll)} />
+              <ToolbarButton icon={ChevronsDownUp} label="Fold all" disabled={foldState === 'none' || foldState === 'folded'}
+                onClick={() => runEditorCommand(foldAllSource)} />
             </div>
             <EditHistory label="Code edit history"
               onUndo={editor && !saving && undoDepth(editor.state) > 0 ? () => runEditorCommand(undo) : undefined}
               onRedo={editor && !saving && redoDepth(editor.state) > 0 ? () => runEditorCommand(redo) : undefined}>
-              <button type="button" className="btn btn-sm tooltip source-compact-action" aria-label="Revert" data-tip="Revert"
-                disabled={!dirty || saving} onClick={() => {
+              <RevertButton disabled={!dirty || saving} onClick={() => {
                 setDraft(normalizeSource(file.content))
                 setDirty(false)
-              }}><RotateCcw size={13} aria-hidden="true" /><span className="source-compact-label">Revert</span></button>
-              <button type="button" className="btn btn-sm btn-primary tooltip source-compact-action"
-                aria-label={saving ? 'Saving…' : 'Save'} data-tip={saving ? 'Saving…' : 'Save'}
-                onClick={() => void save()} disabled={!dirty || saving}>
-                <Save size={13} aria-hidden="true" /><span className="source-compact-label">{saving ? 'Saving…' : 'Save'}</span>
-              </button>
+              }} />
+              <SaveButton disabled={!dirty} saving={saving} onClick={() => void save()} />
             </EditHistory>
-            <ActionMenu label="Validation" iconOnly className="validation-menu"
-              trigger={<CheckCircle2 size={15} aria-hidden="true" />}>
+            <ActionMenu label="Validation" description={validationDescription} iconOnly
+              className={`validation-menu validation-${projectValidationState}`}
+              trigger={<ValidationIcon size={15} aria-hidden="true" />}>
               <button type="button" aria-label="Check current file" onClick={validate}>
                 <span>Check current file<small>Runs automatically as you type.</small></span>
               </button>
@@ -482,12 +517,9 @@ export default function SourceView({
         </div>}
       </div>}
 
-      <nav className="source-breadcrumbs" aria-label="Code location">
-        <span className="badge badge-muted mono source-file" title={file.name}>
-          {file.name.split('/').at(-1)}{dirty && <UnsavedDot label="Unsaved source edits" />}
-        </span>
+      <nav className="source-breadcrumbs" aria-label="Code location" aria-hidden={!breadcrumbs.length || undefined}>
         {breadcrumbs.map(({ id, name, path, line, column }, index) => <span className="source-crumb" key={id}>
-          <ChevronRight size={11} aria-hidden="true" />
+          {index > 0 && <ChevronRight size={11} aria-hidden="true" />}
           <button className="source-crumb-link" type="button" title={path ?? name}
             aria-current={index === breadcrumbs.length - 1 ? 'location' : undefined}
             onClick={() => { if (editor) jumpTo(editor, line, column) }}>{name}</button>
@@ -605,7 +637,7 @@ export default function SourceView({
             <span className="where">
               {editorLocation(draft, markers[i]?.from ?? 0)}
             </span>
-            <span style={{ flex: 1 }}>{d.message}{d.hint && <span className="diag-hint">Suggested fix: {d.hint}</span>}</span>
+            <span style={{ flex: 1 }}>{d.message}{d.hint && <span className="diag-hint">Next step: {d.hint}</span>}</span>
             <CircleAlert size={11} style={{ color: 'var(--text-dim)' }} />
           </button>
         ))}
@@ -635,6 +667,10 @@ export default function SourceView({
 function jumpTo(view: EditorView, lineNumber: number, column: number) {
   const line = view.state.doc.line(Math.max(1, Math.min(lineNumber, view.state.doc.lines)))
   const anchor = Math.min(line.to, line.from + Math.max(0, column - 1))
-  view.dispatch({ selection: { anchor }, effects: revealSource(view, anchor) })
+  jumpToRange(view, anchor, anchor)
+}
+
+function jumpToRange(view: EditorView, from: number, to: number) {
+  view.dispatch({ selection: { anchor: from, head: to }, effects: revealSource(view, from, to) })
   view.focus()
 }

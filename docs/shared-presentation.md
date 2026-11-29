@@ -30,8 +30,9 @@ does not run auto layout; other SkyView instances display its saved geometry.
    a group's interior while allowing the group to move as a unit, use **Lock contents** in the panel.
    An inherited lock stays in effect while the containing group is locked. Use **Go to locking group**
    to edit that lock. A child can also have its own placement lock.
-5. **Auto layout** arranges unlocked boxes around pinned siblings, starting inside each group. It then
-   sizes and arranges unlocked containers and outside elements. **Automatic (compact)** groups
+5. Use the arrow beside **Auto layout** to choose the whole view's arrangement. The checkmark shows
+   the current choice. Click the wand to arrange unlocked boxes around pinned siblings. This starts
+   inside each group and then sizes and arranges unlocked containers and outside elements. **Automatic (compact)** groups
    connected elements and folds long chains to favour a square to 4:3 canvas with fewer connector
    crossings and overlaps. A flow direction places connected, unlocked boxes in that reading
    direction. Loops and pinned placements can constrain individual connectors. **Arrange contents**
@@ -55,8 +56,8 @@ identify invalid nesting, overlaps, missing identities or detached routes. A fai
 replace the saved file. Saving detects changed source and changed existing view revisions.
 
 The **Diagram view** picker begins with **Model diagram** for the automatic layout and lists saved
-diagrams beneath it. In **Model diagram**, choose an **Arrangement** beside the scope and projection
-controls, then select **Auto layout** to arrange and fit the current scope. SkyView remembers the
+diagrams beneath it. In **Model diagram**, choose an arrangement from the arrow beside **Auto layout**,
+then click the wand to arrange and fit the current scope. SkyView remembers the
 applied arrangement for that scope in its model layout metadata and reuses it across projections,
 view switches, and project reopening. Your browser remembers the last open scope for each model in
 each project. Links and tabs for a specific scope open that scope. A link with `?view=` opens the
@@ -71,7 +72,7 @@ The canvas, titled frame, native elements and shared keyword colours apply to bo
 Diagram is the initial workspace. The left navigator provides three tabs.
 
 - **Projects** lets you switch, import and export projects and browse model files, views and packages.
-- **Elements** lets you browse or search the open model and inspect its relationships and imports.
+- **Model** lets you browse or search the open model and inspect its relationships and imports.
   Drag a part, item, package or requirement onto the canvas. A saved view places it near the
   drop point in open space. **Add selected to view** is the keyboard alternative for saved views.
   The model diagram positions the card in its native scope and shows that scope on drop.

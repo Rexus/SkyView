@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Network, X } from 'lucide-react'
+import { FileCode2, Network, X } from 'lucide-react'
 import type { DiagramTab } from '../diagramTabs'
 import UnsavedDot from './UnsavedDot'
 
@@ -49,6 +49,7 @@ export default function DiagramTabs({ tabs, active, preview, dirty, onOpen, onKe
    {tabs.map(tab => {
     const changed = dirty(tab)
     const isPreview = tab.key === preview
+    const Icon = tab.view === null && !tab.scope ? FileCode2 : Network
     const context = (x: number, y: number, button: HTMLButtonElement) => showMenu(tab, x, y, button)
     return <div className="diagram-tab" key={tab.key} data-active={tab.key === active} data-preview={isPreview || undefined}>
      <button className="diagram-tab-open" type="button" aria-current={tab.key === active ? 'page' : undefined}
@@ -62,7 +63,7 @@ export default function DiagramTabs({ tabs, active, preview, dirty, onOpen, onKe
        const bounds = event.currentTarget.getBoundingClientRect()
        context(bounds.left, bounds.bottom, event.currentTarget)
       }}>
-      {(tab.view !== null || tab.scope) && <Network size={14} aria-hidden="true" />}<span>{tab.title}</span>
+      <Icon size={14} aria-hidden="true" /><span>{tab.title}</span>
       {changed && <UnsavedDot />}
      </button>
      <button className="diagram-tab-close" type="button" aria-label={'Close ' + tab.title} title="Close tab"

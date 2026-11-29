@@ -41,7 +41,15 @@ func diagnosticHint(message string) string {
 	case strings.Contains(message, "Unexpected '}'"):
 		return "Check the matching opening brace. Remove this closing brace only if it is extra."
 	case strings.Contains(message, "block comment"):
-		return "Use a complete block comment: doc /* explanation */. Check that the closing */ is present."
+		return "Add a /* … */ block after the documentation name, if present. Close the block with */."
+	case strings.HasPrefix(message, "Expected a quoted locale"):
+		return "Put the locale in double quotes, for example locale \"en\"."
+	case strings.Contains(message, "without an explicit Boolean expression"):
+		return "The documentation can stay as written. If this constraint needs a condition that tools can evaluate, add a Boolean expression for the intended rule."
+	case strings.Contains(message, "Constraint expression must be Boolean"):
+		return "Use a condition that returns true or false, such as a comparison between a measured value and its limit."
+	case strings.Contains(message, "Unclosed constraint body"):
+		return "Close the constraint body with a matching '}'."
 	case strings.Contains(strings.ToLower(message), "unterminated"):
 		return "Close the quoted text or comment with its matching delimiter. Escape embedded quote characters when needed."
 	case strings.HasPrefix(message, "Expected a type"):

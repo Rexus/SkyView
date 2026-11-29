@@ -40,7 +40,6 @@ import type { SysmlNodeData } from './SysmlNode'
 import type { SceneNode } from '../diagramScene'
 import DiagramCanvas from './DiagramCanvas'
 import DiagramToolbar from './DiagramToolbar'
-import ArrangementSelect from './ArrangementSelect'
 import { connectModelPorts, type AddDiagramConnection } from '../diagramConnections'
 import { type NoteFlowNode } from './NoteNode'
 
@@ -699,6 +698,7 @@ export default function DiagramView({
   return (
     <>
       <DiagramToolbar navigation={navigation} historyControls={historyControls} onAutoLayout={autoLayout}
+        arrangement={{ choice: arrangement, onChange: choice => setArrangementDraft({ scope: scopeId, choice }) }}
         autoLayoutDisabled={!layoutLoaded} scopeControls={<>
         <select className="select input-sm diagram-scope" aria-label="Model scope" value={scopeId} title={scope.qname}
           onChange={e => chooseScope(e.target.value)}>
@@ -709,8 +709,6 @@ export default function DiagramView({
           <option value="interconnection">Interconnection</option>
           <option value="containment">Containment</option>
         </select>
-        <ArrangementSelect className="select input-sm diagram-arrangement" choice={arrangement} disabled={!layoutLoaded}
-          onChange={choice => setArrangementDraft({ scope: scopeId, choice })} />
       </>}>
           <button onClick={() => onAddElement(scope.id)}>Add part</button>
           <button onClick={() => onOpenAddConnection(scope.id)}>Add connection</button>

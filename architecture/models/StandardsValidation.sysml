@@ -24,7 +24,8 @@ package StandardsValidation {
             Parse and index all project files before validating. No model behavior execution.
             Time out, cancel and bound concurrent processes; failures never become a clean result.
             Share saved-file indexing across requests for the matching project, source snapshot
-            and verified toolchain. An editor may stop waiting while that bounded run continues. */
+            and verified toolchain. Reuse bounded project indexes after refresh or service restart.
+            Keep draft indexes transient. An editor may stop waiting while a saved-file run continues. */
     }
     part def StandardsCatalogue {
         doc /* Resolve the project's portable bundle lock from operator-provisioned tools.

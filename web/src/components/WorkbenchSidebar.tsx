@@ -1,16 +1,18 @@
 import { useState, type ReactNode, type Ref } from 'react'
 import { ArrowRight, Box, FolderOpen, Layers, List, Plus, Settings2 } from 'lucide-react'
-import type { FileInfo, FileResponse } from '../types'
+import type { Diagnostic, FileInfo, FileResponse } from '../types'
 import type { ModelViews } from '../modelViews'
 import type { LayoutDraft } from '../diagramTabs'
 import type { CustomViewActions } from './CustomViews'
-import { byId, displayName, isContainer, kindLabel } from '../utils'
+import { byId, displayName, elementDiagnostics, isContainer, kindLabel } from '../utils'
 import ActionMenu from './ActionMenu'
 import ProjectMap, { type OpenModel } from './ProjectMap'
 import Sidebar from './Sidebar'
 import { canPlaceElement } from '../elementDrag'
 import UnsavedDot from './UnsavedDot'
 import LibraryNavigator from './LibraryNavigator'
+import ModelKindIcon from './ModelKindIcon'
+import { ElementDiagnostics } from './DiagnosticDetails'
 
 export type NavigatorPanel = 'projects' | 'elements' | 'settings' | 'properties'
 export type SettingsPage = 'colours' | 'layout'
@@ -31,6 +33,7 @@ interface Props {
   paletteDirty?: boolean
   selectedId: string | null
   onSelect: (id: string) => void
+  onShowDiagnostic?: (diagnostic: Diagnostic) => void
   onOpenFile: OpenModel
   onOpenLibrary?: (file: string) => void
   standardsVersion?: string
@@ -45,13 +48,13 @@ interface Props {
 }
 
 const panels = [
-  ['projects', 'Projects', FolderOpen], ['elements', 'Model elements', Layers],
+  ['projects', 'Projects', FolderOpen], ['elements', 'Model', Layers],
   ['properties', 'Properties', List], ['settings', 'Settings', Settings2],
 ] as const
 
 export default function WorkbenchSidebar({
   hidden, canDragElements, diagramElementIds, onAddElement, panel, onPanel, files, file, view, catalog, catalogError, layoutDrafts, sourceDirty, paletteDirty, selectedId, onSelect, onOpenFile,
-  settingsHost, settingsPage, onSettingsPage, actions, projectBar, modelActions, colourSettings, propertiesDock, onOpenLibrary, standardsVersion,
+  settingsHost, settingsPage, onSettingsPage, actions, projectBar, modelActions, colourSettings, propertiesDock, onOpenLibrary, standardsVersion, onShowDiagnostic,
 }: Props) {
   const [partsOnly, setPartsOnly] = useState(false)
   const selected = file?.model.elements.find(e => e.id === selectedId)
@@ -94,7 +97,7 @@ export default function WorkbenchSidebar({
             </ActionMenu>
           </>} />
         {openElements && file && <Relationships model={file.model} onSelect={onSelect} />}
-        {openElements && file && <ElementMetadata file={file} element={selected} />}
+        {openElements && file && <ElementMetadata key={selected?.id} file={file} element={selected} onShowDiagnostic={onShowDiagnostic} />}
       </div>
       <div className="workbench-panel settings-panel" hidden={panel !== 'settings'}>
         <div className="pane-switch" role="group" aria-label="Settings pages">
@@ -104,8 +107,9 @@ export default function WorkbenchSidebar({
           </button>
           <button type="button" aria-pressed={settingsPage === 'layout'} onClick={() => onSettingsPage('layout')}>Layout properties</button>
         </div>
-        <div hidden={settingsPage !== 'colours'}>{colourSettings}</div>
-        <div hidden={settingsPage !== 'layout'}><div className="layout-settings-host" ref={settingsHost} />
+        <div className="settings-page" hidden={settingsPage !== 'colours'}>{colourSettings}</div>
+        <div className="settings-page" hidden={settingsPage !== 'layout'}>
+          <div className="layout-settings-host" ref={settingsHost} />
           <p className="explorer-message layout-empty">Open a saved diagram to edit its layout properties.</p>
         </div>
       </div>
@@ -117,7 +121,11 @@ export default function WorkbenchSidebar({
   </aside>
 }
 
-function ElementMetadata({ file, element }: { file: FileResponse; element?: FileResponse['model']['elements'][number] }) {
+function ElementMetadata({ file, element, onShowDiagnostic }: {
+  file: FileResponse
+  element?: FileResponse['model']['elements'][number]
+  onShowDiagnostic?: (diagnostic: Diagnostic) => void
+}) {
   const owner = byId(file.model, element?.parentId)
   const type = byId(file.model, element?.typeId)
   const rows = element ? [
@@ -138,12 +146,15 @@ function ElementMetadata({ file, element }: { file: FileResponse; element?: File
 
   return <section className="element-metadata" aria-labelledby="element-metadata-heading">
     <h3 id="element-metadata-heading">Element metadata</h3>
-    {element ? <dl>
-      {rows.map(([label, value]) => value && <div key={label}>
-        <dt>{label}</dt>
-        <dd>{value}</dd>
-      </div>)}
-    </dl> : <p className="explorer-message">Select a model element to see its metadata.</p>}
+    {element ? <>
+      <ElementDiagnostics issues={elementDiagnostics(file.model, element.id)} onOpen={onShowDiagnostic} />
+      <dl>
+        {rows.map(([label, value]) => value && <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value}</dd>
+        </div>)}
+      </dl>
+    </> : <p className="explorer-message">Select a model element to see its metadata.</p>}
   </section>
 }
 
@@ -159,7 +170,9 @@ function Relationships({ model, onSelect }: { model: FileResponse['model']; onSe
         const from = byId.get(relation.sourceNodeId || relation.sourceId || '')
         const to = byId.get(relation.targetNodeId || relation.targetId || '')
         return <div className="model-link" key={relation.id}>
-          <small>{relation.kind} · {displayName(relation)}</small>
+          <small className="model-link-label">
+            <ModelKindIcon element={relation} /><span>{relation.kind} · {displayName(relation)}</span>
+          </small>
           <div>
             <button disabled={!from} onClick={() => from && onSelect(from.id)}>{from ? displayName(from) : relation.source || 'Unresolved source'}</button>
             {from && to ? <ArrowRight size={13} aria-label="to" /> : <span className="dim">unresolved</span>}

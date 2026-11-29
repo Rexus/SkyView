@@ -259,7 +259,7 @@ func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
 
 	// Apply non-identity edits first: renaming changes the element id, so it
 	// must come last.
-	if req.Type != nil && *req.Type != e.Type {
+	if req.Type != nil {
 		if err := apply(func(s string, mm *sysml.Model) (string, error) {
 			return sysml.SetType(s, mm, req.ID, *req.Type)
 		}); err != nil {

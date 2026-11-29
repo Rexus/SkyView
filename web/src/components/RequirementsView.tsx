@@ -1,14 +1,18 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Code2, Download, Filter, Plus, Search, SlidersHorizontal } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { CheckCheck, Code2, Download, Filter, FilterX, List, Plus, Search } from 'lucide-react'
 import type { ElementPatch } from '../api'
 import type { SysmlModel } from '../types'
 import { editCapabilities } from '../utils'
+import { satisfactionStatus } from '../requirementCoverage'
 import { coverageLabels, filterRequirements, projectRequirements, requirementColumns, requirementCSV, requirementLayout,
  type Column, type ColumnId, type Coverage, type RequirementRow, type Sort } from '../requirementTable'
+import useDraftHistory from '../useDraftHistory'
 import ActionMenu from './ActionMenu'
+import EditHistory from './EditHistory'
 import ElementDocumentation from './ElementDocumentation'
 import Modal from './Modal'
-import RequirementTable, { RequirementLinks } from './RequirementTable'
+import RequirementTable, { RequirementCoverageLinks, RequirementLinks, RequirementStatus } from './RequirementTable'
+import ToolbarButton from './ToolbarButton'
 
 interface Props {
  historyControls?: ReactNode
@@ -36,11 +40,14 @@ function RequirementDetails({ row, onClose, onSelect, onPatch }: Pick<Props, 'on
  onClose: () => void
 }) {
  const { requirement, values } = row
+ const status = satisfactionStatus[row.status]
  const source = requirement.doc ?? ''
  const editable = editCapabilities(requirement).doc
- const [draft, setDraft] = useState(source)
  const [saving, setSaving] = useState(false)
  const [saveFailed, setSaveFailed] = useState(false)
+ const history = useDraftHistory(source, saving || !editable)
+ const { draft, edit } = history
+ const editDoc = useCallback((text: string) => edit('doc', () => text), [edit])
  const dirty = draft !== source
  useEffect(() => {
   if (!dirty) return
@@ -67,6 +74,7 @@ function RequirementDetails({ row, onClose, onSelect, onPatch }: Pick<Props, 'on
   { name: 'Required constraint', entries: row.constraints, constraint: true },
   { name: 'Assumptions', entries: row.assumptions, constraint: true },
   { name: 'Satisfaction assertions', entries: row.satisfaction },
+  { name: 'Negative assertions', entries: row.negativeAssertions },
   { name: 'Planned verification', entries: row.verification },
  ]
  return <Modal title={values.name} subtitle={values.qualifiedName} onClose={close}
@@ -78,12 +86,19 @@ function RequirementDetails({ row, onClose, onSelect, onPatch }: Pick<Props, 'on
   </>}>
   <dl className="requirement-details">
    {values.id && <div><dt>ID</dt><dd>{values.id}</dd></div>}
+   <div><dt>Satisfaction status</dt><dd><RequirementStatus tone={status.tone}>{status.label}</RequirementStatus></dd></div>
    {values.subject && <div><dt>Subject</dt><dd>{values.subject}</dd></div>}
+   {!!row.dependencies.links.length && <div><dt>Dependencies</dt><dd><RequirementCoverageLinks coverage={row.dependencies} onSelect={select} /></dd></div>}
+   {!!row.subrequirements.links.length && <div><dt>Subrequirements</dt><dd><RequirementCoverageLinks coverage={row.subrequirements} onSelect={select} /></dd></div>}
    {links.filter(group => group.entries.length).map(group => <div key={group.name}><dt>{group.name}</dt>
     <dd><RequirementLinks entries={group.entries} constraint={group.constraint} onSelect={select} /></dd></div>)}
   </dl>
   {!source && requirement.docResolved && <p className="requirement-inherited">This requirement inherits documentation. Saving here adds its own documentation.</p>}
-  <ElementDocumentation value={editable ? draft : values.documentation} onChange={editable && !saving ? setDraft : undefined} />
+  <div onBlur={history.finishEdit} onKeyDownCapture={history.onKeyDown}>
+   <ElementDocumentation value={editable ? draft : values.documentation} disabled={saving}
+    onChange={editable ? editDoc : undefined}
+    actions={editable && <EditHistory label="Documentation edit history" onUndo={history.onUndo} onRedo={history.onRedo} />} />
+  </div>
   {saveFailed && <p className="requirements-save-error" role="alert">Save failed. Your documentation draft is still open.</p>}
  </Modal>
 }
@@ -105,6 +120,8 @@ export default function RequirementsView({ fileName, model, selectedId, onSelect
  const hidden = columns.length - visible.length
  const columnFilterCount = Object.values(filters).filter(value => value?.trim()).length
  const filtering = query.trim() || coverage !== 'all' || columnFilterCount > 0
+ const counts = { positive: 0, pending: 0, negative: 0, neutral: 0 }
+ for (const row of filtered) counts[satisfactionStatus[row.status].tone]++
 
  useEffect(() => {
   try { localStorage.setItem(storageKey, JSON.stringify(columns)) }
@@ -144,10 +161,21 @@ export default function RequirementsView({ fileName, model, selectedId, onSelect
  return <section className="requirements-workbench" aria-label="Requirements workbench">
   <div className="view-toolbar requirements-titlebar">
    {historyControls}
-   <button type="button" className="btn btn-sm btn-primary" onClick={() => onAddRequirement(selected?.requirement.parentId)}><Plus size={14} /> Add requirement</button>
+   <ToolbarButton icon={Plus} label="Add requirement" onClick={() => onAddRequirement(selected?.requirement.parentId)} />
+   <div className="requirement-actions" role="group" aria-label="Selected requirement actions">
+    <ToolbarButton icon={List} label="Details" disabled={!selected} onClick={() => { if (selected) inspect(selected) }} />
+    <ToolbarButton icon={Code2} label="Show in Code" disabled={!selected} onClick={() => { if (selected) onShowInSource(selected.requirement.line) }} />
+    <ToolbarButton icon={CheckCheck} label="Add satisfaction link" disabled={!selected || selected.requirement.isDef}
+     onClick={() => { if (selected) onAddSatisfy(selected.requirement.id) }} />
+    {selected && editCapabilities(selected.requirement).delete && <ActionMenu label="Requirement actions" iconOnly>
+     <button type="button" className="menu-destructive" onClick={() => onDelete(selected.requirement.id)}>Delete requirement</button>
+    </ActionMenu>}
+   </div>
+   {selected && <span className="requirements-current" title={selected.values.qualifiedName}>
+    {selected.values.id ? `${selected.values.id} · ` : ''}{selected.values.name}
+   </span>}
    <span className="grow" />
-   <span className="requirements-count" role="status">{filtering ? `${filtered.length} of ` : ''}{rows.length} {rows.length === 1 ? 'requirement' : 'requirements'}</span>
-   <button type="button" className="btn btn-sm" disabled={!filtered.length} onClick={exportCSV}><Download size={14} /> Export CSV</button>
+   <ToolbarButton icon={Download} label="Export CSV" disabled={!filtered.length} onClick={exportCSV} />
   </div>
   <div className="view-toolbar requirements-toolbar">
    <label className="toolbar-search"><Search size={14} /><input aria-label="Quick filter requirements" placeholder="Filter rows…" value={query}
@@ -180,22 +208,20 @@ export default function RequirementsView({ fileName, model, selectedId, onSelect
    <button type="button" className="btn btn-sm" aria-pressed={filterRow} onClick={() => setFilterRow(value => !value)}>
     <Filter size={13} /> Column filters{columnFilterCount ? ` (${columnFilterCount})` : ''}
    </button>
-   {filtering && <button type="button" className="btn btn-sm" onClick={clear}>Clear filters</button>}
+   {filtering && <ToolbarButton icon={FilterX} label="Clear filters" onClick={clear} />}
   </div>
   {!!rows.length && <RequirementTable rows={filtered} columns={visible} filters={filters} filterRow={filterRow} sorts={sorts}
    selectedId={selectedId} onFilter={setFilter} onSort={sortColumn} onMove={moveColumn}
    onResize={(id, width) => changeColumn(id, { width })} onSelect={onSelect} onInspect={inspect} />}
   {!rows.length && <div className="requirements-empty">This model has no requirements.</div>}
-  {selected && <div className="view-toolbar requirements-selection">
-   <span title={selected.values.qualifiedName}>{selected.values.id ? `${selected.values.id} · ` : ''}{selected.values.name}</span>
+  <footer className="requirements-summary" role="status" aria-label="Requirement coverage summary">
+   <span>{filtering ? `${filtered.length} of ` : ''}{rows.length} {rows.length === 1 ? 'row' : 'rows'}</span>
    <span className="grow" />
-   <button type="button" className="btn btn-sm" onClick={() => inspect(selected)}><SlidersHorizontal size={13} /> Details</button>
-   <button type="button" className="btn btn-sm" onClick={() => onShowInSource(selected.requirement.line)}><Code2 size={13} /> Show in Code</button>
-   {!selected.requirement.isDef && <button type="button" className="btn btn-sm" onClick={() => onAddSatisfy(selected.requirement.id)}>Add satisfaction link</button>}
-   {editCapabilities(selected.requirement).delete && <ActionMenu label="Requirement actions" iconOnly>
-    <button type="button" className="menu-destructive" onClick={() => onDelete(selected.requirement.id)}>Delete requirement</button>
-   </ActionMenu>}
-  </div>}
+   <RequirementStatus tone="positive">{counts.positive} asserted</RequirementStatus>
+   <RequirementStatus tone="pending">{counts.pending} need review</RequirementStatus>
+   <RequirementStatus tone="negative">{counts.negative} negated</RequirementStatus>
+   {!!counts.neutral && <span>{counts.neutral} {counts.neutral === 1 ? 'definition' : 'definitions'}</span>}
+  </footer>
   {details && <RequirementDetails key={details.requirement.id} row={details} onClose={() => setInspecting(null)}
    onSelect={onSelect} onPatch={onPatch} />}
  </section>

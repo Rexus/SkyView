@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, History, Loader2 } from 'lucide-react'
+import { History, Loader2 } from 'lucide-react'
 import { getHistory } from '../api'
 import type { Revision } from '../types'
 import { formatBytes, formatTime } from '../utils'
@@ -43,10 +43,9 @@ export function VersionHistoryMenu(props: Props) {
   }, [open, position])
 
   return <>
-    <button ref={trigger} type="button" className="btn btn-sm tooltip version-history-trigger source-compact-action" popoverTarget={id}
+    <button ref={trigger} type="button" className="icon-button tooltip version-history-trigger" popoverTarget={id}
       aria-label="History" data-tip="History" aria-expanded={open} aria-controls={id} onClick={position}>
-      <History size={13} aria-hidden="true" /><span className="source-compact-label">History</span>
-      <ChevronDown size={12} className="source-compact-label" aria-hidden="true" />
+      <History size={15} aria-hidden="true" />
     </button>
     <div ref={menu} id={id} popover="auto" className="action-menu-items version-history-menu"
       role="region" aria-label="Version history"

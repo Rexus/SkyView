@@ -35,6 +35,7 @@ export interface SysmlElement {
   constraintRole?: string
   valueId?: string
   implicit?: boolean
+  negated?: boolean
   id: string
   name: string
   kind: string

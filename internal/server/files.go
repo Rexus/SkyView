@@ -146,6 +146,10 @@ func (s *Server) writeFile(name, content string) error {
 }
 
 func atomicWrite(path string, data []byte) error {
+	return atomicWriteWithMode(path, data, 0o644)
+}
+
+func atomicWriteWithMode(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -163,7 +167,7 @@ func atomicWrite(path string, data []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmp, 0o644); err != nil {
+	if err := os.Chmod(tmp, mode); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)

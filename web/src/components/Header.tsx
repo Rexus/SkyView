@@ -1,12 +1,9 @@
 import {
   Bell,
   BookOpen,
-  CircleAlert,
   CircleDot,
-  Info,
   Moon,
   Sun,
-  TriangleAlert,
   CircleHelp,
   UserRound,
 } from 'lucide-react'
@@ -16,6 +13,7 @@ import type { Diagnostic } from '../types'
 import { plural } from '../utils'
 import BrandMark, { brandDescription } from './BrandMark'
 import ActionMenu from './ActionMenu'
+import DiagnosticDetails, { diagnosticKinds } from './DiagnosticDetails'
 import UnsavedDot from './UnsavedDot'
 
 interface Props {
@@ -29,14 +27,8 @@ interface Props {
   diagnostics: Diagnostic[]
   onToggleTheme: () => void
   onOpenHelp: () => void
-  onShowDiagnostic: (line: number) => void
+  onShowDiagnostic: (diagnostic: Diagnostic) => void
 }
-
-const diagnosticKinds = [
-  { severity: 'error', name: 'error', icon: CircleAlert },
-  { severity: 'warning', name: 'warning', icon: TriangleAlert },
-  { severity: 'info', name: 'note', icon: Info },
-] as const
 
 export default function Header(props: Props) {
   const {
@@ -92,19 +84,16 @@ export default function Header(props: Props) {
             <strong>Issues</strong>
             {summary && <span>{summary}</span>}
           </div>
-          {groups.length ? <ul className="header-menu-list">
-            {groups.flatMap(({ severity, name, issues, icon: Icon }) => issues.map((issue, index) => (
-              <li key={`${severity}-${index}`}>
-                <button type="button" onClick={() => onShowDiagnostic(issue.line)}>
-                  <Icon className={`diag-icon ${severity}`} size={14} aria-hidden="true" />
-                  <span>
-                    <span className="header-menu-detail">{name}{issue.line > 0 && ` · Line ${issue.line}`}</span>
-                    <span className="header-menu-message">{issue.message}</span>
-                  </span>
-                </button>
-              </li>
-            )))}
-          </ul> : <p className="header-menu-empty">No model issues.</p>}
+          {groups.length ? <>
+            <p className="header-issues-source">SkyView model check · Saved file</p>
+            <ul className="header-menu-list">
+              {groups.flatMap(({ severity, issues }) => issues.map((issue, index) => (
+                <li key={`${severity}-${index}`}>
+                  <DiagnosticDetails diagnostic={issue} onOpen={onShowDiagnostic} />
+                </li>
+              )))}
+            </ul>
+          </> : <p className="header-menu-empty">No model issues.</p>}
         </ActionMenu>
 
         <ActionMenu className="header-menu header-notices" label="Notices" iconOnly

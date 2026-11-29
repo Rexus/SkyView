@@ -1,10 +1,14 @@
 import type { SysmlElement, SysmlModel } from './types'
-import { byId, childrenOf, displayName, requirementConstraints, requirementsOf, satisfiesFor, verificationCasesFor } from './utils.ts'
+import { byId, childrenOf, displayName, requirementConstraints, requirementsOf, verificationCasesFor } from './utils.ts'
+import { requirementCoverage, satisfactionStatus, type LinkedRequirementCoverage, type SatisfactionStatus } from './requirementCoverage.ts'
 
 export const requirementColumns = {
  id: { label: 'ID', width: 105, visible: true },
  review: { label: 'Review flags', width: 145, visible: true },
  name: { label: 'Requirement', width: 200, visible: true },
+ status: { label: 'Satisfaction status', width: 165, visible: true },
+ dependencies: { label: 'Dependencies', width: 130, visible: true },
+ subrequirements: { label: 'Subrequirements', width: 142, visible: true },
  constraint: { label: 'Required constraint', width: 280, visible: true },
  documentation: { label: 'Documentation', width: 240, visible: true },
  verification: { label: 'Planned verification', width: 180, visible: true },
@@ -32,6 +36,10 @@ export type RequirementRow = {
  assumptions: SysmlElement[]
  subject?: SysmlElement
  satisfaction: SysmlElement[]
+ negativeAssertions: SysmlElement[]
+ status: SatisfactionStatus
+ dependencies: LinkedRequirementCoverage
+ subrequirements: LinkedRequirementCoverage
  verification: SysmlElement[]
 }
 
@@ -50,7 +58,14 @@ export function requirementLayout(saved?: unknown): Column[] {
   columns.push({ id, width: Number.isFinite(entry.width) ? columnWidth(entry.width) : requirementColumns[id].width,
    visible: id === 'name' || (typeof entry.visible === 'boolean' ? entry.visible : requirementColumns[id].visible) })
  }
- return [...columns, ...defaults.filter(column => !columns.some(entry => entry.id === column.id))]
+ const missing = defaults.filter(column => !columns.some(entry => entry.id === column.id))
+ const name = columns.findIndex(column => column.id === 'name')
+ if (name >= 0) {
+  const coverageColumns = new Set<ColumnId>(['status', 'dependencies', 'subrequirements'])
+  columns.splice(name + 1, 0, ...missing.filter(column => coverageColumns.has(column.id)))
+  return [...columns, ...missing.filter(column => !coverageColumns.has(column.id))]
+ }
+ return [...columns, ...missing]
 }
 
 export function constraintText(element: SysmlElement) {
@@ -71,10 +86,12 @@ function requirementSubject(model: SysmlModel, requirement: SysmlElement) {
 }
 
 export function projectRequirements(model: SysmlModel): RequirementRow[] {
- return requirementsOf(model).filter(requirement => !requirement.implicit).map(requirement => {
+ const requirements = requirementsOf(model).filter(requirement => !requirement.implicit)
+ const coverage = requirementCoverage(model, requirements)
+ return requirements.map(requirement => {
   const constraints = requirementConstraints(model, requirement).filter(constraintText)
   const assumptions = requirementConstraints(model, requirement, 'assume').filter(constraintText)
-  const satisfaction = satisfiesFor(model, requirement)
+  const { status, positive: satisfaction, negative: negativeAssertions, dependencies, subrequirements, hasAssertions } = coverage.get(requirement.id)!
   const verification = verificationCasesFor(model, requirement)
   const subject = requirementSubject(model, requirement)
   const scope = byId(model, requirement.parentId)
@@ -82,15 +99,19 @@ export function projectRequirements(model: SysmlModel): RequirementRow[] {
   if (!requirement.shortName) gaps.push('id')
   if (!constraints.length) gaps.push('constraint')
   if (!requirement.isDef && !verification.length) gaps.push('verification')
-  if (!requirement.isDef && !satisfaction.length) gaps.push('satisfaction')
-  return { requirement, constraints, assumptions, subject, satisfaction, verification, gaps, values: {
+  if (!requirement.isDef && !hasAssertions) gaps.push('satisfaction')
+  return { requirement, constraints, assumptions, subject, satisfaction, negativeAssertions, verification, gaps,
+   status, dependencies, subrequirements, values: {
    id: requirement.shortName ?? '',
    review: gaps.map(gap => coverageLabels[gap]).join('\n'),
    name: displayName(requirement),
+   status: satisfactionStatus[status].label,
+   dependencies: dependencies.label,
+   subrequirements: subrequirements.label,
    constraint: constraints.map(constraintText).join('\n'),
    documentation: requirement.doc || requirement.docResolved || '',
    verification: verification.map(displayName).join('\n'),
-   satisfaction: satisfaction.map(displayName).join('\n'),
+   satisfaction: [...satisfaction.map(displayName), ...negativeAssertions.map(element => `Not satisfied by ${displayName(element)}`)].join('\n'),
    subject: subject ? [subject.name, subject.type ? `: ${subject.type}` : '', subject.value ? `= ${subject.value}` : ''].filter(Boolean).join(' ') : '',
    assumptions: assumptions.map(constraintText).join('\n'),
    scope: scope?.kind !== 'root' ? scope?.qname ?? '' : '',

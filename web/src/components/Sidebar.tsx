@@ -1,8 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode, type DragEvent } from 'react'
 import {
-  Box,
-  Layers,
-  Folder,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -14,14 +11,16 @@ import {
 import type { SysmlElement, SysmlModel } from '../types'
 import { PROJECT_ID } from '../api'
 import { canPlaceElement, startElementDrag } from '../elementDrag'
+import ModelKindIcon from './ModelKindIcon'
+import { diagnosticKind } from './DiagnosticDetails'
 import {
   ancestors,
   childrenOf,
   cx,
-  diagnosticsFor,
+  elementDiagnostics,
   displayName,
   isContainer,
-  kindColor,
+  kindLabel,
   score,
 } from '../utils'
 
@@ -100,15 +99,20 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
 
   function renderRow(el: SysmlElement, paddingLeft: number, hasKids = false) {
     const open = expanded.has(el.id)
-    const diag = diagnosticsFor(model!, el.id)
+    const issues = elementDiagnostics(model!, el.id)
+    const firstIssue = issues.find(issue => issue.severity === 'error') ??
+      issues.find(issue => issue.severity === 'warning') ?? issues[0]
+    const kind = firstIssue && diagnosticKind(firstIssue)
     const shown = diagramElementIds?.has(el.id)
+    const description = [shown && 'Shown in the current diagram', kind && `${kind.name}: ${firstIssue.message}`]
+      .filter(Boolean).join('. ')
     return (
         <div
           key={el.id}
           className={cx('tree-row', el.id === selectedId && 'selected')}
           style={{ paddingLeft }}
           role="button" tabIndex={0} aria-pressed={el.id === selectedId}
-          aria-description={shown ? 'Shown in the current diagram' : undefined}
+          aria-description={description || undefined}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(el.id) } }}
           onClick={() => onSelect(el.id)}
           title={el.qname}
@@ -121,17 +125,18 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
               toggle(el.id)
             }}>{open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}</button>
             : <span className="twisty" />}
-          <span className="tree-kind" style={{ color: kindColor(el) }}>{el.kind === 'package' || el.kind === 'root' ? <Folder size={14} /> : el.isDef ? <Layers size={14} /> : <Box size={14} />}</span>
+          <ModelKindIcon element={el} />
           <span className="label">
             {displayName(el)}
-            {el.kind !== 'root' && <span className="tree-keyword">«{el.kind}{el.isDef && el.kind !== 'package' ? ' def' : ''}»</span>}
+            {el.kind !== 'root' && <span className="tree-keyword">«{kindLabel(el).toLowerCase()}»</span>}
           </span>
           {shown && <span className="tree-in-view" title="Shown in the current diagram" aria-hidden="true">
             <CircleCheck size={13} />
           </span>}
-          {diag > 0 && (
-            <span className="row-badge" style={{ color: 'var(--warning)' }} title={`${diag} diagnostics`}>
-              !
+          {kind && (
+            <span className={`row-badge diag-icon ${firstIssue.severity}`} title={`${firstIssue.message} · Select to see details`} aria-hidden="true">
+              <kind.icon size={13} />
+              {issues.length > 1 && <span>{issues.length}</span>}
             </span>
           )}
         </div>

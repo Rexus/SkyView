@@ -1,34 +1,57 @@
+import { Check, ChevronDown } from 'lucide-react'
 import type { LayoutChoice } from '../flowLayout'
+import ActionMenu from './ActionMenu'
 
-const flowDirections = [
-  ['TB', 'Top to bottom'],
-  ['BT', 'Bottom to top'],
-  ['LR', 'Left to right'],
-  ['RL', 'Right to left'],
-] as const
-
-export default function ArrangementSelect({ choice, onChange, className = 'select', disabled }: {
+type ArrangementProps = {
   choice: LayoutChoice
   onChange: (choice: LayoutChoice) => void
-  className?: string
   disabled?: boolean
-}) {
-  const pattern = choice.pattern ?? 'flow'
-  return <select className={className} disabled={disabled} aria-label="Arrangement" title="Arrangement"
-    value={pattern === 'flow' ? choice.direction ?? 'flow' : pattern}
+}
+
+const automatic = { label: 'Automatic (compact)', choice: { pattern: 'flow', direction: undefined } } as const
+const groups: { label: string; options: { label: string; choice: LayoutChoice }[] }[] = [
+  { label: 'Follow connections', options: [
+    { label: 'Top to bottom', choice: { pattern: 'flow', direction: 'TB' } },
+    { label: 'Bottom to top', choice: { pattern: 'flow', direction: 'BT' } },
+    { label: 'Left to right', choice: { pattern: 'flow', direction: 'LR' } },
+    { label: 'Right to left', choice: { pattern: 'flow', direction: 'RL' } },
+  ] },
+  { label: 'Rows and columns', options: [
+    { label: 'Single row', choice: { pattern: 'horizontal', direction: undefined } },
+    { label: 'Single column', choice: { pattern: 'vertical', direction: undefined } },
+    { label: 'Grid', choice: { pattern: 'grid', direction: undefined } },
+  ] },
+]
+const options = [automatic, ...groups.flatMap(group => group.options)]
+const valueOf = ({ pattern = 'flow', direction }: LayoutChoice) => pattern === 'flow' ? direction ?? pattern : pattern
+
+export default function ArrangementSelect({ choice, onChange, disabled }: ArrangementProps) {
+  return <select className="select" disabled={disabled} aria-label="Arrangement" title="Arrangement" value={valueOf(choice)}
     onChange={event => {
-      const value = event.target.value
-      const direction = flowDirections.find(([key]) => key === value)?.[0]
-      onChange(direction ? { pattern: 'flow', direction } : { pattern: value as LayoutChoice['pattern'], direction: undefined })
+      const selected = options.find(option => valueOf(option.choice) === event.target.value)
+      if (selected) onChange(selected.choice)
     }}>
-    <option value="flow">Automatic (compact)</option>
-    <optgroup label="Follow connections">
-      {flowDirections.map(([direction, label]) => <option key={direction} value={direction}>{label}</option>)}
-    </optgroup>
-    <optgroup label="Rows and columns">
-      <option value="horizontal">Single row</option>
-      <option value="vertical">Single column</option>
-      <option value="grid">Grid</option>
-    </optgroup>
+    <option value="flow">{automatic.label}</option>
+    {groups.map(group => <optgroup key={group.label} label={group.label}>
+      {group.options.map(option => <option key={option.label} value={valueOf(option.choice)}>{option.label}</option>)}
+    </optgroup>)}
   </select>
+}
+
+export function ArrangementMenu({ choice, onChange, disabled }: ArrangementProps) {
+  const current = valueOf(choice)
+  const selected = options.find(option => valueOf(option.choice) === current) ?? automatic
+  const item = (option: typeof options[number]) => <button key={option.label} type="button" disabled={disabled}
+    aria-pressed={option === selected} onClick={() => { if (option !== selected) onChange(option.choice) }}>
+    <Check size={14} aria-hidden="true" />{option.label}
+  </button>
+
+  return <ActionMenu label="Layout arrangement" description={`Layout arrangement · ${selected.label}`} iconOnly disabled={disabled}
+    className="arrangement-menu" trigger={<ChevronDown size={13} aria-hidden="true" />} restoreFocus floating>
+    {item(automatic)}
+    {groups.map(group => <div className="arrangement-group" key={group.label} role="group" aria-label={group.label}>
+      <span aria-hidden="true">{group.label}</span>
+      {group.options.map(item)}
+    </div>)}
+  </ActionMenu>
 }

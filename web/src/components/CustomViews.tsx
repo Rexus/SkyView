@@ -16,7 +16,8 @@ import { connectModelPorts, type AddDiagramConnection } from '../diagramConnecti
 import SharedSettings from './SharedSettings'
 import DiagramToolbar from './DiagramToolbar'
 import type { Connection, Node } from '@xyflow/react'
-import { Loader2, RotateCcw, Save } from 'lucide-react'
+import RevertButton from './RevertButton'
+import SaveButton from './SaveButton'
 import { useModelViews, type ModelViews } from '../modelViews'
 import { discardLayouts, type LayoutDraft } from '../diagramTabs'
 
@@ -55,9 +56,12 @@ export default function CustomViews({ split, historyControls, initial, selected:
  const [svg, setSvg] = useState('')
  const [scene, setScene] = useState<DiagramScene | null>(null)
  const [previewView, setPreviewView] = useState<SharedView | null>(null)
- const [rendered, setRendered] = useState<{ config: ViewConfig; palette?: string } | null>(null)
+ const [rendered, setRendered] = useState<{ config: ViewConfig; file: string; revision: string; palette?: string } | null>(null)
  const paletteVersion = palettePreview ?? paletteRevision
- const previewReady = previewView?.id === selected && rendered?.config === config && rendered?.palette === paletteVersion
+ // Keep the canvas at its current size during a paint-only preview.
+ const layoutReady = previewView?.id === selected && rendered?.config === config &&
+  rendered.file === file.name && rendered.revision === file.revision
+ const previewReady = layoutReady && rendered.palette === paletteVersion
  const [saving, setSaving] = useState(false)
  const savingNow = useRef(false)
  const [localHistory, setLocalHistory] = useState<ViewHistories>({})
@@ -100,7 +104,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
  }, [selected])
  useEffect(() => {
   if (!config || !view) return
-  const stop = new AbortController(); setRendered(null)
+  const stop = new AbortController()
   if (previewView?.id !== selected) setSvg('')
   const headers = { 'Content-Type': 'application/json', 'If-Match': file.revision,
    ...(palettePreview && { [PALETTE_PREVIEW_HEADER]: palettePreview }) }
@@ -109,7 +113,8 @@ export default function CustomViews({ split, historyControls, initial, selected:
     .then(async r => { if (!r.ok) { const d = await r.json(); throw new Error(d.error || 'This layout cannot be rendered.') }; return r.json() })
     .then((drawing: DiagramScene) => {
      if (stop.signal.aborted) return
-     setSvg(drawing.svg); setScene(drawing); setPreviewView(view); setError(''); setRendered({ config, palette: paletteVersion })
+     setSvg(drawing.svg); setScene(drawing); setPreviewView(view); setError('')
+     setRendered({ config, file: file.name, revision: file.revision, palette: paletteVersion })
      if (fitAfterPreview.current === selected) {
       fitAfterPreview.current = undefined
       setFitRevision(revision => revision + 1)
@@ -369,11 +374,11 @@ export default function CustomViews({ split, historyControls, initial, selected:
   onClose={settingsHost ? undefined : () => setInlineSettings(false)} onTarget={chooseSettingsTarget} />
  return <section className="shared-views">
   <DiagramToolbar navigation={navigation?.(config?.views)} historyControls={historyControls} onAutoLayout={view ? () => arrange() : undefined}
-   resetControl={view && <button type="button" className="icon-button tooltip" aria-label="Reset to last save"
-    data-tip="Reset to last save" disabled={!canReset || saving} onClick={resetToSaved}><RotateCcw size={15} /></button>}
-   saveControl={view && <button type="button" className={'icon-button tooltip' + (dirty || saving ? ' active' : '')} aria-label="Save views"
-    data-tip={saving ? 'Saving…' : 'Save views'} aria-busy={saving} disabled={!dirty || !previewReady || saving}
-    onClick={() => void save()}>{saving ? <Loader2 className="spin" size={15} /> : <Save size={15} />}</button>}>
+   autoLayoutDisabled={saving} arrangement={view && { choice: view.layout ?? {}, disabled: interiorLocked(view.layout),
+    onChange: choice => change({ ...view, presentation: true, layout: { ...view.layout, ...choice } }) }}
+   resetControl={view && <RevertButton label="Reset to last save" disabled={!canReset || saving} onClick={resetToSaved} />}
+   saveControl={view && <SaveButton label="Save views" disabled={!dirty || !previewReady} saving={saving}
+    onClick={() => void save()} />}>
     {view && <button onClick={openSettings}>Layout properties</button>}
     {view && onAddElement && <button onClick={() => onAddElement(subject?.id)}>Add part</button>}
     {view && onOpenAddConnection && <button onClick={() => onOpenAddConnection(subject?.id)}>Add connection</button>}
@@ -394,7 +399,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
    <button className="btn btn-primary" disabled={!scopes.length || saving} onClick={createView}>Create view</button>
   </div>}
 
-  {view && !previewReady && !error && <p className="shared-render-status" role="status">Updating preview…</p>}
+  {view && !layoutReady && !error && <p className="shared-render-status" role="status">Updating preview…</p>}
   {error && <p role="alert" className="shared-error">{error}</p>}
   <div className="shared-workbench">
    {view && scene && previewView?.id === selected && <DiagramCanvas onElementsInView={onElementsInView} onConnectorRouteChange={rerouteConnector} onConnectorLabelChange={moveConnectorLabel} includeRoutes elementDrop={{ file: file.name, place: placeElement }} split={split} key={selected} frameTitle={previewView.title} fitRevision={fitRevision} nodes={graph.nodes} edges={graph.edges} onNodesChange={graph.onNodesChange} onEdgesChange={graph.onEdgesChange}

@@ -8,6 +8,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react'
+import ToolbarButton from './ToolbarButton'
 import type { ElementPatch } from '../api'
 import type { SysmlElement, SysmlModel } from '../types'
 import {
@@ -103,15 +104,9 @@ export default function GridEditor(props: Props) {
     <>
       <div className="view-toolbar grid-toolbar" role="group" aria-label="Grid controls">
         {props.historyControls}
-        <button type="button" className="btn btn-sm btn-primary" onClick={() => onAddElement(selectedId ?? undefined)}>
-          <Plus size={13} /> Add element
-        </button>
-        <button type="button" className="btn btn-sm" onClick={() => onAddConnection(selectedId ?? undefined)}>
-          <Link2 size={13} /> Add connection
-        </button>
-        <button type="button" className="btn btn-sm" onClick={() => onAddSatisfy()}>
-          <CheckCheck size={13} /> Add satisfaction link
-        </button>
+        <ToolbarButton icon={Plus} label="Add element" onClick={() => onAddElement(selectedId ?? undefined)} />
+        <ToolbarButton icon={Link2} label="Add connection" onClick={() => onAddConnection(selectedId ?? undefined)} />
+        <ToolbarButton icon={CheckCheck} label="Add satisfaction link" onClick={() => onAddSatisfy()} />
         <div className="grow" />
         <div className="toolbar-search">
           <Search size={13} />
