@@ -1,6 +1,7 @@
 # SkyView example projects
 
-Open **Projects → Examples** in SkyView to create an editable copy, or browse a project here.
+Choose **Examples** in the SkyView workspace selector to browse the projects shipped with the
+release. Choose **Project actions → Duplicate project** to copy one into an editable workspace.
 
 | Example | Model and supporting material |
 | --- | --- |
@@ -9,4 +10,5 @@ Open **Projects → Examples** in SkyView to create an editable copy, or browse 
 | [Inverted pendulum](inverted-pendulum/) | Cart-and-rail model, swing-up controller and numerical simulation |
 
 Each directory keeps its `skyview.project.json` manifest and native sources under `models/`.
-Builds embed the manifest, models and project README. Optional analysis tools run from the repository.
+Builds embed the project files, including the pendulum simulation. Analysis tools run separately
+from SkyView.

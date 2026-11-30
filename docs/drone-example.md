@@ -10,9 +10,9 @@ defaults, regulatory limits or a complete aircraft design.
 
 ## Open it
 
-Start SkyView using the [local run guide](local-development.md), choose **Projects → Examples**,
-and click **Use example** for **Inspection drone**. The model opens as an independent editable copy;
-the bundled template remains available. This works identically in Go, Docker and Podman builds.
+Start SkyView using the [local run guide](local-development.md). Select the **Examples** workspace
+and choose **Inspection drone**. Use **Project actions → Duplicate project** for an editable copy.
+The same projects ship with Go, Docker and Podman builds.
 See [projects](projects.md) to upload a directory, import a repository or export your changes.
 
 1. Open **Diagram**, select scope **InspectionDrone::Drone**, and use **Interconnection**.

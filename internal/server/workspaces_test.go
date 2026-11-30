@@ -31,7 +31,8 @@ func TestWorkspaceCatalogPreservesProjectIdentityAndPortability(t *testing.T) {
 		return catalog.Workspaces, membership
 	}
 	groups, initial := workspaces(api)
-	if len(groups) != 1 || groups[0].ID != defaultWorkspace || len(initial) != 1 || initial["workspace"] != "" {
+	if len(groups) != 2 || groups[0].ID != defaultWorkspace || groups[1].ID != examplesWorkspace ||
+		!groups[1].ReadOnly || len(initial) != 1+len(bundledProjects()) || initial["workspace"] != "" {
 		t.Fatalf("old store: %+v %+v", groups, initial)
 	}
 	createWorkspace := func(name string) workspaceInfo {
@@ -72,7 +73,7 @@ func TestWorkspaceCatalogPreservesProjectIdentityAndPortability(t *testing.T) {
 
 	api = New(root).Handler()
 	groups, membership := workspaces(api)
-	if len(groups) != 3 || len(membership) != 4 || membership[drone.ID] != lab.ID || membership[cart.ID] != design.ID || membership[legacy.ID] != "" {
+	if len(groups) != 4 || len(membership) != 4+len(bundledProjects()) || membership[drone.ID] != lab.ID || membership[cart.ID] != design.ID || membership[legacy.ID] != "" {
 		t.Fatalf("unexpected persisted membership: %+v %+v", groups, membership)
 	}
 	archive := projectCall(t, api, "GET", "/api/projects/"+drone.ID+"/export", nil, 200).Body.Bytes()
@@ -143,8 +144,8 @@ func TestCatalogSettingsAndRemoval(t *testing.T) {
 		Workspaces []workspaceInfo `json:"workspaces"`
 		Projects   []projects.Info `json:"projects"`
 	}
-	if err := json.Unmarshal(response.Body.Bytes(), &catalog); err != nil || len(catalog.Projects) != 1 ||
-		catalog.Projects[0].ID != "workspace" || len(catalog.Workspaces) != 1 ||
+	if err := json.Unmarshal(response.Body.Bytes(), &catalog); err != nil || len(catalog.Projects) != 1+len(bundledProjects()) ||
+		catalog.Projects[0].ID != "workspace" || len(catalog.Workspaces) != 2 ||
 		catalog.Workspaces[0] != (workspaceInfo{ID: defaultWorkspace, Name: "Home"}) {
 		t.Fatalf("removal or default workspace name did not persist: %+v, %v", catalog, err)
 	}

@@ -206,7 +206,11 @@ func (p *parser) resolveBehavior() {
 			p.checkExpression(e, e.Spans.Expression)
 		}
 		if e.Value != "" {
-			p.checkExpression(e, e.Spans.Value)
+			// The official engine validates calculation results, which can use the full
+			// KerML expression language beyond the projection's constraint subset.
+			if e.Kind != "return" || scope == nil || scope.Kind != "calc" {
+				p.checkExpression(e, e.Spans.Value)
+			}
 			if ref, _ := p.resolveFeature(scope, e.Value); ref != nil {
 				e.ValueID = ref.ID
 			}

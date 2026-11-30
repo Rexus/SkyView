@@ -12,7 +12,7 @@
 [![Go 1.24+](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![React 19](https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white)](web/package.json)
 
-**[Quick start](#quick-start) · [Examples](examples/) · [Documentation](#documentation) · [Contribute](#contributing) · [Report a bug](https://github.com/Rexus/SkyView/issues)**
+**[Quick start](#quick-start) · [Examples](examples/) · [Documentation](#documentation) · [Contribute](#contributing) · [Issues](https://github.com/Rexus/SkyView/issues)**
 
 </div>
 
@@ -72,8 +72,9 @@ Install Go 1.24 or later. From the repository root, run:
 go run ./cmd/skyview -addr 127.0.0.1:8081
 ```
 
-Open [SkyView](http://127.0.0.1:8081), choose **Projects → Examples**, and use the inspection drone,
-inverted pendulum or starter system. Each opens as an independent editable project.
+Open [SkyView](http://127.0.0.1:8081) and select the **Examples** workspace to browse the inspection
+drone, inverted pendulum, or starter system. Use **Project actions → Duplicate project** to create
+an editable copy in a workspace of your choice.
 The repository includes a built web interface, so this first run does not require Node.js or Nix.
 See the [Go setup guide](deployment/go/) for Windows, AlmaLinux WSL and standalone executables.
 For a container, follow the [Docker or Podman guide](deployment/docker/).

@@ -149,7 +149,7 @@ func (s *Server) handleApplySourceRename(w http.ResponseWriter, r *http.Request)
 	if result, changed := plan.changed[plan.file]; changed {
 		content = result
 	}
-	writeJSON(w, http.StatusOK, makeFileResponse(plan.file, content))
+	writeJSON(w, http.StatusOK, s.makeFileResponse(plan.file, content))
 }
 
 func renameCursor(source string, line, column int) (int, bool) {

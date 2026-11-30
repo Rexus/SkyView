@@ -11,9 +11,11 @@ import type { AddDiagramConnection } from '../diagramConnections'
 import UnsavedDot from './UnsavedDot'
 
 interface Props {
+  readOnly?: boolean
   file: FileResponse
   split?: boolean
   historyControls?: ReactNode
+  propertiesControl?: ReactNode
   view: string | null
   catalog?: ModelViews
   catalogError?: string
@@ -57,15 +59,15 @@ export default function DiagramWorkspace({ file, view, catalog, catalogError, on
       </optgroup>}
     </select>
     {!empty && layoutDirty(tools.layoutDraft, view) && <UnsavedDot label="Unsaved diagram changes" />}
-    <button className="icon-button tooltip" type="button" disabled={!catalog} onClick={() => onOpen('')}
-      aria-label="New saved view" data-tip="New saved view"><Plus size={15} /></button>
+    {!tools.readOnly && <button className="icon-button tooltip" type="button" disabled={!catalog} onClick={() => onOpen('')}
+      aria-label="New saved view" data-tip="New saved view"><Plus size={15} /></button>}
   </div>
   return <section className="diagram-workspace" aria-label="Diagram workspace">
-    {empty ? <DiagramToolbar navigation={picker()} historyControls={tools.historyControls} /> : view === null ? children(picker()) : catalog ? (
+    {empty ? <DiagramToolbar navigation={picker()} historyControls={tools.historyControls} propertiesControl={tools.propertiesControl} /> : view === null ? children(picker()) : catalog ? (
       <CustomViews {...tools} file={file} initial={catalog} selected={view} onSelected={onSelected}
         onSaved={onSaved} navigation={picker} />
     ) : <>
-      <DiagramToolbar navigation={picker()} historyControls={tools.historyControls} />
+      <DiagramToolbar navigation={picker()} historyControls={tools.historyControls} propertiesControl={tools.propertiesControl} />
       <p className="shared-render-status" role={catalogError ? 'alert' : 'status'}>{catalogError ?? 'Loading saved views…'}</p>
     </>}
   </section>

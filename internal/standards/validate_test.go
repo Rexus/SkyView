@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -35,10 +36,35 @@ func TestUnavailableNeverPasses(t *testing.T) {
 	if err == nil || result.Status != "unavailable" || result.Error == "" || result.FilesChecked != 0 {
 		t.Fatalf("false native pass: %+v %v", result, err)
 	}
+	if !strings.Contains(result.Error, "standards bundle "+Pinned().Version+" is missing") ||
+		!strings.Contains(result.Error, "skyview standards-setup") {
+		t.Fatalf("missing first-run recovery steps: %s", result.Error)
+	}
 	r.active <- struct{}{}
 	_, err = r.Check(context.Background(), map[string]string{"A.sysml": "package A;"})
 	if err != ErrBusy {
 		t.Fatal("concurrent checker was not bounded")
+	}
+}
+func TestRunnerFindsJavaHomeWithoutOverridingAnExplicitExecutable(t *testing.T) {
+	javaHome := t.TempDir()
+	t.Setenv("JAVA_HOME", javaHome)
+	bin := filepath.Join(javaHome, "bin")
+	if err := os.Mkdir(bin, 0755); err != nil {
+		t.Fatal(err)
+	}
+	executable := filepath.Join(bin, "java")
+	if runtime.GOOS == "windows" {
+		executable += ".exe"
+	}
+	if err := os.WriteFile(executable, nil, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := NewRunner("toolchain", "").Java; got != executable {
+		t.Fatalf("JAVA_HOME executable = %q, want %q", got, executable)
+	}
+	if got := NewRunner("toolchain", "custom-java").Java; got != "custom-java" {
+		t.Fatalf("explicit Java executable was replaced with %q", got)
 	}
 }
 func TestCollectReadsNestedFilesWithoutChangingSource(t *testing.T) {

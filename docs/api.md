@@ -52,14 +52,17 @@ All file routes above and shared-view routes below also exist under
 
 | Method | Path | Body / result |
 | --- | --- | --- |
-| GET | `/api/projects` | `{workspaces: [{id, name}], projects: [{id, version, name, origin, workspaceId?}]}` |
+| GET | `/api/projects` | Workspaces and projects, including the read-only Examples workspace. Built-in entries include `readOnly: true`. |
+| GET | `/api/projects/{project}/files` | Model files and an optional `defaultView: {file, id}` for opening a bundled example |
+| GET | `/api/projects/{project}/tree` | `{entries: [{name, kind, skyview?}]}` with project-relative paths and kinds `directory`, `model`, and `file`. `skyview: true` marks the manifest, palette and files that store saved views for a model. |
+| GET | `/api/projects/{project}/artifact?path={path}` | Read a UTF-8 project file. Add `download=1` for an attachment. |
 | POST | `/api/workspaces` | JSON `{name}` creates a named workspace |
 | PATCH | `/api/workspaces/{workspace}` | JSON `{name}` renames the workspace and preserves its ID |
 | DELETE | `/api/workspaces/{workspace}` | Removes an empty named workspace. A populated workspace returns `409` |
 | PATCH | `/api/projects/{project}` | JSON `{name?, workspaceId?}` changes a managed project's settings and preserves its ID |
 | DELETE | `/api/projects/{project}` | Removes a managed project from the catalog and retains its files |
 | PATCH | `/api/projects/{project}/workspace` | JSON `{workspaceId}` reassigns a managed project and returns its metadata |
-| POST | `/api/projects` | JSON `{name, example?, workspaceId?}`; creates an independent project |
+| POST | `/api/projects` | JSON `{name, example?, workspaceId?}` creates an independent project, optionally copied from a bundled example |
 | POST | `/api/projects/upload` | Multipart `file` (ZIP), `name`, `directory`, optional `workspaceId`; name optional when ZIP has a manifest |
 | POST | `/api/projects/git` | JSON `{name, repository, ref, directory, workspaceId?}`; resolves and imports a public snapshot |
 | GET | `/api/projects/{project}/export` | ZIP of saved source, views, layouts, assets and manifest |
@@ -132,6 +135,11 @@ The JSON result has `status` (`passed`, `failed`, `unavailable`), `release`, `id
 findings; the CLI `-strict-library` option fails on those too.
 HTTP 200 means a validation attempt returned a typed outcome; clients must inspect `status`.
 Invalid requests return HTTP 400. See [native checker details](standards.md#editor-and-api).
+
+`POST /api/projects/{project}/files/{name}/calculate` accepts `name` (a qualified calculation name),
+`arguments` (an array of finite numbers and Booleans), and optional `content` (the current draft).
+The calculation must be declared in the selected file. The official pilot returns either `value`
+(one finite number or Boolean) or `evaluationError`. Nothing is saved.
 
 ### Source navigation
 

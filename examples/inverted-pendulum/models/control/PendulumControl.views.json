@@ -1,0 +1,231 @@
+{
+  "version": 2,
+  "views": [
+    {
+      "id": "control-loop",
+      "title": "Control loop",
+      "owner": ".",
+      "subject": "PendulumControl::ControlLoop",
+      "width": 1260,
+      "height": 630,
+      "presentation": true,
+      "nodes": [
+        {
+          "element": "PendulumControl::ControlLoop::controller",
+          "x": 28,
+          "y": 222,
+          "width": 225,
+          "height": 142,
+          "detail": true
+        },
+        {
+          "element": "PendulumControl::ControlLoop::actuator",
+          "x": 340,
+          "y": 222,
+          "width": 225,
+          "height": 142,
+          "detail": true
+        },
+        {
+          "element": "PendulumControl::ControlLoop::sum",
+          "x": 652,
+          "y": 222,
+          "width": 225,
+          "height": 142,
+          "detail": true
+        },
+        {
+          "element": "PendulumControl::ControlLoop::plant",
+          "x": 970,
+          "y": 222,
+          "width": 225,
+          "height": 142,
+          "detail": true
+        },
+        {
+          "element": "PendulumControl::ControlLoop::encoders",
+          "x": 970,
+          "y": 456,
+          "width": 225,
+          "height": 142,
+          "detail": true
+        },
+        {
+          "element": "PendulumControl::ControlLoop::estimator",
+          "x": 340,
+          "y": 456,
+          "width": 225,
+          "height": 142,
+          "detail": true
+        },
+        {
+          "element": "PendulumControl::ControlLoop::disturbance",
+          "x": 652,
+          "y": 32,
+          "width": 225,
+          "height": 116,
+          "detail": true
+        }
+      ],
+      "edges": [
+        {
+          "element": "PendulumControl::ControlLoop::command",
+          "from": "PendulumControl::ControlLoop::controller",
+          "to": "PendulumControl::ControlLoop::actuator",
+          "points": [
+            [
+              253,
+              289
+            ],
+            [
+              340,
+              289
+            ]
+          ],
+          "label": [
+            295,
+            267
+          ]
+        },
+        {
+          "element": "PendulumControl::ControlLoop::driveForce",
+          "from": "PendulumControl::ControlLoop::actuator",
+          "to": "PendulumControl::ControlLoop::sum",
+          "points": [
+            [
+              565,
+              289
+            ],
+            [
+              652,
+              289
+            ]
+          ],
+          "label": [
+            605,
+            267
+          ]
+        },
+        {
+          "element": "PendulumControl::ControlLoop::externalForce",
+          "from": "PendulumControl::ControlLoop::disturbance",
+          "to": "PendulumControl::ControlLoop::sum",
+          "points": [
+            [
+              877,
+              116
+            ],
+            [
+              889,
+              116
+            ],
+            [
+              889,
+              320
+            ],
+            [
+              877,
+              320
+            ]
+          ],
+          "label": [
+            942,
+            186
+          ]
+        },
+        {
+          "element": "PendulumControl::ControlLoop::totalForce",
+          "from": "PendulumControl::ControlLoop::sum",
+          "to": "PendulumControl::ControlLoop::plant",
+          "points": [
+            [
+              877,
+              289
+            ],
+            [
+              970,
+              289
+            ]
+          ],
+          "label": [
+            923,
+            267
+          ]
+        },
+        {
+          "element": "PendulumControl::ControlLoop::trueState",
+          "from": "PendulumControl::ControlLoop::plant",
+          "to": "PendulumControl::ControlLoop::encoders",
+          "points": [
+            [
+              1195,
+              320
+            ],
+            [
+              1207,
+              320
+            ],
+            [
+              1207,
+              540
+            ],
+            [
+              1195,
+              540
+            ]
+          ],
+          "label": [
+            1152,
+            411
+          ]
+        },
+        {
+          "element": "PendulumControl::ControlLoop::measurements",
+          "from": "PendulumControl::ControlLoop::encoders",
+          "to": "PendulumControl::ControlLoop::estimator",
+          "points": [
+            [
+              970,
+              530
+            ],
+            [
+              565,
+              530
+            ]
+          ],
+          "label": [
+            761,
+            509
+          ]
+        },
+        {
+          "element": "PendulumControl::ControlLoop::feedback",
+          "from": "PendulumControl::ControlLoop::estimator",
+          "to": "PendulumControl::ControlLoop::controller",
+          "points": [
+            [
+              340,
+              554
+            ],
+            [
+              16,
+              554
+            ],
+            [
+              16,
+              339
+            ],
+            [
+              28,
+              339
+            ]
+          ],
+          "label": [
+            227,
+            532
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 ## Change
 
-<!-- Describe the change and why it helps. Link a related issue if there is one. -->
+<!-- Describe the change and why it helps. Use Fixes #123 for a finished issue or Refs #123 for partial work. -->
 
 ## Verification
 

@@ -34,27 +34,59 @@ func Relative(name string) bool {
 	return true
 }
 
-// Resolve rejects symlinks, including existing parent components. Local roots
-// are explicitly configured by a trusted operator; uploads cannot create links.
+// Resolve returns a path for callers that may create it. Validate existing
+// components inside the trusted root and allow missing files and directories.
 func Resolve(root, name string) (string, error) {
 	if !Relative(name) {
 		return "", fmt.Errorf("invalid project-relative path %q", name)
 	}
-	current := root
+	dir, err := os.OpenRoot(root)
+	if err == nil {
+		defer dir.Close()
+		_, err = lstatProjectPath(dir, name)
+	}
+	if err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	return filepath.Join(root, filepath.FromSlash(name)), nil
+}
+
+// OpenRegularFile keeps the filesystem lookup within root. Existing symlinks
+// in the requested path are rejected, even when they point within the project.
+func OpenRegularFile(root, name string) (*os.File, error) {
+	if !Relative(name) {
+		return nil, fmt.Errorf("invalid project-relative path %q", name)
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	info, err := lstatProjectPath(dir, name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular project file")
+	}
+	return dir.Open(name)
+}
+
+func lstatProjectPath(dir *os.Root, name string) (os.FileInfo, error) {
+	var info os.FileInfo
+	var current string
 	for _, part := range strings.Split(name, "/") {
-		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
-		if os.IsNotExist(err) {
-			continue
-		}
+		current = path.Join(current, part)
+		var err error
+		info, err = dir.Lstat(current)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("symbolic links are not supported in project paths")
+			return nil, fmt.Errorf("symbolic links are not supported in project paths")
 		}
 	}
-	return current, nil
+	return info, nil
 }
 
 func ModelPath(name string) bool {

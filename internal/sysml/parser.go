@@ -31,15 +31,23 @@ type parser struct {
 	pendingDocDecl Span
 	previous       map[string]endpoint
 	imports        []scopedImport
+	names          map[string]*Element
 }
 
 // Parse parses a SysML v2 textual file. It is intentionally tolerant so that
 // partially broken models can still be inspected and repaired in the UI.
 func Parse(src string) *Model {
+	p := parseSyntax(src, map[string]int{})
+	p.resolveTypes()
+	p.semantic()
+	return p.model
+}
+
+func parseSyntax(src string, ids map[string]int) *parser {
 	p := &parser{
 		src:      src,
 		toks:     Lex(src),
-		idCounts: map[string]int{},
+		idCounts: ids,
 		previous: map[string]endpoint{},
 		model: &Model{
 			RootID:      "root",
@@ -67,8 +75,7 @@ func Parse(src string) *Model {
 		}
 	}
 	p.parseMembers(root.ID, false)
-	p.semantic()
-	return p.model
+	return p
 }
 
 func (p *parser) cur() Token { return p.toks[p.pos] }
@@ -296,6 +303,12 @@ func (p *parser) parseDeclaration(parentID string) {
 	}
 
 	keyword := p.cur().Text
+	if parent := p.model.ByID[parentID]; parent != nil && parent.Kind == "calc" &&
+		(direction == "in" || direction == "out" || direction == "inout") &&
+		(p.peek(1).Text == ":" || p.peek(1).Text == "=" || p.peek(1).Text == ";") {
+		p.parseNamed(parentID, startTok, "reference", direction, pendingDoc, pendingSpan, pendingDecl)
+		return
+	}
 	switch keyword {
 	case "first", "then":
 		p.parseOrdering(parentID, startTok)
@@ -783,8 +796,8 @@ func qnameOf(parent *Element, name string) string {
 	return parent.QName + "::" + name
 }
 
-// semantic resolves references and records non-fatal diagnostics.
-func (p *parser) semantic() {
+// Resolve every document's types before resolving chained feature endpoints.
+func (p *parser) resolveTypes() {
 	m := p.model
 	// Redefinitions retain their own usage identity and inherit feature types.
 	for _, e := range m.Elements {
@@ -812,7 +825,11 @@ func (p *parser) semantic() {
 			}
 		}
 	}
+}
 
+// semantic resolves relationships and records non-fatal diagnostics.
+func (p *parser) semantic() {
+	m := p.model
 	for _, e := range m.Elements {
 		switch e.Kind {
 		case "connection", "flow":

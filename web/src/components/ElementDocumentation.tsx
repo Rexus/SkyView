@@ -10,15 +10,31 @@ const editorExtensions = [
   EditorView.contentAttributes.of({ 'aria-label': 'Documentation Markdown', spellcheck: 'false' }),
 ]
 
-export function DocumentationPreview({ value }: { value: string }) {
-  return <div className="element-doc-preview" dangerouslySetInnerHTML={{ __html: renderDocumentation(value) }} />
+export function DocumentationPreview({ value, onOpenProjectFile }: {
+  value: string
+  onOpenProjectFile?: (file: string, line?: number) => void
+}) {
+  return <div className="element-doc-preview" dangerouslySetInnerHTML={{ __html: renderDocumentation(value) }}
+    onClick={onOpenProjectFile && (event => {
+      if (!(event.target instanceof Element)) return
+      const href = event.target.closest('a')?.getAttribute('href')
+      if (!href || /^(?:[a-z][a-z\d+.-]*:|[\/#])/i.test(href)) return
+      const [relative, anchor] = href.split('#')
+      let file: string
+      try { file = decodeURIComponent(relative).replace(/^\.\//, '') } catch { return }
+      if (!file || /[\\:?]/.test(file) || file.split('/').some(segment => !segment || segment === '..' || segment === '.')) return
+      const line = /^L([1-9]\d*)$/.exec(anchor ?? '')
+      event.preventDefault()
+      onOpenProjectFile(file, line ? Number(line[1]) : undefined)
+    })} />
 }
 
-export default function ElementDocumentation({ value, onChange, disabled = false, actions }: {
+export default function ElementDocumentation({ value, onChange, disabled = false, actions, onOpenProjectFile }: {
   value: string
   onChange?: (value: string) => void
   disabled?: boolean
   actions?: ReactNode
+  onOpenProjectFile?: (file: string, line?: number) => void
 }) {
   const [mode, setMode] = useState<'code' | 'preview'>('preview')
   const [editor, setEditor] = useState<EditorView>()
@@ -54,7 +70,7 @@ export default function ElementDocumentation({ value, onChange, disabled = false
           placeholder="Write Markdown…" readOnly={!canEdit} theme="none" basicSetup={false}
           extensions={editorExtensions} onCreateEditor={setEditor} onChange={onChange} />}
       </div>
-      {!editing && (value.trim() ? <DocumentationPreview value={value} />
+      {!editing && (value.trim() ? <DocumentationPreview value={value} onOpenProjectFile={onOpenProjectFile} />
         : <p className="element-doc-preview element-doc-empty">No documentation</p>)}
     </section>
   )

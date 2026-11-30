@@ -407,7 +407,12 @@ func expandLineRange(src string, start, end int) (int, int) {
 
 // ValidateEdit parses edited content and rejects new syntax errors.
 func ValidateEdit(before *Model, afterSrc string) (*Model, error) {
-	after := Parse(afterSrc)
+	var after *Model
+	if before.files != nil {
+		after = ParseProject(before.file, afterSrc, before.files)
+	} else {
+		after = Parse(afterSrc)
+	}
 	beforeErrors, afterErrors := 0, 0
 	for _, d := range before.Diagnostics {
 		if d.Severity == SeverityError {

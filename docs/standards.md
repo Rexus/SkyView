@@ -149,9 +149,9 @@ the selected release explicitly; an existing directory failing integrity checks 
 
 ## Editor and API
 
-Under **Validation**, **Check current file** reports diagnostics from the Go rendering parser.
-**Validate project** checks every `.sysml` and `.kerml` source in the selected project, including the
-current unsaved draft.
+**Project actions → Validate project** checks the saved `.sysml` and `.kerml` sources in the project.
+In Code, **Validation → Validate project** includes the current unsaved draft. **Check current file**
+reports diagnostics from the Go rendering parser.
 The official parser indexes the complete project before resolution and runs `CheckMode.ALL`. SkyView's
 documented supplementary rules operate on that resolved native model, not regular expressions.
 
@@ -162,6 +162,12 @@ and per-file diagnostics. `libraryDiagnostics` separately records inherited defe
 library; `passed` means the project checks found no errors. `lint -strict-library` also fails on these
 dependency findings. The editor displays them alongside the project outcome. Consumers must inspect status. Invalid inputs return HTTP 400. Missing tools,
 busy checks, timeout, process failure and incomplete output never become empty successful results.
+
+The `.sysml` file menu offers **Evaluate calculation** for calculations declared in that saved file.
+The equivalent action in Code can use the current unsaved draft. The official pilot checks the
+project snapshot and evaluates the selected calculation using positional finite numbers or Booleans.
+It returns one numeric or Boolean value. Time simulation is a separate engineering analysis; the
+[pendulum example](pendulum-example.md) supplies a standalone numerical implementation.
 
 `GET /api/standards` returns the live build/installation identity with `Cache-Control: no-store`.
 `verified` refers to dependency identity; a model is checked only by an explicit validation request.

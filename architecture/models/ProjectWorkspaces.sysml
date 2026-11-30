@@ -10,6 +10,8 @@ package ProjectWorkspaces {
         attribute projectChoicesMatchWorkspace : Boolean;
         attribute projectIdentityPreserved : Boolean;
         attribute workspaceMembershipPersisted : Boolean;
+        attribute bundledContentProtected : Boolean;
+        attribute exampleCopiesIndependent : Boolean;
     }
     part def Project {
         attribute relativePathsPreserved : Boolean;
@@ -41,11 +43,13 @@ package ProjectWorkspaces {
     }
     part def ExampleLibrary {
         doc /* Versioned first-party project directories embedded in native/container builds.
-            Start an independent editable copy; never edit the bundled template. */
+            Expose the release contents in a read-only Examples workspace. Duplicate its projects
+            into an editable workspace with a new identity and independent storage. */
     }
     part def ModelWorkbench {
         doc /* All source, view, layout, history and download calls carry project identity.
-            Nested models are browsable independently; arbitrary cross-file semantic linking is not yet implemented. */
+            The project tree shows relative folders and files. A diagram retains its owning model
+            file and can resolve supported references against sibling models in the same project. */
     }
     part def WorkspaceService {
         part catalog : ProjectCatalog;
@@ -62,6 +66,12 @@ package ProjectWorkspaces {
     dependency copyExample from WorkspaceService::examples to WorkspaceService::storage;
     dependency openProject from WorkspaceService::workbench to WorkspaceService::storage;
     package Intent {
+        requirement protectedExamples {
+            subject workspace : Workspace;
+            doc /* PW-06: Release examples shall be browsable in a protected workspace. Duplicating
+                an example shall create an editable, independent project in the selected workspace. */
+            require constraint { workspace.bundledContentProtected and workspace.exampleCopiesIndependent }
+        }
         requirement workspaceSelection {
             subject workspace : Workspace;
             doc /* PW-05: Workspace selection shall show only the workspace's projects. Creation,
@@ -123,7 +133,11 @@ package ProjectWorkspaces {
         }
         use case startExample {
             subject system : WorkspaceService = service;
-            objective { doc /* Copy a bundled example into an independent project without uploading files. */ }
+            objective { doc /* Browse a release example, then duplicate it into a chosen editable workspace. */ }
+        }
+        verification bundledExampleCopy {
+            subject workspace : Workspace;
+            objective { verify Intent::protectedExamples; }
         }
         verification projectRoundTrip {
             subject project : Project;

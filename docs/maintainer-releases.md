@@ -2,6 +2,14 @@
 
 [Contribution workflow](../CONTRIBUTING.md#version-and-release-workflow) · [GitHub Actions](https://github.com/Rexus/SkyView/actions) · [Releases](https://github.com/Rexus/SkyView/releases)
 
+## Choose release issues
+
+1. Review [open issues](https://github.com/Rexus/SkyView/issues) and put the work intended for the
+   release in its milestone. Prioritize regressions in startup, opening projects and preserving work.
+2. Link every selected fix to its PR and check the reported scenario on the release branch.
+   Use [the issue-linking convention](../CONTRIBUTING.md#track-bugs-and-ideas) so GitHub closes fixed issues on merge.
+3. Keep deferred issues open and record any known release limitations in the PR and release notes.
+
 ## Enable automatic releases once
 
 1. **Create the release App.** In GitHub **Settings → Developer settings → GitHub Apps**,

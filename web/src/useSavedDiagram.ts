@@ -9,7 +9,7 @@ import { visibleOwner } from './sourceNavigation'
 import { canEditSavedConnector } from './savedDiagramRouting'
 import { labelBounds } from './relationshipLabels'
 
-export function useSavedDiagram(scene: DiagramScene | null, view: SharedView | undefined, model: SysmlModel, picked: string[], busy: boolean, onToggleLock: (key:string)=>void, selectedId?: string | null, layoutTarget?: string, draftView?: SharedView) {
+export function useSavedDiagram(scene: DiagramScene | null, view: SharedView | undefined, model: SysmlModel, picked: string[], busy: boolean, onToggleLock: ((key: string) => void) | undefined, selectedId?: string | null, layoutTarget?: string, draftView?: SharedView) {
  const [nodes,setNodes,onNodesChange]=useNodesState<Node>([])
  const [edges,setEdges,onEdgesChange]=useEdgesState<Edge>([])
  const lastScene = useRef<DiagramScene | null>(null)

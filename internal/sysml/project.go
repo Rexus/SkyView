@@ -1,0 +1,79 @@
+package sysml
+
+import (
+	"maps"
+	"slices"
+	"strings"
+)
+
+// ParseProject links declarations while keeping source spans, diagnostics and
+// the active document's projection in their original files.
+func ParseProject(file, source string, files map[string]string) *Model {
+	ids := map[string]int{}
+	documents := map[string]*parser{}
+	keys := slices.Sorted(maps.Keys(files))
+	if _, exists := files[file]; !exists {
+		keys = append(keys, file)
+		slices.Sort(keys)
+	}
+	for _, name := range keys {
+		if !strings.HasSuffix(name, ".sysml") {
+			continue
+		}
+		// Each file has its own lexical root, represented by the normal root ID.
+		delete(ids, "root")
+		content := files[name]
+		if name == file {
+			content = source
+		}
+		documents[name] = parseSyntax(content, ids)
+	}
+	active := documents[file]
+	if active == nil || len(documents) == 1 {
+		return Parse(source)
+	}
+	names := map[string]*Element{}
+	elements := map[string]*Element{}
+	var external []*Element
+	for _, name := range keys {
+		if p := documents[name]; p != nil {
+			for _, e := range p.model.Elements[1:] {
+				e.File = name
+				elements[e.ID] = e
+				if _, exists := names[e.QName]; exists {
+					names[e.QName] = nil
+				} else {
+					names[e.QName] = e
+				}
+				if name != file {
+					external = append(external, e)
+				}
+			}
+		}
+	}
+	// Share one declaration index. Swap only the synthetic root while running
+	// each file's lexical passes.
+	for _, p := range documents {
+		p.model.ByID = elements
+		elements["root"] = p.model.Elements[0]
+		p.names = names
+		p.resolveTypes()
+	}
+	active.model.siblingReferences = map[string]bool{}
+	for name, p := range documents {
+		elements["root"] = p.model.Elements[0]
+		p.semantic()
+		if name != file {
+			for _, ref := range p.model.References {
+				for target := elements[ref.ElementID]; target != nil && target.File == file; target = elements[target.ParentID] {
+					active.model.siblingReferences[target.ID] = true
+				}
+			}
+		}
+	}
+	elements["root"] = active.model.Elements[0]
+	active.model.External = external
+	active.model.file = file
+	active.model.files = files
+	return active.model
+}

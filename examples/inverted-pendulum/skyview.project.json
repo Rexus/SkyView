@@ -1,6 +1,10 @@
 {
   "version": 1,
   "name": "Inverted pendulum",
+  "defaultView": {
+    "file": "models/InvertedPendulum.sysml",
+    "id": "system-overall"
+  },
   "origin": {
     "kind": "example",
     "example": "inverted-pendulum"

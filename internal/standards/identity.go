@@ -42,7 +42,7 @@ func (r *Runner) Identity() Identity {
 	info.State = "verified"
 	if _, err := exec.LookPath(r.Java); err != nil {
 		info.State = "unavailable"
-		info.Error = "Java is unavailable; native checking requires JDK 21+"
+		info.Error = "Java is unavailable. Install JDK 21 or later on the SkyView host and set JAVA_HOME or SKYVIEW_SYSML_JAVA, then restart SkyView."
 	}
 	return info
 }

@@ -24,7 +24,9 @@ import {
 } from '../utils'
 
 interface Props {
+  readOnly?: boolean
   historyControls?: ReactNode
+  propertiesControl?: ReactNode
   model: SysmlModel
   selectedId: string | null
   onSelect: (id: string) => void
@@ -81,6 +83,7 @@ export default function GridEditor(props: Props) {
     model,
     selectedId,
     onSelect,
+    readOnly,
     onPatch,
     onDelete,
     onShowInSource,
@@ -104,9 +107,10 @@ export default function GridEditor(props: Props) {
     <>
       <div className="view-toolbar grid-toolbar" role="group" aria-label="Grid controls">
         {props.historyControls}
-        <ToolbarButton icon={Plus} label="Add element" onClick={() => onAddElement(selectedId ?? undefined)} />
+        {!readOnly && <><ToolbarButton icon={Plus} label="Add element" onClick={() => onAddElement(selectedId ?? undefined)} />
         <ToolbarButton icon={Link2} label="Add connection" onClick={() => onAddConnection(selectedId ?? undefined)} />
-        <ToolbarButton icon={CheckCheck} label="Add satisfaction link" onClick={() => onAddSatisfy()} />
+        <ToolbarButton icon={CheckCheck} label="Add satisfaction link" onClick={() => onAddSatisfy()} /></>}
+        {props.propertiesControl}
         <div className="grow" />
         <div className="toolbar-search">
           <Search size={13} />
@@ -163,6 +167,7 @@ export default function GridEditor(props: Props) {
                   model={model}
                   selected={el.id === selectedId}
                   onSelect={onSelect}
+                  readOnly={readOnly}
                   onPatch={onPatch}
                   onDelete={onDelete}
                   onShowInSource={onShowInSource}
@@ -180,6 +185,7 @@ function GridRow({
   el,
   model,
   selected,
+  readOnly,
   onSelect,
   onPatch,
   onDelete,
@@ -188,6 +194,7 @@ function GridRow({
   el: SysmlElement
   model: SysmlModel
   selected: boolean
+  readOnly?: boolean
   onSelect: (id: string) => void
   onPatch: (id: string, patch: ElementPatch) => Promise<boolean | void>
   onDelete: (id: string) => void
@@ -197,7 +204,10 @@ function GridRow({
   const diag = diagnosticsFor(model, el.id)
   const hasError = model.diagnostics.some((d) => d.elementId === el.id && d.severity === 'error')
   const capabilities = editCapabilities(el)
-  const { name: canName, type: canType, value: canValue, doc: canDoc } = capabilities
+  const canName = !readOnly && capabilities.name
+  const canType = !readOnly && capabilities.type
+  const canValue = !readOnly && capabilities.value
+  const canDoc = !readOnly && capabilities.doc
   const docValue = el.docResolved || el.doc || ''
   const docTarget =
     el.kind === 'requirement' && !el.isDef && el.typeId ? el.typeId : el.id
@@ -291,7 +301,7 @@ function GridRow({
           <button
             className="icon-button row-action"
             style={{ width: 24, height: 24, color: 'var(--danger)' }}
-            disabled={!capabilities.delete}
+              disabled={readOnly || !capabilities.delete}
             title={capabilities.delete ? 'Delete element' : 'Implicit ordering belongs to its following declaration'}
             onClick={(e) => {
               e.stopPropagation()

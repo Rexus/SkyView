@@ -33,8 +33,8 @@ function replaceView(config: ViewConfig, view: SharedView): ViewConfig {
   : [...config.views, view] }
 }
 
-interface Props { split?: boolean; historyControls?: ReactNode; initial?: ModelViews; selected?: string; onSelected?: (view: string | null, title?: string, replace?: boolean) => void; onSaved?: (catalog: ModelViews) => void; navigation?: (views?: SharedView[]) => ReactNode; paletteRevision?: string; palettePreview?: string; selectedId?: string | null; onAddElement?: (parent?: string) => void; onOpenAddConnection?: (parent?: string) => void; onAddConnection?: AddDiagramConnection; file: FileResponse; onDirtyChange?: (value: boolean) => void; settingsHost?: HTMLElement | null; layoutSettingsVisible?: boolean; onOpenSettings?: () => void; onActions?: (actions: CustomViewActions | null) => void; onSelectElement?: (id: string | null) => void; onOpenElementDiagram?: (id: string) => void; onElementsInView?: (ids: ReadonlySet<string> | undefined) => void; layoutDraft?: LayoutDraft; moveHistory?: ViewHistories; onMoveHistoryChange?: (update: (history: ViewHistories) => ViewHistories) => void; onLayoutChange?: (update: (config: ViewConfig) => ViewConfig) => void; onLayoutSaving?: (busy: boolean) => void }
-export default function CustomViews({ split, historyControls, initial, selected: controlled, onSelected, onSaved, navigation, paletteRevision, palettePreview, selectedId, file, onDirtyChange, settingsHost, layoutSettingsVisible, onOpenSettings, onActions, onSelectElement, onAddElement, onOpenAddConnection, onAddConnection, onOpenElementDiagram, onElementsInView, layoutDraft, moveHistory: sharedHistory, onMoveHistoryChange, onLayoutChange, onLayoutSaving }: Props) {
+interface Props { readOnly?: boolean; split?: boolean; historyControls?: ReactNode; propertiesControl?: ReactNode; initial?: ModelViews; selected?: string; onSelected?: (view: string | null, title?: string, replace?: boolean) => void; onSaved?: (catalog: ModelViews) => void; navigation?: (views?: SharedView[]) => ReactNode; paletteRevision?: string; palettePreview?: string; selectedId?: string | null; onAddElement?: (parent?: string) => void; onOpenAddConnection?: (parent?: string) => void; onAddConnection?: AddDiagramConnection; file: FileResponse; onDirtyChange?: (value: boolean) => void; settingsHost?: HTMLElement | null; layoutSettingsVisible?: boolean; onOpenSettings?: () => void; onActions?: (actions: CustomViewActions | null) => void; onSelectElement?: (id: string | null) => void; onOpenElementDiagram?: (id: string) => void; onElementsInView?: (ids: ReadonlySet<string> | undefined) => void; layoutDraft?: LayoutDraft; moveHistory?: ViewHistories; onMoveHistoryChange?: (update: (history: ViewHistories) => ViewHistories) => void; onLayoutChange?: (update: (config: ViewConfig) => ViewConfig) => void; onLayoutSaving?: (busy: boolean) => void }
+export default function CustomViews({ readOnly, split, historyControls, propertiesControl, initial, selected: controlled, onSelected, onSaved, navigation, paletteRevision, palettePreview, selectedId, file, onDirtyChange, settingsHost, layoutSettingsVisible, onOpenSettings, onActions, onSelectElement, onAddElement, onOpenAddConnection, onAddConnection, onOpenElementDiagram, onElementsInView, layoutDraft, moveHistory: sharedHistory, onMoveHistoryChange, onLayoutChange, onLayoutSaving }: Props) {
  const [localConfig, setLocalConfig] = useState<ViewConfig | null>(initial?.config ?? null)
  const [localSaved, setLocalSaved] = useState<ViewConfig | null>(initial?.config ?? null)
  const [localEtag, setLocalEtag] = useState(initial?.etag ?? '')
@@ -163,8 +163,8 @@ export default function CustomViews({ split, historyControls, initial, selected:
  const target = targetOverride && targetOverride.selection === selectedId ? targetOverride.key : selectedTarget
  const settingsTarget = target && view && boxesOf(view).some(box => boxKey(box) === target) ? target : ''
  const chooseSettingsTarget = (key: string) => setTargetOverride({ key, selection: selectedId })
- const graph = useSavedDiagram(currentScene, previewView ?? undefined, file.model, picked, saving || !previewReady,
-  toggleLock, selectedId, layoutSettingsVisible || (!settingsHost && inlineSettings) ? settingsTarget : undefined, view)
+ const graph = useSavedDiagram(currentScene, previewView ?? undefined, file.model, picked, !!readOnly || saving || !previewReady,
+  readOnly ? undefined : toggleLock, selectedId, layoutSettingsVisible || (!settingsHost && inlineSettings) ? settingsTarget : undefined, view)
  const subject = file.model.elements.find(e => e.shortName === view?.subject || e.qname === view?.subject)
  const pick = (key: string, multiple: boolean) => {
   const next = multiple ? picked.includes(key) ? picked.filter(k => k !== key) : [...picked, key] : [key]
@@ -369,25 +369,26 @@ export default function CustomViews({ split, historyControls, initial, selected:
    edges: file.model.elements.filter(e => ['connection', 'flow', 'dependency'].includes(e.kind) && ids.has(e.sourceNodeId || e.sourceId || '') && ids.has(e.targetNodeId || e.targetId || '')).map(e => ({ element: key(e.id), from: key(e.sourceNodeId || e.sourceId!), to: key(e.targetNodeId || e.targetId!), points: [], label: [0, 0] })) }
   try { const laidOut = autoLayout(next); setConfig(c => ({ version: 2, views: [...(c?.views ?? []), laidOut] })); setSelected(next.id, next.title, true); setPicked([]) } catch (e) { setError(String(e)) }
  }
- const settingsPanel = view && (settingsHost || inlineSettings) && <SharedSettings view={view} model={file.model}
+ const settingsPanel = !readOnly && view && (settingsHost || inlineSettings) && <SharedSettings view={view} model={file.model}
   scene={currentScene} target={settingsTarget} onChange={change} onArrange={arrange}
   onClose={settingsHost ? undefined : () => setInlineSettings(false)} onTarget={chooseSettingsTarget} />
  return <section className="shared-views">
-  <DiagramToolbar navigation={navigation?.(config?.views)} historyControls={historyControls} onAutoLayout={view ? () => arrange() : undefined}
-   autoLayoutDisabled={saving} arrangement={view && { choice: view.layout ?? {}, disabled: interiorLocked(view.layout),
-    onChange: choice => change({ ...view, presentation: true, layout: { ...view.layout, ...choice } }) }}
-   resetControl={view && <RevertButton label="Reset to last save" disabled={!canReset || saving} onClick={resetToSaved} />}
-   saveControl={view && <SaveButton label="Save views" disabled={!dirty || !previewReady} saving={saving}
+  <DiagramToolbar navigation={navigation?.(config?.views)} historyControls={historyControls} propertiesControl={propertiesControl}
+   onAutoLayout={!readOnly && view ? () => arrange() : undefined}
+   autoLayoutDisabled={saving} arrangement={!readOnly && view ? { choice: view.layout ?? {}, disabled: interiorLocked(view.layout),
+    onChange: choice => change({ ...view, presentation: true, layout: { ...view.layout, ...choice } }) } : undefined}
+   resetControl={!readOnly && view && <RevertButton label="Reset to last save" disabled={!canReset || saving} onClick={resetToSaved} />}
+   saveControl={!readOnly && view && <SaveButton label="Save views" disabled={!dirty || !previewReady} saving={saving}
     onClick={() => void save()} />}>
-    {view && <button onClick={openSettings}>Layout properties</button>}
+    {!readOnly && <>{view && <button onClick={openSettings}>Layout properties</button>}
     {view && onAddElement && <button onClick={() => onAddElement(subject?.id)}>Add part</button>}
     {view && onOpenAddConnection && <button onClick={() => onOpenAddConnection(subject?.id)}>Add connection</button>}
     {view && <button disabled={!picked.length || saving} onClick={boundary}>Group selected elements</button>}
     {view && !historyControls && <button disabled={!latestMove || moveHistoryBusy} onClick={() => void replayMove.current('undo')}>Undo last move</button>}
-    {view && !historyControls && <button disabled={!nextMove || moveHistoryBusy} onClick={() => void replayMove.current('redo')}>Redo last move</button>}
+    {view && !historyControls && <button disabled={!nextMove || moveHistoryBusy} onClick={() => void replayMove.current('redo')}>Redo last move</button>}</>}
     {view && <button disabled={!svg || !previewReady} onClick={() => download(themedDiagramSVG(svg, document.documentElement.dataset.theme), selected + '.svg', 'image/svg+xml')}>Download SVG</button>}
     {view && <button onClick={() => download(JSON.stringify(config, null, 2) + '\n', file.name.replace(/\.sysml$/, '.views.json'), 'application/json')}>Download view definitions</button>}
-    <button disabled={saving} onClick={() => upload.current?.click()}>Import view file</button>
+    {!readOnly && <button disabled={saving} onClick={() => upload.current?.click()}>Import view file</button>}
     {view && !savedView && <button disabled={saving} onClick={discardNewView}>Discard new view</button>}
   </DiagramToolbar>
   <input ref={upload} hidden type="file" accept=".json" onChange={async e => { const f = e.target.files?.[0]; if (!f) return; try { const c = JSON.parse(await f.text()) as ViewConfig; if (!Array.isArray(c.views) || !c.views.length) throw new Error('View file must contain selected views.'); setConfig(c); setSelected(c.views[0].id, c.views[0].title); setPicked([]); setTargetOverride(undefined) } catch (err) { setError(String(err)) }; e.target.value = '' }} />
@@ -402,7 +403,7 @@ export default function CustomViews({ split, historyControls, initial, selected:
   {view && !layoutReady && !error && <p className="shared-render-status" role="status">Updating preview…</p>}
   {error && <p role="alert" className="shared-error">{error}</p>}
   <div className="shared-workbench">
-   {view && scene && previewView?.id === selected && <DiagramCanvas onElementsInView={onElementsInView} onConnectorRouteChange={rerouteConnector} onConnectorLabelChange={moveConnectorLabel} includeRoutes elementDrop={{ file: file.name, place: placeElement }} split={split} key={selected} frameTitle={previewView.title} fitRevision={fitRevision} nodes={graph.nodes} edges={graph.edges} onNodesChange={graph.onNodesChange} onEdgesChange={graph.onEdgesChange}
+   {view && scene && previewView?.id === selected && <DiagramCanvas onElementsInView={onElementsInView} nodesDraggable={!readOnly} nodesConnectable={!readOnly} onConnectorRouteChange={readOnly ? undefined : rerouteConnector} onConnectorLabelChange={readOnly ? undefined : moveConnectorLabel} includeRoutes elementDrop={readOnly ? undefined : { file: file.name, place: placeElement }} split={split} key={selected} frameTitle={previewView.title} fitRevision={fitRevision} nodes={graph.nodes} edges={graph.edges} onNodesChange={graph.onNodesChange} onEdgesChange={graph.onEdgesChange}
     onClearSelection={() => selectDiagramElement(null)}
     onNodeClick={(event, node) => pick(String(node.data.viewKey), event.shiftKey || event.ctrlKey || event.metaKey)}
     onNodeDoubleClick={(event, node) => {

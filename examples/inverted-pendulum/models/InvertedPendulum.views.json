@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "views": [
+    {
+      "id": "system-overall",
+      "title": "System overall",
+      "owner": ".",
+      "subject": "InvertedPendulum",
+      "width": 785,
+      "height": 337,
+      "presentation": true,
+      "nodes": [
+        {
+          "element": "InvertedPendulum::Experiment",
+          "x": 32,
+          "y": 34,
+          "width": 721,
+          "height": 273,
+          "detail": true
+        },
+        {
+          "element": "InvertedPendulum::Experiment::mechanics",
+          "x": 60,
+          "y": 151,
+          "width": 305,
+          "height": 120,
+          "detail": true,
+          "parent": "InvertedPendulum::Experiment"
+        },
+        {
+          "element": "InvertedPendulum::Experiment::control",
+          "x": 417,
+          "y": 151,
+          "width": 305,
+          "height": 120,
+          "detail": true,
+          "parent": "InvertedPendulum::Experiment"
+        }
+      ],
+      "edges": []
+    }
+  ]
+}

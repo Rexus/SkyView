@@ -1,7 +1,7 @@
 {
   "status": "passed",
-  "source_sha256": "5813ccd9407915cc57b69925dedb2b5b4264032e4dd12f737310bac36da8a524",
-  "analysis": "InvertedPendulum::Studies::swingUpResponse",
+  "source_sha256": "9e71a4ca92459663454dc030a9539ced83643a2b26dde0876dac8117548569b1",
+  "analysis": "PendulumVerification::swingUpResponse",
   "python": "3.12.11 (main, Aug 14 2025, 00:00:00) [GCC 14.3.1 20250617 (Red Hat 14.3.1-2)]",
   "packages": {
     "numpy": "2.5.5",
@@ -9,10 +9,11 @@
     "matplotlib": "3.11.2"
   },
   "implementation": {
-    "run.py": "782c19560de6e5032a50b143150b44c8d8c39bed93e7c1d7946171b683d686f6",
-    "model.py": "9a99a5a13cdc4e466203fdcbb30ef5d7cf1ad554083f5edd5b8ff4ba6d86634b",
-    "plots.py": "b771d4e7712dcd06e833be31bebccd215d2035a0e6ddee5a66f7cd85ef4c00fe",
-    "dynamics.py": "3367533364e28ff1f4b13dee5a7d6105fccd254517abde3e1d5b475b574a14ae"
+    "dynamics.py": "ee273299dc22a48bb8cdba141094f3400b9288d0fb612d36bd8ad2344b25e982",
+    "equations.py": "79a0b47839913fcad531123a9bc3eb9c94357fd593639ae41a9d5cc5f6374ea3",
+    "model.py": "063e6418e19ed7e56258eb805d5702eb841da76cd3b10b0a43779c3946ab5741",
+    "plots.py": "4d4398bb836c58d63068d32fa23e46987e0a1ffbe5d07318a94b1d11addcb101",
+    "run.py": "acfa6dbb039d23714b7e7f696bdce88493d68d3a037b91337b6d28c8218134c0"
   },
   "parameters": {
     "absoluteTolerance": 1e-09,
@@ -22,6 +23,7 @@
     "angleTolerance": 0.05,
     "angleWeight": 80.0,
     "angularVelocityWeight": 1.0,
+    "appliedForceWeight": 0.01,
     "captureAngle": 0.55,
     "captureSpeed": 2.0,
     "cartDamping": 0.1,
@@ -65,16 +67,16 @@
       },
       "hold_window": {
         "since_s": 12.0,
-        "max_cart_m": 0.00024603829803347807,
-        "max_upright_error_rad": 0.00012270649612133866
+        "max_cart_m": 0.0002188428080374105,
+        "max_upright_error_rad": 7.651631821303795e-05
       },
       "completed": true,
       "capture_s": 1.69,
-      "max_cart_m": 1.7738735874954956,
+      "max_cart_m": 1.7738735874954963,
       "max_actuator_N": 14.996666878378834,
       "checks": {
-        "InvertedPendulum::Intent::acquireAndHold": true,
-        "InvertedPendulum::Intent::respectLimits": true
+        "PendulumRequirements::acquireAndHold": true,
+        "PendulumRequirements::respectLimits": true
       }
     },
     "disturbance": {
@@ -84,16 +86,16 @@
       },
       "hold_window": {
         "since_s": 20.0,
-        "max_cart_m": 0.0001357144269447184,
-        "max_upright_error_rad": 7.799782211659334e-05
+        "max_cart_m": 0.0001415141036841503,
+        "max_upright_error_rad": 7.09417376709709e-05
       },
       "completed": true,
       "capture_s": 1.69,
-      "max_cart_m": 1.7738735874954956,
+      "max_cart_m": 1.7738735874954963,
       "max_actuator_N": 14.996666878378834,
       "checks": {
-        "InvertedPendulum::Intent::recoverFromPush": true,
-        "InvertedPendulum::Intent::respectLimits": true
+        "PendulumRequirements::recoverFromPush": true,
+        "PendulumRequirements::respectLimits": true
       }
     },
     "sensorLoss": {
@@ -103,26 +105,41 @@
       "hold_window": null,
       "completed": true,
       "capture_s": 1.69,
-      "max_cart_m": 1.7738735874954956,
+      "max_cart_m": 1.7738735874954963,
       "max_actuator_N": 14.996666878378834,
       "checks": {
-        "InvertedPendulum::Intent::sensorLossDisables": true
+        "PendulumRequirements::sensorLossDisables": true
       }
     }
   },
   "lqr_gain": [
-    -7.071067811865475,
-    -9.004464120517989,
-    63.2975779382566,
-    15.34603950806748
+    -6.822084702810108,
+    -8.896288252640566,
+    67.00219149831463,
+    16.31822873701344,
+    0.2787961714665242
   ],
   "numerics": {
     "upright_linearization": true,
+    "sampled_lqr_stability": true,
+    "sampled_lqr_pole_radius": 0.9932676597831799,
+    "coupled_equations_residual": true,
+    "max_coupled_equations_residual": 6.661338147750939e-16,
+    "capture_release_gates": true,
+    "mode_transitions": true,
     "free_energy_conservation": true,
     "halved_step_same_acceptance": true,
     "halved_step_trajectory": true,
     "energy_drift_J": 2.2533877541697223e-10,
-    "max_refinement_position_m": 0.00034205324204205284,
-    "max_refinement_angle_rad": 0.00015912159424003036
+    "max_refinement_position_m": 0.0003056535970157087,
+    "max_refinement_angle_rad": 0.0001338087723943282
+  },
+  "component_verification": {
+    "PendulumControl::plantNumerics": {
+      "PendulumControl::plantLinearization": true
+    },
+    "PendulumControl::balanceNumerics": {
+      "PendulumControl::sampledBalanceStability": true
+    }
   }
 }

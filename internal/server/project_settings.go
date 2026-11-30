@@ -45,6 +45,10 @@ func (s *Server) updateProject(w http.ResponseWriter, id string, settings projec
 	s.catalogMu.Lock()
 	defer s.catalogMu.Unlock()
 
+	if _, bundled := bundledProject(id); bundled {
+		writeError(w, 403, "This example is read-only. Duplicate it to make changes.", nil)
+		return
+	}
 	if _, local := s.localProjects[id]; local || id == "workspace" {
 		writeError(w, 400, "project settings are available for managed projects", nil)
 		return

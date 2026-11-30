@@ -16,16 +16,40 @@ test('Project panels navigate files and authored endpoints without inferring dep
   await build({entryPoints:[fileURLToPath(new URL('../src/components/WorkbenchSidebar.tsx',import.meta.url))],outfile:`${temp}/Sidebar.mjs`,bundle:true,packages:'external',format:'esm',platform:'node',jsx:'automatic'})
   const {createElement,act}=await import('react'),{createRoot}=await import('react-dom/client'),{default:Sidebar}=await import(pathToFileURL(`${temp}/Sidebar.mjs`).href)
   const host=document.querySelector('#root');root=createRoot(host)
-  let opened,selected,added,panel
+  let opened,openedDocument,evaluatedFile,selected,added,panel
   const elements=[{id:'root',name:'root',kind:'root'}, {id:'pkg',name:'Architecture',kind:'package',qname:'Architecture',parentId:'root'}, {id:'p',name:'A',kind:'part',qname:'Architecture::A',shortName:'PartA',parentId:'pkg',type:'B',typeId:'q',doc:'Editable documentation'}, {id:'q',name:'B',kind:'part',qname:'Architecture::B',isDef:true,parentId:'pkg'}, {id:'d',name:'uses B',kind:'dependency',sourceId:'p',targetId:'q'}, {id:'u',name:'unknown',kind:'dependency',source:'external',targetId:'q'}]
   elements.push({id:'sub',name:'Subsystem',kind:'package',qname:'Architecture::Subsystem',parentId:'pkg'})
   elements.push({id:'nested',name:'Nested part',kind:'part',qname:'Architecture::Subsystem::nested',parentId:'sub'})
   elements.push({id:'req',name:'Availability',kind:'requirement',parentId:'pkg'})
   elements.find(e => e.id === 'd').parentId = 'pkg'
   elements.forEach(e=>{e.spans={bodyOpen:-1,bodyClose:-1};e.line=1;e.qname??=e.name})
-  const props={panel:'projects',onPanel:value=>panel=value,files:[{name:'models/A.sysml'},{name:'models/nested/B.sysml'}],file:{name:'models/A.sysml',model:{rootId:'root',elements,diagnostics:[],imports:['External::*']}},selectedId:'p',onSelect:id=>selected=id,onOpenFile:(...args)=>opened=args,view:null,catalog:{ config:{views:[{id:'overview',title:'System Overall',owner:'.'}]},etag:'one' },settingsPage:'colours',settingsHost:()=>{},actions:{addElement:id=>added=id},projectBar:createElement('div',null,'Project picker')}
+  const props={panel:'projects',onPanel:value=>panel=value,files:[{name:'models/A.sysml'},{name:'models/nested/B.sysml'}],file:{name:'models/A.sysml',model:{rootId:'root',elements,diagnostics:[],imports:['External::*']}},selectedId:'p',onSelect:id=>selected=id,onOpenFile:(...args)=>opened=args,onOpenDocument:path=>openedDocument=path,onEvaluateFile:path=>evaluatedFile=path,view:null,catalog:{ config:{views:[{id:'overview',title:'System Overall',owner:'.'}]},etag:'one' },settingsPage:'colours',settingsHost:()=>{},actions:{addElement:id=>added=id},projectBar:createElement('div',null,'Project picker')}
+  globalThis.fetch = async () => Response.json({ entries: [
+    {name:'models/nested/B.sysml',kind:'model'}, {name:'docs/design.md',kind:'file'},
+    {name:'models/A.sysml',kind:'model'}, {name:'models/assumptions.md',kind:'file'}, {name:'models/quantities.kerml',kind:'file'},
+    {name:'models/A.views.json',kind:'file',skyview:true}, {name:'skyview.project.json',kind:'file',skyview:true},
+  ] })
   await act(async()=>root.render(createElement(Sidebar,props)))
-  assert.equal(host.querySelectorAll('.project-file').length,2)
+  assert.equal(host.querySelectorAll('.project-model-file').length,3)
+  const tree = host.querySelector('.project-tree')
+  assert.deepEqual([...tree.querySelectorAll(':scope > details > summary')].map(row => row.textContent.trim()), ['models', 'docs', 'SkyView files'])
+  assert.equal(tree.querySelector(':scope > details > summary').classList.contains('explorer-row-muted'), false)
+  assert.ok(tree.querySelector(':scope > details:nth-of-type(2) > summary.explorer-row-muted'))
+  const metadataFiles = tree.querySelector('.project-file-group')
+  assert.equal(metadataFiles.open, false, 'SkyView files start collapsed')
+  assert.equal(tree.querySelectorAll('[title="models/A.views.json"]').length, 1)
+  await act(async () => metadataFiles.querySelector('summary').click())
+  assert.equal(metadataFiles.open, true)
+  await act(async () => metadataFiles.querySelector('[title="models/A.views.json"]').click())
+  assert.equal(openedDocument, 'models/A.views.json', 'grouped files open through their actual project path')
+  const supportingFile = tree.querySelector('[title="models/assumptions.md"]')
+  assert.ok(supportingFile.classList.contains('explorer-row-muted'))
+  assert.ok(tree.querySelector('.project-model-file[title="models/quantities.kerml"]'))
+  assert.ok(tree.querySelector('.project-model-file').compareDocumentPosition(supportingFile) & Node.DOCUMENT_POSITION_FOLLOWING)
+  assert.equal(tree.querySelector('[aria-label="Model contents of A.sysml"]').querySelector('summary').textContent.trim(), 'Diagrams')
+  assert.ok(tree.querySelector('[aria-label="Model contents of A.sysml"] [title="Architecture"] .lucide-package'))
+  await act(async () => supportingFile.click())
+  assert.equal(openedDocument, 'models/assumptions.md')
   const fileActions = host.querySelector('[aria-label="Actions for models/nested/B.sysml"]')
   await act(async () => fileActions.click())
   const download = document.querySelector('[aria-label="File actions"] [download]')
@@ -35,6 +59,12 @@ test('Project panels navigate files and authored endpoints without inferring dep
   await act(async () => fileActions.click())
   assert.equal(document.querySelector('[aria-label="File actions"]'), null)
   const button = text => [...host.querySelectorAll('button')].find(b => b.textContent.trim() === text)
+  await act(async () => fileActions.click())
+  await act(async () => [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent === 'Open in Code').click())
+  assert.equal(openedDocument, 'models/nested/B.sysml')
+  await act(async () => fileActions.click())
+  await act(async () => [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent === 'Evaluate calculation').click())
+  assert.equal(evaluatedFile, 'models/nested/B.sysml')
   await act(async()=>button('System Overall').click())
   assert.deepEqual(opened,['models/A.sysml','overview'])
   const packageToggle = host.querySelector('[aria-label="Expand Architecture"]')

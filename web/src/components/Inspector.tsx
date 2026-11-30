@@ -13,7 +13,7 @@ import {
 import ActionMenu from './ActionMenu'
 import { ElementDiagnostics } from './DiagnosticDetails'
 import EditHistory from './EditHistory'
-import ElementDocumentation from './ElementDocumentation'
+import ElementDocumentation, { DocumentationPreview } from './ElementDocumentation'
 import RevertButton from './RevertButton'
 import SaveButton from './SaveButton'
 import ToolbarButton from './ToolbarButton'
@@ -57,6 +57,8 @@ interface Props {
   onShowInSource: () => void
   onShowDiagnostic?: (diagnostic: Diagnostic) => void
   onSelect: (id: string) => void
+  readOnly?: boolean
+  onOpenProjectFile?: (file: string, line?: number) => void
 }
 
 export default function Inspector({
@@ -72,6 +74,8 @@ export default function Inspector({
   onShowInSource,
   onShowDiagnostic,
   onSelect,
+  readOnly,
+  onOpenProjectFile,
 }: Props) {
   const [saving, setSaving] = useState(false)
   const typeSpan = element.spans.type
@@ -94,8 +98,11 @@ export default function Inspector({
   const isSatisfy = element.kind === 'satisfy'
   const isRequirement = element.kind === 'requirement'
   const capabilities = editCapabilities(element)
-  const { name: canName, value: canValue, doc: canDoc } = capabilities
-  const canType = capabilities.type && !element.isDef
+  const canName = capabilities.name && !readOnly
+  const canValue = capabilities.value && !readOnly
+  const canDoc = capabilities.doc
+  const canType = capabilities.type && !element.isDef && !readOnly
+  const typeDocumentation = byId(model, element.typeId)?.doc
   const constraints = isRequirement ? requirementConstraints(model, element) : []
   const verifications = isRequirement ? verificationCasesFor(model, element) : []
   const hasEndpoints = ['connection', 'dependency', 'flow', 'message', 'succession', 'first'].includes(element.kind)
@@ -162,10 +169,10 @@ export default function Inspector({
       </div>
 
       <div className="inspector-toolbar" role="toolbar" aria-label="Element actions">
-        <EditHistory label="Properties edit history" onUndo={history.onUndo} onRedo={history.onRedo}>
+        {!readOnly && <EditHistory label="Properties edit history" onUndo={history.onUndo} onRedo={history.onRedo}>
           <RevertButton disabled={!dirty || saving} onClick={() => edit('revert', () => saved)} />
           <SaveButton disabled={!dirty} saving={saving} onClick={() => void save()} />
-        </EditHistory>
+        </EditHistory>}
         <ToolbarButton icon={Code2} label="Show in Code" onClick={onShowInSource} />
       </div>
 
@@ -266,7 +273,7 @@ export default function Inspector({
         )}
 
         {(canDoc || element.doc) && (
-          <ElementDocumentation key={element.id} value={doc} disabled={saving}
+          <ElementDocumentation key={element.id} value={doc} disabled={saving || readOnly} onOpenProjectFile={onOpenProjectFile}
             onChange={canDoc ? editDoc : undefined} />
         )}
 
@@ -335,6 +342,11 @@ export default function Inspector({
           </>
         )}
 
+        {!doc && typeDocumentation && <div className="field">
+          <span className="field-label">Type documentation</span>
+          <DocumentationPreview value={typeDocumentation} onOpenProjectFile={onOpenProjectFile} />
+        </div>}
+
         {isSatisfy && (
           <>
             <div className="field">
@@ -362,7 +374,7 @@ export default function Inspector({
 
       </div>
 
-      {capabilities.delete && <div className="inspector-footer">
+      {capabilities.delete && !readOnly && <div className="inspector-footer">
         <ToolbarButton icon={Trash2} label="Delete element" className="inspector-delete" disabled={saving}
           onClick={() => onDelete(element.id)} />
       </div>}

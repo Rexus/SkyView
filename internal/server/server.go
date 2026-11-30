@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/Rexus/SkyView/examples"
+	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/standards"
 	"github.com/Rexus/SkyView/internal/views"
 	"io/fs"
@@ -31,6 +32,9 @@ type Server struct {
 	projectServers   map[string]*Server
 	localProjects    map[string]localProject
 	recursive        bool
+	example          fs.FS
+	defaultView      *projects.DefaultView
+	projection       projectProjection
 	native           *standards.Runner
 	standardProfiles map[string]*standards.Runner
 	sourceIndexMu    sync.Mutex

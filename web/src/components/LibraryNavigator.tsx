@@ -28,7 +28,7 @@ function libraryTree(files: string[]) {
 function LibraryEntries({ entries, expanded, onOpen }: { entries: Entries; expanded: boolean; onOpen: (file: string) => void }) {
   return <>
     {[...entries.directories].map(([name, children]) => <details key={name} open={expanded || undefined}>
-      <summary className="explorer-row library-folder"><Folder size={13} aria-hidden="true" />{name}</summary>
+      <summary className="explorer-row"><Folder size={13} aria-hidden="true" />{name}</summary>
       <div className="project-tree-level"><LibraryEntries entries={children} expanded={expanded} onOpen={onOpen} /></div>
     </details>)}
     {entries.files.map(file => <button type="button" className="explorer-row library-file" key={file} title={file}
@@ -58,7 +58,7 @@ export default function LibraryNavigator({ onOpen, version }: { onOpen: (file: s
   const tree = useMemo(() => libraryTree((catalog?.files ?? []).filter(file => file.toLowerCase().includes(query))), [catalog, query])
 
   return <details className="project-tree library-navigation" onToggle={event => setOpened(event.currentTarget.open)}>
-    <summary className="explorer-row library-folder"><BookOpen size={14} aria-hidden="true" /> Standard libraries</summary>
+    <summary className="explorer-row"><BookOpen size={14} aria-hidden="true" /> Standard libraries</summary>
     {!catalog && !failure && <p className="explorer-message" role="status">Loading standard libraries…</p>}
     {!!catalog?.files.length && <>
       <input className="input input-sm library-filter" aria-label="Find library sources" placeholder="Find library sources…" value={filter}

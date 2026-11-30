@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, Upload, GitBranch, Download, Boxes, Settings2, Trash2, X } from 'lucide-react'
+import { Plus, Upload, GitBranch, Download, Boxes, CircleCheck, Copy, Lock, Settings2, Trash2, X } from 'lucide-react'
 import { PROJECT_ID, WORKSPACE_ID } from '../api'
 import { createProject, createWorkspace, importRepository, projectRequest, removeProject, removeWorkspace, renameWorkspace, updateProject, uploadProject, type ExampleInfo, type ProjectInfo, type WorkspaceInfo } from '../projects'
 import Modal from './Modal'
@@ -14,7 +14,7 @@ type Selection = { workspaceId: string; projectId?: string }
 const defaultWorkspace: WorkspaceInfo = { id: 'default', name: 'Default workspace' }
 const projectWorkspace = (project: ProjectInfo) => project.workspaceId || defaultWorkspace.id
 
-type Dialog = 'addProject' | 'addWorkspace' | 'workspaceSettings' | 'projectSettings'
+type Dialog = 'addProject' | 'addWorkspace' | 'workspaceSettings' | 'projectSettings' | 'duplicateExample'
 type CatalogItem = 'workspace' | 'project'
 
 function CatalogControls({ kind, onAdd, addDisabled, menu, children }: {
@@ -34,11 +34,13 @@ function CatalogControls({ kind, onAdd, addDisabled, menu, children }: {
   </div>
 }
 
-export default function ProjectBar({ sourceDirty, saving, workspaceHost, projectStandards }: {
+export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, workspaceHost, projectStandards, onValidateProject }: {
+  ref?: Ref<{ openSettings: () => void }>
   sourceDirty: boolean
   saving: boolean
   workspaceHost?: HTMLElement | null
   projectStandards?: ReactNode
+  onValidateProject?: () => void
 }) {
   const [projects, setProjects] = useState<ProjectInfo[]>([])
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([defaultWorkspace])
@@ -92,8 +94,8 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost, project
   const activeWorkspace = workspaces.find(workspace => workspace.id === workspaceId)
   const workspaceProjects = projects.filter(project => projectWorkspace(project) === workspaceId)
   const projectDestination = workspaceId === defaultWorkspace.id ? undefined : workspaceId
-  const managedProject = !!current && !['legacy', 'local'].includes(current.origin.kind)
-  const canRemoveWorkspace = !!activeWorkspace && workspaceId !== defaultWorkspace.id && !workspaceProjects.length
+  const managedProject = !!current && !current.readOnly && !['legacy', 'local'].includes(current.origin.kind)
+  const canRemoveWorkspace = !!activeWorkspace && !activeWorkspace.readOnly && workspaceId !== defaultWorkspace.id && !workspaceProjects.length
   const controlsDisabled = !catalogReady || busy || saving
   const navigate = ({ workspaceId, projectId }: Selection) => {
     // Each page keeps its original project-scoped API base until navigation.
@@ -130,10 +132,11 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost, project
     setError('')
     setProjectSaved(false)
     setSettingsName(next === 'workspaceSettings' ? activeWorkspace?.name ?? '' :
-      next === 'projectSettings' ? current?.name ?? '' : '')
-    setDestination(workspaceId)
+      next === 'projectSettings' || next === 'duplicateExample' ? current?.name ?? '' : '')
+    setDestination(next === 'duplicateExample' ? defaultWorkspace.id : workspaceId)
     setDialog(next)
   }
+  useImperativeHandle(settingsRef, () => ({ openSettings: () => openDialog('projectSettings') }))
   const submitSettings = async (event: FormEvent) => {
     event.preventDefault()
     if (busy || saving) return
@@ -205,7 +208,7 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost, project
       <label htmlFor="active-workspace">Workspace</label>
       <CatalogControls kind="workspace" onAdd={() => openDialog('addWorkspace')} addDisabled={controlsDisabled}
         menu={<>
-          <button disabled={controlsDisabled || !activeWorkspace} onClick={() => openDialog('workspaceSettings')}>
+          <button disabled={controlsDisabled || !activeWorkspace || activeWorkspace.readOnly} onClick={() => openDialog('workspaceSettings')}>
             <Settings2 size={14} /> Workspace settings
           </button>
           <button className="menu-destructive" disabled={controlsDisabled || !canRemoveWorkspace}
@@ -221,8 +224,14 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost, project
     </div>, workspaceHost)}
     <div className="project-bar" ref={projectBar}>
       <label className="pane-heading" htmlFor="active-project">Project</label>
-      <CatalogControls kind="project" onAdd={() => openDialog('addProject')} addDisabled={controlsDisabled || !activeWorkspace}
+      <CatalogControls kind="project" onAdd={() => openDialog('addProject')} addDisabled={controlsDisabled || !activeWorkspace || !!activeWorkspace.readOnly}
         menu={<>
+          {onValidateProject && <button disabled={controlsDisabled} onClick={onValidateProject}>
+            <CircleCheck size={14} /> Validate project
+          </button>}
+          {current?.readOnly && <button disabled={controlsDisabled} onClick={() => openDialog('duplicateExample')}>
+            <Copy size={14} /> Duplicate project
+          </button>}
           <button disabled={controlsDisabled || !current} onClick={() => openDialog('projectSettings')}>
             <Settings2 size={14} /> Project settings
           </button>
@@ -243,8 +252,28 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost, project
         <GitBranch size={13} /> {current.origin.ref} · {current.origin.commit?.slice(0, 8)} · {current.origin.directory}
       </span>}
       {current?.origin.kind === 'local' && <span className="project-origin">Server folder · edits saved directly</span>}
+      {current?.readOnly && <span className="project-origin"><Lock size={13} /> Bundled example · Read only</span>}
       {error && !dialog && <span role="alert" className="form-error">{error}</span>}
     </div>
+    {dialog === 'duplicateExample' && current?.origin.example && <Modal title="Duplicate project"
+      subtitle="Create an editable copy of this example." onClose={close}>
+      <form className="project-form" onSubmit={event => {
+        event.preventDefault()
+        if (!busy) void run(() => createProject(settingsName, current.origin.example, destination))
+      }}>
+        <label className="field"><span className="field-label">Project name</span>
+          <input className="input" required maxLength={120} value={settingsName} onChange={event => setSettingsName(event.target.value)} />
+        </label>
+        <label className="field"><span className="field-label">Destination workspace</span>
+          <select className="input" value={destination} onChange={event => setDestination(event.target.value)}>
+            {workspaces.filter(workspace => !workspace.readOnly).map(workspace =>
+              <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+          </select>
+        </label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <button className="btn btn-primary" type="submit" disabled={busy}>Duplicate project</button>
+      </form>
+    </Modal>}
     <section className="project-settings" hidden={dialog !== 'projectSettings'} aria-labelledby="project-settings-title"
       onKeyDown={event => {
         if (event.key === 'Escape' && !event.defaultPrevented) {
@@ -266,7 +295,7 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost, project
           <span className="field-label">Workspace</span>
           <select className="input" required disabled={busy} value={destination}
             onChange={event => { setDestination(event.target.value); setProjectSaved(false) }}>
-            {workspaces.map(workspace => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
+            {workspaces.filter(workspace => !workspace.readOnly).map(workspace => <option key={workspace.id} value={workspace.id}>{workspace.name}</option>)}
           </select>
         </label>
         {error && dialog === 'projectSettings' && <p role="alert" className="form-error">{error}</p>}

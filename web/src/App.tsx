@@ -3,7 +3,7 @@ import StandardsVersion, { ProjectStandards, type StandardsIdentity } from './co
 import BuildStatus from './components/BuildStatus'
 import ProjectCredits from './components/ProjectCredits'
 import { useAbout } from './about'
-import { PROJECT_ID, WORKSPACE_ID, getProjectPalette, type ProjectPalette } from './api'
+import { PROJECT_ID, WORKSPACE_ID, EXAMPLE_PROJECT, getProjectPalette, type ProjectPalette } from './api'
 import KeywordPalette from './components/KeywordPalette'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
@@ -20,13 +20,13 @@ import {
   History,
   LayoutGrid,
   Link2,
+  List,
   ListChecks,
   Loader2,
   Moon,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
-  PanelRight,
   Plus,
   Redo2,
   Sun,
@@ -46,9 +46,11 @@ import {
   deleteElement,
   deleteFile,
   downloadUrl,
+  evaluateCalculation,
   getFile,
   getSourceIndex,
   listFiles,
+  listProjectFiles,
   patchElement,
   previewSourceRename,
   readReferenceSource,
@@ -79,7 +81,9 @@ import {
 import Header from './components/Header'
 import { BrandIntro } from './components/BrandMark'
 import ActionMenu from './components/ActionMenu'
+import { ProjectCalculationDialog, ProjectValidationDialog } from './components/AnalysisDialogs'
 import EditHistory from './components/EditHistory'
+import ToolbarButton from './components/ToolbarButton'
 import WorkbenchSidebar, { type NavigatorPanel, type SettingsPage } from './components/WorkbenchSidebar'
 import { useModelViews, type ModelViews } from './modelViews'
 import { diagramDestinations, diagramTabKey, discardLayouts, layoutDirty, openModelTab, type DiagramTab, type LayoutDraft, type ModelTabs, type WorkbenchSession } from './diagramTabs'
@@ -137,13 +141,14 @@ const draftNames = (source: boolean, view: boolean) => source && view ? 'source 
   : source ? 'source edits' : 'diagram changes'
 
 type ModalState =
+  | { type: 'project-calculation' | 'project-validation'; name: string }
   | { type: 'new-file' }
   | { type: 'add-element'; parent?: string; kind?: string; isDef?: boolean }
   | { type: 'add-connection'; parent?: string }
   | { type: 'add-satisfy'; requirement?: string; parent?: string }
   | { type: 'confirm-delete-element'; id: string; name: string }
   | { type: 'confirm-delete-file'; name: string }
-  | { type: 'confirm-open-file'; name: string; view: string | null; element?: string; newTab: boolean; edits: string }
+  | { type: 'confirm-open-file'; name: string; view: string | null; element?: string; newTab: boolean; showDiagram: boolean; edits: string }
   | { type: 'confirm-source-navigation'; target: SourceLocation }
   | { type: 'choose-part-diagram'; name: string; diagrams: SharedView[] }
   | { type: 'import'; files?: ImportFile[] }
@@ -159,6 +164,9 @@ function requirementsCount(file: FileResponse | null): number {
 export default function App() {
   const { about, unavailable: aboutUnavailable } = useAbout()
   const [standards, setStandards] = useState<StandardsIdentity | null>()
+  const projectSettings = useRef<{ openSettings: () => void }>(null)
+  const standardsProblem = standards === null ? 'Could not read the checker status. Check the SkyView server connection.'
+    : standards?.state === 'unavailable' ? standards.error || 'Check the standards installation on the SkyView host.' : undefined
   const [waitForReferences, setWaitForReferences] = useState(() => localStorage.getItem('skyview-wait-for-reference-index') === 'true')
   useEffect(() => { localStorage.setItem('skyview-wait-for-reference-index', String(waitForReferences)) }, [waitForReferences])
   const [referenceDocument, setReferenceDocument] = useState<SourceLocation>()
@@ -486,7 +494,7 @@ export default function App() {
     setRedoStack([])
   }, [])
 
-  const loadFile = useCallback(async (name: string, view: string | null = null, element?: string, newTab = false) => {
+  const loadFile = useCallback(async (name: string, view: string | null = null, element?: string, newTab = false, showDiagram = false) => {
     const request = ++openSequence.current
     const existing = currentFile.current
     const changingModel = existing?.name !== name
@@ -507,6 +515,10 @@ export default function App() {
       }
       const scope = view === null ? element : undefined
       chooseDiagramView(view, name, { scope, title: scope && doc ? displayName(byId(doc.model, scope)) : undefined, newTab })
+      if (showDiagram && !showsDiagram(activeDraft.current.tab)) {
+        setSourceDirty(false)
+        setActiveTab('diagram')
+      }
       return true
     } catch (err) {
       if (request === openSequence.current) pushToast('error', err instanceof Error ? err.message : String(err))
@@ -527,7 +539,7 @@ export default function App() {
   }
 
   const requestSourceLocation = (target: SourceLocation) => {
-    if (target.library || target.file.endsWith('.kerml')) {
+    if (target.artifact || target.library || target.file.endsWith('.kerml')) {
       setReferenceDocument(target)
       return
     }
@@ -543,7 +555,7 @@ export default function App() {
     let cancelled = false
     ;(async () => {
       try {
-        const fs = await listFiles()
+        const { files: fs, defaultView } = await listProjectFiles()
         if (cancelled) return
         setFiles(fs)
         const modelNames = new Set(fs.map(item => item.name))
@@ -552,13 +564,15 @@ export default function App() {
           preview: tabs.preview && modelNames.has(tabs.preview.file) ? tabs.preview : undefined,
         }))
         if (fs.length > 0) {
-          const requested = new URLSearchParams(location.search).get('file')
-          if (requested && !fs.some(f => f.name === requested)) throw new Error(`Requested model ${requested} is not in this workspace`)
-          const doc = await getFile(requested || fs[0].name)
+          const route = new URLSearchParams(location.search)
+          const requested = route.get('file')
+          if (requested && !modelNames.has(requested)) throw new Error(`Requested model ${requested} is not in this workspace`)
+          const openingView = !session && !route.has('file') && !route.has('view') && !route.has('scope') &&
+            defaultView && modelNames.has(defaultView.file) ? defaultView : undefined
+          const doc = await getFile(requested || openingView?.file || fs[0].name)
           if (!cancelled) {
             setFile(doc)
-            const route = new URLSearchParams(location.search)
-            const view = route.get('view')
+            const view = route.get('view') ?? openingView?.id ?? null
             const scope = !view ? route.get('scope') ?? undefined : undefined
             chooseDiagramView(view, doc.name, {
               scope, title: scope ? displayName(byId(doc.model, scope)) : undefined,
@@ -637,20 +651,31 @@ export default function App() {
     [file],
   )
 
-  const requestOpenFile = useCallback((name: string, view: string | null = null, element?: string, newTab = false) => {
+  const requestOpenFile = useCallback((name: string, view: string | null = null, element?: string, newTab = false, showDiagram = false) => {
     const sameFile = name === file?.name
     const key = diagramTabKey(name, view, view === null ? element : undefined)
-    if (sameFile && key === currentDiagramKey && !loading) {
+    const switchToDiagram = showDiagram && !showsDiagram(activeDraft.current.tab)
+    if (sameFile && key === currentDiagramKey && !loading && !switchToDiagram) {
       if (newTab && modelTabs.preview?.key === key) keepModelTab(modelTabs.preview)
       return
     }
     if (saving || layoutSaving) return
-    if (sourceDirty && !sameFile) {
-      setModal({ type: 'confirm-open-file', name, view, element, newTab, edits: 'source edits' })
+    if (sourceDirty && (!sameFile || switchToDiagram)) {
+      setModal({ type: 'confirm-open-file', name, view, element, newTab, showDiagram, edits: 'source edits' })
       return
     }
-    void loadFile(name, view, element, newTab)
+    void loadFile(name, view, element, newTab, showDiagram)
   }, [file?.name, currentDiagramKey, modelTabs.preview, keepModelTab, loading, saving, layoutSaving, sourceDirty, loadFile])
+
+  const openProjectFile = (file: string, line = 1) =>
+    requestSourceLocation({ file, artifact: !file.endsWith('.sysml'), library: false, line, column: 1 })
+
+  const selectRelatedElement = (id: string) => {
+    const element = file && byId(file.model, id)
+    if (element && element.file && element.file !== file?.name) {
+      requestSourceLocation({ file: element.file, library: false, line: element.line, column: element.col })
+    } else selectElement(id)
+  }
 
   const openElementDiagram = (id: string) => {
     if (!file) return
@@ -660,8 +685,16 @@ export default function App() {
     const choices = related.filter(view => diagramTabKey(file.name, view.id) !== currentDiagramKey)
     if (choices.length > 1) setModal({ type: 'choose-part-diagram', name: file.name, diagrams: choices })
     else if (choices[0]) requestOpenFile(file.name, choices[0].id, undefined, true)
-    else if (related[0]) requestOpenFile(file.name, related[0].id, undefined, true)
     else {
+      const type = byId(file.model, element.typeId)
+      if (type?.file && type.file !== file.name) {
+        requestOpenFile(type.file, null, type.id, true)
+        return
+      }
+      if (related[0]) {
+        requestOpenFile(file.name, related[0].id, undefined, true)
+        return
+      }
       const scopes = new Set(diagramScopes(file.model).map(item => item.id))
       const scope = [id, element.typeId, element.specializesId].find(candidate => candidate && scopes.has(candidate)) ?? id
       requestOpenFile(file.name, null, scope, true)
@@ -1146,6 +1179,7 @@ export default function App() {
 
   const openAddElement = useCallback(
     (parent?: string, kind?: string, isDef?: boolean) => {
+      if (EXAMPLE_PROJECT) return
       setModal({ type: 'add-element', parent: parentFor(parent), kind, isDef })
     },
     [parentFor],
@@ -1153,6 +1187,7 @@ export default function App() {
 
   const openAddConnection = useCallback(
     (parent?: string) => {
+      if (EXAMPLE_PROJECT) return
       setModal({ type: 'add-connection', parent: connectionParentFor(parent) })
     },
     [connectionParentFor],
@@ -1160,6 +1195,7 @@ export default function App() {
 
   const openAddSatisfy = useCallback(
     (requirement?: string) => {
+      if (EXAMPLE_PROJECT) return
       const req =
         requirement ??
         (selectedElement?.kind === 'requirement' ? selectedElement.id : undefined)
@@ -1170,7 +1206,7 @@ export default function App() {
 
   const openDeleteElement = useCallback(
     (id: string) => {
-      if (!file) return
+      if (!file || EXAMPLE_PROJECT) return
       const el = byId(file.model, id)
       if (!el) return
       setModal({ type: 'confirm-delete-element', id, name: displayName(el) })
@@ -1344,6 +1380,12 @@ export default function App() {
         ? () => void redo() : undefined}
     />
   )
+  const propertiesControl = (
+    <ToolbarButton id="properties-toggle" icon={List} label="Element properties" aria-controls="element-properties"
+      aria-pressed={inspectorVisible && Boolean(selectedElement)} className={inspectorVisible && selectedElement ? 'active' : undefined}
+      tip={inspectorVisible ? 'Hide element properties' : 'Show element properties'}
+      disabled={!selectedElement} onClick={() => setInspectorOpen(!inspectorVisible)} />
+  )
 
   return (
     <div
@@ -1374,7 +1416,7 @@ export default function App() {
         e.preventDefault()
         dragDepth.current = 0
         setDragActive(false)
-        if (PROJECT_ID) void readDroppedFiles(e.dataTransfer.files)
+        if (PROJECT_ID && !EXAMPLE_PROJECT) void readDroppedFiles(e.dataTransfer.files)
       }}
     >
       <Header
@@ -1392,26 +1434,43 @@ export default function App() {
         onShowDiagnostic={showDiagnosticInSource}
       />
 
+      {standardsProblem && <div className="standards-notice">
+        <div role="alert">
+          <TriangleAlert size={15} aria-hidden="true" />
+          <strong>SysML checker unavailable</strong>
+          <span>{standardsProblem}</span>
+        </div>
+        <button type="button" className="btn btn-xs" onClick={() => {
+          openPanel('projects')
+          setSidebarVisible(true)
+          projectSettings.current?.openSettings()
+        }}>Project settings</button>
+      </div>}
+
       <div className="shell">
         <WorkbenchSidebar
-          hidden={!sidebarVisible} canDragElements={diagramVisible && showsDiagram(tab)} panel={sidebarTab} onPanel={openPanel}
-          diagramElementIds={diagramElementIds} onAddElement={file && !sourceDirty && !saving && !layoutSaving ? openAddElement : undefined}
+          hidden={!sidebarVisible} canDragElements={!EXAMPLE_PROJECT && diagramVisible && showsDiagram(tab)} panel={sidebarTab} onPanel={openPanel}
+          diagramElementIds={diagramElementIds} onAddElement={!EXAMPLE_PROJECT && file && !sourceDirty && !saving && !layoutSaving ? openAddElement : undefined}
           propertiesDock={propertiesInSidebar ? sidebarPropertiesDock : undefined}
           view={diagramView} catalog={modelViews.data} catalogError={modelViews.error}
           settingsPage={settingsPage} onSettingsPage={setSettingsPage}
           files={files} file={file} selectedId={selectedId} onSelect={id => selectElement(id, false)}
           onShowDiagnostic={showDiagnosticInSource}
           onOpenFile={requestOpenFile} layoutDrafts={layoutDrafts} sourceDirty={sourceDirty} paletteDirty={paletteDirty} settingsHost={setSettingsHost}
+          onOpenDocument={openProjectFile}
+          onEvaluateFile={name => setModal({ type: 'project-calculation', name })}
+          onOpenDiagram={(name, view, scope, keep) => requestOpenFile(name, view, scope, keep, true)}
           onOpenLibrary={file => setReferenceDocument({ file, library: true, line: 1, column: 1 })}
           standardsVersion={standards?.lockSHA256}
           actions={showsDiagram(tab) ? customActions : null}
-          colourSettings={palette ? <KeywordPalette palette={palette} onSave={setPalette} onPreview={setPaletteDraft} onDirtyChange={setPaletteDirty} /> :
+          colourSettings={EXAMPLE_PROJECT ? <p className="panel-help">Duplicate this example to edit project colours.</p> : palette ? <KeywordPalette palette={palette} onSave={setPalette} onPreview={setPaletteDraft} onDirtyChange={setPaletteDirty} /> :
             paletteError ? <p className="panel-help" role="alert">{paletteError}</p> :
               PROJECT_ID ? <p className="panel-help">Loading project colours…</p> : null}
-          projectBar={<ProjectBar sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost}
-            projectStandards={<ProjectStandards projectId={PROJECT_ID} sourceBusy={sourceDirty || saving} onIdentity={setStandards}
+          projectBar={<ProjectBar ref={projectSettings} sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost}
+            onValidateProject={file ? () => setModal({ type: 'project-validation', name: file.name }) : undefined}
+            projectStandards={<ProjectStandards projectId={PROJECT_ID} sourceBusy={EXAMPLE_PROJECT || sourceDirty || saving} onIdentity={setStandards}
               onSwitch={() => { setReferenceDocument(undefined); setReferenceSelection(undefined) }} />} />}
-          modelActions={PROJECT_ID && <ActionMenu label="Model actions" iconOnly>
+          modelActions={PROJECT_ID && !EXAMPLE_PROJECT && <ActionMenu label="Model actions" iconOnly>
             <button type="button" onClick={() => setModal({ type: 'new-file' })}>New model</button>
             <button type="button" onClick={() => setModal({ type: 'import' })}>Import SysML file</button>
             <button type="button" disabled={!file} onClick={() => setModal({ type: 'history' })}>Version history</button>
@@ -1453,12 +1512,6 @@ export default function App() {
               >
                 <ListChecks size={14} /> Requirements
               </button>
-              <button id="properties-toggle" type="button" className="icon-button tooltip"
-                aria-label="Element properties" aria-controls="element-properties" aria-pressed={inspectorVisible && Boolean(selectedElement)}
-                data-tip={inspectorVisible ? 'Hide element properties' : 'Show element properties'}
-                disabled={!selectedElement} onClick={() => setInspectorOpen(!inspectorVisible)}>
-                <PanelRight size={16} aria-hidden="true" />
-              </button>
             </>}
           </div>
 
@@ -1489,8 +1542,9 @@ export default function App() {
               ) : !diagramVisible && !showsDiagram(tab) ? (
                 <div className="empty-state"><p>Open a model or view from Projects.</p></div>
               ) : tab === 'grid' ? (
-                <GridEditor
+                <GridEditor readOnly={EXAMPLE_PROJECT}
                   historyControls={historyControls}
+                  propertiesControl={propertiesControl}
                   model={file.model}
                   selectedId={selectedId}
                   onSelect={selectElement}
@@ -1502,13 +1556,14 @@ export default function App() {
                   onAddSatisfy={(requirement) => openAddSatisfy(requirement)}
                 />
               ) : tab === 'requirements' ? (
-                <RequirementsView
+                <RequirementsView readOnly={EXAMPLE_PROJECT}
                   historyControls={historyControls}
+                  propertiesControl={propertiesControl}
                   key={file.name}
                   fileName={file.name}
                   model={file.model}
                   selectedId={selectedId}
-                  onSelect={selectElement}
+                  onSelect={selectRelatedElement}
                   onPatch={handlePatch}
                   onAddRequirement={(parent) => openAddElement(parent, 'requirement', true)}
                   onAddSatisfy={(requirement) => openAddSatisfy(requirement)}
@@ -1518,9 +1573,10 @@ export default function App() {
               ) : (
                 <ModelPanes
                   source={diagramVisible && showsSource(tab) && (
-                    <SourceView
+                    <SourceView readOnly={EXAMPLE_PROJECT}
                       key={`${PROJECT_ID}:${file.name}:${sourceRenameRevision}`}
                       file={file}
+                      propertiesControl={tab === 'source' ? propertiesControl : undefined}
                       linkedElement={sourceFocus && 'id' in sourceFocus ? sourceFocus : undefined}
                       diagnosticFocus={sourceFocus && 'diagnostic' in sourceFocus ? sourceFocus : undefined}
                       onCaretElement={selectFromSource}
@@ -1533,9 +1589,10 @@ export default function App() {
                       onValidate={handleValidate}
                       onNativeValidate={(content) => validateNativeFile(file.name, content)}
                       onIndexSource={standards?.lockSHA256 ? (content, signal) => getSourceIndex(file.name, content, signal) : undefined}
+                      onEvaluateCalculation={(content, name, args, signal) => evaluateCalculation(file.name, content, name, args, signal)}
                       referencesPending={standards === undefined}
                       waitForReferences={waitForReferences} onWaitForReferences={setWaitForReferences}
-                      onPreviewRename={(line, column, name, signal) => previewSourceRename(file.name, file.revision, line, column, name, signal)}
+                      onPreviewRename={EXAMPLE_PROJECT ? undefined : (line, column, name, signal) => previewSourceRename(file.name, file.revision, line, column, name, signal)}
                       onApplyRename={handleSourceRename}
                       sourceIndexVersion={`${file.revision}:${standards?.lockSHA256 ?? ''}`}
                       onOpenSource={requestSourceLocation}
@@ -1544,13 +1601,14 @@ export default function App() {
                       onReadReferenceSource={readProjectReference}
                       onAssistNotice={message => pushToast('info', message)}
                       onDirtyChange={setSourceDirty}
-                      versionHistory={<VersionHistoryMenu fileName={file.name} sourceDirty={sourceDirty}
+                      versionHistory={!EXAMPLE_PROJECT && <VersionHistoryMenu fileName={file.name} sourceDirty={sourceDirty}
                         saving={saving || layoutSaving} onRestore={handleRestore} />}
                     />
                   )}
                   diagram={showsDiagram(tab) && (
-                    <DiagramWorkspace
+                    <DiagramWorkspace readOnly={EXAMPLE_PROJECT}
                       key={file.name} file={file} historyControls={historyControls} view={diagramView} split={tab === 'split'}
+                      propertiesControl={propertiesControl}
                       catalog={modelViews.data} catalogError={modelViews.error} layoutDraft={currentLayout}
                       empty={!diagramVisible} onElementsInView={setDiagramElementIds}
                       onOpen={view => requestOpenFile(file.name, view)}
@@ -1564,7 +1622,7 @@ export default function App() {
                       onOpenSettings={openViewSettings} onActions={setCustomActions} selectedId={selectedId} onSelectElement={selectElement}
                       onAddElement={openAddElement} onOpenElementDiagram={openElementDiagram}
                       onAddConnection={connectFromDiagram} onOpenAddConnection={openAddConnection}>
-                      {navigation => <DiagramView key={currentDiagramKey} historyControls={historyControls} onNotice={showDiagramNotice} split={tab === 'split'} navigation={navigation} requestedScope={scopeRequest} scopeStorageKey={scopeStorageKey} onOpenElementDiagram={openElementDiagram}
+                      {navigation => <DiagramView readOnly={EXAMPLE_PROJECT} key={currentDiagramKey} historyControls={historyControls} propertiesControl={propertiesControl} onNotice={showDiagramNotice} split={tab === 'split'} navigation={navigation} requestedScope={scopeRequest} scopeStorageKey={scopeStorageKey} onOpenElementDiagram={openElementDiagram}
                         placementHistories={placementHistories[file.name]} onPlacementHistoryChange={updatePlacementHistory} onPlacementActions={setPlacementActions}
                         paletteRevision={palette?.revision} palettePreview={palettePreview} file={file} selectedId={selectedId} onSelect={selectElement}
                         onAddElement={openAddElement} onAddConnection={connectFromDiagram} onElementsInView={setDiagramElementIds}
@@ -1578,7 +1636,7 @@ export default function App() {
         </main>
       </div>
 
-      {referenceDocument && createPortal(<SourceReferenceDocument key={`${referenceDocument.library}:${referenceDocument.file}`}
+      {referenceDocument && createPortal(<SourceReferenceDocument key={`${referenceDocument.library}:${referenceDocument.artifact}:${referenceDocument.file}`}
         location={referenceDocument} read={readReferenceSource} onNavigate={requestSourceLocation}
         onClose={() => setReferenceDocument(undefined)} />, document.body)}
       {file && selectedElement && (propertiesInSidebar || inspectorOpen) && createPortal(<Inspector
@@ -1598,7 +1656,9 @@ export default function App() {
         onDelete={openDeleteElement}
         onShowInSource={showSelectedDeclaration}
         onShowDiagnostic={showDiagnosticInSource}
-        onSelect={selectElement}
+        onSelect={selectRelatedElement}
+        readOnly={EXAMPLE_PROJECT}
+        onOpenProjectFile={PROJECT_ID !== "workspace" ? openProjectFile : undefined}
       />, propertiesMount)}
 
       <footer className="statusbar">
@@ -1711,7 +1771,7 @@ export default function App() {
           danger={false}
           onClose={() => setModal(null)}
           onConfirm={async () => {
-            await loadFile(modal.name, modal.view, modal.element, modal.newTab)
+            await loadFile(modal.name, modal.view, modal.element, modal.newTab, modal.showDiagram)
           }}
         />
       )}
@@ -1731,6 +1791,11 @@ export default function App() {
           confirmLabel="Discard and open" danger={false} onClose={() => setModal(null)}
           onConfirm={() => openSourceLocation(modal.target)} />
       )}
+      {modal?.type === 'project-calculation' && <ProjectCalculationDialog key={modal.name} file={modal.name}
+        loadModel={getFile} onClose={() => setModal(null)}
+        evaluate={(name, args, signal) => evaluateCalculation(modal.name, undefined, name, args, signal)} />}
+      {modal?.type === 'project-validation' && <ProjectValidationDialog onClose={() => setModal(null)}
+        validate={signal => validateNativeFile(modal.name, undefined, signal)} />}
       {modal?.type === 'help' && <HelpModal onClose={() => setModal(null)} />}
       {modal?.type === 'credits' && <ProjectCredits onClose={() => setModal(null)} />}
     </div>

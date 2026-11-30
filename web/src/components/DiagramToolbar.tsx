@@ -6,7 +6,7 @@ import { ArrangementMenu } from './ArrangementSelect'
 import ToolbarButton from './ToolbarButton'
 
 export default function DiagramToolbar({ navigation, scopeControls, historyControls, resetControl, saveControl,
-  onAutoLayout, autoLayoutDisabled, arrangement, children }: {
+  onAutoLayout, autoLayoutDisabled, arrangement, propertiesControl, children }: {
   navigation?: ReactNode
   scopeControls?: ReactNode
   historyControls?: ReactNode
@@ -15,9 +15,10 @@ export default function DiagramToolbar({ navigation, scopeControls, historyContr
   onAutoLayout?: () => void
   autoLayoutDisabled?: boolean
   arrangement?: { choice: LayoutChoice; onChange: (choice: LayoutChoice) => void; disabled?: boolean }
+  propertiesControl?: ReactNode
   children?: ReactNode
 }) {
-  const commands = historyControls || resetControl || saveControl || onAutoLayout || children
+  const commands = historyControls || resetControl || saveControl || onAutoLayout || propertiesControl || children
   return <div className={'view-toolbar diagram-toolbar' + (scopeControls ? ' model-diagram-toolbar' : '')}>
     {navigation}
     {scopeControls}
@@ -29,6 +30,7 @@ export default function DiagramToolbar({ navigation, scopeControls, historyContr
         <ToolbarButton icon={Wand2} label="Auto layout" disabled={autoLayoutDisabled} onClick={onAutoLayout} />
         {arrangement && <ArrangementMenu {...arrangement} disabled={autoLayoutDisabled || arrangement.disabled} />}
       </div>}
+      {propertiesControl}
       {children && <ActionMenu label="Diagram actions" iconOnly>{children}</ActionMenu>}
     </div>}
   </div>

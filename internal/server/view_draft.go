@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Rexus/SkyView/internal/sysml"
 	"github.com/Rexus/SkyView/internal/views"
 )
 
@@ -55,6 +54,10 @@ func readViewDraft(path, base string) (*viewDraft, string, error) {
 }
 
 func (s *Server) handleViewDraft(w http.ResponseWriter, r *http.Request) {
+	if s.example != nil {
+		writeError(w, 404, "no current diagram autosave", nil)
+		return
+	}
 	name := r.PathValue("name")
 	savedPath, err := s.viewsPath(name)
 	if err != nil {
@@ -119,7 +122,7 @@ func (s *Server) handleViewDraft(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 422, err.Error(), nil)
 		return
 	}
-	model := sysml.Parse(source)
+	model := s.projectModel(name, source)
 	for _, view := range config.Views {
 		if err = view.Validate(model); err != nil {
 			writeError(w, 422, err.Error(), nil)

@@ -16,25 +16,38 @@ mechanical power bonds. This is a generated preview, not a SkyView screenshot or
 
 ## Explore in SkyView
 
-Start SkyView using the [local run guide](local-development.md), then choose **Projects → Examples →
-Inverted pendulum → Use example**. This creates an independent editable project without an upload.
-For a container with its own workspace volume, import the file through the app's file-import control.
-Python and the native validator are optional and are not needed to browse the example.
+1. Start SkyView using the [local run guide](local-development.md). Select the **Examples** workspace
+   and choose **Inverted pendulum** in the Projects panel.
+2. **System overall** opens automatically. Double-click **mechanics**
+   or **control** to open its owning model and scope. The control file also has a **Control loop**
+   saved view of the seven signal connections.
+3. Select a part and open **Properties**. **Documentation** or **Type documentation** links to the
+   owning function in `simulation/`. The same code is browsable directly in the project tree.
+4. Open `models/PendulumRequirements.sysml` in **Requirements** to review IP-01–IP-04. Open each
+   requirement's details to follow its planned verification cases to `PendulumVerification.sysml`.
+5. Open **Project actions → Validate project** to check the saved model with the official pilot.
+   To make changes, choose **Duplicate project** in the same menu and select an editable workspace.
 
-| Scope | What to inspect |
+The example follows the systems engineering V. Start with the use case and system acceptance
+criteria, refine the design into mechanics and control, and follow the implementation links. Check
+the plant component's linearization before reviewing the integrated nominal, disturbance, and
+sensor-loss scenarios. [NASA Systems Engineering Handbook, product realization][7]
+
+| Level | Owning file and evidence |
 | --- | --- |
-| `Mechanics::Assembly` | Rail, cart, uniform rod, pivot, force drive and two encoders; six physical connections |
-| `ControlLoop` | Controller, force-limited actuator, force summation, nonlinear plant, encoders, estimator and disturbance |
-| `Parameters` | 41 native scalar/quantity inputs, including SI units, initial conditions, controller settings and criteria |
-| `Signals` | Position, velocity, angle, angular velocity, force and measurement-validity contracts |
-| `Intent` | Swing-up use case, ordered operating activity and four requirements |
-| `Studies` | Analysis owner and three verification cases with five native `verify` links |
+| System design | [InvertedPendulum.sysml](../examples/inverted-pendulum/models/InvertedPendulum.sysml) assembles the mechanical and control subsystems. |
+| System intent | [PendulumRequirements.sysml](../examples/inverted-pendulum/models/PendulumRequirements.sysml) owns the use case, operating sequence, and four system requirements. |
+| Subsystems and components | [PendulumMechanics.sysml](../examples/inverted-pendulum/models/mechanics/PendulumMechanics.sysml) defines the mechanical assembly. [PendulumControl.sysml](../examples/inverted-pendulum/models/control/PendulumControl.sysml) owns the feedback loop, interfaces and component checks IP-C01 and IP-C02. |
+| Equations and controller behavior | [PendulumDynamics.sysml](../examples/inverted-pendulum/models/mechanics/PendulumDynamics.sysml) defines the nonlinear plant and force response. [PendulumControlLaws.sysml](../examples/inverted-pendulum/models/control/PendulumControlLaws.sysml) defines the swing-up law, capture/release gates, mode transitions and balance command. |
+| Shared inputs | [PendulumParameters.sysml](../examples/inverted-pendulum/models/PendulumParameters.sysml) owns the scalar and SI quantity inputs. |
+| Implementation | [dynamics.py](../examples/inverted-pendulum/simulation/dynamics.py) runs the plant and controller. [run.py](../examples/inverted-pendulum/simulation/run.py) integrates the cases and records measurements. |
+| System verification | [PendulumVerification.sysml](../examples/inverted-pendulum/models/PendulumVerification.sysml) declares three cases with five native `verify` links. [The result file](pendulum-results.json) records the simulation verdicts and component check. |
 
-Select **Diagram → InvertedPendulum::ControlLoop → Interconnection** for the feedback loop.
-Use the grid and inspector for quantities, requirements and verification intent. The same diagram mode
-can show `Mechanics::Assembly`; its generic physical connections do not imply directed signal flow.
-SkyView does not execute the simulation, evaluate constraints or render a Simulink canvas.
-The separate runner below executes this specific model binding.
+To evaluate one equation, open the file menu for `PendulumDynamics.sysml` and choose
+**Evaluate calculation**. Select `PendulumDynamics::PivotInertia` and enter `0.2, 0.5` in input order.
+The official pilot evaluates the calculation and returns about `0.06667` in kg·m². The Python
+runner handles time integration, estimation, LQR gain synthesis and verification. It consumes a
+projection of the resolved SysML expressions.
 
 ## Run the simulation
 
@@ -51,6 +64,9 @@ On a machine where a suitable Python environment is already active, the last two
 `python -m pip install -r examples/inverted-pendulum/simulation/requirements.txt` and `python examples/inverted-pendulum/simulation/run.py`.
 No MATLAB or Simulink installation is required. NumPy, SciPy and Matplotlib are optional scientific
 analysis dependencies, separate from SkyView's Go runtime; see [third-party notices](../THIRD_PARTY_NOTICES.md#optional-pendulum-analysis-tools).
+
+Run the Python example from a terminal. The project tree in SkyView lets you inspect its code
+alongside the model, and the official pilot handles in-app SysML validation and calculation evaluation.
 
 The runner writes `bin/pendulum-results/` (ignored by Git):
 
@@ -70,14 +86,16 @@ Use `--output another-directory` to retain a separate experiment's complete resu
 The example follows the cart-pole energy-shaping and local-balance approach described in MIT's
 Underactuated Robotics notes [1]. The implementation is original and extends the ideal point-mass
 case to a uniform rigid rod, with pivot inertia derived from mass and center-of-mass distance.
-The exact equations and the upright linearization have one implementation in
-[dynamics.py](../examples/inverted-pendulum/simulation/dynamics.py); the native model owns their parameters and binding.
+The native calculations specify the nonlinear equations. Python evaluates those expressions and
+checks the analytic upright linearization in [dynamics.py](../examples/inverted-pendulum/simulation/dynamics.py)
+against finite differences.
 
 A short force kick breaks the exact downward equilibrium. Energy shaping with cart-centering feedback
-raises the rod; an angle/speed gate hands over to continuous-design LQR, executed at the sampling rate.
+raises the rod. An angle/speed gate hands over to discrete LQR at the declared sample period.
 A wider release gate provides hysteresis. The actuator limits the requested force and adds a first-order
 lag. Two quantized position measurements feed filtered finite-difference velocity estimates.
-Invalid sensing latches the controller off until a new run; actual force decays rather than stopping instantly.
+The modeled transition calculation latches the controller off when sensing becomes invalid.
+The controller restarts only with a new run. Applied force decays over the actuator time constant.
 
 The current model uses a 1 kg cart, 0.2 kg rod, 0.5 m pivot-to-center distance, ±2.5 m cart travel and ±15 N
 actuator force. These are chosen educational values, not specifications for an existing rig. The rod is
@@ -89,7 +107,10 @@ SciPy RK45 integrates the coupled nonlinear equations between controller samples
 commands [2]. Default sample period and maximum integration step are 5 ms, relative tolerance is `1e-7`,
 and absolute tolerance is `1e-9` on the SI numerical state. The run lasts 25 s. Parameters and event times
 must satisfy the runner's explicit ordering and sample-grid checks. No random inputs or seed are used.
-LQR uses SciPy's continuous algebraic Riccati solver [3]; cost weights apply to SI-normalized state/input values.
+SciPy discretizes the five-state upright linearization with a zero-order hold and solves the discrete
+algebraic Riccati equation [3]. The fifth state is applied force. The controller estimates it from
+the previous limited command and the exact first-order lag model. Cost weights apply per sample to
+SI-normalized states and to the held command.
 
 The fidelity boundary includes gravity, inertia, nonlinear coupling, viscous rail/pivot losses, force saturation,
 actuator lag, sampling, quantization, velocity estimation and a horizontal force disturbance. It excludes
@@ -101,64 +122,61 @@ it is not a hardware safety controller or proof of global stability.
 
 [![Swing-up, push recovery and sensor-loss response](images/pendulum-response.svg)](images/pendulum-response.svg)
 
-The native requirements are the acceptance intent. Reports contain observed results, not satisfaction
-claims written into the model. Acceptance is evaluated on the declared 5 ms control grid, and rail crossing
+The native requirements define acceptance criteria. The separate report records observations from the
+simulation. Acceptance is evaluated on the declared 5 ms control grid, and rail crossing
 uses an integration event. The runner checks the following native verification targets:
 
 | Native case | Requirement | Experiment and acceptance |
 | --- | --- | --- |
-| `Studies::nominal` | `Intent::acquireAndHold` | Start at declared downward rest; hold within 0.05 rad upright error and 0.1 m center error from 12 s through 25 s |
-| `Studies::nominal`, `Studies::disturbance` | `Intent::respectLimits` | Complete without reaching ±2.5 m rail travel; limited command and actual actuator force stay within ±15 N |
-| `Studies::disturbance` | `Intent::recoverFromPush` | Apply 1 N from 15.0 to 15.2 s; meet both balance tolerances from 20 s through 25 s |
-| `Studies::sensorLoss` | `Intent::sensorLossDisables` | Invalidate sensing at 18 s; command zero by the next sample and remain disabled; subsequent loss of balance is expected |
+| `PendulumControl::plantNumerics` | `PendulumControl::plantLinearization` | Compare the analytic upright Jacobians with central differences of the nonlinear plant |
+| `PendulumControl::balanceNumerics` | `PendulumControl::sampledBalanceStability` | Check that all five closed-loop poles lie inside the unit circle at the sample period |
+| `PendulumVerification::nominal` | `PendulumRequirements::acquireAndHold` | Start at declared downward rest; hold within 0.05 rad upright error and 0.1 m center error from 12 s through 25 s |
+| `PendulumVerification::nominal`, `PendulumVerification::disturbance` | `PendulumRequirements::respectLimits` | Complete without reaching ±2.5 m rail travel; limited command and actual actuator force stay within ±15 N |
+| `PendulumVerification::disturbance` | `PendulumRequirements::recoverFromPush` | Apply 1 N from 15.0 to 15.2 s; meet both balance tolerances from 20 s through 25 s |
+| `PendulumVerification::sensorLoss` | `PendulumRequirements::sensorLossDisables` | Invalidate sensing at 18 s; command zero by the next sample and remain disabled; subsequent loss of balance is expected |
 
 These numbers summarize the shipped model. Edit the model rather than this table to change an experiment,
-and refresh the summary after review. Numerical checks independently compare the upright linearization
-with finite differences, conserve total mechanical energy in an unforced/undamped reference case, and
-repeat nominal acquisition with the maximum solver step halved. Refinement must retain acceptance and
+and refresh the summary after review. Numerical checks also verify the original coupled mass equations,
+the capture and release thresholds, all three modes and the disable latch, and energy conservation
+in an unforced and undamped reference case.
+Repeating nominal acquisition with the maximum solver step halved must retain acceptance and
 stay within 0.005 m position difference and 0.005 rad angle difference over the trajectory.
 
-Checked locally on 2026-11-27 with AlmaLinux WSL, Python 3.12.11 and the pinned scientific dependencies:
-all three scenarios and all four numerical checks passed. Balance capture occurred at 1.69 s; maximum
-absolute cart travel was 1.774 m and maximum actuator force was 14.997 N. These are simulated results
-for the stated model, not evidence from a physical pendulum. The source-bound
+Checked locally on 2026-11-30 with AlmaLinux WSL, Python 3.12.11 and the pinned scientific dependencies.
+All three scenarios and eight numerical checks passed. Balance capture occurred at 1.69 s, maximum
+absolute cart travel was 1.774 m, and maximum applied force was 14.997 N. The local sampled pole radius
+was 0.993268. The source-bound
 [recorded report](pendulum-results.json) contains the complete numerical evidence and fingerprints.
 
-The complete project passes the published **2026-04** baseline, kernel **0.59.0**, with Java 21.
-There are no project errors; 96 inherited official-library findings remain visible separately, including
-repeated uses of affected quantity types. See the [current validation record](sysml-validation.json)
-and [checking policy](standards.md). Review covered rod inertia/sign convention, units, physical-versus-signal relationships,
-port directions, controller handover, requirement subjects and verification bindings. SkyView's Go checks
-passed; its running model API reported zero diagnostics and preserved the downloaded source exactly.
-Regression tests cover all 13 connections and five verification references, plus unknown units and
-incompatible quantity comparisons. These checks do not establish full OMG conformance.
+The complete project passed the published **2026-04** baseline with pilot kernel **0.59.0**
+and Java 21. The report lists 96 findings from the official standard libraries separately from
+project diagnostics. The projection tests cover 13 connections and seven verification references
+across the model files. [Validation policy](standards.md)
 
-The pendulum was opened through the built-in browser's example picker on 2026-11-27: 194 elements,
-zero diagnostics and a seven-block/seven-edge feedback diagram. Project ZIP export and re-import
-were exercised too. The two generated figures above were inspected locally. GitHub/GitLab checks now
-run the same Python entry point and retain results on failure; hosted execution awaits publication.
-CI checks generated-input freshness and runs native SysML validation through the shared repository gate.
-Native revalidation remains required after model edits.
+The browser check followed the system diagram to the control subsystem, opened the controller's
+Python implementation, and navigated from IP-01 to its verification case. The project tests
+exercise ZIP export, copy independence, and the read-only template boundary.
 
 ## Change parameters or topology
 
-`examples/inverted-pendulum/models/InvertedPendulum.sysml` is authoritative. `examples/inverted-pendulum/simulation/model.json` is a small generated
-projection of the official resolved export; do not edit it by hand. It carries normalized-source SHA-256,
-parameters/dimensions, model identities, typed signal connections and verification targets. Line endings
-are normalized to LF for freshness checks so Windows and Linux checkouts agree.
+The native files under `examples/inverted-pendulum/models/` own the model. The generated
+`simulation/model.json` holds a projection of the official pilot's resolved parameters, dimensions,
+scalar expressions, signal connections and verification bindings. Its fingerprint covers each model file's relative path
+and LF-normalized bytes, so changing or moving any model file requires regeneration.
 
 After a source edit, use Java 21 and the official kernel/libraries as described in the
 [drone validation setup](drone-example.md#regenerate-the-sequence-preview). In PowerShell at the repo root:
 
 ```powershell
-& $env:SYSML_JAVA -cp $env:SYSML_KERNEL scripts/ExportSysML.java $env:SYSML_LIBRARY examples/inverted-pendulum/models/InvertedPendulum.sysml InvertedPendulum bin/pendulum-native.json
+& $env:SYSML_JAVA -cp $env:SYSML_KERNEL scripts/ExportSysML.java $env:SYSML_LIBRARY examples/inverted-pendulum/models 'InvertedPendulum,PendulumControl,PendulumControlLaws,PendulumDynamics,PendulumMechanics,PendulumParameters,PendulumRequirements,PendulumVerification' bin/pendulum-native.json
 if ($LASTEXITCODE -ne 0) { throw 'Native SysML validation failed' }
 python examples/inverted-pendulum/simulation/model.py bin/pendulum-native.json
 if ($LASTEXITCODE -ne 0) { throw 'Model projection failed' }
 ```
 
 Then rerun the simulation in the Python environment above. The adapter reads native expression objects,
-checks unit dimensions and verifies output/input payload types. It rejects stale exports using the
+checks unit dimensions and verifies output/input payload types. The Python runner executes only the
+declared scalar operations in the projection. It rejects stale exports using the
 validator's `.source.sha256` sidecar. The runner rejects unhandled topology or verification changes instead
 of simulating the old wiring. It is an explicit adapter for this example, not a general SysML execution engine.
 Changes to requirements, assumptions or algorithms need semantic review as well as regeneration.
@@ -173,7 +191,13 @@ Failure is a valid experimental outcome; keep the acceptance criteria independen
 
 1. Russ Tedrake, MIT, [Underactuated Robotics: cart-pole dynamics and swing-up](https://underactuated.mit.edu/acrobot.html).
 2. SciPy, [solve_ivp and RK45 integration](https://docs.scipy.org/doc/scipy/reference/generated/scipy.integrate.solve_ivp.html).
-3. SciPy, [solve_continuous_are](https://docs.scipy.org/doc/scipy/reference/generated/scipy.linalg.solve_continuous_are.html).
+3. SciPy, [zero-order hold](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.cont2discrete.html)
+   and [discrete algebraic Riccati equation](https://docs.scipy.org/doc/scipy/reference/generated/scipy.linalg.solve_discrete_are.html).
 4. MathWorks, [Create a simple Simulink model](https://www.mathworks.com/help/simulink/gs/create-a-simple-model.html): block/signal presentation context; no MathWorks code or models are included.
 5. OMG, [SysML 2.0](https://www.omg.org/spec/SysML/2.0): language authority.
 6. Systems Modeling, [official pilot 2026-04](https://github.com/Systems-Modeling/SysML-v2-Pilot-Implementation/releases/tag/2026-04): native validator and standard libraries.
+
+7. NASA, [Systems Engineering Handbook, product realization][7].
+8. MathWorks File Exchange, [Inverted Pendulum: Swing up & LQR Control design](https://www.mathworks.com/matlabcentral/fileexchange/97182-inverted-pendulum-swing-up-lqr-control-design-matlab-code), an independent MATLAB example for comparison.
+
+[7]: https://science.nasa.gov/wp-content/uploads/2023/04/nasa_systems_engineering_handbook_0.pdf

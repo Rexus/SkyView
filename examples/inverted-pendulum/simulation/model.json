@@ -1,88 +1,580 @@
 {
-  "analysis": "InvertedPendulum::Studies::swingUpResponse",
+  "analysis": "PendulumVerification::swingUpResponse",
   "blocks": [
     {
-      "doc": "Kick breaks the exact downward equilibrium; energy shaping with cart centering\nthen captures with LQR. Angle/speed gates and release hysteresis select modes.\nInvalid sensing latches Disabled and commands zero; restart requires a new run.",
-      "model": "InvertedPendulum::ControlLoop::controller",
+      "doc": "Kick breaks the exact downward equilibrium; energy shaping with cart centering\nthen captures with LQR. Angle/speed gates and release hysteresis select modes.\nInvalid sensing latches Disabled and commands zero; restart requires a new run.\nImplementation: [Controller.sample](simulation/dynamics.py#L94).",
+      "model": "PendulumControl::ControlLoop::controller",
       "name": "controller",
       "type": "Controller"
     },
     {
-      "doc": "Saturation at +/-forceLimit followed by lag 1/(tau*s+1); zero initial force.",
-      "model": "InvertedPendulum::ControlLoop::actuator",
+      "doc": "Saturation at +/-forceLimit followed by lag 1/(tau*s+1); zero initial force.\nImplementation: [CartPole.rhs](simulation/dynamics.py#L31).",
+      "model": "PendulumControl::ControlLoop::actuator",
       "name": "actuator",
       "type": "Actuator"
     },
     {
-      "doc": "Add actuator force and the externally applied horizontal disturbance.",
-      "model": "InvertedPendulum::ControlLoop::sum",
+      "doc": "Add actuator force and the externally applied horizontal disturbance.\nImplementation: [CartPole.rhs](simulation/dynamics.py#L31).",
+      "model": "PendulumControl::ControlLoop::sum",
       "name": "sum",
       "type": "ForceSum"
     },
     {
-      "doc": "Coupled nonlinear cart/rod equations and state integration; not two independent plants.\nIncludes gravity, uniform-rod inertia, centrifugal coupling, cart and pivot damping.",
-      "model": "InvertedPendulum::ControlLoop::plant",
+      "doc": "Coupled nonlinear cart/rod equations and state integration; not two independent plants.\nIncludes gravity, uniform-rod inertia, centrifugal coupling, cart and pivot damping.\nImplementation: [CartPole.rhs](simulation/dynamics.py#L31).",
+      "model": "PendulumControl::ControlLoop::plant",
       "name": "plant",
       "type": "Plant"
     },
     {
-      "doc": "Sample and quantize position/angle; validity false at injected sensor fault.\nNo angle wrapping in the measurement, no delay beyond the sampling period.",
-      "model": "InvertedPendulum::ControlLoop::encoders",
+      "doc": "Sample and quantize position/angle; validity false at injected sensor fault.\nNo angle wrapping in the measurement, no delay beyond the sampling period.\nImplementation: [Controller.sample](simulation/dynamics.py#L94).",
+      "model": "PendulumControl::ControlLoop::encoders",
       "name": "encoders",
       "type": "Encoders"
     },
     {
-      "doc": "Backward differences of sampled positions with first-order low-pass velocity filters.\nInitial velocities equal the specified initial conditions. Validity propagates.",
-      "model": "InvertedPendulum::ControlLoop::estimator",
+      "doc": "Backward differences of sampled positions with first-order low-pass velocity filters.\nInitial velocities equal the specified initial conditions. Validity propagates.\nImplementation: [Controller.sample](simulation/dynamics.py#L94).",
+      "model": "PendulumControl::ControlLoop::estimator",
       "name": "estimator",
       "type": "Estimator"
     },
     {
-      "doc": "Zero in nominal run; rectangular horizontal force pulse in disturbance test.",
-      "model": "InvertedPendulum::ControlLoop::disturbance",
+      "doc": "Zero in nominal run; rectangular horizontal force pulse in disturbance test.\nImplementation: [simulate](simulation/dynamics.py#L121).",
+      "model": "PendulumControl::ControlLoop::disturbance",
       "name": "disturbance",
       "type": "Disturbance"
     }
   ],
+  "calculations": {
+    "Actuator::rate": {
+      "expression": [
+        "/",
+        [
+          "-",
+          "command",
+          "appliedForce"
+        ],
+        "timeConstant"
+      ],
+      "inputs": [
+        "command",
+        "appliedForce",
+        "timeConstant"
+      ],
+      "model": "PendulumDynamics::ActuatorRate"
+    },
+    "Controller::balance": {
+      "expression": [
+        "-",
+        [
+          "+",
+          [
+            "+",
+            [
+              "+",
+              [
+                "+",
+                [
+                  "*",
+                  "positionGain",
+                  "position"
+                ],
+                [
+                  "*",
+                  "velocityGain",
+                  "velocity"
+                ]
+              ],
+              [
+                "*",
+                "angleGain",
+                "uprightError"
+              ]
+            ],
+            [
+              "*",
+              "angularRateGain",
+              "angularVelocity"
+            ]
+          ],
+          [
+            "*",
+            "appliedForceGain",
+            "estimatedForce"
+          ]
+        ]
+      ],
+      "inputs": [
+        "position",
+        "velocity",
+        "uprightError",
+        "angularVelocity",
+        "estimatedForce",
+        "positionGain",
+        "velocityGain",
+        "angleGain",
+        "angularRateGain",
+        "appliedForceGain"
+      ],
+      "model": "PendulumControlLaws::BalanceForce"
+    },
+    "Controller::capture": {
+      "expression": [
+        "and",
+        [
+          "<",
+          [
+            "^",
+            "uprightError",
+            2
+          ],
+          [
+            "^",
+            "captureAngle",
+            2
+          ]
+        ],
+        [
+          "<",
+          [
+            "^",
+            "angularVelocity",
+            2
+          ],
+          [
+            "^",
+            "captureSpeed",
+            2
+          ]
+        ]
+      ],
+      "inputs": [
+        "uprightError",
+        "angularVelocity",
+        "captureAngle",
+        "captureSpeed"
+      ],
+      "model": "PendulumControlLaws::CaptureReady"
+    },
+    "Controller::kickActive": {
+      "expression": [
+        "<",
+        "elapsed",
+        "kickDuration"
+      ],
+      "inputs": [
+        "elapsed",
+        "kickDuration"
+      ],
+      "model": "PendulumControlLaws::KickActive"
+    },
+    "Controller::release": {
+      "expression": [
+        ">",
+        [
+          "^",
+          "uprightError",
+          2
+        ],
+        [
+          "^",
+          "releaseAngle",
+          2
+        ]
+      ],
+      "inputs": [
+        "uprightError",
+        "releaseAngle"
+      ],
+      "model": "PendulumControlLaws::ReleaseRequired"
+    },
+    "Controller::swingForce": {
+      "expression": [
+        "-",
+        [
+          "*",
+          "effectiveMass",
+          "targetAcceleration"
+        ],
+        "biasForce"
+      ],
+      "inputs": [
+        "targetAcceleration",
+        "biasForce",
+        "effectiveMass"
+      ],
+      "model": "PendulumDynamics::ForceForAcceleration"
+    },
+    "Controller::swingUp": {
+      "expression": [
+        "-",
+        [
+          "-",
+          [
+            "*",
+            [
+              "*",
+              [
+                "*",
+                "energyGain",
+                [
+                  "-",
+                  [
+                    "/",
+                    [
+                      "*",
+                      "inertia",
+                      [
+                        "^",
+                        "angularVelocity",
+                        2
+                      ]
+                    ],
+                    2.0
+                  ],
+                  [
+                    "*",
+                    [
+                      "*",
+                      "massMoment",
+                      "gravity"
+                    ],
+                    [
+                      "+",
+                      1.0,
+                      [
+                        "TrigFunctions::cos",
+                        "angle"
+                      ]
+                    ]
+                  ]
+                ]
+              ],
+              "angularVelocity"
+            ],
+            [
+              "TrigFunctions::cos",
+              "angle"
+            ]
+          ],
+          [
+            "*",
+            "centeringGain",
+            "position"
+          ]
+        ],
+        [
+          "*",
+          "velocityGain",
+          "velocity"
+        ]
+      ],
+      "inputs": [
+        "angle",
+        "angularVelocity",
+        "position",
+        "velocity",
+        "inertia",
+        "massMoment",
+        "gravity",
+        "energyGain",
+        "centeringGain",
+        "velocityGain"
+      ],
+      "model": "PendulumControlLaws::SwingAcceleration"
+    },
+    "Controller::updateMode": {
+      "expression": [
+        "if",
+        "measurementValid",
+        [
+          "if",
+          [
+            "==",
+            "previousMode",
+            2
+          ],
+          2,
+          [
+            "if",
+            [
+              "==",
+              "previousMode",
+              1
+            ],
+            [
+              "if",
+              "releaseReady",
+              0,
+              1
+            ],
+            [
+              "if",
+              "captureReady",
+              1,
+              0
+            ]
+          ]
+        ],
+        2
+      ],
+      "inputs": [
+        "previousMode",
+        "measurementValid",
+        "captureReady",
+        "releaseReady"
+      ],
+      "model": "PendulumControlLaws::NextMode"
+    },
+    "Plant::angularAcceleration": {
+      "expression": [
+        "/",
+        [
+          "-",
+          [
+            "+",
+            [
+              "+",
+              [
+                "*",
+                [
+                  "*",
+                  "massMoment",
+                  [
+                    "TrigFunctions::cos",
+                    "angle"
+                  ]
+                ],
+                "linearAcceleration"
+              ],
+              [
+                "*",
+                [
+                  "*",
+                  "massMoment",
+                  "gravity"
+                ],
+                [
+                  "TrigFunctions::sin",
+                  "angle"
+                ]
+              ]
+            ],
+            [
+              "*",
+              "pivotDamping",
+              "angularVelocity"
+            ]
+          ]
+        ],
+        "inertia"
+      ],
+      "inputs": [
+        "linearAcceleration",
+        "angle",
+        "angularVelocity",
+        "massMoment",
+        "inertia",
+        "gravity",
+        "pivotDamping"
+      ],
+      "model": "PendulumDynamics::AngularAcceleration"
+    },
+    "Plant::cartBias": {
+      "expression": [
+        "+",
+        [
+          "+",
+          [
+            "*",
+            [
+              "-",
+              "cartDamping"
+            ],
+            "velocity"
+          ],
+          [
+            "*",
+            [
+              "*",
+              "massMoment",
+              [
+                "TrigFunctions::sin",
+                "angle"
+              ]
+            ],
+            [
+              "^",
+              "angularVelocity",
+              2
+            ]
+          ]
+        ],
+        [
+          "*",
+          [
+            "/",
+            [
+              "*",
+              "massMoment",
+              [
+                "TrigFunctions::cos",
+                "angle"
+              ]
+            ],
+            "inertia"
+          ],
+          [
+            "+",
+            [
+              "*",
+              "pivotDamping",
+              "angularVelocity"
+            ],
+            [
+              "*",
+              [
+                "*",
+                "massMoment",
+                "gravity"
+              ],
+              [
+                "TrigFunctions::sin",
+                "angle"
+              ]
+            ]
+          ]
+        ]
+      ],
+      "inputs": [
+        "velocity",
+        "angle",
+        "angularVelocity",
+        "massMoment",
+        "inertia",
+        "gravity",
+        "cartDamping",
+        "pivotDamping"
+      ],
+      "model": "PendulumDynamics::CartBiasForce"
+    },
+    "Plant::equivalentMass": {
+      "expression": [
+        "-",
+        "totalMass",
+        [
+          "/",
+          [
+            "^",
+            [
+              "*",
+              "massMoment",
+              [
+                "TrigFunctions::cos",
+                "angle"
+              ]
+            ],
+            2
+          ],
+          "inertia"
+        ]
+      ],
+      "inputs": [
+        "totalMass",
+        "massMoment",
+        "inertia",
+        "angle"
+      ],
+      "model": "PendulumDynamics::EffectiveMass"
+    },
+    "Plant::linearAcceleration": {
+      "expression": [
+        "/",
+        [
+          "+",
+          "totalForce",
+          "biasForce"
+        ],
+        "effectiveMass"
+      ],
+      "inputs": [
+        "totalForce",
+        "biasForce",
+        "effectiveMass"
+      ],
+      "model": "PendulumDynamics::CartAcceleration"
+    },
+    "Plant::pivotInertia": {
+      "expression": [
+        "/",
+        [
+          "*",
+          [
+            "*",
+            4.0,
+            "rodMass"
+          ],
+          [
+            "^",
+            "centerOfMass",
+            2
+          ]
+        ],
+        3.0
+      ],
+      "inputs": [
+        "rodMass",
+        "centerOfMass"
+      ],
+      "model": "PendulumDynamics::PivotInertia"
+    }
+  },
+  "component_verification": {
+    "PendulumControl::balanceNumerics": [
+      "PendulumControl::sampledBalanceStability"
+    ],
+    "PendulumControl::plantNumerics": [
+      "PendulumControl::plantLinearization"
+    ]
+  },
   "connections": [
     {
-      "model": "InvertedPendulum::ControlLoop::command",
+      "model": "PendulumControl::ControlLoop::command",
       "payload": "Force",
       "source": "controller.command",
       "target": "actuator.command"
     },
     {
-      "model": "InvertedPendulum::ControlLoop::driveForce",
+      "model": "PendulumControl::ControlLoop::driveForce",
       "payload": "Force",
       "source": "actuator.force",
       "target": "sum.actuator"
     },
     {
-      "model": "InvertedPendulum::ControlLoop::externalForce",
+      "model": "PendulumControl::ControlLoop::externalForce",
       "payload": "Force",
       "source": "disturbance.force",
       "target": "sum.disturbance"
     },
     {
-      "model": "InvertedPendulum::ControlLoop::totalForce",
+      "model": "PendulumControl::ControlLoop::totalForce",
       "payload": "Force",
       "source": "sum.total",
       "target": "plant.force"
     },
     {
-      "model": "InvertedPendulum::ControlLoop::trueState",
+      "model": "PendulumControl::ControlLoop::trueState",
       "payload": "State",
       "source": "plant.motion",
       "target": "encoders.motion"
     },
     {
-      "model": "InvertedPendulum::ControlLoop::measurements",
+      "model": "PendulumControl::ControlLoop::measurements",
       "payload": "Measurement",
       "source": "encoders.measurement",
       "target": "estimator.measurement"
     },
     {
-      "model": "InvertedPendulum::ControlLoop::feedback",
+      "model": "PendulumControl::ControlLoop::feedback",
       "payload": "Estimate",
       "source": "estimator.estimate",
       "target": "controller.estimate"
@@ -96,7 +588,7 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::absoluteTolerance",
+      "model": "PendulumParameters::absoluteTolerance",
       "value": 1e-09
     },
     "acquisitionDeadline": {
@@ -106,7 +598,7 @@
         1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::acquisitionDeadline",
+      "model": "PendulumParameters::acquisitionDeadline",
       "value": 12.0
     },
     "actuatorTimeConstant": {
@@ -116,7 +608,7 @@
         1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::actuatorTimeConstant",
+      "model": "PendulumParameters::actuatorTimeConstant",
       "value": 0.02
     },
     "angleResolution": {
@@ -126,7 +618,7 @@
         0,
         1
       ],
-      "model": "InvertedPendulum::Parameters::angleResolution",
+      "model": "PendulumParameters::angleResolution",
       "value": 0.0001
     },
     "angleTolerance": {
@@ -136,7 +628,7 @@
         0,
         1
       ],
-      "model": "InvertedPendulum::Parameters::angleTolerance",
+      "model": "PendulumParameters::angleTolerance",
       "value": 0.05
     },
     "angleWeight": {
@@ -146,7 +638,7 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::angleWeight",
+      "model": "PendulumParameters::angleWeight",
       "value": 80.0
     },
     "angularVelocityWeight": {
@@ -156,8 +648,18 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::angularVelocityWeight",
+      "model": "PendulumParameters::angularVelocityWeight",
       "value": 1.0
+    },
+    "appliedForceWeight": {
+      "dimensions": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "model": "PendulumParameters::appliedForceWeight",
+      "value": 0.01
     },
     "captureAngle": {
       "dimensions": [
@@ -166,7 +668,7 @@
         0,
         1
       ],
-      "model": "InvertedPendulum::Parameters::captureAngle",
+      "model": "PendulumParameters::captureAngle",
       "value": 0.55
     },
     "captureSpeed": {
@@ -176,7 +678,7 @@
         -1,
         1
       ],
-      "model": "InvertedPendulum::Parameters::captureSpeed",
+      "model": "PendulumParameters::captureSpeed",
       "value": 2.0
     },
     "cartDamping": {
@@ -186,7 +688,7 @@
         -1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::cartDamping",
+      "model": "PendulumParameters::cartDamping",
       "value": 0.1
     },
     "cartMass": {
@@ -196,7 +698,7 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::cartMass",
+      "model": "PendulumParameters::cartMass",
       "value": 1.0
     },
     "centerOfMass": {
@@ -206,7 +708,7 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::centerOfMass",
+      "model": "PendulumParameters::centerOfMass",
       "value": 0.5
     },
     "centeringGain": {
@@ -216,7 +718,7 @@
         -2,
         0
       ],
-      "model": "InvertedPendulum::Parameters::centeringGain",
+      "model": "PendulumParameters::centeringGain",
       "value": 0.5
     },
     "disturbanceDuration": {
@@ -226,7 +728,7 @@
         1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::disturbanceDuration",
+      "model": "PendulumParameters::disturbanceDuration",
       "value": 0.2
     },
     "disturbanceForce": {
@@ -236,7 +738,7 @@
         -2,
         0
       ],
-      "model": "InvertedPendulum::Parameters::disturbanceForce",
+      "model": "PendulumParameters::disturbanceForce",
       "value": 1.0
     },
     "disturbanceStart": {
@@ -246,7 +748,7 @@
         1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::disturbanceStart",
+      "model": "PendulumParameters::disturbanceStart",
       "value": 15.0
     },
     "energyGain": {
@@ -256,7 +758,7 @@
         1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::energyGain",
+      "model": "PendulumParameters::energyGain",
       "value": 3.0
     },
     "estimatorTimeConstant": {
@@ -266,7 +768,7 @@
         1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::estimatorTimeConstant",
+      "model": "PendulumParameters::estimatorTimeConstant",
       "value": 0.02
     },
     "forceLimit": {
@@ -276,7 +778,7 @@
         -2,
         0
       ],
-      "model": "InvertedPendulum::Parameters::forceLimit",
+      "model": "PendulumParameters::forceLimit",
       "value": 15.0
     },
     "forceWeight": {
@@ -286,7 +788,7 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::forceWeight",
+      "model": "PendulumParameters::forceWeight",
       "value": 0.2
     },
     "gravity": {
@@ -296,7 +798,7 @@
         -2,
         0
       ],
-      "model": "InvertedPendulum::Parameters::gravity",
+      "model": "PendulumParameters::gravity",
       "value": 9.81
     },
     "horizon": {
@@ -306,7 +808,7 @@
         1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::horizon",
+      "model": "PendulumParameters::horizon",
       "value": 25.0
     },
     "initialAngle": {
@@ -316,7 +818,7 @@
         0,
         1
       ],
-      "model": "InvertedPendulum::Parameters::initialAngle",
+      "model": "PendulumParameters::initialAngle",
       "value": 0.0
     },
     "initialAngularVelocity": {
@@ -326,7 +828,7 @@
         -1,
         1
       ],
-      "model": "InvertedPendulum::Parameters::initialAngularVelocity",
+      "model": "PendulumParameters::initialAngularVelocity",
       "value": 0.0
     },
     "initialPosition": {
@@ -336,7 +838,7 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::initialPosition",
+      "model": "PendulumParameters::initialPosition",
       "value": 0.0
     },
     "initialVelocity": {
@@ -346,7 +848,7 @@
         -1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::initialVelocity",
+      "model": "PendulumParameters::initialVelocity",
       "value": 0.0
     },
     "kickDuration": {
@@ -356,7 +858,7 @@
         1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::kickDuration",
+      "model": "PendulumParameters::kickDuration",
       "value": 0.25
     },
     "kickForce": {
@@ -366,7 +868,7 @@
         -2,
         0
       ],
-      "model": "InvertedPendulum::Parameters::kickForce",
+      "model": "PendulumParameters::kickForce",
       "value": 3.0
     },
     "pivotDamping": {
@@ -376,7 +878,7 @@
         -1,
         -1
       ],
-      "model": "InvertedPendulum::Parameters::pivotDamping",
+      "model": "PendulumParameters::pivotDamping",
       "value": 0.002
     },
     "positionResolution": {
@@ -386,7 +888,7 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::positionResolution",
+      "model": "PendulumParameters::positionResolution",
       "value": 0.0001
     },
     "positionTolerance": {
@@ -396,7 +898,7 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::positionTolerance",
+      "model": "PendulumParameters::positionTolerance",
       "value": 0.1
     },
     "positionWeight": {
@@ -406,7 +908,7 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::positionWeight",
+      "model": "PendulumParameters::positionWeight",
       "value": 10.0
     },
     "railHalfTravel": {
@@ -416,7 +918,7 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::railHalfTravel",
+      "model": "PendulumParameters::railHalfTravel",
       "value": 2.5
     },
     "recoveryDeadline": {
@@ -426,7 +928,7 @@
         1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::recoveryDeadline",
+      "model": "PendulumParameters::recoveryDeadline",
       "value": 20.0
     },
     "relativeTolerance": {
@@ -436,7 +938,7 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::relativeTolerance",
+      "model": "PendulumParameters::relativeTolerance",
       "value": 1e-07
     },
     "releaseAngle": {
@@ -446,7 +948,7 @@
         0,
         1
       ],
-      "model": "InvertedPendulum::Parameters::releaseAngle",
+      "model": "PendulumParameters::releaseAngle",
       "value": 0.65
     },
     "rodMass": {
@@ -456,7 +958,7 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::rodMass",
+      "model": "PendulumParameters::rodMass",
       "value": 0.2
     },
     "samplePeriod": {
@@ -466,7 +968,7 @@
         1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::samplePeriod",
+      "model": "PendulumParameters::samplePeriod",
       "value": 0.005
     },
     "sensorFaultTime": {
@@ -476,7 +978,7 @@
         1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::sensorFaultTime",
+      "model": "PendulumParameters::sensorFaultTime",
       "value": 18.0
     },
     "velocityGain": {
@@ -486,7 +988,7 @@
         -1,
         0
       ],
-      "model": "InvertedPendulum::Parameters::velocityGain",
+      "model": "PendulumParameters::velocityGain",
       "value": 1.0
     },
     "velocityWeight": {
@@ -496,23 +998,23 @@
         0,
         0
       ],
-      "model": "InvertedPendulum::Parameters::velocityWeight",
+      "model": "PendulumParameters::velocityWeight",
       "value": 1.0
     }
   },
-  "schema": 1,
-  "source_sha256": "5813ccd9407915cc57b69925dedb2b5b4264032e4dd12f737310bac36da8a524",
+  "schema": 3,
+  "source_sha256": "9e71a4ca92459663454dc030a9539ced83643a2b26dde0876dac8117548569b1",
   "verification": {
     "disturbance": [
-      "InvertedPendulum::Intent::recoverFromPush",
-      "InvertedPendulum::Intent::respectLimits"
+      "PendulumRequirements::recoverFromPush",
+      "PendulumRequirements::respectLimits"
     ],
     "nominal": [
-      "InvertedPendulum::Intent::acquireAndHold",
-      "InvertedPendulum::Intent::respectLimits"
+      "PendulumRequirements::acquireAndHold",
+      "PendulumRequirements::respectLimits"
     ],
     "sensorLoss": [
-      "InvertedPendulum::Intent::sensorLossDisables"
+      "PendulumRequirements::sensorLossDisables"
     ]
   }
 }

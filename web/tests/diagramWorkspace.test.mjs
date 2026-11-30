@@ -227,11 +227,14 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
       }
       if (path.endsWith('/diagram/nodes')) {
         previews.set('model', draftPalette ? JSON.parse(draftPalette).colours : null)
-        return Response.json(Object.fromEntries(appElements.map(({ id }) => [id, {
+        return Response.json(Object.fromEntries(appElements.filter(element => element.kind !== 'root').map(({ id }) => [id, {
           key: id, elementId: id, width: 160, height: 80, ports: [], svg: '<svg />',
         }])))
       }
-      if (path.endsWith('/files')) return Response.json({ files: [{name: appFile.name}, {name: otherFile.name}] })
+      if (path.endsWith('/files')) return Response.json({
+        files: [{name: otherFile.name}, {name: appFile.name}],
+        defaultView: { file: appFile.name, id: 'logical' },
+      })
       if (path.endsWith('/' + otherFile.name)) return Response.json(otherFile)
       if (path.endsWith('/' + appFile.name)) return Response.json(appFile)
       if (path === '/api/projects') return Response.json({ projects: [] })
@@ -288,6 +291,8 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     const historyAtToolbarEnd = () => host.querySelector('.source-toolbar').lastElementChild.querySelector('button')
     assert.equal(historyAtToolbarEnd()?.getAttribute('aria-label'), 'History', 'Split has saved versions at the end of its Code toolbar')
     assert.equal(historyAtToolbarEnd()?.textContent.trim(), '')
+    assert.equal(host.querySelectorAll('#properties-toggle').length, 1, 'Split has one Properties tool')
+    assert.ok(host.querySelector('.diagram-toolbar #properties-toggle .lucide-list'))
     const sidebar = host.querySelector('#workbench-sidebar')
     const toggle = host.querySelector('#sidebar-toggle')
     const viewbar = host.querySelector('.viewbar')
@@ -303,7 +308,7 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     const toolbar = host.querySelector('.split-panes .diagram-toolbar')
     const commands = toolbar.querySelectorAll('.diagram-picker > button, .view-history > button, .diagram-commands > button, .diagram-commands summary, .diagram-auto-layout > button')
     assert.deepEqual([...commands].map(button => button.getAttribute('aria-label')),
-      ['New saved view', 'Undo', 'Redo', 'Reset to last save', 'Save views', 'Auto layout', 'Layout arrangement', 'Diagram actions'])
+      ['New saved view', 'Undo', 'Redo', 'Reset to last save', 'Save views', 'Auto layout', 'Layout arrangement', 'Element properties', 'Diagram actions'])
     assert.ok(toolbar.querySelector('[aria-label="Save views"]').disabled, 'clean saved views keep an inactive Save button')
     const map = () => host.querySelector('.diagram-canvas [aria-label="Overview map"]')
     assert.equal(map().getAttribute('aria-pressed'), 'true')
@@ -331,6 +336,23 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     assert.equal(separator.getAttribute('aria-valuenow'), '52')
     const box = () => host.querySelector('.native-diagram-node[data-native-id="existing"]')
     const diagramTab = name => [...host.querySelectorAll('.diagram-tab-open')].find(button => button.textContent.trim() === name)
+    await click('Pan diagram', splitCanvas)
+    await click('Zoom out', splitCanvas); await pause()
+    const zoom = () => Number(splitCanvas.querySelector('.react-flow__viewport').style.transform.match(/scale\(([^)]+)\)/)[1])
+    const beforeDoubleClick = zoom()
+    await act(async () => box().dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true })))
+    await pause()
+    assert.equal(picker().value, 'view:overview', 'double-click in pan mode stays on the current diagram')
+    assert.equal(zoom(), beforeDoubleClick, 'double-clicking a card does not zoom in pan mode')
+    const pane = splitCanvas.querySelector('.react-flow__pane')
+    await act(async () => pane.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true, clientX: 200, clientY: 180 })))
+    await pause()
+    assert.ok(zoom() > beforeDoubleClick, 'double-clicking empty canvas zooms in pan mode')
+    await click('Select elements', splitCanvas)
+    const beforeSelectZoom = zoom()
+    await act(async () => pane.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true, shiftKey: true, clientX: 200, clientY: 180 })))
+    await pause()
+    assert.ok(zoom() < beforeSelectZoom, 'double-clicking empty canvas zooms in select mode too')
     await act(async () => box().dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true })))
     await pause()
     assert.equal(picker().value, 'view:logical', 'double-click follows the subject to its overview')
@@ -363,7 +385,8 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     assert.match(addDialog.textContent, /Add element/)
     assert.equal(addDialog.querySelector('select').value, 'pkg', 'the tree prefills the selected SysML owner')
     await click('Cancel', addDialog)
-    await click('Element properties', host.querySelector('.viewbar'))
+    assert.equal(host.querySelector('.viewbar #properties-toggle'), null)
+    await click('Element properties', host.querySelector('.diagram-toolbar'))
     assert.equal(propertiesTab().getAttribute('aria-pressed'), 'true')
     assert.equal(properties()[0].closest('.workbench-panel')?.id, 'properties-panel')
     assert.equal(sidebar.querySelector('.elements-panel').hidden, true, 'Properties gets the whole panel')
@@ -381,7 +404,7 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     assert.equal(editor.state.selection.main.empty, true)
     await act(async () => editor.dispatch({ selection: { anchor: innerStart } }))
     assert.equal(properties().length, 0, 'caret movement never opens the source inspector')
-    await click('Element properties')
+    await click('Element properties', host.querySelector('.source-toolbar'))
     assert.match(properties()[0].querySelector('h3').textContent, /Inner part/)
     await act(async () => editor.dispatch({ selection: { anchor: partName } }))
     assert.match(properties()[0].querySelector('h3').textContent, /Existing part/)
@@ -572,7 +595,7 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     assert.ok(gridTools.querySelector('[aria-label="Edit history"]'))
     assert.deepEqual([...gridTools.children].filter(child => !child.classList.contains('grow')).map(child =>
       child.getAttribute('aria-label') ?? (child.querySelector('input')?.getAttribute('aria-label') || child.textContent.trim())),
-      ['Edit history', 'Add element', 'Add connection', 'Add satisfaction link', 'Search model grid', 'Filter by element kind', '4 of 4'])
+      ['Edit history', 'Add element', 'Add connection', 'Add satisfaction link', 'Element properties', 'Search model grid', 'Filter by element kind', '4 of 4'])
     assert.ok([...gridTools.querySelectorAll(':scope > button')].every(button => !button.textContent.trim() && button.dataset.tip))
     assert.deepEqual(markedRows(), [], 'Grid clears the active diagram markers')
     await click('Projects')
@@ -587,8 +610,21 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     await choose('model'); await pause()
     assert.equal(modelScope(), 'existing', 'returning from a saved view restores the last model scope')
     assert.equal(arrangementChoice(), 'Grid')
+    layoutByFile.set(otherFile.name, { notes: {
+      rootNote: { id: 'rootNote', targetId: 'root', text: 'Overall note', x: 290, y: 50 },
+    } })
     await act(async () => projectView('Other.sysml').click()); await pause()
     assert.equal(modelScope(), 'root', 'another file has an independent default scope')
+    await setModelControl('Diagram projection', 'containment')
+    await pause()
+    const entireModel = host.querySelector('.diagram-pane')
+    assert.ok(entireModel.querySelector('.react-flow__node[data-id="pkg"]'), 'whole-model containment shows the top-level package')
+    assert.equal(entireModel.querySelector('.react-flow__node[data-id="root"], .native-node-loading'), null,
+      'the whole-model scope has no synthetic card waiting for a glyph')
+    assert.equal(entireModel.querySelector('.react-flow__edge[data-id="contain-pkg"]'), null,
+      'whole-model containment has no edge from the synthetic root')
+    assert.equal(entireModel.querySelector('.react-flow__node[data-id="rootNote"] textarea')?.value, 'Overall note',
+      'notes previously anchored to the root remain visible as scope notes')
     await act(async () => projectView('Model.sysml').click()); await pause()
     assert.equal(modelScope(), 'existing', 'reopening the model restores its own scope')
     await setModelControl('Model scope', 'pkg')
@@ -680,6 +716,7 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     await moveProperties('Float')
     assert.equal(inspector.dataset.placement, 'floating')
     await click('Close properties')
+    assert.equal(document.activeElement, host.querySelector('.diagram-toolbar #properties-toggle'), 'closing an undocked inspector returns focus to its toolbar')
     assert.ok(treePackage().classList.contains('selected'), 'closing Properties keeps the selection')
     await act(async () => treePackage().click())
     assert.equal(properties().length, 0, 'browsing does not reopen the closed floating panel')
@@ -753,10 +790,26 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     assert.match(host.querySelector('.viewbar .tab.active').textContent, /Code/, 'reload restores Code')
     assert.equal(preview().getAttribute('aria-current'), 'page')
     assert.ok(diagramTab('System Overall'), 'reload restores kept tabs with the preview')
+    await click('Expand Model.sysml'); await pause()
+    await act(async () => projectView('System Overall').click()); await pause()
+    assert.match(host.querySelector('.viewbar .tab.active').textContent, /Diagram/)
+    assert.equal(picker().value, 'view:overview', 'a project diagram opens on the canvas from Code')
     await click('Split', host.querySelector('.viewbar'))
     await act(async () => root.render(createElement(App, { key: 'restore-split-tabs' })))
     await pause()
     assert.ok(host.querySelector('.split-panes .source-pane') && host.querySelector('.split-panes .diagram-pane'))
+    await act(async () => projectView('Subsystem | Solution design').click()); await pause()
+    assert.equal(picker().value, 'view:solution', 'project diagram navigation keeps Split when its canvas is visible')
+    assert.ok(host.querySelector('.split-panes .source-pane'))
+    history.replaceState(null, '', '/?project=test')
+    await act(async () => root.render(createElement(App, { key: 'project-default' })))
+    await pause()
+    assert.equal(picker().value, 'view:logical', 'a fresh project opens its configured view')
+    assert.equal(new URLSearchParams(location.search).get('file'), appFile.name, 'the default view names its owning file')
+    await choose('model'); await pause()
+    await act(async () => root.render(createElement(App, { key: 'refresh-after-view-change' })))
+    await pause()
+    assert.equal(picker().value, 'model', 'a refresh keeps the selected Model diagram')
   } finally {
     const { act } = await import('react'); if (root) await act(async () => root.unmount())
     dom.window.close(); await rm(temp, { recursive: true, force: true })

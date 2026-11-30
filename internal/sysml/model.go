@@ -40,6 +40,7 @@ type Spans struct {
 
 // Element is one SysML element (package, definition, usage, connection, ...).
 type Element struct {
+	File             string `json:"file,omitempty"`
 	Redefines        string `json:"redefines,omitempty"`
 	RedefinitionSpan Span   `json:"-"`
 	RedefinedID      string `json:"redefinedId,omitempty"`
@@ -87,6 +88,10 @@ type Element struct {
 
 // Model is a parsed SysML v2 file plus semantic annotations.
 type Model struct {
+	External          []*Element `json:"external,omitempty"`
+	file              string
+	files             map[string]string
+	siblingReferences map[string]bool
 	// Reference spans support identity-aware edits without rewriting unrelated names.
 	References  []Reference         `json:"-"`
 	Unsupported []Unsupported       `json:"unsupported,omitempty"`
@@ -115,12 +120,24 @@ func (m *Model) Element(id string) *Element {
 // Children returns direct child elements in source order.
 func (m *Model) Children(id string) []*Element {
 	var out []*Element
-	for _, e := range m.Elements {
-		if e.ParentID == id {
-			out = append(out, e)
+	if parent := m.Element(id); parent != nil {
+		for _, child := range parent.Children {
+			if e := m.Element(child); e != nil {
+				out = append(out, e)
+			}
 		}
 	}
 	return out
+}
+
+func (m *Model) Owns(id string) bool {
+	e := m.Element(id)
+	return e != nil && (e.File == "" || e.File == m.file)
+}
+
+// SiblingUses also covers edits to an owner of a referenced declaration.
+func (m *Model) SiblingUses(id string) bool {
+	return m.siblingReferences[id]
 }
 
 // Depth returns the nesting depth of an element (root = 0).

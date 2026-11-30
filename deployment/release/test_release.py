@@ -14,6 +14,7 @@ class VersionRules(unittest.TestCase):
     def test_release_intent_and_next_version(self):
         for branch, title, expected in [
             ("feature/diagram", "fix: title loses to branch", "v0.3.0"),
+            ("feat/diagram", "", "v0.3.0"),
             ("codex/feat/diagram", "", "v0.3.0"),
             ("bug/zoom", "", "v0.2.1"),
             ("codex/fix/zoom", "", "v0.2.1"),

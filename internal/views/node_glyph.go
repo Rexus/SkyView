@@ -18,7 +18,10 @@ func DetailedNodes(source string) map[string]SceneNode {
 }
 
 func DetailedNodesWithPalette(source string, palette Palette) map[string]SceneNode {
-	m := sysml.Parse(source)
+	return ModelNodes(sysml.Parse(source), palette)
+}
+
+func ModelNodes(m *sysml.Model, palette Palette) map[string]SceneNode {
 	result := map[string]SceneNode{}
 	for _, e := range m.Elements {
 		if strings.Contains("|root|port|attribute|connection|flow|satisfy|dependency|message|succession|first|verify|constraint|entry|", "|"+e.Kind+"|") {

@@ -72,6 +72,9 @@ func tailName(path string) string {
 }
 
 func (p *parser) uniqueQName(path string) *Element {
+	if p.names != nil && path != "" {
+		return p.names[path]
+	}
 	var found *Element
 	for _, e := range p.model.Elements {
 		if e.QName == path {

@@ -65,11 +65,11 @@ type FileInfo struct {
 
 func (s *Server) listFiles() ([]FileInfo, error) {
 	files := []FileInfo{}
-	err := filepath.WalkDir(s.workspace, func(full string, entry fs.DirEntry, walkErr error) error {
+	err := fs.WalkDir(s.projectFS(), ".", func(rel string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if full == s.workspace {
+		if rel == "." {
 			return nil
 		}
 		if entry.IsDir() {
@@ -78,15 +78,10 @@ func (s *Server) listFiles() ([]FileInfo, error) {
 			}
 			return nil
 		}
-		rel, err := filepath.Rel(s.workspace, full)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
 		if !projects.ModelPath(rel) || !entry.Type().IsRegular() {
 			return nil
 		}
-		if _, err = s.filePath(rel); err != nil {
+		if _, err := s.filePath(rel); err != nil {
 			return err
 		}
 		info, err := entry.Info()
@@ -106,23 +101,23 @@ func (s *Server) filePath(name string) (string, error) {
 	if !validFileName(name) || (!s.recursive && strings.Contains(name, "/")) {
 		return "", fmt.Errorf("invalid model path; use a project-relative .sysml path")
 	}
+	if s.example != nil {
+		return name, nil
+	}
 	return projects.Resolve(s.workspace, name)
 }
 
 func (s *Server) readFile(name string) (string, error) {
-	path, err := s.filePath(name)
+	_, err := s.filePath(name)
 	if err != nil {
 		return "", err
 	}
-	b, err := os.ReadFile(path)
+	b, err := s.readProjectFile(name, maxFileSize)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", fmt.Errorf("file %q not found", name)
 		}
 		return "", err
-	}
-	if len(b) > maxFileSize {
-		return "", fmt.Errorf("file is too large")
 	}
 	return string(b), nil
 }
@@ -234,6 +229,9 @@ type Revision struct {
 }
 
 func (s *Server) listHistory(name string) ([]Revision, error) {
+	if s.example != nil {
+		return []Revision{}, nil
+	}
 	dir, err := s.statePath(s.historyDir(name))
 	if err != nil {
 		return nil, err
@@ -280,6 +278,9 @@ func (s *Server) layoutPath(name string) string {
 }
 
 func (s *Server) readLayout(name string) ([]byte, error) {
+	if s.example != nil {
+		return []byte("{}"), nil
+	}
 	file, err := s.statePath(s.layoutPath(name))
 	if err != nil {
 		return nil, err

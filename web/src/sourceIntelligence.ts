@@ -5,7 +5,7 @@ import { closeHoverTooltips, Decoration, EditorView, hoverTooltip, keymap, ViewP
 import { keywords } from './sourceLanguage'
 import { keywordHelp, sysmlLanguageSpec } from './sourceHelp'
 
-export interface SourceLocation { file: string; library: boolean; line: number; column: number }
+export interface SourceLocation { file: string; library: boolean; line: number; column: number; artifact?: boolean }
 export interface SourceSymbol {
   id: number
   name: string
