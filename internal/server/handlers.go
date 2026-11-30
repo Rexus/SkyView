@@ -20,8 +20,8 @@ type FileResponse struct {
 	AddedElementID string             `json:"addedElementId,omitempty"`
 }
 
-func makeFileResponse(name, content string) FileResponse {
-	m := sysml.Parse(content)
+func (s *Server) makeFileResponse(name, content string) FileResponse {
+	m := s.projectModel(name, content)
 	return FileResponse{
 		Name:        name,
 		Content:     content,
@@ -37,7 +37,11 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"files": files})
+	response := map[string]any{"files": files}
+	if s.defaultView != nil {
+		response["defaultView"] = s.defaultView
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 type createFileRequest struct {
@@ -74,17 +78,19 @@ func (s *Server) handleCreateFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
-	writeJSON(w, http.StatusCreated, makeFileResponse(req.Name, content))
+	writeJSON(w, http.StatusCreated, s.makeFileResponse(req.Name, content))
 }
 
 func (s *Server) handleGetFile(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	name := r.PathValue("name")
 	content, err := s.readFile(name)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, makeFileResponse(name, content))
+	writeJSON(w, http.StatusOK, s.makeFileResponse(name, content))
 }
 
 type saveFileRequest struct {
@@ -117,7 +123,7 @@ func (s *Server) handleSaveFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, makeFileResponse(name, req.Content))
+	writeJSON(w, http.StatusOK, s.makeFileResponse(name, req.Content))
 }
 
 func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +150,8 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	name := r.PathValue("name")
 	content, err := s.readFile(name)
 	if err != nil {
@@ -162,7 +170,7 @@ func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
 			content = *req.Content
 		}
 	}
-	resp := makeFileResponse(name, content)
+	resp := s.makeFileResponse(name, content)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"diagnostics": resp.Diagnostics,
 		"revision":    resp.Revision,
@@ -193,7 +201,11 @@ func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
-	m := sysml.Parse(src)
+	m := s.projectModel(name, src)
+	if req.Parent != "" && !m.Owns(req.Parent) {
+		writeError(w, 422, "Select an element in this model file", nil)
+		return
+	}
 	out, err := sysml.AddElement(src, m, req.Parent, req.Kind, req.IsDef, req.Name, req.Type, req.Doc, req.Value)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
@@ -208,7 +220,7 @@ func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, makeFileResponse(name, out))
+	writeJSON(w, http.StatusOK, s.makeFileResponse(name, out))
 }
 
 type patchElementRequest struct {
@@ -237,10 +249,14 @@ func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
-	m := sysml.Parse(src)
+	m := s.projectModel(name, src)
 	e := m.Element(req.ID)
-	if e == nil {
+	if !m.Owns(req.ID) {
 		writeError(w, http.StatusNotFound, "element not found", nil)
+		return
+	}
+	if req.Name != nil && *req.Name != e.Name && m.SiblingUses(req.ID) {
+		writeError(w, 422, "Use Rename symbol in Code to update references in other project files.", nil)
 		return
 	}
 
@@ -295,7 +311,7 @@ func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, makeFileResponse(name, src))
+	writeJSON(w, http.StatusOK, s.makeFileResponse(name, src))
 }
 
 func (s *Server) handleDeleteElement(w http.ResponseWriter, r *http.Request) {
@@ -312,7 +328,15 @@ func (s *Server) handleDeleteElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
-	m := sysml.Parse(src)
+	m := s.projectModel(name, src)
+	if id != "" && !m.Owns(id) {
+		writeError(w, 422, "Select an element in this model file", nil)
+		return
+	}
+	if m.SiblingUses(id) {
+		writeError(w, 422, "Update references in other project files before deleting this element.", nil)
+		return
+	}
 	out, err := sysml.DeleteElement(src, m, id)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
@@ -327,7 +351,7 @@ func (s *Server) handleDeleteElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, makeFileResponse(name, out))
+	writeJSON(w, http.StatusOK, s.makeFileResponse(name, out))
 }
 
 type addConnectionRequest struct {
@@ -363,7 +387,11 @@ func (s *Server) handleAddConnection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "source changed; reopen the model before connecting its ports", nil)
 		return
 	}
-	m := sysml.Parse(src)
+	m := s.projectModel(name, src)
+	if req.Parent != "" && !m.Owns(req.Parent) || visual && (!m.Owns(req.From.NodeID) || !m.Owns(req.To.NodeID)) {
+		writeError(w, 422, "Select connection endpoints in this model file", nil)
+		return
+	}
 	var out string
 	var outModel *sysml.Model
 	var added string
@@ -384,7 +412,7 @@ func (s *Server) handleAddConnection(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
-	response := makeFileResponse(name, out)
+	response := s.makeFileResponse(name, out)
 	response.AddedElementID = added
 	writeJSON(w, http.StatusOK, response)
 }
@@ -409,7 +437,11 @@ func (s *Server) handleAddSatisfy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
-	m := sysml.Parse(src)
+	m := s.projectModel(name, src)
+	if req.Parent != "" && !m.Owns(req.Parent) {
+		writeError(w, 422, "Select an element in this model file", nil)
+		return
+	}
 	out, err := sysml.AddSatisfy(src, m, req.Parent, req.Requirement, req.Satisfier)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
@@ -424,7 +456,7 @@ func (s *Server) handleAddSatisfy(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, makeFileResponse(name, out))
+	writeJSON(w, http.StatusOK, s.makeFileResponse(name, out))
 }
 
 func (s *Server) handleGetLayout(w http.ResponseWriter, r *http.Request) {
@@ -533,7 +565,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, makeFileResponse(name, content))
+	writeJSON(w, http.StatusOK, s.makeFileResponse(name, content))
 }
 
 func starterModel(fileName string) string {

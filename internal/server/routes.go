@@ -22,6 +22,7 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		{"GET", "/files/{name}/download", (*Server).handleDownloadFile},
 		{"POST", "/files/{name}/validate", (*Server).handleValidate},
 		{"POST", "/files/{name}/validate-native", (*Server).handleValidateNative},
+		{"POST", "/files/{name}/calculate", (*Server).handleEvaluateCalculation},
 		{"POST", "/files/{name}/source-index", (*Server).handleSourceIndex},
 		{"POST", "/files/{name}/rename-preview", (*Server).handleSourceRenamePreview},
 		{"POST", "/files/{name}/rename", (*Server).handleApplySourceRename},
@@ -51,6 +52,10 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 			project, _, err := s.project(r.PathValue("project"))
 			if err != nil {
 				writeError(w, 404, err.Error(), nil)
+				return
+			}
+			if project.example != nil && route.method != "GET" && !exampleReadOperation(route.path) {
+				writeError(w, 403, "This example is read-only. Duplicate it to make changes.", nil)
 				return
 			}
 			route.handle(project, w, r)

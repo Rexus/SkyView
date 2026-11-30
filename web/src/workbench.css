@@ -195,15 +195,16 @@
 .project-origin { display: block; margin: 5px 0 0 5px; color: var(--text-muted); }
 .project-tree { padding: 8px; }
 .library-navigation { border-top: 1px solid var(--border); }
-.library-navigation .library-folder { list-style: none; cursor: pointer; }
-.library-navigation .library-folder::before { content: '›'; color: var(--text-muted); }
-.library-navigation details[open] > .library-folder::before,
-.library-navigation[open] > .library-folder::before { transform: rotate(90deg); }
 .library-navigation .library-file { text-align: left; width: 100%; text-decoration: none; }
 .library-navigation .library-filter { width: 100%; margin: 5px 0; }
 .project-tree-heading { display: flex; align-items: center; justify-content: space-between; min-height: 25px; padding-inline: 5px; }
 .project-tree-heading .pane-heading { margin: 0; }
 .project-tree-level { padding-left: 11px; }
+.project-model-contents {
+  margin-inline-start: 12px;
+  padding-inline-start: 7px;
+  border-inline-start: 1px dashed var(--border-strong);
+}
 .model-tree-line { display: flex; align-items: stretch; min-width: 0; }
 .model-tree-line .project-file { flex: 1; }
 .model-tree-line .project-file-actions { width: 24px; height: auto; flex: 0 0 24px; }
@@ -248,6 +249,10 @@
 .explorer-row[aria-current="page"]:hover { background: var(--selected-hover); color: var(--selected-ink); box-shadow: inset 2px 0 var(--accent); }
 .explorer-row > span { overflow: hidden; text-overflow: ellipsis; }
 .explorer-row svg { flex-shrink: 0; color: var(--text-muted); }
+.explorer-row.project-model-file > svg { color: var(--accent); }
+.explorer-row.project-model-group { color: var(--text-muted); font-size: 11px; font-weight: 600; }
+.project-file-group > summary { font-size: 11px; }
+.explorer-row-muted:not(:hover, :focus-visible) { color: var(--text-muted); }
 summary.explorer-row { list-style: none; }
 summary.explorer-row::-webkit-details-marker { display: none; }
 summary.explorer-row::before {
@@ -443,8 +448,7 @@ button.diagnostic-location:hover { background: var(--accent-soft); }
   left: auto; right: 0; transform: none;
 }
 .inspector-head .icon-button { flex: none; }
-.inspector-position .action-menu-items [aria-pressed="true"],
-.viewbar #properties-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.inspector-position .action-menu-items [aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 .workbench-surface:has(> .inspector-mount > .inspector[data-placement="floating"]) .diagram-canvas .react-flow__minimap {
   inset-inline: 0 auto;
 }
@@ -723,7 +727,6 @@ svg.placement-guides {
 .pane-switch [aria-pressed="true"]:hover, .icon-button.active:hover,
 .canvas-tools .icon-button[aria-pressed="true"]:hover,
 .requirements-toolbar [aria-pressed="true"]:hover, .inspector-position .action-menu-items [aria-pressed="true"]:hover,
-.viewbar #properties-toggle[aria-pressed="true"]:hover,
 .segmented button.active:hover, .tree-row.selected:hover, .palette-item[aria-selected="true"]:hover {
   background: var(--selected-hover);
   color: var(--selected-ink);

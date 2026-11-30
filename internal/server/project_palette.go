@@ -23,19 +23,10 @@ func (s *Server) diagramPreviewPalette(r *http.Request) (views.Palette, error) {
 
 // The caller holds the project write lock so palette reads match a whole saved version.
 func (s *Server) readPalette() (views.Palette, string, error) {
-	path, err := projects.Resolve(s.workspace, views.PaletteName)
-	if err != nil {
-		return views.Palette{}, "", err
-	}
-	file, err := os.Open(path)
+	data, err := s.readProjectFile(views.PaletteName, views.PaletteSize)
 	if errors.Is(err, os.ErrNotExist) {
 		return views.DefaultPalette(), "default", nil
 	}
-	if err != nil {
-		return views.Palette{}, "", err
-	}
-	defer file.Close()
-	data, err := readLimited(file, views.PaletteSize)
 	if err != nil {
 		return views.Palette{}, "", err
 	}

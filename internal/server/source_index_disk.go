@@ -29,7 +29,7 @@ type savedSourceIndex struct {
 }
 
 func (key sourceIndexKey) persistedPath() string {
-	if key.project == nil || key.runner == nil {
+	if key.project == nil || key.project.example != nil || key.runner == nil {
 		return ""
 	}
 	inputs := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%x", sourceIndexDiskVersion,

@@ -30,6 +30,7 @@ export interface Spans {
 }
 
 export interface SysmlElement {
+  file?: string
   shortName?: string
   expression?: string
   constraintRole?: string
@@ -72,6 +73,7 @@ export interface SysmlModel {
   rootId: string
   rootName: string
   elements: SysmlElement[]
+  external?: SysmlElement[]
   imports?: string[]
   diagnostics: Diagnostic[]
 }

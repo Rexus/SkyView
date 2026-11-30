@@ -18,25 +18,25 @@ export default function SourceReferenceDocument({ location, read, onNavigate, on
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [editor, setEditor] = useState<EditorView>()
-  const { file, library, line, column } = location
+  const { file, library, line, column, artifact } = location
   const metadata = file.endsWith('.json')
   useEffect(() => {
     const request = new AbortController()
-    read({ file, library, line: 1, column: 1 }, request.signal).then(text => {
+    read({ file, library, artifact, line: 1, column: 1 }, request.signal).then(text => {
       if (!request.signal.aborted) setContent(normalizeSource(text))
     }).catch(failure => {
       if (!request.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure))
     })
     return () => request.abort()
-  }, [file, library, read])
+  }, [file, library, artifact, read])
   const loadIndex = useCallback((_document: string, signal: AbortSignal) => getLibrarySourceIndex(file, signal), [file])
   const indexing = library && !metadata && content !== undefined
   const { latest, indexFor, indexRevision, indexStatus, indexError } = useSourceIndex(content ?? '', true, indexing ? loadIndex : undefined, file)
   const actions = useRef<EditorActions>(null!)
   actions.current = { file, get latest() { return latest.current }, indexFor, notice: setNotice,
     navigate: target => { setNotice(''); onNavigate(target) } }
-  const extensions = useMemo(() => metadata ? [sourceEditorTheme]
-    : [...languageExtensions, ...(library ? sourceIntelligence(() => actions.current) : [])], [library, metadata])
+  const extensions = useMemo(() => metadata || (artifact && !file.endsWith('.kerml')) ? [sourceEditorTheme]
+    : [...languageExtensions, ...(library ? sourceIntelligence(() => actions.current) : [])], [library, metadata, artifact, file])
   useEffect(() => { editor?.dispatch({ effects: refreshSourceSymbols.of(null) }) }, [editor, indexRevision])
   useEffect(() => {
     if (!editor) return
@@ -46,7 +46,7 @@ export default function SourceReferenceDocument({ location, read, onNavigate, on
   }, [editor, line, column])
 
   return <Modal title={file.split('/').at(-1) ?? file} wide onClose={onClose}
-    subtitle={library ? `${file} · Read only` : 'Project KerML source · Read only'}>
+    subtitle={`${file} · Read only`}>
     {error ? <p role="alert">{error}</p> : content === undefined ? <p role="status">Loading source…</p> :
       <div className="source-editor source-reference-editor">
         <CodeMirror value={content} theme="none" height="100%" readOnly extensions={extensions}

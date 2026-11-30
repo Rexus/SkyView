@@ -29,11 +29,7 @@ type projectStandards struct {
 }
 
 func (s *Server) readStandardsPin() (standardsPin, error) {
-	path, err := projects.Resolve(s.workspace, standardsFile)
-	if err != nil {
-		return standardsPin{}, err
-	}
-	data, err := os.ReadFile(path)
+	data, err := s.readProjectFile(standardsFile, 4096)
 	if os.IsNotExist(err) {
 		return standardsPin{}, nil
 	}

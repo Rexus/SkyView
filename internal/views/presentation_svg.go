@@ -22,11 +22,6 @@ var diagramCSS string
 // RelationshipCSS includes the paper/ink tokens shared by exports and the canvas.
 func RelationshipCSS() string { return diagramCSS + "\n" + relationshipCSS }
 
-func renderPresentation(source string, v View) ([]byte, error) {
-	drawing, _, err := drawPresentation(source, v, sysml.Parse(source))
-	return drawing, err
-}
-
 func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdge, error) {
 	if err := v.Validate(m); err != nil {
 		return nil, nil, err

@@ -11,31 +11,33 @@ import (
 )
 
 //go:embed */skyview.project.json */README.md */models
+//go:embed inspection-drone/tools/*.py inverted-pendulum/simulation/*.py inverted-pendulum/simulation/*.json inverted-pendulum/simulation/requirements.txt
 var content embed.FS
 
 func List() []projects.Info {
 	result := []projects.Info{}
 	for _, id := range []string{"inspection-drone", "inverted-pendulum", "starter"} {
 		raw, _ := content.ReadFile(id + "/" + projects.ManifestName)
-		var manifest projects.Manifest
-		if err := json.Unmarshal(raw, &manifest); err != nil {
+		var example projects.Info
+		if err := json.Unmarshal(raw, &example); err != nil {
 			panic(err)
 		}
-		result = append(result, projects.Info{ID: id, Manifest: manifest})
+		example.ID = id
+		result = append(result, example)
 	}
 	return result
 }
-func Files(id string) (map[string][]byte, error) {
-	found := false
+func Open(id string) (fs.FS, error) {
 	for _, example := range List() {
 		if example.ID == id {
-			found = true
+			return fs.Sub(content, id)
 		}
 	}
-	if !found {
-		return nil, fmt.Errorf("example not found")
-	}
-	root, err := fs.Sub(content, id)
+	return nil, fmt.Errorf("example not found")
+}
+
+func Files(id string) (map[string][]byte, error) {
+	root, err := Open(id)
 	if err != nil {
 		return nil, err
 	}

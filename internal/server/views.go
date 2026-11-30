@@ -8,23 +8,27 @@ import (
 	"strings"
 
 	"github.com/Rexus/SkyView/internal/projects"
-	"github.com/Rexus/SkyView/internal/sysml"
 	"github.com/Rexus/SkyView/internal/views"
 )
+
+func sharedViewFileName(name string) string {
+	return strings.TrimSuffix(name, ".sysml") + ".views.json"
+}
 
 func (s *Server) viewsPath(name string) (string, error) {
 	if _, err := s.filePath(name); err != nil {
 		return "", fmt.Errorf("invalid model file name")
 	}
-	return projects.Resolve(s.workspace, strings.TrimSuffix(name, ".sysml")+".views.json")
+	return projects.Resolve(s.workspace, sharedViewFileName(name))
+}
+func (s *Server) readViews(name string) ([]byte, error) {
+	if _, err := s.filePath(name); err != nil {
+		return nil, err
+	}
+	return s.readProjectFile(sharedViewFileName(name), maxLayoutSize)
 }
 func (s *Server) handleViews(w http.ResponseWriter, r *http.Request) {
-	p, err := s.viewsPath(r.PathValue("name"))
-	if err != nil {
-		writeError(w, 400, err.Error(), nil)
-		return
-	}
-	b, err := os.ReadFile(p)
+	b, err := s.readViews(r.PathValue("name"))
 	if err != nil {
 		writeError(w, 404, "no shared views for this model", nil)
 		return
@@ -76,7 +80,7 @@ func (s *Server) handlePutViews(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	model := sysml.Parse(source)
+	model := s.projectModel(name, source)
 	for _, v := range c.Views {
 		if err = v.Validate(model); err != nil {
 			writeError(w, 422, err.Error(), nil)
@@ -93,11 +97,6 @@ func (s *Server) handlePutViews(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) handleViewSVG(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	p, err := s.viewsPath(name)
-	if err != nil {
-		writeError(w, 400, err.Error(), nil)
-		return
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	source, err := s.readFile(name)
@@ -105,7 +104,7 @@ func (s *Server) handleViewSVG(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, err.Error(), nil)
 		return
 	}
-	b, err := os.ReadFile(p)
+	b, err := s.readViews(name)
 	if err != nil {
 		writeError(w, 404, "no shared views for this model", nil)
 		return
@@ -126,7 +125,7 @@ func (s *Server) handleViewSVG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.Palette = palette
-	svg, err := views.Render(source, v)
+	svg, err := views.RenderModel(source, v, s.projectModel(name, source))
 	if err != nil {
 		writeError(w, 422, err.Error(), nil)
 		return
@@ -170,9 +169,10 @@ func (s *Server) handlePreviewView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view.Palette = palette
+	model := s.projectModel(r.PathValue("name"), source)
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Query().Get("format") == "scene" {
-		scene, sceneErr := views.BuildScene(source, view)
+		scene, sceneErr := views.BuildModelScene(source, view, model)
 		if sceneErr != nil {
 			writeError(w, 422, sceneErr.Error(), nil)
 			return
@@ -180,7 +180,7 @@ func (s *Server) handlePreviewView(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, scene)
 		return
 	}
-	svg, err := views.Render(source, view)
+	svg, err := views.RenderModel(source, view, model)
 	if err != nil {
 		writeError(w, 422, err.Error(), nil)
 		return
@@ -208,5 +208,5 @@ func (s *Server) handleDiagramNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, views.DetailedNodesWithPalette(source, palette))
+	writeJSON(w, 200, views.ModelNodes(s.projectModel(r.PathValue("name"), source), palette))
 }

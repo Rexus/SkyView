@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,7 +26,22 @@ func (s *Server) nativeSnapshotLocked(name string, draft *string) (map[string]st
 		}
 	}
 	var files map[string]string
-	if s.recursive {
+	if s.example != nil {
+		files = map[string]string{}
+		err := fs.WalkDir(s.example, ".", func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || (!strings.HasSuffix(path, ".sysml") && !strings.HasSuffix(path, ".kerml")) {
+				return err
+			}
+			data, err := s.readProjectFile(path, maxFileSize)
+			if err == nil {
+				files[path] = string(data)
+			}
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+	} else if s.recursive {
 		var err error
 		files, err = standards.Collect(s.workspace)
 		if err != nil {

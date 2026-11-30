@@ -4,10 +4,19 @@
 
 Choose a **Workspace** in the header, then choose a **Project** in the left **Projects** panel.
 Use **+** beside either selector to add an item and **…** for its settings and other actions.
-The project map lists the selected project's files. Its **Model actions** menu handles model files.
+The project map follows the selected directory's folder and file paths. Model files and the
+folders that contain them appear first at each level. Supporting files and folders use muted text.
+Expand **SkyView files** at the bottom of the map to see the project manifest, palette and saved-view
+files that are present. The group starts collapsed and shows each file's project-relative path.
+Expand a SysML file to open its **Diagrams** and **Packages** on the canvas from the indented
+model branch. This keeps both panes open when you are in **Split**.
+Use the file menu's **Open in Code** to read its SysML text. Supporting text and implementation
+files open for reference, and the file menu can download an asset. **Model actions** creates and
+imports SysML files.
 
-A project is a directory containing models, saved views and supporting files. Diagram, Grid,
-Requirements and Code work on the model open in that project.
+A project is a directory containing model source, saved views and supporting files. A single system
+model can span several SysML or KerML files. Diagram, Grid, Requirements and Code follow the
+selected model file and resolve supported references across the project.
 
 ![SkyView project picker with bundled examples and import options](images/skyview-projects.jpg)
 
@@ -33,7 +42,7 @@ legacy files.
 
 | Option | What happens |
 | --- | --- |
-| Examples | Copies the bundled drone, inverted pendulum or starter system into an independent, editable project. Available in Go, Docker and Podman builds without uploading anything. |
+| Examples workspace | Browse the drone, inverted pendulum and starter system shipped in this build. Use **Project actions → Duplicate project** to create an editable copy in any writable workspace. |
 | New project | Creates a project containing `System.sysml`. |
 | Upload ZIP | Imports a directory from a ZIP on your computer. Nested paths, binary assets, model text and view files are retained. |
 | Git snapshot | Imports a public GitHub.com or GitLab.com repository at a branch, tag or commit, optionally selecting a subdirectory. |
@@ -52,6 +61,11 @@ relative directory structure is retained without removing a meaningful model fol
 
 Each import creates a new project ID. It never replaces an existing project. Switching projects asks
 before discarding an unsaved source draft and clears the previous model's undo and validation state.
+
+The Examples workspace is built in and read-only. Upgrades show the new release's embedded
+examples automatically. Copies and previously imported projects live in the account workspace and
+can be edited, moved, exported or removed independently. **Add project → Examples** is a shortcut
+to copying an example into the current editable workspace.
 
 Private and self-hosted repositories currently use ZIP upload or an explicitly configured local checkout.
 SkyView does not ask for Git credentials, execute repository scripts, fetch submodules, commit, push or
@@ -127,18 +141,20 @@ The versioned example sources now live under [`examples/`](../examples/) and are
   duplicate/case-colliding paths. A failed import publishes no partial project. Imported files are data;
   SkyView does not run them. Local folders are trusted operator inputs; concurrent external filesystem
   changes are not a supported synchronization mechanism.
-- Nested model files are browsable independently. Cross-file SysML import resolution and unified
-  project-wide semantic editing are not implemented. Keep interdependent definitions in a combined
-  source bundle when the current parser needs them together.
+- Model files stay separate. The workbench resolves supported types and relationships across
+  the selected project's SysML files. The official checker and Code reference index use the
+  complete project snapshot. Diagram and Grid stay scoped to the open file. Use **Rename symbol**
+  in Code when a declaration is referenced by other model files.
 - Local mode uses a single user's catalog. Hosted mode restricts each catalog to the signed-in account.
   Projects within an account share that account's permissions.
-- The editor modifies model sources. ZIP exports preserve supporting files.
+- The editor modifies SysML sources. Supporting files open as read-only references and travel
+  with ZIP exports.
 
 ## Verification
 
-The native [project contract](../architecture/models/ProjectWorkspaces.sysml) defines PW-01–PW-05.
+The native [project contract](../architecture/models/ProjectWorkspaces.sysml) defines PW-01–PW-06.
 Its complete source passed the published SysML v2 pilot 2026-04 checker with standard libraries on
-2026-11-28, with no reported model errors or warnings. The implementation map is in the
+2026-11-29, with no reported model errors or warnings. The implementation map is in the
 [architecture guide](../architecture/README.md).
 
 | Contract | Executable evidence |
@@ -148,10 +164,11 @@ Its complete source passed the published SysML v2 pilot 2026-04 checker with sta
 | PW-03: complete publication only | `TestRejectedImportsPublishNothing`, rejected upload and restart checks in `TestProjectLifecycle` |
 | PW-04: pinned snapshot without remote writes | `TestRepositorySnapshot`: both provider adapters, slash-containing refs, commit-pinned retrieval, host/redirect restrictions |
 | PW-05: workspace selection and project identity | `TestWorkspaceCatalogPreservesProjectIdentityAndPortability`, `TestCatalogSettingsAndRemoval`, and `web/tests/projects.test.mjs` |
-| Example independence and browser lifecycle | `TestBundledExamplesAreIndependent`, `web/tests/projects.test.mjs`, source-editor remount regression |
+| PW-06: protected templates, tree and independent copies | `TestBundledWorkspaceTreeAndCopy`, `TestBundledExamplesAreIndependent` |
 
-The built-in browser was used to open the bundled pendulum (194 elements, zero diagnostics, seven
-feedback blocks), export and upload its ZIP as another project, and import the public SkyView GitHub
+The current browser check opened the bundled pendulum, followed links across model files and into
+its simulation, and duplicated it into an editable workspace. Earlier browser checks also exported
+and uploaded a project ZIP and imported the public SkyView GitHub
 `main` branch's `workspace` directory at commit `b7ab4021222b0a170fc70108fea6fe99843a556d`.
 The imported drone loaded with zero diagnostics and five subsystem nodes. Final-build browser checks
 also exercised unsaved-draft switch cancellation, inline lint hover/jump/correction without saving,

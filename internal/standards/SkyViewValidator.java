@@ -16,6 +16,14 @@ import org.eclipse.xtext.resource.XtextResource;
 import org.eclipse.xtext.validation.CheckMode;
 import org.eclipse.xtext.util.CancelIndicator;
 import org.omg.sysml.interactive.SysMLInteractive;
+import org.omg.sysml.execution.expressions.ExpressionEvaluator;
+import org.omg.sysml.lang.sysml.CalculationDefinition;
+import org.omg.sysml.lang.sysml.Expression;
+import org.omg.sysml.lang.sysml.LiteralBoolean;
+import org.omg.sysml.lang.sysml.LiteralInteger;
+import org.omg.sysml.lang.sysml.LiteralRational;
+import org.omg.sysml.lang.sysml.ResultExpressionMembership;
+import org.omg.sysml.lang.sysml.Type;
 import org.omg.sysml.lang.sysml.DecisionNode;
 import org.omg.sysml.lang.sysml.Feature;
 import org.omg.sysml.lang.sysml.Element;
@@ -24,6 +32,7 @@ import org.omg.sysml.lang.sysml.Membership;
 import org.omg.sysml.lang.sysml.Namespace;
 import org.omg.sysml.lang.sysml.OwningMembership;
 import org.omg.sysml.util.FeatureUtil;
+import org.omg.sysml.util.TypeUtil;
 
 public class SkyViewValidator {
     public static void main(String[] args) throws Exception {
@@ -104,7 +113,55 @@ public class SkyViewValidator {
         result.add("diagnostics", diagnostics);
         result.addProperty("filesChecked", resources.size());
         if (sourceIndex != null) result.add("index", new Gson().toJsonTree(sourceIndex));
+        if (request.has("calculation")) {
+            boolean failed = false;
+            for (var item : diagnostics) {
+                var diagnostic = item.getAsJsonObject();
+                if (diagnostic.get("severity").getAsString().equals("error") && !diagnostic.has("origin")) failed = true;
+            }
+            if (failed) result.addProperty("evaluationError", "Fix the model's validation errors before evaluating.");
+            else evaluateCalculation(engine, resources, request.getAsJsonObject("calculation"), result);
+        }
         output.println(new Gson().toJson(result));
+    }
+
+    static void evaluateCalculation(SysMLInteractive engine, Map<String, Resource> resources,
+            JsonObject request, JsonObject result) {
+        String name = request.get("name").getAsString();
+        var resource = resources.get(request.get("file").getAsString());
+        var target = engine.resolve(name);
+        if (!(target instanceof CalculationDefinition) || target.eResource() != resource) {
+            result.addProperty("evaluationError", "Select a calculation definition declared in this file.");
+            return;
+        }
+        var arguments = new ArrayList<String>();
+        for (var arg : request.getAsJsonArray("arguments")) {
+            if (arg.getAsJsonPrimitive().isBoolean()) arguments.add(arg.getAsString());
+            else arguments.add(new java.math.BigDecimal(arg.getAsString()).toPlainString());
+        }
+        var invocation = engine.process("calc { " + name + "(" + String.join(", ", arguments) + ") }", false);
+        if (invocation.hasErrors()) {
+            result.addProperty("evaluationError", invocation.toString().strip());
+            return;
+        }
+        var calc = (Type)((Namespace)invocation.getRootElement()).getOwnedMember().getFirst();
+        var expression = (Expression)TypeUtil.getFeatureByMembershipIn(calc, ResultExpressionMembership.class);
+        try {
+            var values = ExpressionEvaluator.INSTANCE.evaluate(expression, null);
+            if (values != null && values.size() == 1) {
+                switch (values.getFirst()) {
+                    case LiteralBoolean v -> { result.addProperty("value", v.isValue()); return; }
+                    case LiteralInteger v -> { result.addProperty("value", v.getValue()); return; }
+                    case LiteralRational v -> {
+                        if (Double.isFinite(v.getValue())) { result.addProperty("value", v.getValue()); return; }
+                    }
+                    default -> { }
+                }
+            }
+            result.addProperty("evaluationError", "The pilot did not return one finite numeric or Boolean value.");
+        } catch (RuntimeException e) {
+            result.addProperty("evaluationError", "The official pilot could not evaluate this invocation.");
+        }
     }
     // OMG SysML 2.0 clauses 8.3.7 and 8.3.17. The pinned pilot leaves these
     // constraints as TODOs. Inspect resolved native elements, never source patterns.

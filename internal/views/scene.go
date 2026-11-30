@@ -49,7 +49,10 @@ type SceneEdge struct {
 // BuildScene uses Render's exact drawing primitives. The browser does not parse
 // an SVG into a model or implement a competing node/relationship renderer.
 func BuildScene(source string, v View) (*Scene, error) {
-	m := sysml.Parse(source)
+	return BuildModelScene(source, v, sysml.Parse(source))
+}
+
+func BuildModelScene(source string, v View, m *sysml.Model) (*Scene, error) {
 	drawing, edges, err := drawPresentation(source, v, m)
 	if err != nil {
 		return nil, err

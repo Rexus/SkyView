@@ -8,9 +8,14 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from equations import project_calculations
 
-SOURCE = Path(__file__).resolve().parents[1] / 'models' / 'InvertedPendulum.sysml'
+MODELS = Path(__file__).resolve().parents[1] / 'models'
 BASE = 'InvertedPendulum::'
+CONTROL = 'PendulumControl::'
+PARAMETERS = 'PendulumParameters::'
+REQUIREMENTS = 'PendulumRequirements::'
+VERIFICATION = 'PendulumVerification::'
 # Dimensions: mass, length, time, angle. Angle is retained for signal checks.
 UNITS = {
     'SI::kilogram': (1, 0, 0, 0), 'SI::metre': (0, 1, 0, 0),
@@ -30,7 +35,8 @@ for names, dim in [
     ('angleResolution captureAngle releaseAngle initialAngle angleTolerance', (0, 0, 0, 1)),
     ('captureSpeed initialAngularVelocity', (0, 0, -1, 1)),
     ('initialVelocity', (0, 1, -1, 0)),
-    ('positionWeight velocityWeight angleWeight angularVelocityWeight forceWeight relativeTolerance absoluteTolerance', (0, 0, 0, 0)),
+    ('positionWeight velocityWeight angleWeight angularVelocityWeight appliedForceWeight forceWeight '
+     'relativeTolerance absoluteTolerance', (0, 0, 0, 0)),
 ]:
     EXPECTED.update(dict.fromkeys(names.split(), dim))
 
@@ -41,7 +47,7 @@ def project(raw, source_hash):
     def obj(ref): return objects[ref['@id']]
     def children(e): return [obj(r) for r in e.get('ownedFeature', [])]
     def typed(e):
-        typ, = [obj(r) for r in e['type'] if (obj(r).get('qualifiedName') or '').startswith(BASE)]
+        typ, = [obj(r) for r in e['type'] if (obj(r).get('qualifiedName') or '').startswith(CONTROL)]
         return typ
     def value(e):
         if e['@type'] in ('LiteralInteger', 'LiteralRational'):
@@ -62,7 +68,7 @@ def project(raw, source_hash):
 
     parameters = {}
     for e in named.values():
-        if e.get('@type') != 'AttributeUsage' or not e['qualifiedName'].startswith(BASE+'Parameters::'):
+        if e.get('@type') != 'AttributeUsage' or not e['qualifiedName'].startswith(PARAMETERS):
             continue
         feature_value, = [obj(r) for r in e['ownedRelationship'] if obj(r)['@type'] == 'FeatureValue']
         number, dimensions = value(obj(feature_value['value']))
@@ -73,7 +79,7 @@ def project(raw, source_hash):
     if parameters.keys() != EXPECTED.keys():
         raise ValueError('Runner/model parameter contract has changed')
 
-    scope = named[BASE+'ControlLoop']
+    scope = named[CONTROL+'ControlLoop']
     blocks = []
     for e in children(scope):
         if e['@type'] == 'PartUsage':
@@ -95,18 +101,33 @@ def project(raw, source_hash):
         b, target_kind = endpoint(target, 'in')
         if kind != target_kind: raise ValueError('Incompatible signal payloads')
         edges.append({'source': a, 'target': b, 'payload': kind, 'model': e['qualifiedName']})
-    checks = {}
+    checks, component_checks = {}, {}
     for e in named.values():
-        if e['@type'] == 'VerificationCaseUsage' and e['qualifiedName'].startswith(BASE):
+        if e['@type'] == 'VerificationCaseUsage' and e['qualifiedName'].startswith(VERIFICATION):
             checks[e['declaredName']] = [obj(r)['qualifiedName'] for r in e['verifiedRequirement']]
-    named[BASE+'Studies::swingUpResponse']  # Require the declared analysis owner.
-    return {'schema': 1, 'source_sha256': source_hash, 'analysis': BASE+'Studies::swingUpResponse',
-            'parameters': parameters, 'blocks': blocks, 'connections': edges, 'verification': checks}
+        if e['@type'] == 'VerificationCaseUsage' and e['qualifiedName'].startswith(CONTROL):
+            component_checks[e['qualifiedName']] = [obj(r)['qualifiedName'] for r in e['verifiedRequirement']]
+    analysis = VERIFICATION+'swingUpResponse'
+    named[analysis]
+    return {'schema': 3, 'source_sha256': source_hash, 'analysis': analysis,
+            'parameters': parameters, 'blocks': blocks, 'connections': edges, 'verification': checks,
+            'component_verification': component_checks, 'calculations': project_calculations(named, obj, children)}
+
+
+def model_digest():
+    digest = hashlib.sha256()
+    sources = sorted(MODELS.rglob('*.sysml'), key=lambda file: file.relative_to(MODELS).as_posix())
+    if not sources:
+        raise ValueError('No native model files found')
+    for source in sources:
+        digest.update(source.relative_to(MODELS).as_posix().encode('utf-8') + b'\0')
+        digest.update(source.read_text(encoding='utf-8').encode('utf-8') + b'\0')
+    return digest.hexdigest()
 
 
 def load():
     data = json.loads(Path(__file__).with_name('model.json').read_text(encoding='utf-8'))
-    if data['schema'] != 1 or data['source_sha256'] != hashlib.sha256(SOURCE.read_text(encoding='utf-8').encode('utf-8')).hexdigest():
+    if data['schema'] != 3 or data['source_sha256'] != model_digest():
         raise ValueError('Model inputs are stale; validate and regenerate as described in docs/pendulum-example.md')
     return data
 
@@ -115,7 +136,7 @@ if __name__ == '__main__':
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument('native_export', type=Path)
     args = cli.parse_args()
-    source_hash = hashlib.sha256(SOURCE.read_text(encoding='utf-8').encode('utf-8')).hexdigest()
+    source_hash = model_digest()
     validated_hash = Path(str(args.native_export)+'.source.sha256').read_text().strip()
     if source_hash != validated_hash:
         raise ValueError('Native export is stale; validate the current source first')

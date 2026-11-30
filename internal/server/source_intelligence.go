@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/Rexus/SkyView/internal/projects"
@@ -156,25 +155,9 @@ func (s *Server) handleReadProjectKerML(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "Invalid project KerML source path", nil)
 		return
 	}
-	path, err := projects.Resolve(s.workspace, name)
+	data, err := s.readProjectFile(name, maxFileSize)
 	if err != nil {
 		writeError(w, http.StatusNotFound, "KerML source is unavailable", nil)
-		return
-	}
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		writeError(w, http.StatusBadRequest, "KerML source is not a regular file", nil)
-		return
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "KerML source is unavailable", nil)
-		return
-	}
-	defer file.Close()
-	data, err := readLimited(file, maxFileSize)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "KerML source exceeds the read limit", nil)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

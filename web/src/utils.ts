@@ -31,11 +31,13 @@ export function kindColor(el: SysmlElement): string {
 
 export function byId(model: SysmlModel, id: string | undefined): SysmlElement | undefined {
   if (!id) return undefined
-  return model.elements.find((e) => e.id === id)
+  return model.elements.find((e) => e.id === id) ?? model.external?.find(e => e.id === id)
 }
 
 export function childrenOf(model: SysmlModel, id: string): SysmlElement[] {
-  return model.elements.filter((e) => e.parentId === id)
+  return model.elements.some(e => e.id === id)
+    ? model.elements.filter(e => e.parentId === id)
+    : model.external?.filter(e => e.parentId === id) ?? []
 }
 
 export function descendants(model: SysmlModel, id: string): SysmlElement[] {
@@ -314,7 +316,7 @@ export function portsOf(model: SysmlModel, el: SysmlElement): SysmlElement[] {
 }
 
 export function satisfiesFor(model: SysmlModel, req: SysmlElement): SysmlElement[] {
-  const links = model.elements.filter((e) => e.kind === 'satisfy')
+  const links = [...model.elements, ...(model.external ?? [])].filter(e => e.kind === 'satisfy')
   const ids = new Set<string>()
   for (const link of links) {
     if (link.requirementId === req.id && !link.negated) {
@@ -367,7 +369,7 @@ export function requirementConstraints(model: SysmlModel, req: SysmlElement, rol
 
 export function verificationCasesFor(model: SysmlModel, req: SysmlElement): SysmlElement[] {
   const cases = new Map<string, SysmlElement>()
-  for (const link of model.elements) {
+  for (const link of [...model.elements, ...(model.external ?? [])]) {
     if (link.kind !== 'verify' || link.requirementId !== req.id) continue
     let owner = byId(model, link.parentId)
     while (owner && !['verification', 'verification case'].includes(owner.kind)) owner = byId(model, owner.parentId)

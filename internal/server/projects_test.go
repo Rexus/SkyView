@@ -15,6 +15,7 @@ import (
 
 	"github.com/Rexus/SkyView/examples"
 	"github.com/Rexus/SkyView/internal/projects"
+	"github.com/Rexus/SkyView/internal/views"
 )
 
 func projectCall(t *testing.T, h http.Handler, method, path string, body any, status int) *httptest.ResponseRecorder {
@@ -72,7 +73,14 @@ func TestProjectLifecycle(t *testing.T) {
 	const model = "models/Plant.sysml"
 	const source = "// keep CRLF\r\npackage Plant { part cart; }\r\n"
 	const changed = "package Plant { part cart; part controller; }"
-	original := map[string][]byte{projects.ManifestName: []byte(`{"version":1,"name":"Plant","origin":{"kind":"upload"}}`), model: []byte(source), "models/Plant.views.json": []byte(`{"version":1,"views":[]}`), "assets/raw.bin": {0, 128, 255}}
+	original := map[string][]byte{
+		projects.ManifestName:         []byte(`{"version":1,"name":"Plant","origin":{"kind":"upload"}}`),
+		model:                         []byte(source),
+		"models/Plant.views.json":     []byte(`{"version":1,"views":[]}`),
+		views.PaletteName:             []byte(`{"version":1,"colours":{}}`),
+		"assets/reference.views.json": []byte(`{"labels":[]}`),
+		"assets/raw.bin":              {0, 128, 255},
+	}
 	data, err := projects.Pack(original)
 	if err != nil {
 		t.Fatal(err)
@@ -84,6 +92,25 @@ func TestProjectLifecycle(t *testing.T) {
 	list := projectCall(t, h, "GET", "/api/projects/"+a.ID+"/files", nil, 200)
 	if !strings.Contains(list.Body.String(), model) {
 		t.Fatal("nested model not listed")
+	}
+	projectA := "/api/projects/" + a.ID
+	tree := projectCall(t, h, "GET", projectA+"/tree", nil, 200)
+	if !bytes.Contains(tree.Body.Bytes(), []byte(`"name":"assets/raw.bin","kind":"file"`)) {
+		t.Fatalf("project tree lost a supporting file: %s", tree.Body.Bytes())
+	}
+	for _, name := range []string{projects.ManifestName, views.PaletteName, "models/Plant.views.json"} {
+		if !strings.Contains(tree.Body.String(), `{"name":"`+name+`","kind":"file","skyview":true}`) {
+			t.Errorf("missing SkyView file marker for %s", name)
+		}
+	}
+	if !strings.Contains(tree.Body.String(), `{"name":"assets/reference.views.json","kind":"file"}`) {
+		t.Fatal("unrelated views.json file was classified as a SkyView file")
+	}
+	artifact := projectA + "/artifact?path=" + url.QueryEscape("assets/raw.bin")
+	projectCall(t, h, "GET", artifact, nil, 415)
+	raw := projectCall(t, h, "GET", artifact+"&download=1", nil, 200)
+	if !bytes.Equal(raw.Body.Bytes(), original["assets/raw.bin"]) || !strings.HasPrefix(raw.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatal("supporting file download changed bytes or omitted the attachment header")
 	}
 	projectCall(t, h, "PUT", baseA, map[string]string{"content": changed}, 200)
 	layout := map[string]any{"nodes": map[string]any{"cart": map[string]int{"x": 12, "y": 34}}}
@@ -168,6 +195,90 @@ func TestBundledExamplesAreIndependent(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestBundledWorkspaceTreeAndCopy(t *testing.T) {
+	root := t.TempDir()
+	api := New(root).Handler()
+	const bundled = "/api/projects/example-inverted-pendulum"
+	const system = "models/InvertedPendulum.sysml"
+	const control = "models/control/PendulumControl.sysml"
+	const script = "simulation/dynamics.py"
+	modelURL := bundled + "/files/" + url.PathEscape(system)
+	var listing struct {
+		DefaultView *projects.DefaultView `json:"defaultView"`
+	}
+	response := projectCall(t, api, "GET", bundled+"/files", nil, 200)
+	if err := json.Unmarshal(response.Body.Bytes(), &listing); err != nil ||
+		listing.DefaultView == nil || *listing.DefaultView != (projects.DefaultView{File: system, ID: "system-overall"}) {
+		t.Fatalf("expected the bundled system overview as the default: %s", response.Body.Bytes())
+	}
+	tree := projectCall(t, api, "GET", bundled+"/tree", nil, 200).Body.Bytes()
+	for _, path := range []string{system, control, script, "models/control", "simulation"} {
+		if !bytes.Contains(tree, []byte(`"name":"`+path+`"`)) {
+			t.Errorf("tree missing %s: %s", path, tree)
+		}
+	}
+	artifact := projectCall(t, api, "GET", bundled+"/artifact?path="+url.QueryEscape(script), nil, 200)
+	if !bytes.Contains(artifact.Body.Bytes(), []byte("class CartPole")) {
+		t.Fatal("simulation code did not open")
+	}
+	projectCall(t, api, "GET", bundled+"/artifact?path=../skyview.project.json", nil, 404)
+	projectCall(t, api, "GET", bundled+"/artifact?path=.skyview/workspaces.json", nil, 404)
+	projectCall(t, api, "GET", modelURL+"/views/"+listing.DefaultView.ID, nil, 200)
+	controlURL := bundled + "/files/" + url.PathEscape(control)
+	drawing := projectCall(t, api, "GET", controlURL+"/views/control-loop", nil, 200)
+	if bytes.Count(drawing.Body.Bytes(), []byte(`data-kind="connection"`)) != 7 {
+		t.Fatal("control diagram lost a native connection")
+	}
+	projectCall(t, api, "DELETE", "/api/workspaces/examples", nil, 403)
+	projectCall(t, api, "DELETE", bundled, nil, 403)
+	projectCall(t, api, "PUT", modelURL, map[string]string{"content": "package Changed;"}, 403)
+	projectCall(t, api, "PUT", modelURL+"/views", map[string]string{}, 403)
+	projectCall(t, api, "PUT", bundled+"/palette", map[string]string{}, 403)
+	projectCall(t, api, "POST", "/api/projects", map[string]string{"name": "Rejected", "workspaceId": "examples"}, 403)
+	var received FileResponse
+	before := projectCall(t, api, "GET", modelURL, nil, 200).Body.Bytes()
+	if err := json.Unmarshal(before, &received); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, element := range received.Model.External {
+		found = found || element.ID == "PendulumControl::ControlLoop" && element.File == control
+	}
+	if !found {
+		t.Fatal("system has no link to the owning control file")
+	}
+	zip := projectCall(t, api, "GET", bundled+"/export", nil, 200).Body.Bytes()
+	files, err := projects.Unpack(zip, ".")
+	if err != nil || files[script] == nil || files[control] == nil {
+		t.Fatalf("example export lost project files: %v", err)
+	}
+	destination := projectCall(t, api, "POST", "/api/workspaces", map[string]string{"name": "Lab"}, 201)
+	var lab workspaceInfo
+	if err := json.Unmarshal(destination.Body.Bytes(), &lab); err != nil {
+		t.Fatal(err)
+	}
+	var copy projects.Info
+	result := projectCall(t, api, "POST", "/api/projects", map[string]string{
+		"name": "My pendulum", "example": "inverted-pendulum", "workspaceId": lab.ID,
+	}, 201)
+	if err := json.Unmarshal(result.Body.Bytes(), &copy); err != nil || copy.ReadOnly || copy.WorkspaceID != lab.ID {
+		t.Fatalf("invalid example copy: %s %v", result.Body.Bytes(), err)
+	}
+	copyURL := "/api/projects/" + copy.ID + "/files/" + url.PathEscape(system)
+	copyControlURL := "/api/projects/" + copy.ID + "/files/" + url.PathEscape(control)
+	projectCall(t, api, "PATCH", copyControlURL+"/element", map[string]string{
+		"id": "PendulumControl::ControlLoop", "name": "RenamedLoop",
+	}, 422)
+	projectCall(t, api, "GET", copyControlURL+"/views/control-loop", nil, 200)
+	projectCall(t, api, "PUT", copyURL, map[string]string{"content": "package MyPendulum;"}, 200)
+	api = New(root).Handler()
+	projectCall(t, api, "GET", copyURL, nil, 200)
+	if after := projectCall(t, api, "GET", modelURL, nil, 200).Body.Bytes(); !bytes.Equal(after, before) {
+		t.Fatal("editing the copy changed the built-in example")
+	}
+	projectCall(t, api, "DELETE", "/api/projects/"+copy.ID, nil, 200)
 }
 func TestLocalFolderAndStateConfinement(t *testing.T) {
 	local, outside := t.TempDir(), t.TempDir()

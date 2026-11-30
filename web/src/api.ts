@@ -14,6 +14,7 @@ import type { StandardsBundle } from './standards'
 const selection = new URLSearchParams(location.search)
 export const WORKSPACE_ID = selection.get('workspace') || 'default'
 export const PROJECT_ID = selection.get('project') ?? (WORKSPACE_ID === 'default' ? 'workspace' : '')
+export const EXAMPLE_PROJECT = PROJECT_ID.startsWith('example-')
 export const API_BASE = `/api/projects/${encodeURIComponent(PROJECT_ID)}`
 export const PALETTE_PREVIEW_HEADER = 'SkyView-Preview-Palette'
 
@@ -46,14 +47,38 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export async function listFiles(): Promise<FileInfo[]> {
-  if (!PROJECT_ID) return []
-  const data = await request<{ files: FileInfo[] }>('/files')
-  return data.files ?? []
+  return (await listProjectFiles()).files
 }
+
+type ProjectFiles = { files: FileInfo[]; defaultView?: { file: string; id: string } }
+
+export async function listProjectFiles(): Promise<ProjectFiles> {
+  if (!PROJECT_ID) return { files: [] }
+  const { files, defaultView } = await request<ProjectFiles>('/files')
+  return { files: files ?? [], defaultView }
+}
+
+export type ProjectEntry = { name: string; kind: 'directory' | 'model' | 'file'; skyview?: boolean }
+
+export async function listProjectTree(signal: AbortSignal): Promise<ProjectEntry[]> {
+  if (!PROJECT_ID) return []
+  return (await request<{ entries: ProjectEntry[] }>('/tree', { signal })).entries
+}
+
+export const artifactDownload = (path: string) => API_BASE + '/artifact?' + new URLSearchParams({ path, download: '1' })
 
 export function getFile(name: string, signal?: AbortSignal): Promise<FileResponse> {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}`, { signal })
 }
+
+export type CalculationResponse = { value?: number | boolean; evaluationError?: string }
+
+export function evaluateCalculation(file: string, content: string | undefined, name: string, args: (number | boolean)[], signal: AbortSignal) {
+  return request<CalculationResponse>(`/files/${encodeURIComponent(file)}/calculate`, {
+    method: 'POST', body: JSON.stringify({ content, name, arguments: args }), signal,
+  })
+}
+
 
 export function getSourceIndex(name: string, content: string, signal: AbortSignal): Promise<SourceIndex> {
   return retrySourceIndex(() => request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
@@ -119,6 +144,9 @@ export function applySourceRename(file: string, token: string) {
 }
 
 export async function readReferenceSource(location: SourceLocation, signal: AbortSignal): Promise<string> {
+  if (location.artifact) {
+    return (await request<{ content: string }>('/artifact?' + new URLSearchParams({ path: location.file }), { signal })).content
+  }
   if (!location.library) {
     const result = await request<{ content: string }>(`/files/${encodeURIComponent(location.file)}/readonly-source`, { signal })
     return result.content
@@ -280,9 +308,9 @@ export function downloadUrl(name: string): string {
 
 export { ApiError }
 
-export function validateNativeFile(name: string, content: string): Promise<import('./types').NativeValidation> {
+export function validateNativeFile(name: string, content?: string, signal?: AbortSignal): Promise<import('./types').NativeValidation> {
   return request(`/files/${encodeURIComponent(name)}/validate-native`, {
-    method: 'POST', body: JSON.stringify({ content }),
+    method: 'POST', body: JSON.stringify({ content }), signal,
   })
 }
 

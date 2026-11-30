@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import CodeMirror from '@uiw/react-codemirror'
+import CodeMirror, { ExternalChange } from '@uiw/react-codemirror'
 import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
 import { linter, lintGutter, lintKeymap, setDiagnostics } from '@codemirror/lint'
 import { clearEditedDiagnostics, editorDiagnostics, editorLocation, normalizeSource, savedDiagnosticRange, type SavedDiagnosticFocus } from '../sourceDiagnostics'
@@ -17,6 +17,8 @@ import { refreshSourceSymbols, sourceIntelligence, type EditorActions, type Sour
 import { useSourceIndex } from '../useSourceIndex'
 import SourceReferences, { type ReferenceSelection } from './SourceReferences'
 import SourceRename from './SourceRename'
+import { CalculationDialog, modelCalculationNames } from './AnalysisDialogs'
+import type { CalculationResponse } from '../api'
 import SourceSymbolMenu from './SourceSymbolMenu'
 import ActionMenu from './ActionMenu'
 import EditHistory from './EditHistory'
@@ -26,6 +28,7 @@ import ToolbarButton from './ToolbarButton'
 import {
   CheckCircle2,
   ChevronRight,
+  Calculator,
   CircleAlert,
   CircleHelp,
   ChevronsDownUp,
@@ -39,6 +42,7 @@ import type { Diagnostic, FileResponse, NativeValidation } from '../types'
 import { cx, plural } from '../utils'
 
 interface Props {
+  readOnly?: boolean
   file: FileResponse
   linkedElement?: { id: string } | null
   diagnosticFocus?: SavedDiagnosticFocus
@@ -51,6 +55,7 @@ interface Props {
   onSave: (content: string) => Promise<void>
   onValidate: (content: string) => Promise<Diagnostic[]>
   onNativeValidate?: (content: string) => Promise<NativeValidation>
+  onEvaluateCalculation?: (content: string, name: string, args: (number | boolean)[], signal: AbortSignal) => Promise<CalculationResponse>
   onIndexSource?: (content: string, signal: AbortSignal) => Promise<SourceIndex>
   referencesPending?: boolean
   waitForReferences?: boolean
@@ -64,6 +69,7 @@ interface Props {
   onReadReferenceSource?: (file: string, signal: AbortSignal) => Promise<string>
   onAssistNotice?: (message: string) => void
   onDirtyChange: (dirty: boolean) => void
+  propertiesControl?: ReactNode
   versionHistory?: ReactNode
 }
 
@@ -133,6 +139,7 @@ function revealSource(view: EditorView, from: number, to = from) {
 }
 
 export default function SourceView({
+  readOnly,
   file,
   linkedElement,
   diagnosticFocus,
@@ -145,6 +152,7 @@ export default function SourceView({
   onSave,
   onValidate,
   onNativeValidate,
+  onEvaluateCalculation,
   onIndexSource,
   referencesPending,
   waitForReferences,
@@ -158,6 +166,7 @@ export default function SourceView({
   onReadReferenceSource,
   onAssistNotice,
   onDirtyChange,
+  propertiesControl,
   versionHistory,
 }: Props) {
   const [draft, setDraft] = useState(() => normalizeSource(file.content))
@@ -238,6 +247,9 @@ export default function SourceView({
   useEffect(() => { if (!preparingEditor) setEditorOpened(true) }, [preparingEditor])
   const retryReferences = () => { void indexFor(draft).catch(() => {}) }
   const indexed = latest.current?.document === draft ? latest.current.index : undefined
+  const [evaluatingCalculation, setEvaluatingCalculation] = useState(false)
+  const calculations = indexed?.symbols.filter(symbol => symbol.kind === 'CalculationDefinition' && symbol.location?.file === file.name)
+    .map(symbol => symbol.qualifiedName ?? symbol.name) ?? (draft === savedSource ? modelCalculationNames(file) : [])
   const sourceIsSaved = draft === savedSource
   const breadcrumbTrail = useMemo(() => sourceBreadcrumbs(file, declarations, indexed, sourceIsSaved),
     [file, declarations, indexed, sourceIsSaved])
@@ -468,15 +480,21 @@ export default function SourceView({
               <ToolbarButton icon={ChevronsDownUp} label="Fold all" disabled={foldState === 'none' || foldState === 'folded'}
                 onClick={() => runEditorCommand(foldAllSource)} />
             </div>
-            <EditHistory label="Code edit history"
+            {!readOnly && <EditHistory label="Code edit history"
               onUndo={editor && !saving && undoDepth(editor.state) > 0 ? () => runEditorCommand(undo) : undefined}
               onRedo={editor && !saving && redoDepth(editor.state) > 0 ? () => runEditorCommand(redo) : undefined}>
               <RevertButton disabled={!dirty || saving} onClick={() => {
-                setDraft(normalizeSource(file.content))
+                if (editor && editor.state.doc.toString() !== savedSource) {
+                  editor.dispatch({
+                    changes: { from: 0, to: editor.state.doc.length, insert: savedSource },
+                    annotations: ExternalChange.of(true),
+                  })
+                }
+                setDraft(savedSource)
                 setDirty(false)
               }} />
               <SaveButton disabled={!dirty} saving={saving} onClick={() => void save()} />
-            </EditHistory>
+            </EditHistory>}
             <ActionMenu label="Validation" description={validationDescription} iconOnly
               className={`validation-menu validation-${projectValidationState}`}
               trigger={<ValidationIcon size={15} aria-hidden="true" />}>
@@ -491,11 +509,14 @@ export default function SourceView({
                 <span>Wait for reference index<small>Applies when opening Code or Split.</small></span>
               </button>}
             </ActionMenu>
+            {!!calculations.length && onEvaluateCalculation && <ToolbarButton icon={Calculator} label="Evaluate calculation"
+              onClick={() => setEvaluatingCalculation(true)} />}
+            {propertiesControl}
           </div>
           <div className="source-toolbar-status">
             {dirty ? (
               <span className="source-draft-status">{diagramVisible ? 'Diagram shows saved source' : 'Unsaved changes'}</span>
-            ) : (
+            ) : readOnly ? <span className="badge badge-muted">Read only</span> : (
               <span className="badge badge-success source-sync-status"><CheckCircle2 size={10} /> synced</span>
             )}
             <span className="source-line-count">{plural(draft.split('\n').length, 'line')}</span>
@@ -532,7 +553,7 @@ export default function SourceView({
         <CodeMirror
           value={draft}
           height="100%"
-          readOnly={saving}
+          readOnly={saving || readOnly}
           onUpdate={handleEditorUpdate}
           theme="none"
           extensions={extensions}
@@ -643,6 +664,9 @@ export default function SourceView({
         ))}
       </div>
       {symbolMenu && <SourceSymbolMenu target={symbolMenu} onDismiss={closeSymbolMenu} />}
+      {evaluatingCalculation && onEvaluateCalculation && createPortal(<CalculationDialog file={file.name} names={calculations}
+        evaluate={(name, args, signal) => onEvaluateCalculation(draft, name, args, signal)}
+        onClose={() => setEvaluatingCalculation(false)} />, document.body)}
       {renameTarget && onPreviewRename && onApplyRename && createPortal(
         <SourceRename target={renameTarget} preview={onPreviewRename}
           apply={token => onApplyRename(token, renameTarget.line, renameTarget.column)}

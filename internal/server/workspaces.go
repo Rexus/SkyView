@@ -13,16 +13,18 @@ import (
 )
 
 const defaultWorkspace = "default"
+const examplesWorkspace = "examples"
 const workspaceCatalogPath = ".skyview/workspaces.json"
 
 type workspaceInfo struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
 }
 
 // The caller holds catalogMu. Older stores have an implicit default workspace.
 func (s *Server) listWorkspaces() ([]workspaceInfo, error) {
-	list := []workspaceInfo{{ID: defaultWorkspace, Name: "Default workspace"}}
+	list := []workspaceInfo{{ID: defaultWorkspace, Name: "Default workspace"}, {ID: examplesWorkspace, Name: "Examples", ReadOnly: true}}
 	path, err := projects.Resolve(s.workspace, workspaceCatalogPath)
 	if err != nil {
 		return nil, err
@@ -44,6 +46,9 @@ func (s *Server) listWorkspaces() ([]workspaceInfo, error) {
 		return nil, fmt.Errorf("invalid workspace catalog: %w", err)
 	}
 	for _, workspace := range saved {
+		if workspace.ID == examplesWorkspace {
+			continue
+		}
 		if workspace.ID == defaultWorkspace {
 			list[0] = workspace
 		} else {
@@ -54,6 +59,7 @@ func (s *Server) listWorkspaces() ([]workspaceInfo, error) {
 }
 
 func (s *Server) saveWorkspaces(list []workspaceInfo) error {
+	list = slices.DeleteFunc(slices.Clone(list), func(item workspaceInfo) bool { return item.ID == examplesWorkspace })
 	path, err := projects.Resolve(s.workspace, workspaceCatalogPath)
 	if err != nil {
 		return err
@@ -86,6 +92,10 @@ func (s *Server) handleWorkspaceSettings(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	id := r.PathValue("workspace")
+	if id == examplesWorkspace {
+		writeError(w, 403, "The Examples workspace is read-only", nil)
+		return
+	}
 	index := slices.IndexFunc(list, func(entry workspaceInfo) bool { return entry.ID == id })
 	status := http.StatusOK
 	if r.Method == http.MethodPost {
@@ -120,6 +130,10 @@ func (s *Server) handleWorkspaceSettings(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleRemoveWorkspace(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("workspace")
+	if id == examplesWorkspace {
+		writeError(w, 403, "The Examples workspace is read-only", nil)
+		return
+	}
 	if id == defaultWorkspace {
 		writeError(w, 400, "the default workspace is required for server folders and workspace files", nil)
 		return
@@ -156,6 +170,10 @@ func (s *Server) handleRemoveWorkspace(w http.ResponseWriter, r *http.Request) {
 
 // The caller holds catalogMu. The zero value is used by existing clients.
 func (s *Server) checkWorkspace(w http.ResponseWriter, id string) bool {
+	if id == examplesWorkspace {
+		writeError(w, 403, "Choose an editable destination workspace", nil)
+		return false
+	}
 	if id == "" || id == defaultWorkspace {
 		return true
 	}

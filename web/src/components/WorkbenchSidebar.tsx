@@ -17,6 +17,8 @@ import { ElementDiagnostics } from './DiagnosticDetails'
 export type NavigatorPanel = 'projects' | 'elements' | 'settings' | 'properties'
 export type SettingsPage = 'colours' | 'layout'
 interface Props {
+  onOpenDocument?: (file: string) => void
+  onEvaluateFile?: (file: string) => void
   hidden?: boolean
   canDragElements?: boolean
   diagramElementIds?: ReadonlySet<string>
@@ -35,6 +37,7 @@ interface Props {
   onSelect: (id: string) => void
   onShowDiagnostic?: (diagnostic: Diagnostic) => void
   onOpenFile: OpenModel
+  onOpenDiagram?: OpenModel
   onOpenLibrary?: (file: string) => void
   standardsVersion?: string
   settingsHost: (host: HTMLDivElement | null) => void
@@ -54,7 +57,7 @@ const panels = [
 
 export default function WorkbenchSidebar({
   hidden, canDragElements, diagramElementIds, onAddElement, panel, onPanel, files, file, view, catalog, catalogError, layoutDrafts, sourceDirty, paletteDirty, selectedId, onSelect, onOpenFile,
-  settingsHost, settingsPage, onSettingsPage, actions, projectBar, modelActions, colourSettings, propertiesDock, onOpenLibrary, standardsVersion, onShowDiagnostic,
+  settingsHost, settingsPage, onSettingsPage, actions, projectBar, modelActions, colourSettings, propertiesDock, onOpenLibrary, onOpenDocument, onOpenDiagram, onEvaluateFile, standardsVersion, onShowDiagnostic,
 }: Props) {
   const [partsOnly, setPartsOnly] = useState(false)
   const selected = file?.model.elements.find(e => e.id === selectedId)
@@ -77,8 +80,8 @@ export default function WorkbenchSidebar({
       </nav>
       <div className="workbench-panel projects-panel" hidden={panel !== 'projects'}>
         {projectBar}
-        <ProjectMap files={files} file={file} view={view} actions={modelActions} views={catalog} viewError={catalogError}
-          layoutDrafts={layoutDrafts} sourceDirtyFile={sourceDirty ? file?.name : undefined} onOpen={onOpenFile} />
+        <ProjectMap files={files} file={file} view={view} actions={modelActions} views={catalog} viewError={catalogError} onOpenDocument={onOpenDocument} onEvaluate={onEvaluateFile}
+          layoutDrafts={layoutDrafts} sourceDirtyFile={sourceDirty ? file?.name : undefined} onOpen={onOpenFile} onOpenDiagram={onOpenDiagram} />
         {onOpenLibrary && <LibraryNavigator onOpen={onOpenLibrary} version={standardsVersion} />}
       </div>
       <div className="workbench-panel elements-panel" hidden={!openElements}>

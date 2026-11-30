@@ -5,16 +5,16 @@
 SkyView keeps its Go service and React workbench. Project management is an in-process capability:
 there is no extra service, database or Git daemon. The native
 [ProjectWorkspaces model](models/ProjectWorkspaces.sysml) owns the accepted project responsibilities,
-use cases and five workspace, storage and import guardrails. It is an incremental contract for this feature, not a
+use cases and workspace, storage and import guardrails. It is an incremental contract for this feature, not a
 claim that the entire application has been modeled.
 
 | Native responsibility | Owning implementation | Consumer |
 | --- | --- | --- |
 | Browser | `web/src/components/ProjectBar.tsx`, `web/src/projects.ts` | Header workspace selector, project picker, examples, ZIP and Git forms |
-| ProjectCatalog | `internal/server/projects.go`, `workspaces.go` | Workspace assignments, CLI-configured folders and `/api/projects` |
+| ProjectCatalog | `internal/server/projects.go`, `workspaces.go`, `project_tree.go` | Workspace assignments, CLI-configured folders and project trees |
 | ProjectStore | `internal/projects/paths.go`, `projects.go`, `archive.go` | Bounded import, atomic publication, ZIP export |
 | SnapshotImporter | `internal/projects/git.go` | Public provider APIs, pinned commit provenance |
-| ExampleLibrary | `examples/examples.go`, adjacent example directories | Independent editable project copies |
+| ExampleLibrary | `examples/examples.go`, adjacent example directories | Read-only release workspace and independent editable project copies |
 | ModelWorkbench | `internal/server/routes.go`, file/view handlers, `web/src/api.ts`, `internal/cli/cli.go` | Every model/view/history call carries the selected project identity |
 
 The [verification record](../docs/projects.md#verification) maps each modeled obligation to exercised

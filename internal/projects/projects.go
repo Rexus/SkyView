@@ -35,9 +35,16 @@ type Manifest struct {
 	WorkspaceID string `json:"workspaceId,omitempty"`
 	Removed     bool   `json:"removed,omitempty"`
 }
+type DefaultView struct {
+	File string `json:"file"`
+	ID   string `json:"id"`
+}
+
 type Info struct {
-	ID string `json:"id"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	ID       string `json:"id"`
 	Manifest
+	DefaultView *DefaultView `json:"defaultView,omitempty"`
 }
 
 func ValidID(id string) bool {

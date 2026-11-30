@@ -105,7 +105,8 @@ order of draft edits across fields, including Markdown while Preview is open. **
 draft to the SysML source. Use the workbench's model history for saved edits. **Delete element**
 is in the lower-right corner of Properties. Use **Properties
 position** to move it to the right, below the workbench, or into a floating panel. SkyView remembers
-the position. **Element properties** in the view toolbar opens the inspector in its chosen dock.
+the position. The **Element properties** list icon in the active work area's toolbar opens the inspector
+in its chosen dock. In **Split**, use the icon in the diagram toolbar.
 Closing Properties keeps the selection, and clicking the empty canvas clears it. Put actions beside
 the selector they affect.
 **Type** on a usage takes a reference to a definition or data type. Type a name to filter suggestions
@@ -142,6 +143,7 @@ with CSV export on the right. Table filters occupy their own row. Coverage count
 **Split** puts the code editor and the selected diagram side by side. **Unfold all** and **Fold all**
 sit directly above the line-number gutter. The boundary between those controls and **Undo**, **Redo**,
 **Revert**, and **Save** follows the gutter’s right edge. The sync status and line count sit on the right.
+The **Validation** menu opens below its icon and stays inside the Code pane, including in **Split**.
 Keep **History** at the right edge of any toolbar that offers saved versions, including the Code pane
 in **Split**. The file name appears in
 the model tab, with the declaration path in a breadcrumb row above the code. **Revert**, **Save**,

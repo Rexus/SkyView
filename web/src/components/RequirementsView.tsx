@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { CheckCheck, Code2, Download, Filter, FilterX, List, Plus, Search } from 'lucide-react'
+import { CheckCheck, ClipboardList, Code2, Download, Filter, FilterX, Plus, Search } from 'lucide-react'
 import type { ElementPatch } from '../api'
 import type { SysmlModel } from '../types'
 import { editCapabilities } from '../utils'
@@ -15,7 +15,9 @@ import RequirementTable, { RequirementCoverageLinks, RequirementLinks, Requireme
 import ToolbarButton from './ToolbarButton'
 
 interface Props {
+ readOnly?: boolean
  historyControls?: ReactNode
+ propertiesControl?: ReactNode
  fileName: string
  model: SysmlModel
  selectedId: string | null
@@ -35,14 +37,14 @@ function initialColumns() {
  catch { return requirementLayout() }
 }
 
-function RequirementDetails({ row, onClose, onSelect, onPatch }: Pick<Props, 'onSelect' | 'onPatch'> & {
+function RequirementDetails({ row, onClose, onSelect, onPatch, readOnly }: Pick<Props, 'onSelect' | 'onPatch' | 'readOnly'> & {
  row: RequirementRow
  onClose: () => void
 }) {
  const { requirement, values } = row
  const status = satisfactionStatus[row.status]
  const source = requirement.doc ?? ''
- const editable = editCapabilities(requirement).doc
+ const editable = !readOnly && editCapabilities(requirement).doc
  const [saving, setSaving] = useState(false)
  const [saveFailed, setSaveFailed] = useState(false)
  const history = useDraftHistory(source, saving || !editable)
@@ -104,7 +106,7 @@ function RequirementDetails({ row, onClose, onSelect, onPatch }: Pick<Props, 'on
 }
 
 export default function RequirementsView({ fileName, model, selectedId, onSelect, onPatch, onAddRequirement,
- onAddSatisfy, onDelete, onShowInSource, historyControls }: Props) {
+ onAddSatisfy, onDelete, onShowInSource, historyControls, propertiesControl, readOnly }: Props) {
  const [query, setQuery] = useState('')
  const [coverage, setCoverage] = useState<Coverage>('all')
  const [columns, setColumns] = useState(initialColumns)
@@ -161,13 +163,14 @@ export default function RequirementsView({ fileName, model, selectedId, onSelect
  return <section className="requirements-workbench" aria-label="Requirements workbench">
   <div className="view-toolbar requirements-titlebar">
    {historyControls}
-   <ToolbarButton icon={Plus} label="Add requirement" onClick={() => onAddRequirement(selected?.requirement.parentId)} />
+   {!readOnly && <ToolbarButton icon={Plus} label="Add requirement" onClick={() => onAddRequirement(selected?.requirement.parentId)} />}
    <div className="requirement-actions" role="group" aria-label="Selected requirement actions">
-    <ToolbarButton icon={List} label="Details" disabled={!selected} onClick={() => { if (selected) inspect(selected) }} />
+    {propertiesControl}
+    <ToolbarButton icon={ClipboardList} label="Details" disabled={!selected} onClick={() => { if (selected) inspect(selected) }} />
     <ToolbarButton icon={Code2} label="Show in Code" disabled={!selected} onClick={() => { if (selected) onShowInSource(selected.requirement.line) }} />
-    <ToolbarButton icon={CheckCheck} label="Add satisfaction link" disabled={!selected || selected.requirement.isDef}
-     onClick={() => { if (selected) onAddSatisfy(selected.requirement.id) }} />
-    {selected && editCapabilities(selected.requirement).delete && <ActionMenu label="Requirement actions" iconOnly>
+    {!readOnly && <ToolbarButton icon={CheckCheck} label="Add satisfaction link" disabled={!selected || selected.requirement.isDef}
+     onClick={() => { if (selected) onAddSatisfy(selected.requirement.id) }} />}
+    {!readOnly && selected && editCapabilities(selected.requirement).delete && <ActionMenu label="Requirement actions" iconOnly>
      <button type="button" className="menu-destructive" onClick={() => onDelete(selected.requirement.id)}>Delete requirement</button>
     </ActionMenu>}
    </div>
@@ -223,6 +226,6 @@ export default function RequirementsView({ fileName, model, selectedId, onSelect
    {!!counts.neutral && <span>{counts.neutral} {counts.neutral === 1 ? 'definition' : 'definitions'}</span>}
   </footer>
   {details && <RequirementDetails key={details.requirement.id} row={details} onClose={() => setInspecting(null)}
-   onSelect={onSelect} onPatch={onPatch} />}
+   onSelect={onSelect} onPatch={onPatch} readOnly={readOnly} />}
  </section>
 }

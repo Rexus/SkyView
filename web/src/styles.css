@@ -1545,7 +1545,11 @@ a {
   border-inline-end: 1px solid var(--border);
 }
 .source-fold-controls .tooltip::after { left: 0; transform: none; }
-.source-toolbar .validation-menu .action-menu-items { width: 236px; min-width: 0; }
+.source-toolbar .validation-menu .action-menu-items {
+  inset-inline: 0 auto;
+  width: 236px;
+  min-width: 0;
+}
 .validation-menu small { display: block; color: var(--text-muted); }
 .validation-menu:is(.validation-pending, .validation-unavailable) > summary svg { color: var(--warning); }
 .validation-checking > summary svg { color: var(--accent); }

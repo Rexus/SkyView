@@ -10,6 +10,14 @@ plt.rcParams.update({'font.family':'DejaVu Sans', 'font.size':10, 'svg.fonttype'
                      'axes.spines.top':False, 'axes.spines.right':False, 'svg.hashsalt':'skyview-pendulum'})
 
 
+def save_figure(fig, output):
+    fig.savefig(output, metadata={'Date': None})
+    lines = output.read_text(encoding='utf-8').splitlines()
+    output.write_text('\n'.join(line.rstrip() for line in lines)+'\n', encoding='utf-8', newline='\n')
+    fig.savefig(output.with_suffix('.png'), dpi=120)
+    plt.close(fig)
+
+
 def responses(runs, p, output):
     fig, axes = plt.subplots(4,1,figsize=(11,9),sharex=True,layout='constrained')
     colors = {'nominal':'#218d7b','disturbance':'#6e87be','sensorLoss':'#9b852c'}
@@ -40,9 +48,7 @@ def responses(runs, p, output):
     for ax, limit in [(axes[1],p['railHalfTravel']),(axes[2],p['forceLimit'])]:
         for sign in [-1,1]: ax.axhline(sign*limit,color='#955076',ls='--',lw=.9)
     axes[3].set_ylim(-.15,2.2)
-    fig.savefig(output,metadata={'Date':None})
-    fig.savefig(output.with_suffix('.png'),dpi=120)
-    plt.close(fig)
+    save_figure(fig, output)
 
 
 def control_view(model, output):
@@ -52,7 +58,7 @@ def control_view(model, output):
                  'encoders':(10,1.8),'estimator':(4,1.8),'disturbance':(7,6.3)}
     if {b['name'] for b in model['blocks']} != set(positions):
         raise ValueError('Control-loop view selection needs review')
-    captions = {'controller':'Energy shaping / LQR','actuator':'Saturation + lag',
+    captions = {'controller':'Energy shaping / sampled LQR','actuator':'Saturation + lag',
                 'sum':'+ +','plant':'Nonlinear dynamics + integration',
                 'encoders':'Sample + quantize','estimator':'Difference + low-pass',
                 'disturbance':'Horizontal force pulse'}
@@ -61,12 +67,12 @@ def control_view(model, output):
     fig, ax = plt.subplots(figsize=(13,8),layout='constrained')
     ax.set(xlim=(-.3,11.4),ylim=(0,7.9)); ax.axis('off')
     ax.text(0,7.5,'Inverted pendulum · computational signal loop',fontsize=19,weight='bold')
-    ax.text(0,7.12,'InvertedPendulum::ControlLoop · schematic block view derived from native SysML v2',fontsize=10)
+    ax.text(0,7.12,'PendulumControl::ControlLoop · schematic block view derived from native SysML v2',fontsize=10)
     for b in model['blocks']:
         x,y = positions[b['name']]
         box = FancyBboxPatch((x-1.1,y-.45),2.2,.9,boxstyle='round,pad=0.05,rounding_size=0.08',
                              facecolor='#e7f0fc',edgecolor='#4d719b',linewidth=1.5)
-        box.set_gid(b['model']); box.set_url('../../examples/inverted-pendulum/models/InvertedPendulum.sysml')
+        box.set_gid(b['model']); box.set_url('../../examples/inverted-pendulum/models/control/PendulumControl.sysml')
         ax.add_patch(box)
         ax.text(x,y+.09,b['name']+' : '+b['type'],ha='center',va='center',fontsize=10,weight='bold',color='#203a5b')
         ax.text(x,y-.21,captions[b['name']],ha='center',fontsize=8.5,color='#203a5b')
@@ -91,6 +97,4 @@ def control_view(model, output):
         ax.text(*label,text,ha='left' if x1==x2 else 'center',fontsize=8,color='#173f36')
     ax.text(0,.65,'Blue blocks: logical responsibilities   •   Green arrows: directed computational signals',fontsize=10)
     ax.text(0,.28,'Connections are not physical power bonds. Plant integration and actuator lag execute in the optional Python runner.',fontsize=9)
-    fig.savefig(output,metadata={'Date':None})
-    fig.savefig(output.with_suffix('.png'),dpi=120)
-    plt.close(fig)
+    save_figure(fig, output)

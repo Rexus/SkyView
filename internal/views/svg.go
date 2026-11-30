@@ -1,10 +1,19 @@
 package views
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/Rexus/SkyView/internal/sysml"
+)
 
 // Render uses the same native card drawing as the interactive diagram.
 func Render(source string, view View) ([]byte, error) {
-	return renderPresentation(source, view)
+	return RenderModel(source, view, sysml.Parse(source))
+}
+
+func RenderModel(source string, view View, model *sysml.Model) ([]byte, error) {
+	drawing, _, err := drawPresentation(source, view, model)
+	return drawing, err
 }
 
 func wrap(s string, width int) []string {

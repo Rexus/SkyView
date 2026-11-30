@@ -57,6 +57,18 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 	var err error
 	if local, ok := s.localProjects[id]; ok {
 		root, info = local.root, local.info
+	} else if example, ok := bundledProject(id); ok {
+		child := s.projectServers[id]
+		if child == nil {
+			content, openErr := examples.Open(example.Origin.Example)
+			if openErr != nil {
+				return nil, example, openErr
+			}
+			child = &Server{example: content, defaultView: example.DefaultView, recursive: true,
+				native: s.native, standardProfiles: s.standardProfiles}
+			s.projectServers[id] = child
+		}
+		return child, example, nil
 	} else {
 		info, err = projects.Read(s.projectRoot(), id)
 		if err != nil {
@@ -83,11 +95,17 @@ func (s *Server) registerProjectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/upload", s.handleUploadProject)
 	mux.HandleFunc("POST /api/projects/git", s.handleGitProject)
 	mux.HandleFunc("GET /api/projects/{project}/export", s.handleExportProject)
+	mux.HandleFunc("GET /api/projects/{project}/tree", s.handleProjectTree)
+	mux.HandleFunc("GET /api/projects/{project}/artifact", s.handleProjectArtifact)
 	for _, method := range []string{"GET", "PUT"} {
 		mux.HandleFunc(method+" /api/projects/{project}/palette", func(w http.ResponseWriter, r *http.Request) {
 			project, _, err := s.project(r.PathValue("project"))
 			if err != nil {
 				writeError(w, 404, err.Error(), nil)
+				return
+			}
+			if project.example != nil && r.Method != http.MethodGet {
+				writeError(w, 403, "This example is read-only. Duplicate it to make changes.", nil)
 				return
 			}
 			project.handlePalette(w, r)
@@ -109,6 +127,7 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		list = append(list, local.info)
 	}
 	list = append(list, projects.Info{ID: "workspace", Manifest: projects.Manifest{Version: 1, Name: "Workspace files", Origin: projects.Origin{Kind: "legacy"}}})
+	list = append(list, bundledProjects()...)
 	workspaces, err := s.listWorkspaces()
 	if err != nil {
 		writeError(w, 500, err.Error(), nil)
@@ -226,7 +245,16 @@ func (s *Server) handleExportProject(w http.ResponseWriter, r *http.Request) {
 	}
 	project.mu.Lock()
 	defer project.mu.Unlock()
-	data, err := projects.Export(project.workspace, info, project.recursive)
+	var data []byte
+	if project.example != nil {
+		var files map[string][]byte
+		files, err = examples.Files(info.Origin.Example)
+		if err == nil {
+			data, err = projects.Pack(files)
+		}
+	} else {
+		data, err = projects.Export(project.workspace, info, project.recursive)
+	}
 	if err != nil {
 		writeError(w, 400, err.Error(), nil)
 		return

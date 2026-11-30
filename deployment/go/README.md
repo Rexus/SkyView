@@ -15,7 +15,7 @@ From the repository root:
 go run ./cmd/skyview -addr 127.0.0.1:8081
 ```
 
-Open [SkyView](http://127.0.0.1:8081). Use **Projects → Examples** to start an editable example, then
+Open [SkyView](http://127.0.0.1:8081). Choose the **Examples** workspace to browse bundled projects, then
 open Grid, Diagram, Requirements or Code. Stop the server with Ctrl+C.
 See [projects](../../docs/projects.md) for ZIP uploads, repository snapshots and local folders.
 

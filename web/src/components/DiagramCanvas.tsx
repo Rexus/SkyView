@@ -21,6 +21,8 @@ function BoundaryNode({ data, selected }: NodeProps) {
 const nodeTypes = { sysml: SysmlNode, note: NoteNode, boundary: BoundaryNode }
 const edgeTypes = { relationship: RelationshipEdge }
 const overviewMapKey = 'skyview-overview-map'
+const minZoom = .0001
+const maxZoom = 2.5
 const reducesMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 
 function boundsEqual(a: Rect, b: Rect) {
@@ -266,6 +268,19 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
       onInit={flow => { instance.current = flow; props.onInit?.(flow) }}
       onPaneClick={event => { props.onPaneClick?.(event); onClearSelection?.() }}
       onNodeClick={hand ? undefined : props.onNodeClick} onEdgeClick={hand ? undefined : props.onEdgeClick}
+      onNodeDoubleClick={hand ? undefined : props.onNodeDoubleClick}
+      zoomOnDoubleClick={false}
+      onDoubleClick={event => {
+        const flow = instance.current
+        if (!flow || !(event.target as Element).classList?.contains('react-flow__pane')) return
+        const { x, y, zoom } = flow.getViewport()
+        const nextZoom = Math.max(minZoom, Math.min(maxZoom, zoom * (event.shiftKey ? .5 : 2)))
+        if (nextZoom === zoom) return
+        const anchor = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false })
+        const scaleChange = zoom - nextZoom
+        void flow.setViewport({ x: x + anchor.x * scaleChange, y: y + anchor.y * scaleChange, zoom: nextZoom },
+          { duration: reducesMotion() ? 0 : 160 })
+      }}
       onNodeDragStart={(event, node, dragged) => {
         drag.current = { initial: (dragged.length ? dragged : [node]).map(item => ({
           id: item.id, type: 'position', position: { ...item.position }, dragging: false,
@@ -293,7 +308,7 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
       onConnect={connection => { if (!connectionCancelled.current) props.onConnect?.(connection) }}
       panOnDrag={hand ? true : [1, 2]} elementsSelectable={!hand}
       nodeTypes={nodeTypes} edgeTypes={edgeTypes}
-      minZoom={.0001} maxZoom={2.5} proOptions={{ hideAttribution: true }} deleteKeyCode={null}
+      minZoom={minZoom} maxZoom={maxZoom} proOptions={{ hideAttribution: true }} deleteKeyCode={null}
       defaultEdgeOptions={{ type: 'smoothstep' }}>
       <Background variant={BackgroundVariant.Lines} gap={40} lineWidth={.65} color="var(--grid-line)" />
       {!!guides.length && <ViewportPortal><svg className="placement-guides" aria-hidden="true">

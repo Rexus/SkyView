@@ -1,6 +1,6 @@
 # Inspection drone
 
-Open [the native model](models/InspectionDrone.sysml) or create a copy from **Projects → Examples**.
+Open [the native model](models/InspectionDrone.sysml) or choose **Inspection drone** in the **Examples** workspace, then **Project actions → Duplicate project**.
 The model covers connected subsystems, requirements, mission behavior and planned verification.
 
 The [example guide](../../docs/drone-example.md) explains the model and shows the mission sequence.

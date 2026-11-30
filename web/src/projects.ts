@@ -1,11 +1,12 @@
 export type ProjectInfo = {
   id: string
+  readOnly?: boolean
   version: number
   workspaceId?: string
   name: string
   origin: { kind: string; repository?: string; ref?: string; commit?: string; directory?: string; example?: string }
 }
-export type WorkspaceInfo = { id: string; name: string }
+export type WorkspaceInfo = { id: string; name: string; readOnly?: boolean }
 export type ExampleInfo = { id: string; name: string; description?: string }
 
 export async function projectRequest<T>(path: string, init?: RequestInit): Promise<T> {
