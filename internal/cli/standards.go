@@ -20,7 +20,7 @@ func runStandards(args []string, out, errOut io.Writer) error {
 	f.SetOutput(errOut)
 	home := f.String("toolchain", standards.DefaultHome(), "installed pinned SysML toolchain directory")
 	cache := f.String("cache", filepath.Join(filepath.Dir(standards.DefaultHome()), "downloads"), "download cache (setup only)")
-	java := f.String("java", "java", "JDK 21+ java executable")
+	java := f.String("java", os.Getenv("SKYVIEW_SYSML_JAVA"), "JDK 21+ java executable")
 	project := f.String("project-dir", "", "project directory containing SysML/KerML files (lint)")
 	timeout := f.Duration("timeout", 120*time.Second, "maximum native check duration per project (lint)")
 	repository := f.Bool("repository", false, "run the repository model and validator acceptance gate")

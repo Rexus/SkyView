@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -57,6 +58,15 @@ type Runner struct {
 func NewRunner(home, java string) *Runner {
 	if java == "" {
 		java = "java"
+		if javaHome := os.Getenv("JAVA_HOME"); javaHome != "" {
+			name := "java"
+			if runtime.GOOS == "windows" {
+				name += ".exe"
+			}
+			if executable, err := exec.LookPath(filepath.Join(javaHome, "bin", name)); err == nil {
+				java = executable
+			}
+		}
 	}
 	return &Runner{Home: home, Java: java, Timeout: 120 * time.Second, active: make(chan struct{}, 1), release: Pinned()}
 }

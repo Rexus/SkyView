@@ -28,23 +28,31 @@ For a push that includes a README screenshot refresh, use the bundled example in
 Capture the build you are pushing and record its date, app version and revision in the caption.
 Follow the [drone screenshot steps](docs/drone-example.md#readme-screenshot).
 
-## Report a bug
+## Track bugs and ideas
 
 Use the [security policy](SECURITY.md) for a suspected vulnerability.
-Use the [issue chooser](https://github.com/Rexus/SkyView/issues/new/choose) for an ordinary bug.
+Search [GitHub Issues](https://github.com/Rexus/SkyView/issues) before choosing **Report a bug** or
+**Suggest an improvement** through the [issue chooser](https://github.com/Rexus/SkyView/issues/new/choose).
 
 Select the app version in the footer and choose **Copy build report**. Include it with the steps to reproduce,
 the expected result and a project ZIP or minimal model if you can share it. The report includes the build,
 deployment mode, SysML checker identity and selected model revision. Review any project data separately
 before attaching it. From a terminal use `skyview version -json` to identify the executable.
 
+Maintainers use the release milestone for issues selected for the next release. Reproducible regressions
+and small fixes with clear verification are good candidates. Leave broader work in the open backlog.
+In a PR targeting `main`, write `Fixes #123` to close an issue on merge, or `Refs #123` for partial work.
+Include the verification that covers the issue.
+
 ## Version and release workflow
 
-Choose a branch name that describes the expected release. A `codex/` prefix works with each rule.
+Use short branch names such as `feat/diagram-tabs`, `fix/zoom` or `docs/setup`. The release workflow
+still recognizes existing branch names with a `codex/` prefix. **Check and build** runs on pushes to
+`feat/*`, `fix/*`, `docs/*` and `release/*`, and on pull requests regardless of the branch name.
 
 | Branch example | Result from `v0.2.0` |
 | --- | --- |
-| `feature/split-view` or `codex/feat/split-view` | Minor release `v0.3.0` |
+| `feat/split-view` | Minor release `v0.3.0` |
 | `fix/diagram-fit`, `bug/diagram-fit`, `bugfix/diagram-fit` or `hotfix/diagram-fit` | Patch release `v0.2.1` |
 | `v1.0` or `release/v1.0.0` | Exact release `v1.0.0` |
 | `release/v1.0.0-beta.1` | Exact prerelease `v1.0.0-beta.1` |

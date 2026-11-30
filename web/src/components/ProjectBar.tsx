@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { Plus, Upload, GitBranch, Download, Boxes, CircleCheck, Copy, Lock, Settings2, Trash2, X } from 'lucide-react'
 import { PROJECT_ID, WORKSPACE_ID } from '../api'
@@ -34,7 +34,8 @@ function CatalogControls({ kind, onAdd, addDisabled, menu, children }: {
   </div>
 }
 
-export default function ProjectBar({ sourceDirty, saving, workspaceHost, projectStandards, onValidateProject }: {
+export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, workspaceHost, projectStandards, onValidateProject }: {
+  ref?: Ref<{ openSettings: () => void }>
   sourceDirty: boolean
   saving: boolean
   workspaceHost?: HTMLElement | null
@@ -135,6 +136,7 @@ export default function ProjectBar({ sourceDirty, saving, workspaceHost, project
     setDestination(next === 'duplicateExample' ? defaultWorkspace.id : workspaceId)
     setDialog(next)
   }
+  useImperativeHandle(settingsRef, () => ({ openSettings: () => openDialog('projectSettings') }))
   const submitSettings = async (event: FormEvent) => {
     event.preventDefault()
     if (busy || saving) return

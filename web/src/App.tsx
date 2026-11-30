@@ -164,6 +164,9 @@ function requirementsCount(file: FileResponse | null): number {
 export default function App() {
   const { about, unavailable: aboutUnavailable } = useAbout()
   const [standards, setStandards] = useState<StandardsIdentity | null>()
+  const projectSettings = useRef<{ openSettings: () => void }>(null)
+  const standardsProblem = standards === null ? 'Could not read the checker status. Check the SkyView server connection.'
+    : standards?.state === 'unavailable' ? standards.error || 'Check the standards installation on the SkyView host.' : undefined
   const [waitForReferences, setWaitForReferences] = useState(() => localStorage.getItem('skyview-wait-for-reference-index') === 'true')
   useEffect(() => { localStorage.setItem('skyview-wait-for-reference-index', String(waitForReferences)) }, [waitForReferences])
   const [referenceDocument, setReferenceDocument] = useState<SourceLocation>()
@@ -1431,6 +1434,19 @@ export default function App() {
         onShowDiagnostic={showDiagnosticInSource}
       />
 
+      {standardsProblem && <div className="standards-notice">
+        <div role="alert">
+          <TriangleAlert size={15} aria-hidden="true" />
+          <strong>SysML checker unavailable</strong>
+          <span>{standardsProblem}</span>
+        </div>
+        <button type="button" className="btn btn-xs" onClick={() => {
+          openPanel('projects')
+          setSidebarVisible(true)
+          projectSettings.current?.openSettings()
+        }}>Project settings</button>
+      </div>}
+
       <div className="shell">
         <WorkbenchSidebar
           hidden={!sidebarVisible} canDragElements={!EXAMPLE_PROJECT && diagramVisible && showsDiagram(tab)} panel={sidebarTab} onPanel={openPanel}
@@ -1450,7 +1466,7 @@ export default function App() {
           colourSettings={EXAMPLE_PROJECT ? <p className="panel-help">Duplicate this example to edit project colours.</p> : palette ? <KeywordPalette palette={palette} onSave={setPalette} onPreview={setPaletteDraft} onDirtyChange={setPaletteDirty} /> :
             paletteError ? <p className="panel-help" role="alert">{paletteError}</p> :
               PROJECT_ID ? <p className="panel-help">Loading project colours…</p> : null}
-          projectBar={<ProjectBar sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost}
+          projectBar={<ProjectBar ref={projectSettings} sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost}
             onValidateProject={file ? () => setModal({ type: 'project-validation', name: file.name }) : undefined}
             projectStandards={<ProjectStandards projectId={PROJECT_ID} sourceBusy={EXAMPLE_PROJECT || sourceDirty || saving} onIdentity={setStandards}
               onSwitch={() => { setReferenceDocument(undefined); setReferenceSelection(undefined) }} />} />}

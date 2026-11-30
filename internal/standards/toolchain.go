@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -135,8 +136,11 @@ func Verify(home string) error {
 }
 func verifyRelease(home string, r Release) error {
 	data, e := os.ReadFile(filepath.Join(home, "release.json"))
+	if errors.Is(e, os.ErrNotExist) {
+		return fmt.Errorf("SysML standards bundle %s is missing from %s. Run skyview standards-setup on the SkyView host", r.Version, home)
+	}
 	if e != nil {
-		return fmt.Errorf("official release manifest unavailable: %w (run skyview standards-setup)", e)
+		return fmt.Errorf("cannot read the SysML release manifest: %w", e)
 	}
 	var installed Release
 	if json.Unmarshal(data, &installed) != nil || releaseIdentity(installed) != releaseIdentity(r) {

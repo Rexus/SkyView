@@ -199,11 +199,16 @@ func TestBundledExamplesAreIndependent(t *testing.T) {
 
 func TestBundledWorkspaceTreeAndCopy(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("SKYVIEW_SYSML_HOME", filepath.Join(root, "uninstalled-toolchain"))
 	api := New(root).Handler()
 	const bundled = "/api/projects/example-inverted-pendulum"
 	const system = "models/InvertedPendulum.sysml"
 	const control = "models/control/PendulumControl.sysml"
 	const script = "simulation/dynamics.py"
+	identity := projectCall(t, api, "GET", bundled+"/standards", nil, 200).Body.String()
+	if !strings.Contains(identity, `"state":"unavailable"`) || !strings.Contains(identity, "skyview standards-setup") {
+		t.Fatalf("missing a first-run recovery action: %s", identity)
+	}
 	modelURL := bundled + "/files/" + url.PathEscape(system)
 	var listing struct {
 		DefaultView *projects.DefaultView `json:"defaultView"`
@@ -231,6 +236,59 @@ func TestBundledWorkspaceTreeAndCopy(t *testing.T) {
 	if bytes.Count(drawing.Body.Bytes(), []byte(`data-kind="connection"`)) != 7 {
 		t.Fatal("control diagram lost a native connection")
 	}
+	t.Run("vertical control connections clear cards without detours", func(t *testing.T) {
+		var file FileResponse
+		source := projectCall(t, api, "GET", controlURL, nil, 200)
+		if err := json.Unmarshal(source.Body.Bytes(), &file); err != nil {
+			t.Fatal(err)
+		}
+		config := projectCall(t, api, "GET", controlURL+"/views", nil, 200)
+		request := httptest.NewRequest("POST", controlURL+"/views/preview?format=scene&view=control-loop", config.Body)
+		request.Header.Set("If-Match", file.Revision)
+		response := httptest.NewRecorder()
+		api.ServeHTTP(response, request)
+		if response.Code != 200 {
+			t.Fatalf("scene preview failed: %s", response.Body)
+		}
+		var scene views.Scene
+		if err := json.Unmarshal(response.Body.Bytes(), &scene); err != nil {
+			t.Fatal(err)
+		}
+		nodes := map[string]views.SceneNode{}
+		for _, node := range scene.Nodes {
+			nodes[node.Key] = node
+		}
+		for relation, ports := range map[string][2]string{
+			"externalForce": {"force", "disturbance"},
+			"trueState":     {"motion", "motion"},
+		} {
+			found := false
+			for _, edge := range scene.Edges {
+				if edge.Key != "PendulumControl::ControlLoop::"+relation {
+					continue
+				}
+				found = true
+				path := edge.Points
+				if len(path) != 4 || path[0][1] != path[1][1] || path[1][0] != path[2][0] ||
+					path[2][1] != path[3][1] || path[1][1] >= path[2][1] {
+					t.Fatalf("%s needs just two bends and one descending leg: %v", relation, path)
+				}
+				for i, node := range []views.SceneNode{nodes[edge.From], nodes[edge.To]} {
+					anchor := path[3*i]
+					atPort := false
+					for _, port := range node.Ports {
+						atPort = atPort || port.Name == ports[i] && anchor == [2]float64{node.X + node.Width, node.Y + port.Y}
+					}
+					if !atPort || path[1][0] < node.X+node.Width+12 {
+						t.Errorf("%s misses %s or its 12-pixel clearance: %v", relation, ports[i], path)
+					}
+				}
+			}
+			if !found {
+				t.Errorf("missing connection %s", relation)
+			}
+		}
+	})
 	projectCall(t, api, "DELETE", "/api/workspaces/examples", nil, 403)
 	projectCall(t, api, "DELETE", bundled, nil, 403)
 	projectCall(t, api, "PUT", modelURL, map[string]string{"content": "package Changed;"}, 403)

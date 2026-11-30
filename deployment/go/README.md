@@ -43,6 +43,18 @@ For a build that checks for a newer published OMG release and bundles the local 
 or `SYSML_CHANNEL=locked` for the recorded release. See [build channels](../../docs/standards.md#build-channels).
 Raw `go build` uses the current lock and leaves native-check setup separate.
 
+On a clean checkout, install JDK 21 or later and run these commands from the same account that
+starts SkyView. The checker uses the JDK in `JAVA_HOME` when available, or Java on your PATH.
+
+```sh
+go run ./cmd/skyview standards-setup
+go run ./cmd/skyview standards-info
+```
+
+Restart SkyView after changing Java settings. If it reports **SysML checker unavailable**,
+open **Project settings** from the warning to see the cause. The workbench can still open and
+display project files while you set up the checker.
+
 Keep `LICENSE`, `CREDITS.md` and `THIRD_PARTY_NOTICES.md` with copies of the executable.
 See [Development](../../README.md#development) before changing or rebuilding the interface.
 

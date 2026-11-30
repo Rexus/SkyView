@@ -2,7 +2,7 @@ name: Check and build
 
 on:
   push:
-    branches: [main, "codex/**"]
+    branches: [main, "feat/**", "fix/**", "docs/**", "release/**", "codex/**"]
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
   workflow_call:
