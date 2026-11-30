@@ -9,7 +9,7 @@
 
 [![Check and build](https://img.shields.io/github/actions/workflow/status/Rexus/SkyView/check.yml?branch=main&label=checks&logo=github)](https://github.com/Rexus/SkyView/actions/workflows/check.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0891b2?logo=opensourceinitiative&logoColor=white)](LICENSE)
-[![Go 1.24+](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Go 1.25+](https://img.shields.io/badge/Go-1.25%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![React 19](https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white)](web/package.json)
 
 **[Quick start](#quick-start) · [Examples](examples/) · [Documentation](#documentation) · [Contribute](#contributing) · [Issues](https://github.com/Rexus/SkyView/issues)**
@@ -66,7 +66,7 @@ separately. Reliable preservation of arbitrary SysML models across edits remains
 
 ## Quick start
 
-Install Go 1.24 or later. From the repository root, run:
+Install Go 1.25 or later. From the repository root, run:
 
 ```sh
 go run ./cmd/skyview -addr 127.0.0.1:8081

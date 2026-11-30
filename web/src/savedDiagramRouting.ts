@@ -30,8 +30,8 @@ export function editSavedConnector(view: SharedView, key: string, points: Point[
  const parents = endpointParents(view, edge.from, edge.to)
  const obstacles = view.nodes.filter(node => !parents.has(node.element))
  const from = view.nodes.find(node => node.element === edge.from), to = view.nodes.find(node => node.element === edge.to)
- if ((!view.presentation && points.length > 20) || !clearConnector(points, obstacles) ||
-     !from || !to || !attachmentSide(points[0], from) || !attachmentSide(points.at(-1)!, to)) {
+ if (!from || !to || (!view.presentation && points.length > 20) || !clearConnector(points, obstacles, [from, to]) ||
+     !attachmentSide(points[0], from) || !attachmentSide(points.at(-1)!, to)) {
   throw new Error('The connector must stay clear of diagram boxes.')
  }
  const next = structuredClone(view)
@@ -79,12 +79,12 @@ export function routeEdges(view: SharedView, previous?: SharedView, improve = fa
   const ancestors = new Set([...fromParents, ...toParents])
   const obstacles = view.nodes.filter(n => !ancestors.has(n.element))
   const lockedInterior = [...fromParents].some(id => toParents.has(id) && interiorLocked(boxes.get(id)?.layout))
-  const clear = clearConnector(edge.points, obstacles)
+  const clear = clearConnector(edge.points, obstacles, [a, b])
   // Preserve translated interior geometry. A moved unrelated obstacle can still
   // require rerouting an unlocked edge whose endpoints did not move.
   const sameTranslation = oa && ob && a.width === oa.width && a.height === oa.height &&
    b.width === ob.width && b.height === ob.height && a.x - oa.x === b.x - ob.x && a.y - oa.y === b.y - ob.y
-  const preserve = edge.points.length >= 2 && sameTranslation && (lockedInterior || (clear && !improve))
+  const preserve = edge.points.length >= 2 && sameTranslation && (lockedInterior || (clear && (!improve || edge.routeMoved)))
   return { edge, a, b, ancestors, obstacles, preserve }
  })
  const preserved = geometry.filter(item => item.preserve).map(item => item.edge.points)
@@ -125,7 +125,7 @@ function routeWithApproach(a: RouteBox, b: RouteBox, obstacles: RouteBox[], occu
   return [...alignConnectorEnds(source, target, used), { source, target }]
  })
  const pairs = ends.map(({ source, target }) => ({ source: source.points, target: target.points }))
- const best = bestConnector(pairs, obstacles, bounds, occupied)
+ const best = bestConnector(pairs, obstacles, bounds, occupied, [a, b])
  if (best) return best.points
  throw new Error('No clear connector route. Move the boxes farther apart.')
 }

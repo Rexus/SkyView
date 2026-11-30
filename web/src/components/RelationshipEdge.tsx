@@ -10,7 +10,7 @@ import ConnectorLabel from './ConnectorLabel'
 type Point = [number, number]
 type RelationshipGeometry = {
   kind: string; points?: Point[]; editPoints?: Point[]; labelPosition?: Point; anchors?: [Point, Point]; gaps?: Point[]; labelLeader?: RouteSegment
-  labelMoved?: boolean; onRouteChange?: ChangeConnectorRoute; onLabelChange?: ChangeConnectorLabel
+  labelMoved?: boolean; unrouted?: boolean; onRouteChange?: ChangeConnectorRoute; onLabelChange?: ChangeConnectorLabel
   movableAttachments?: { source: boolean; target: boolean }
 }
 
@@ -30,6 +30,7 @@ export default function RelationshipEdge(props: EdgeProps) {
     if (!props.selected) { drag.current = undefined; setPreview(undefined) }
   }, [props.selected])
   const geometry = props.data as RelationshipGeometry
+  if (geometry.unrouted) return null
   const [automaticPath, labelX, labelY] = getSmoothStepPath({ ...props, borderRadius: 0 })
   const drawing = geometry.points
   const points = geometry.editPoints ?? drawing
@@ -37,6 +38,7 @@ export default function RelationshipEdge(props: EdgeProps) {
     point && Math.abs(point[0] - x) <= 10 && Math.abs(point[1] - y) <= 10
   const useRoute = points && points.length >= 2 && (!geometry.anchors ||
     (matches(geometry.anchors[0], props.sourceX, props.sourceY) && matches(geometry.anchors[1], props.targetX, props.targetY)))
+  if (geometry.anchors && !useRoute) return null
   const gaps = useRoute && !preview ? geometry.gaps : undefined
   const maskBounds = gaps?.length && drawing ? pathBounds(drawing) : undefined
   const display = useRoute ? preview ?? drawing : undefined

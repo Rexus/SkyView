@@ -24,8 +24,8 @@ func (s *Server) viewDraftPath(name string) (string, error) {
 	return s.statePath(filepath.Join(s.workspace, ".skyview", "view-drafts", strings.TrimSuffix(name, ".sysml")+".json"))
 }
 
-func viewRevision(path string) (string, error) {
-	raw, err := os.ReadFile(path)
+func (s *Server) viewRevision(path string) (string, error) {
+	raw, err := s.readWorkspaceFile(path, maxLayoutSize+128)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
@@ -35,8 +35,8 @@ func viewRevision(path string) (string, error) {
 	return revisionOf(string(raw)), nil
 }
 
-func readViewDraft(path, base string) (*viewDraft, string, error) {
-	raw, err := os.ReadFile(path)
+func (s *Server) readViewDraft(path, base string) (*viewDraft, string, error) {
+	raw, err := s.readWorkspaceFile(path, maxLayoutSize+128)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, "", nil
 	}
@@ -76,12 +76,12 @@ func (s *Server) handleViewDraft(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, err.Error(), nil)
 		return
 	}
-	base, err := viewRevision(savedPath)
+	base, err := s.viewRevision(savedPath)
 	if err != nil {
 		writeError(w, 500, "could not read the saved view revision", nil)
 		return
 	}
-	draft, revision, err := readViewDraft(path, base)
+	draft, revision, err := s.readViewDraft(path, base)
 	if err != nil {
 		writeError(w, 500, "could not read the diagram autosave", nil)
 		return
@@ -101,7 +101,7 @@ func (s *Server) handleViewDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodDelete {
-		if err = os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err = s.removeWorkspacePath(path, false); err != nil && !errors.Is(err, os.ErrNotExist) {
 			writeError(w, 500, "could not remove the diagram autosave", nil)
 			return
 		}
@@ -131,7 +131,7 @@ func (s *Server) handleViewDraft(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, err := json.Marshal(viewDraft{Base: base, Config: body})
 	if err == nil {
-		err = atomicWrite(path, raw)
+		err = s.writeWorkspaceFile(path, raw)
 	}
 	if err != nil {
 		writeError(w, 500, "could not write the diagram autosave", nil)
@@ -146,12 +146,12 @@ func (s *Server) clearPublishedViewDraft(name, base string, body []byte) {
 	if err != nil {
 		return
 	}
-	draft, _, err := readViewDraft(path, base)
+	draft, _, err := s.readViewDraft(path, base)
 	if err != nil || draft == nil {
 		return
 	}
 	var compact bytes.Buffer
 	if json.Compact(&compact, body) == nil && bytes.Equal(compact.Bytes(), draft.Config) {
-		_ = os.Remove(path)
+		_ = s.removeWorkspacePath(path, false)
 	}
 }

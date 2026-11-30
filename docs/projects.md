@@ -137,6 +137,7 @@ The versioned example sources now live under [`examples/`](../examples/) and are
 
 - ZIPs: 64 MiB compressed and selected expanded content, 16 MiB per file, 4,000 archive entries.
   At least one visible `.sysml` model is required; its text must be UTF-8. Binary supporting files are allowed.
+- SkyView confines project file operations and import staging to their selected directories.
 - Imports reject traversal, absolute paths, symlinks, special files, reserved Windows names and
   duplicate/case-colliding paths. A failed import publishes no partial project. Imported files are data;
   SkyView does not run them. Local folders are trusted operator inputs; concurrent external filesystem

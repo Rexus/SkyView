@@ -495,3 +495,20 @@ test('the adjacent relationship routes straight and the long branch clears the i
   boxes.get('a'), boxes.get('c'), 'source', [260, 87.5], [...boxes.values()], segments(short.data.points))
  assert.deepEqual(changed, long.data.points)
 })
+
+test('the model and saved layouts route around a blocker that exceeds the local search bounds', () => {
+ const source = { x: 40, y: 100, width: 80, height: 70 }
+ const target = { x: 290, y: 100, width: 80, height: 70 }
+ const blocker = { x: 170, y: -140, width: 80, height: 500 }
+ const cards = [source, target, blocker]
+ const geometry = new Map(cards.map((box, i) => [['source', 'target', 'blocker'][i], { ...box, glyph: { ports: [] } }]))
+ const [edge] = routeModelEdges([{ id: 'link', source: 'source', target: 'target' }], geometry)
+ const view = { origin: [-100, -190], width: 540, height: 600, nodes: cards.map((box, i) =>
+  ({ ...box, element: ['source', 'target', 'blocker'][i] })), boundaries: [],
+  edges: [{ element: 'link', from: 'source', to: 'target', points: [], label: [0, 0] }] }
+ routeEdges(view)
+ for (const points of [edge.data.points, view.edges[0].points]) {
+  assert.ok(clearConnector(points, cards, [source, target]))
+  assert.ok(points.length <= 6, 'unnecessary bends around a single obstacle')
+ }
+})

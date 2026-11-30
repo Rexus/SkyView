@@ -401,6 +401,9 @@ export default function CustomViews({ readOnly, split, historyControls, properti
   </div>}
 
   {view && !layoutReady && !error && <p className="shared-render-status" role="status">Updating preview…</p>}
+  {currentScene?.edges.some(edge => edge.unrouted) && <p className="shared-render-status" role="status">
+    No clear route was found for some connectors. Try moving the boxes apart.
+  </p>}
   {error && <p role="alert" className="shared-error">{error}</p>}
   <div className="shared-workbench">
    {view && scene && previewView?.id === selected && <DiagramCanvas onElementsInView={onElementsInView} nodesDraggable={!readOnly} nodesConnectable={!readOnly} onConnectorRouteChange={readOnly ? undefined : rerouteConnector} onConnectorLabelChange={readOnly ? undefined : moveConnectorLabel} includeRoutes elementDrop={readOnly ? undefined : { file: file.name, place: placeElement }} split={split} key={selected} frameTitle={previewView.title} fitRevision={fitRevision} nodes={graph.nodes} edges={graph.edges} onNodesChange={graph.onNodesChange} onEdgesChange={graph.onEdgesChange}

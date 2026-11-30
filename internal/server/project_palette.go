@@ -83,7 +83,7 @@ func (s *Server) handlePalette(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data = append(data, '\n')
-	if err = atomicWrite(path, data); err != nil {
+	if err = s.writeWorkspaceFile(path, data); err != nil {
 		writeError(w, 500, err.Error(), nil)
 		return
 	}

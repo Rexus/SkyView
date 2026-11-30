@@ -52,12 +52,14 @@ function inflate({ x, y, width, height }: RouteBox): RouteBox {
     width: width + 2 * connectorClearance, height: height + 2 * connectorClearance }
 }
 
-export function clearConnector(points: Point[], boxes: RouteBox[]) {
+type EndpointBoxes = readonly [RouteBox, RouteBox]
+
+export function clearConnector(points: Point[], boxes: RouteBox[], ends?: EndpointBoxes) {
   return points.length >= 2 && points.length <= 40 &&
     points.every(point => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)) &&
     segments(points).every(([a, b], i) => boxes.every(box => {
-      const departure = i === 0 && approachesBox(a, b, box)
-      const arrival = i === points.length - 2 && approachesBox(b, a, box)
+      const departure = i === 0 && (!ends || ends[0] === box) && approachesBox(a, b, box)
+      const arrival = i === points.length - 2 && (!ends || ends[1] === box) && approachesBox(b, a, box)
       return !segmentHitsBox(a, b, departure || arrival ? box : inflate(box))
     }))
 }
@@ -226,13 +228,13 @@ export function shiftConnectorSegment(
       for (const pair of [centered, requested]) {
         if (!pair || Math.abs(pair.source.points[0][axis] - lane) > tolerance) continue
         const direct = [pair.source.points[0], pair.target.points[0]]
-        if (clearConnector(direct, obstacles)) return { points: direct, aligned: direct[0], straight: true }
+        if (clearConnector(direct, obstacles, [source, target])) return { points: direct, aligned: direct[0], straight: true }
       }
     }
   }
   const snapped = snapConnectorSegment(points, index, offset, tolerance)
   const edited = slideSegment(points, index, snapped.offset)
-  return clearConnector(edited, obstacles) ? { points: edited, aligned: snapped.aligned, offset: snapped.offset } : { points }
+  return clearConnector(edited, obstacles, [source, target]) ? { points: edited, aligned: snapped.aligned, offset: snapped.offset } : { points }
 }
 
 export function routingBounds(a: RouteBox, b: RouteBox): RouteBox {
@@ -243,9 +245,11 @@ export function routingBounds(a: RouteBox, b: RouteBox): RouteBox {
 }
 
 export function bestConnector<T extends { source: Point[]; target: Point[] }>(
-  pairs: T[], boxes: RouteBox[], bounds: RouteBox, occupied: RouteSegment[],
+  pairs: T[], boxes: RouteBox[], bounds: RouteBox, occupied: RouteSegment[], ends?: EndpointBoxes,
 ) {
-  const clearance = connectorObstacles(boxes)
+  const intersectsBounds = (box: RouteBox) => box.x < bounds.x + bounds.width && box.x + box.width > bounds.x &&
+    box.y < bounds.y + bounds.height && box.y + box.height > bounds.y
+  let clearance = connectorObstacles(boxes).filter(intersectsBounds)
   let best: { pair: T; points: Point[]; cost: number; overlap: number } | undefined
   const hasSeparateLane = () => best?.overlap === 0
   const consider = (pair: T, points: Point[]) => {
@@ -261,7 +265,7 @@ export function bestConnector<T extends { source: Point[]; target: Point[] }>(
     const axis = a[0] === b[0] ? 0 : a[1] === b[1] ? 1 : undefined
     if (axis !== undefined && source.every(point => point[axis] === a[axis]) && target.every(point => point[axis] === a[axis])) {
       const other = 1 - axis, gap = b[other] - a[other]
-      if ((start[other] - a[other]) * gap > 0 && (b[other] - end[other]) * gap > 0 && clearConnector([a, b], boxes)) {
+      if ((start[other] - a[other]) * gap > 0 && (b[other] - end[other]) * gap > 0 && clearConnector([a, b], boxes, ends)) {
         const cost = consider(pair, [a, b])
         if (cost === Math.abs(gap) || Math.abs(gap) <= Math.abs(start[other] - a[other]) + Math.abs(b[other] - end[other])) return
       }
@@ -270,18 +274,31 @@ export function bestConnector<T extends { source: Point[]; target: Point[] }>(
       const track = samePoint(start, end) ? [start] : routeOrthogonal(start, end, clearance, bounds, occupied, grid)
       const points = compactRoute([...source.slice(0, -1), ...track, ...target.slice(0, -1).reverse()])
       if (points.some(([x, y]) => x < bounds.x || x > bounds.x + bounds.width ||
-          y < bounds.y || y > bounds.y + bounds.height) || !clearConnector(points, boxes)) return
+          y < bounds.y || y > bounds.y + bounds.height) || !clearConnector(points, boxes, ends)) return
       consider(pair, points)
     } catch {
       // Another attachment may have a clear route.
     }
   }
   for (const pair of pairs) tryPair(pair, 0)
-  if (!hasSeparateLane()) {
-    // Search the wider grid only when the quick paths share a track or hit a box.
-    for (const pair of pairs) {
-      tryPair(pair, 4000)
-      if (hasSeparateLane()) break
+  // A cheap path is conclusive only if it meets the distance lower bound.
+  // Search other eligible attachments even after finding a clear detour.
+  for (const pair of pairs) {
+    const [x, y] = pair.source[0], [u, v] = pair.target[0]
+    const minimum = Math.abs(x - u) + Math.abs(y - v)
+    if (!hasSeparateLane() || minimum < best!.cost) tryPair(pair, 4000)
+  }
+  if (!best && clearance.length) {
+    // An unusually large blocker can extend beyond the normal local search.
+    const inset = 24
+    const left = Math.min(bounds.x, ...clearance.map(box => box.x - inset))
+    const top = Math.min(bounds.y, ...clearance.map(box => box.y - inset))
+    const right = Math.max(bounds.x + bounds.width, ...clearance.map(box => box.x + box.width + inset))
+    const bottom = Math.max(bounds.y + bounds.height, ...clearance.map(box => box.y + box.height + inset))
+    if (left !== bounds.x || top !== bounds.y || right !== bounds.x + bounds.width || bottom !== bounds.y + bounds.height) {
+      bounds = { x: left, y: top, width: right - left, height: bottom - top }
+      clearance = connectorObstacles(boxes).filter(intersectsBounds)
+      for (const pair of pairs) tryPair(pair, 4000)
     }
   }
   return best
@@ -296,5 +313,5 @@ export function reattachConnector(
   const start = attachmentSide(a, from), end = attachmentSide(b, to)
   if (!start || !end) return undefined
   return bestConnector([{ source: approachPoint(a, start), target: approachPoint(b, end) }],
-    obstacles, routingBounds(from, to), occupied)?.points
+    obstacles, routingBounds(from, to), occupied, [from, to])?.points
 }

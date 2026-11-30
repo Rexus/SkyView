@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"strings"
 
+	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/sysml"
 )
 
@@ -61,12 +61,12 @@ func (s *Server) handleCreateFile(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	path, pathErr := s.filePath(req.Name)
+	_, pathErr := s.filePath(req.Name)
 	if pathErr != nil {
 		writeError(w, http.StatusBadRequest, pathErr.Error(), nil)
 		return
 	}
-	if _, err := os.Stat(path); err == nil {
+	if _, err := projects.Stat(s.workspace, req.Name); err == nil {
 		writeError(w, http.StatusConflict, "a file with that name already exists", nil)
 		return
 	}

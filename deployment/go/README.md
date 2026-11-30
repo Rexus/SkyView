@@ -6,7 +6,7 @@ Run a single-user workbench locally. Go binds to localhost by default.
 
 ## Go app
 
-Install [Go](https://go.dev/dl/) 1.24 or later. Reopen your terminal after installation so `go` is
+Install [Go](https://go.dev/dl/) 1.25 or later. Reopen your terminal after installation so `go` is
 on its PATH. The checked-in interface lets you start without Node.js or Nix.
 
 From the repository root:

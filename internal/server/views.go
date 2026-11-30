@@ -68,13 +68,13 @@ func (s *Server) handlePutViews(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Header.Get("If-None-Match") == "*" {
-		if _, readErr := os.Stat(p); !os.IsNotExist(readErr) {
+		if _, readErr := projects.Stat(s.workspace, sharedViewFileName(name)); !os.IsNotExist(readErr) {
 			writeError(w, 409, "view changed; reload before saving", nil)
 			return
 		}
 	}
 	if expected := r.Header.Get("If-View-Match"); expected != "" {
-		old, readErr := os.ReadFile(p)
+		old, readErr := s.readWorkspaceFile(p, maxLayoutSize)
 		if readErr != nil || expected != revisionOf(string(old)) {
 			writeError(w, 409, "view changed; reload before saving", nil)
 			return
@@ -87,7 +87,7 @@ func (s *Server) handlePutViews(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err = atomicWrite(p, b); err != nil {
+	if err = s.writeWorkspaceFile(p, b); err != nil {
 		writeError(w, 500, err.Error(), nil)
 		return
 	}

@@ -45,11 +45,16 @@ func exampleReadOperation(route string) bool {
 	return false
 }
 
-func (s *Server) projectFS() fs.FS {
+func (s *Server) walkProject(visit fs.WalkDirFunc) error {
 	if s.example != nil {
-		return s.example
+		return fs.WalkDir(s.example, ".", visit)
 	}
-	return os.DirFS(s.workspace)
+	dir, err := os.OpenRoot(s.workspace)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return fs.WalkDir(dir.FS(), ".", visit)
 }
 
 func (s *Server) openProjectFile(name string) (fs.File, error) {
@@ -101,7 +106,7 @@ func (s *Server) handleProjectTree(w http.ResponseWriter, r *http.Request) {
 	}
 	tree := []entry{}
 	skyviewFiles := map[string]bool{projects.ManifestName: true, views.PaletteName: true}
-	err = fs.WalkDir(project.projectFS(), ".", func(name string, item fs.DirEntry, walkErr error) error {
+	err = project.walkProject(func(name string, item fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}

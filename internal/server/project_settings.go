@@ -74,13 +74,9 @@ func (s *Server) updateProject(w http.ResponseWriter, id string, settings projec
 	// Retain the project directory so removal is recoverable and cannot
 	// invalidate saved history or a file write already in progress.
 	info.Removed = remove
-	path, err := projects.Resolve(s.projectRoot(), id+"/"+projects.ManifestName)
+	data, err := json.MarshalIndent(info.Manifest, "", "  ")
 	if err == nil {
-		var data []byte
-		data, err = json.MarshalIndent(info.Manifest, "", "  ")
-		if err == nil {
-			err = atomicWrite(path, append(data, '\n'))
-		}
+		err = projects.WriteFile(s.projectRoot(), id+"/"+projects.ManifestName, append(data, '\n'), 0o644, 0o755)
 	}
 	if err != nil {
 		writeError(w, 500, err.Error(), nil)

@@ -254,6 +254,14 @@ func TestBundledWorkspaceTreeAndCopy(t *testing.T) {
 		if err := json.Unmarshal(response.Body.Bytes(), &scene); err != nil {
 			t.Fatal(err)
 		}
+		if len(scene.Edges) != 7 {
+			t.Fatalf("expected all seven control connections, got %d", len(scene.Edges))
+		}
+		for _, edge := range scene.Edges {
+			if edge.Unrouted || len(edge.Points) < 2 {
+				t.Errorf("control connection %s is no longer drawable", edge.Key)
+			}
+		}
 		nodes := map[string]views.SceneNode{}
 		for _, node := range scene.Nodes {
 			nodes[node.Key] = node

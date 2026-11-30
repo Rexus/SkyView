@@ -344,3 +344,28 @@ func TestSavedDependencyArrowApproachesTheCardPerpendicularly(t *testing.T) {
 		t.Fatalf("browser and export differ: %v", err)
 	}
 }
+
+func TestSavedConnectorRepairsBlockedPortRoute(t *testing.T) {
+	source := strings.Replace(presentationSource, "  flow", "  part <'C'> blocker : Component;\n  flow", 1)
+	config := presentationFixture()
+	view := config.Views[0]
+	view.Styles = config.Styles
+	view.Nodes = append(view.Nodes, Node{Element: "C", Parent: "zone", X: 305, Y: 150, Width: 85, Height: 130})
+	before := slices.Clone(view.Edges[0].Points)
+	scene, err := BuildScene(source, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edge := scene.Edges[0]
+	obstacles := savedObstacles(view, viewParentIndex(view), edge)
+	if edge.Unrouted || len(edge.Points) != 6 || !clearSavedRoute(edge.Points, obstacles, edge) {
+		t.Fatalf("expected a short orthogonal detour around the blocker: %v", edge.Points)
+	}
+	if !slices.Equal(view.Edges[0].Points, before) {
+		t.Fatal("repair changed the stored connector route")
+	}
+	export, err := Render(source, view)
+	if err != nil || string(export) != scene.SVG {
+		t.Fatalf("browser and exported routes differ: %v", err)
+	}
+}

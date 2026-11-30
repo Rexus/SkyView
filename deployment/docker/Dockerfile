@@ -7,7 +7,7 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build -- --outDir dist
 
-FROM docker.io/library/golang:1.24-alpine AS build
+FROM docker.io/library/golang:1.25-alpine AS build
 RUN apk add --no-cache git ca-certificates
 WORKDIR /src
 COPY go.mod ./

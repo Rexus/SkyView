@@ -34,7 +34,7 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 	var b bytes.Buffer
 	x, y := v.origin()
 	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" data-theme="light" viewBox="%g %g %g %g" role="img" aria-labelledby="title" data-view-id="%s">`+"\n", x, y, v.Width, v.Height, html.EscapeString(v.ID))
-	fmt.Fprintf(&b, "<title id=\"title\">%s</title>\n<metadata>renderer=skyview-svg-8; source-sha256=%x; view-sha256=%x</metadata>\n", html.EscapeString(v.Title), sha256.Sum256([]byte(source)), sha256.Sum256(config))
+	fmt.Fprintf(&b, "<title id=\"title\">%s</title>\n<metadata>renderer=skyview-svg-9; source-sha256=%x; view-sha256=%x</metadata>\n", html.EscapeString(v.Title), sha256.Sum256([]byte(source)), sha256.Sum256(config))
 	b.WriteString("<style>" + RelationshipCSS() + "</style>\n")
 	fmt.Fprintf(&b, "<rect x=\"%g\" y=\"%g\" width=\"%g\" height=\"%g\" fill=\"var(--canvas-surface, #fcfcf9)\"/>\n", x, y, v.Width, v.Height)
 	b.WriteString(`<defs class="diagram-relationship">
@@ -111,10 +111,35 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 		edges = append(edges, SceneEdge{Key: edge.Element, ElementID: e.ID, From: edge.From, To: edge.To, Points: points, Label: label})
 	}
 	fanSavedPorts(edges, v, parents, portGroups)
+	blocked := make([]bool, len(edges))
+	var occupied []routeLeg
+	for i, scene := range edges {
+		obstacles := savedObstacles(v, parents, scene)
+		if clearSavedRoute(scene.Points, obstacles, scene) {
+			occupied = reserveSavedTrack(scene.Points, occupied)
+		} else {
+			blocked[i] = true
+		}
+	}
 	for i, edge := range v.Edges {
 		scene := &edges[i]
 		e := m.Element(scene.ElementID)
 		label, points := scene.Label, scene.Points
+		if blocked[i] {
+			obstacles := savedObstacles(v, parents, *scene)
+			from, to := glyphs[edge.From], glyphs[edge.To]
+			sourcePort := slices.ContainsFunc(from.Ports, func(p ScenePort) bool { return p.ID == e.SourceID })
+			targetPort := slices.ContainsFunc(to.Ports, func(p ScenePort) bool { return p.ID == e.TargetID })
+			points = repairSavedRoute(v, *scene, obstacles, from, to, sourcePort, targetPort, occupied)
+			if len(points) < 2 {
+				scene.Points, scene.EditPoints, scene.Unrouted = [][2]float64{}, nil, true
+				fmt.Fprintf(&b, "<g data-relation=\"%s\" data-kind=\"%s\" data-unrouted=\"true\"><title>%s: no clear connector route</title></g>\n",
+					html.EscapeString(edge.Element), e.Kind, html.EscapeString(e.QName))
+				continue
+			}
+			scene.Points, scene.EditPoints = points, points
+			occupied = reserveSavedTrack(points, occupied)
+		}
 		if (edge.LabelMoved || scene.EditPoints != nil) && label != "" {
 			scene.LabelLeader = connectorLabelLeader(points, edge.Label, label)
 		}

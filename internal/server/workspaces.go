@@ -25,19 +25,10 @@ type workspaceInfo struct {
 // The caller holds catalogMu. Older stores have an implicit default workspace.
 func (s *Server) listWorkspaces() ([]workspaceInfo, error) {
 	list := []workspaceInfo{{ID: defaultWorkspace, Name: "Default workspace"}, {ID: examplesWorkspace, Name: "Examples", ReadOnly: true}}
-	path, err := projects.Resolve(s.workspace, workspaceCatalogPath)
-	if err != nil {
-		return nil, err
-	}
-	f, err := os.Open(path)
+	data, err := projects.ReadFile(s.workspace, workspaceCatalogPath, 128<<10)
 	if errors.Is(err, os.ErrNotExist) {
 		return list, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	data, err := readLimited(f, 128<<10)
 	if err != nil {
 		return nil, err
 	}
@@ -60,15 +51,11 @@ func (s *Server) listWorkspaces() ([]workspaceInfo, error) {
 
 func (s *Server) saveWorkspaces(list []workspaceInfo) error {
 	list = slices.DeleteFunc(slices.Clone(list), func(item workspaceInfo) bool { return item.ID == examplesWorkspace })
-	path, err := projects.Resolve(s.workspace, workspaceCatalogPath)
-	if err != nil {
-		return err
-	}
 	data, err := json.MarshalIndent(list, "", "  ")
 	if err != nil {
 		return err
 	}
-	return atomicWrite(path, append(data, '\n'))
+	return projects.WriteFile(s.workspace, workspaceCatalogPath, append(data, '\n'), 0o644, 0o755)
 }
 
 func (s *Server) handleWorkspaceSettings(w http.ResponseWriter, r *http.Request) {

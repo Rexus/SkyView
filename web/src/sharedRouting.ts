@@ -18,10 +18,10 @@ export function compactRoute(points: Point[]): Point[] {
   while (out.length > 1) {
    const a = out.at(-2)!, b = out.at(-1)!
    const axis = a[0] === b[0] && b[0] === p[0] ? 1 : a[1] === b[1] && b[1] === p[1] ? 0 : -1
-   if (axis === -1 || (a[axis] - b[axis]) * (p[axis] - b[axis]) > 0) break
+   if (axis === -1) break
    out.pop()
   }
-  out.push(p)
+  if (!out.length || !equal(out.at(-1)!, p)) out.push(p)
  }
  return out
 }
@@ -114,7 +114,8 @@ export function routeOrthogonal(
    best = points; bestCost = cost; bestOverlap = overlap
   }
  }
- if (best && bestOverlap === 0 && bestCost <= distance(start, end) + 64) return best
+ const minimum = distance(start, end) + (start[0] !== end[0] && start[1] !== end[1] ? bendCost : 0)
+ if (best && bestOverlap === 0 && bestCost <= minimum) return best
  // Orthogonal visibility grid; graphlib owns shortest-path search. Boundaries are
  // annotations, while unrelated native boxes are obstacles, including containers.
  const right = bounds.x + bounds.width, bottom = bounds.y + bounds.height

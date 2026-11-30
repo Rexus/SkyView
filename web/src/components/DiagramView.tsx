@@ -730,6 +730,9 @@ export default function DiagramView({
       </DiagramToolbar>
 
       {glyphError && <p role="alert">{glyphError}</p>}
+      {layoutLoaded && glyphRevision === file.revision && routedEdges.some(edge => edge.data?.unrouted) && <p className="shared-render-status" role="status">
+        No clear route was found for some connectors. Try moving the boxes apart.
+      </p>}
       <div className="diagram-wrap">
         {nodes.length === 0 ? (
           <div className="empty-state">

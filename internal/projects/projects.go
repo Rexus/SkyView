@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"path"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -62,16 +62,9 @@ func Read(root, id string) (Info, error) {
 	if !ValidID(id) {
 		return Info{}, fmt.Errorf("invalid project ID")
 	}
-	file, err := Resolve(root, id+"/"+ManifestName)
+	data, err := ReadFile(root, id+"/"+ManifestName, 16<<10)
 	if err != nil {
 		return Info{}, err
-	}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return Info{}, err
-	}
-	if len(data) > 16<<10 {
-		return Info{}, fmt.Errorf("project manifest too large")
 	}
 	var m Manifest
 	if json.Unmarshal(data, &m) != nil || m.Version != 1 || strings.TrimSpace(m.Name) == "" {
@@ -119,11 +112,21 @@ func Create(root string, manifest Manifest, files map[string][]byte) (Info, erro
 	if err := os.MkdirAll(root, 0755); err != nil {
 		return Info{}, err
 	}
-	stage, err := os.MkdirTemp(root, ".import-")
+	catalog, err := os.OpenRoot(root)
 	if err != nil {
 		return Info{}, err
 	}
-	defer os.RemoveAll(stage)
+	defer catalog.Close()
+	stage := ".import-" + rand.Text()
+	if err := catalog.Mkdir(stage, 0o700); err != nil {
+		return Info{}, err
+	}
+	defer catalog.RemoveAll(stage)
+	staging, err := catalog.OpenRoot(stage)
+	if err != nil {
+		return Info{}, err
+	}
+	defer staging.Close()
 	modelCount, total := 0, 0
 	names := map[string]bool{}
 	spellings := map[string]string{}
@@ -160,11 +163,10 @@ func Create(root string, manifest Manifest, files map[string][]byte) (Info, erro
 			}
 			modelCount++
 		}
-		file := filepath.Join(stage, filepath.FromSlash(name))
-		if err = os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+		if err = staging.MkdirAll(path.Dir(name), 0o755); err != nil {
 			return Info{}, err
 		}
-		if err = os.WriteFile(file, data, 0644); err != nil {
+		if err = staging.WriteFile(name, data, 0o644); err != nil {
 			return Info{}, err
 		}
 	}
@@ -175,7 +177,7 @@ func Create(root string, manifest Manifest, files map[string][]byte) (Info, erro
 	if err != nil {
 		return Info{}, err
 	}
-	if err = os.WriteFile(filepath.Join(stage, ManifestName), append(data, '\n'), 0644); err != nil {
+	if err = staging.WriteFile(ManifestName, append(data, '\n'), 0o644); err != nil {
 		return Info{}, err
 	}
 	suffix := make([]byte, 8)
@@ -183,7 +185,17 @@ func Create(root string, manifest Manifest, files map[string][]byte) (Info, erro
 		return Info{}, err
 	}
 	id := "project-" + hex.EncodeToString(suffix)
-	if err = os.Rename(stage, filepath.Join(root, id)); err != nil {
+	// Close the stage handle before moving the directory on Windows.
+	if err = staging.Close(); err != nil {
+		return Info{}, err
+	}
+	if _, err = catalog.Lstat(id); !os.IsNotExist(err) {
+		if err == nil {
+			err = fmt.Errorf("project ID already exists")
+		}
+		return Info{}, err
+	}
+	if err = catalog.Rename(stage, id); err != nil {
 		return Info{}, err
 	}
 	return Info{ID: id, Manifest: manifest}, nil

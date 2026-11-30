@@ -90,9 +90,15 @@ Nearby branches fan out at progressively steeper angles as their ports move away
 Saved diagrams and SVG exports apply this to clear, simple port routes and preserve manually routed
 connectors.
 
-Automatic routing prefers separate lanes for distinct connections, including at adjacent ports.
-Routes between stacked cards can approach a named port from either side. A small gap identifies a
-remaining crossing without a junction.
+Automatic routing prefers short paths with few turns, separate lanes for distinct connections, and
+clearance around unrelated parts and along the full route. A connector meets its own card or named
+port perpendicularly. Routes between stacked cards can approach a named port from either side. A
+small gap identifies a remaining crossing without a junction.
+
+Saved diagrams and SVG exports use the same rendered route. Existing clear manual routes and closed
+groups keep their stored geometry. If a stored route would cross a card when projected onto its
+native ports, the renderer finds a clear detour without rewriting the saved view. The workbench
+reports connectors with no clear route until there is enough room to draw them.
 
 Choose **Grid** beside **Diagram** to work in the editable model table.
 

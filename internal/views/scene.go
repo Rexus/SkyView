@@ -41,6 +41,7 @@ type SceneEdge struct {
 	To          string         `json:"to"`
 	Points      [][2]float64   `json:"points"`
 	EditPoints  [][2]float64   `json:"editPoints,omitempty"`
+	Unrouted    bool           `json:"unrouted,omitempty"`
 	Label       string         `json:"label"`
 	LabelLeader *[2][2]float64 `json:"labelLeader,omitempty"`
 	SVG         string         `json:"svg"`

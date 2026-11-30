@@ -93,7 +93,7 @@ func TestProjectSourceIndexPersistsOnlySavedSnapshots(t *testing.T) {
 	if got, err := recovered.buildSaved(ctx, key, func(context.Context) ([]byte, error) { return payload, nil }); err != nil || !bytes.Equal(got, payload) {
 		t.Fatalf("invalid cache data should be rebuilt: %s, %v", got, err)
 	}
-	if got := readSavedSourceIndex(key.persistedPath()); !bytes.Equal(got, payload) {
+	if got := key.project.readSavedSourceIndex(key.persistedPath()); !bytes.Equal(got, payload) {
 		t.Fatalf("the rebuilt index was not persisted: %s", got)
 	}
 }
@@ -106,7 +106,12 @@ func TestProjectSourceIndexDiskLimit(t *testing.T) {
 		}
 	}
 	keep := fmt.Sprintf("%064x.json", 0)
-	trimSavedSourceIndexes(dir, keep)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	trimSavedSourceIndexes(root, keep)
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != sourceIndexDiskEntries {
 		t.Fatalf("cache retained %d entries: %v", len(entries), err)
