@@ -84,6 +84,26 @@ container built with the committed SysML lock. The workflow attests the archives
 image digest using GitHub's signing identity, verifies the image attestation, and links the
 digest from the release notes.
 
+## Publish the README screenshot
+
+1. Open a successful **Check and build** run for `main` and check its `workbench-screenshot-<attempt>` artifact.
+   It contains the bundled inspection drone in light-mode Split and a `provenance.json` record.
+2. Check **Publish workbench screenshot** in Actions. The first successful run creates the
+   `screenshots` branch. Later runs update the same image URL. The publisher only accepts a successful
+   `main` push from this repository and verifies that the captured revision is still the tip of `main`.
+3. If capture fails, rerun **Check and build** for the current `main` revision. If publishing fails,
+   rerun **Publish workbench screenshot** while its artifact is available. If it has expired, rerun
+   **Check and build** to capture it again.
+
+To reproduce the capture, build the web interface and `bin/skyview` using the
+[development setup](../README.md#development). With the pinned standards installed, run from the
+repository root on Linux:
+
+```sh
+(cd web && npx --no-install playwright install --only-shell chromium)
+node web/scripts/capture-workbench.mjs bin/skyview bin/workbench-screenshot
+```
+
 ## Recover a failed release
 
 1. If preparation or tagging failed, fix the error and rerun **Prepare and tag SkyView versions**

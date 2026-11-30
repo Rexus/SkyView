@@ -1,0 +1,86 @@
+name: Publish workbench screenshot
+
+on:
+  workflow_run:
+    workflows: [Check and build]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'Rexus/SkyView' &&
+      github.event.workflow_run.head_repository.full_name == 'Rexus/SkyView' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Publish the current main screenshot
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          REVISION: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ && "$RUN_ATTEMPT" =~ ^[0-9]+$ && "$REVISION" =~ ^[0-9a-f]{40}$ ]]
+          bundle="$RUNNER_TEMP/workbench-screenshot"
+          gh run download "$RUN_ID" --name "workbench-screenshot-$RUN_ATTEMPT" --dir "$bundle"
+          image="$bundle/skyview-workbench.jpg"
+          provenance="$bundle/provenance.json"
+          test "$(file -b --mime-type "$image")" = image/jpeg
+          jq -e --arg revision "$REVISION" --arg run "$RUN_ID" --arg attempt "$RUN_ATTEMPT" \
+            '.revision == $revision and .runId == $run and .runAttempt == $attempt
+             and .view.theme == "light" and .view.mode == "split"' "$provenance" >/dev/null
+
+          # Recheck main before each update and use the screenshot branch's
+          # expected head to keep simultaneous runs from overwriting each other.
+          for attempt in 1 2 3; do
+            current=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+            if [[ "$current" != "$REVISION" ]]; then
+              echo 'A newer revision of main superseded this screenshot.'
+              exit 0
+            fi
+            branch=$(git ls-remote --heads "https://github.com/$GH_REPO.git" refs/heads/screenshots)
+            head=$(cut -f1 <<< "$branch")
+            if [[ -z "$head" ]]; then
+              if ! gh api "repos/$GH_REPO/git/refs" -f ref=refs/heads/screenshots -f sha="$REVISION" --silent; then
+                continue
+              fi
+              head="$REVISION"
+            fi
+            if published=$(gh api "repos/$GH_REPO/contents/provenance.json?ref=$head" --jq .content 2>/dev/null) &&
+              cmp -s "$provenance" <(printf '%s' "$published" | base64 -d); then
+              echo 'This screenshot was already published.'
+              exit 0
+            fi
+            current=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+            if [[ "$current" != "$REVISION" ]]; then
+              echo 'A newer revision of main superseded this screenshot.'
+              exit 0
+            fi
+            if jq -n --arg repo "$GH_REPO" --arg head "$head" --arg rev "$REVISION" \
+              --rawfile image <(base64 -w0 "$image") --rawfile provenance <(base64 -w0 "$provenance") \
+              '{
+                query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { url } } }",
+                variables: {input: {
+                  branch: {repositoryNameWithOwner: $repo, branchName: "screenshots"},
+                  expectedHeadOid: $head,
+                  message: {headline: ("docs: publish workbench screenshot from " + $rev[:12])},
+                  fileChanges: {additions: [
+                    {path: "skyview-workbench.jpg", contents: $image},
+                    {path: "provenance.json", contents: $provenance}
+                  ]}
+                }}
+              }' | gh api graphql --input - --jq .data.createCommitOnBranch.commit.url; then
+              exit 0
+            fi
+          done
+          exit 1
