@@ -258,10 +258,16 @@ func TestBundledWorkspaceTreeAndCopy(t *testing.T) {
 		for _, node := range scene.Nodes {
 			nodes[node.Key] = node
 		}
-		for relation, ports := range map[string][2]string{
-			"externalForce": {"force", "disturbance"},
-			"trueState":     {"motion", "motion"},
+		for _, route := range []struct {
+			relation string
+			ports    [2]string
+			right    bool
+		}{
+			{"externalForce", [2]string{"force", "disturbance"}, true},
+			{"trueState", [2]string{"motion", "motion"}, true},
+			{"feedback", [2]string{"estimate", "estimate"}, false},
 		} {
+			relation := route.relation
 			found := false
 			for _, edge := range scene.Edges {
 				if edge.Key != "PendulumControl::ControlLoop::"+relation {
@@ -269,18 +275,23 @@ func TestBundledWorkspaceTreeAndCopy(t *testing.T) {
 				}
 				found = true
 				path := edge.Points
+				from, to := nodes[edge.From], nodes[edge.To]
 				if len(path) != 4 || path[0][1] != path[1][1] || path[1][0] != path[2][0] ||
-					path[2][1] != path[3][1] || path[1][1] >= path[2][1] {
-					t.Fatalf("%s needs just two bends and one descending leg: %v", relation, path)
+					path[2][1] != path[3][1] || (path[2][1]-path[1][1])*(to.Y-from.Y) <= 0 {
+					t.Fatalf("%s needs just two bends and one vertical leg: %v", relation, path)
 				}
-				for i, node := range []views.SceneNode{nodes[edge.From], nodes[edge.To]} {
+				for i, node := range []views.SceneNode{from, to} {
 					anchor := path[3*i]
+					portX, side := node.X, -1.0
+					if route.right {
+						portX, side = node.X+node.Width, 1
+					}
 					atPort := false
 					for _, port := range node.Ports {
-						atPort = atPort || port.Name == ports[i] && anchor == [2]float64{node.X + node.Width, node.Y + port.Y}
+						atPort = atPort || port.Name == route.ports[i] && anchor == [2]float64{portX, node.Y + port.Y}
 					}
-					if !atPort || path[1][0] < node.X+node.Width+12 {
-						t.Errorf("%s misses %s or its 12-pixel clearance: %v", relation, ports[i], path)
+					if !atPort || side*(path[1][0]-portX) < 12 {
+						t.Errorf("%s misses %s or its 12-pixel clearance: %v", relation, route.ports[i], path)
 					}
 				}
 			}
