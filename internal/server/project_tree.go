@@ -56,18 +56,7 @@ func (s *Server) openProjectFile(name string) (fs.File, error) {
 	if s.example != nil {
 		return s.example.Open(name)
 	}
-	full, err := projects.Resolve(s.workspace, name)
-	if err != nil {
-		return nil, err
-	}
-	info, err := os.Lstat(full)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("not a regular project file")
-	}
-	return os.Open(full)
+	return projects.OpenRegularFile(s.workspace, name)
 }
 
 func (s *Server) readProjectFile(name string, limit int64) ([]byte, error) {

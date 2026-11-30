@@ -140,6 +140,16 @@ func TestResolveRejectsSymlinks(t *testing.T) {
 	}
 }
 
+func TestResolveAllowsPathsBeforeCreation(t *testing.T) {
+	root := t.TempDir()
+	for _, directory := range []string{root, filepath.Join(root, "future-project")} {
+		got, err := Resolve(directory, "models/P.sysml")
+		if want := filepath.Join(directory, "models", "P.sysml"); err != nil || got != want {
+			t.Fatalf("Resolve = %q, %v, want %q", got, err, want)
+		}
+	}
+}
+
 type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

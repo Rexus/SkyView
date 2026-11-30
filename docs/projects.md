@@ -148,7 +148,8 @@ The versioned example sources now live under [`examples/`](../examples/) and are
 - Local mode uses a single user's catalog. Hosted mode restricts each catalog to the signed-in account.
   Projects within an account share that account's permissions.
 - The editor modifies SysML sources. Supporting files open as read-only references and travel
-  with ZIP exports.
+  with ZIP exports. The server opens model and supporting files through a filesystem handle rooted
+  at the selected project. Reads reject symbolic links and special files.
 
 ## Verification
 
@@ -160,7 +161,7 @@ Its complete source passed the published SysML v2 pilot 2026-04 checker with sta
 | Contract | Executable evidence |
 | --- | --- |
 | PW-01: preserve paths, source, assets and views | `TestPortableProjectRoundTrip`, `TestProjectLifecycle`, `TestProjectCLIExchange` |
-| PW-02: confined access, sibling isolation | `TestArchiveBoundaries`, `TestResolveRejectsSymlinks`, `TestLocalFolderAndStateConfinement`, `TestNestedHistoryIsolation`, `TestProjectLifecycle` |
+| PW-02: confined access, sibling isolation | `TestArchiveBoundaries`, `TestResolveRejectsSymlinks`, `TestProjectArtifactReadConfinement`, `TestLocalFolderAndStateConfinement`, `TestNestedHistoryIsolation`, `TestProjectLifecycle` |
 | PW-03: complete publication only | `TestRejectedImportsPublishNothing`, rejected upload and restart checks in `TestProjectLifecycle` |
 | PW-04: pinned snapshot without remote writes | `TestRepositorySnapshot`: both provider adapters, slash-containing refs, commit-pinned retrieval, host/redirect restrictions |
 | PW-05: workspace selection and project identity | `TestWorkspaceCatalogPreservesProjectIdentityAndPortability`, `TestCatalogSettingsAndRemoval`, and `web/tests/projects.test.mjs` |

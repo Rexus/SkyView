@@ -349,6 +349,50 @@ func TestBundledWorkspaceTreeAndCopy(t *testing.T) {
 	}
 	projectCall(t, api, "DELETE", "/api/projects/"+copy.ID, nil, 200)
 }
+func TestProjectArtifactReadConfinement(t *testing.T) {
+	root, sibling := t.TempDir(), t.TempDir()
+	notes := filepath.Join(root, "notes")
+	if err := os.Mkdir(notes, 0755); err != nil {
+		t.Fatal(err)
+	}
+	const contents = "Project design notes"
+	if err := os.WriteFile(filepath.Join(notes, "design.txt"), []byte(contents), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s := New(t.TempDir())
+	if err := s.ConfigureProject("cart", root); err != nil {
+		t.Fatal(err)
+	}
+	api := s.Handler()
+	artifact := func(name string) string { return "/api/projects/local-cart/artifact?path=" + url.QueryEscape(name) }
+	preview := projectCall(t, api, "GET", artifact("notes/design.txt"), nil, 200)
+	var document struct{ Content string }
+	if err := json.Unmarshal(preview.Body.Bytes(), &document); err != nil || document.Content != contents {
+		t.Fatalf("artifact preview = %q, %v", document.Content, err)
+	}
+	if download := projectCall(t, api, "GET", artifact("notes/design.txt")+"&download=1", nil, 200); download.Body.String() != contents {
+		t.Fatalf("artifact download = %q", download.Body.Bytes())
+	}
+	projectCall(t, api, "GET", artifact("notes"), nil, 404)
+	projectCall(t, api, "GET", artifact("missing.txt"), nil, 404)
+	t.Run("rejects symlinks", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(sibling, "sibling.txt"), []byte("Sibling project"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		for _, link := range []struct{ file, target, request string }{
+			{"alias.txt", filepath.Join(notes, "design.txt"), "alias.txt"},
+			{"notes-alias", notes, "notes-alias/design.txt"},
+			{"sibling-alias", sibling, "sibling-alias/sibling.txt"},
+		} {
+			if err := os.Symlink(link.target, filepath.Join(root, link.file)); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			projectCall(t, api, "GET", artifact(link.request), nil, 404)
+			projectCall(t, api, "GET", artifact(link.request)+"&download=1", nil, 404)
+		}
+	})
+}
+
 func TestLocalFolderAndStateConfinement(t *testing.T) {
 	local, outside := t.TempDir(), t.TempDir()
 	s := New(t.TempDir())
