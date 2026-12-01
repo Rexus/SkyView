@@ -242,6 +242,66 @@ func TestSavedDistinctPortsKeepTheirSeparateBendLanes(t *testing.T) {
 			t.Fatalf("lane lost at the native ports: %v, wanted %v", edge.Points, want)
 		}
 	}
+
+	// Older views can save two independent ports on the same trunk. Reserve
+	// the explicitly moved connector before repairing the automatic one.
+	view.Edges[1].RouteMoved = true
+	for i := 1; i < 3; i++ {
+		view.Edges[0].Points[i][0] = 390
+	}
+	stored := slices.Clone(view.Edges[0].Points)
+	manualView := view
+	manualView.Edges = view.Edges[1:]
+	manualOnly, err := BuildScene(source, manualView)
+	if err != nil {
+		t.Fatal(err)
+	}
+	overlapping, err := BuildScene(source, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, manual := overlapping.Edges[0], overlapping.Edges[1]
+	occupied := reserveSavedTrack(manual.Points, nil, true, true)
+	if first.Unrouted || len(first.Points) != 4 ||
+		savedRouteOverlap(first.Points, occupied, true, true) != 0 ||
+		!clearSavedRoute(first.Points, savedObstacles(view, viewParentIndex(view), first), first) ||
+		first.Points[0][1] != scene.Edges[0].Points[0][1] ||
+		first.Points[len(first.Points)-1][1] != scene.Edges[0].Points[3][1] {
+		t.Fatalf("ports should have separate clear lanes with just two bends: %v and %v", first.Points, manual.Points)
+	}
+	if !slices.Equal(manual.Points, manualOnly.Edges[0].Points) ||
+		!slices.Equal(view.Edges[0].Points, stored) {
+		t.Fatalf("repair changed the manual trunk or the stored edge: %v and %v", manual.Points, view.Edges[0].Points)
+	}
+}
+
+func TestSavedAutomaticDetourStraightensWithoutMovingLockedOrManualRoutes(t *testing.T) {
+	source := strings.Replace(presentationSource, "flow <'FLOW'> transfer from a.io.value to b.io.value;", "dependency <'FLOW'> trace from a to b;", 1)
+	config := presentationFixture()
+	view := config.Views[0]
+	view.Styles = config.Styles
+	edge := &view.Edges[0]
+	stored := [][2]float64{{270, 180}, {290, 180}, {290, 150}, {410, 150}, {410, 180}, {430, 180}}
+	edge.Points = stored
+	for _, mode := range []string{"automatic", "locked", "manual"} {
+		view.Boundaries[0].Layout = &Arrangement{PositionLocked: mode == "locked"}
+		edge.RouteMoved = mode == "manual"
+		scene, err := BuildScene(source, view)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := stored
+		if mode == "automatic" {
+			want = [][2]float64{stored[0], stored[len(stored)-1]}
+		}
+		if !slices.Equal(scene.Edges[0].Points, want) {
+			t.Fatalf("%s route: %v, want %v", mode, scene.Edges[0].Points, want)
+		}
+		svg, err := Render(source, view)
+		if err != nil || string(svg) != scene.SVG {
+			t.Fatalf("%s preview and export differ: %v", mode, err)
+		}
+	}
 }
 
 func TestSceneAndSVGAcceptSignedCanvasPastTenThousand(t *testing.T) {

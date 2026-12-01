@@ -5,7 +5,7 @@ import { layoutFlow } from '../src/flowLayout.ts'
 import { routeOrthogonal, routeOverlap, segments } from '../src/sharedRouting.ts'
 import { portHandle, routeModelEdges } from '../src/modelDiagramRouting.ts'
 import { placeRouteLabels } from '../src/relationshipLabels.ts'
-import { slideSegment, clearConnector, reattachConnector, shiftConnectorSegment, snapConnectorAttachment, snapConnectorSegment } from '../src/connectorRoutes.ts'
+import { slideSegment, clearConnector, connectorObstacles, reattachConnector, shiftConnectorSegment, snapConnectorAttachment, snapConnectorSegment } from '../src/connectorRoutes.ts'
 import { snapPlacement } from '../src/layoutGuides.ts'
 import { editSavedConnector, moveSavedLabel, routeEdges } from '../src/savedDiagramRouting.ts'
 import { emptyMoves, stepMoves } from '../src/layoutMoveHistory.ts'
@@ -203,6 +203,15 @@ test('orthogonal routing chooses a short detour around an existing connector', (
  for (const [[x1, y1], [x2, y2]] of segments(points)) {
   assert.ok(y1 !== y2 || y1 < 30 || y1 > 70 || Math.max(x1, x2) < 100 || Math.min(x1, x2) > 100)
  }
+})
+
+test('a detour uses the clearance boundary instead of adding extra distance', () => {
+ const blocker = { x: 87, y: 62, width: 76, height: 76 }
+ const obstacles = connectorObstacles([blocker])
+ const points = routeOrthogonal([20, 70], [240, 70], obstacles, { x: 0, y: 0, width: 260, height: 150 })
+ assert.equal(points.length, 4)
+ assert.equal(Math.min(...points.map(([, y]) => y)), 55)
+ assert.ok(clearConnector(points, [blocker]))
 })
 
 test('automatic interconnections keep named ports and route around intervening boxes', () => {

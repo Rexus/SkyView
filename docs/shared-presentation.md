@@ -95,10 +95,12 @@ clearance around unrelated parts and along the full route. A connector meets its
 port perpendicularly. Routes between stacked cards can approach a named port from either side. A
 small gap identifies a remaining crossing without a junction.
 
-Saved diagrams and SVG exports use the same rendered route. Existing clear manual routes and closed
-groups keep their stored geometry. If a stored route would cross a card when projected onto its
-native ports, the renderer finds a clear detour without rewriting the saved view. The workbench
-reports connectors with no clear route until there is enough room to draw them.
+Saved diagrams and SVG exports use the same rendered route. Clear manual routes and locked
+interiors keep their geometry. For automatic routes, the renderer removes detours when the
+endpoints can meet directly and separates overlapping tracks when an alternative fits. If a stored
+route crosses a card when projected onto its native ports, the renderer looks for a clear detour.
+These display repairs leave the saved view file intact. The workbench reports connectors with no
+clear route until there is enough room to draw them.
 
 Choose **Grid** beside **Diagram** to work in the editable model table.
 

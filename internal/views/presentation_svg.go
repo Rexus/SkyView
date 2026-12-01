@@ -34,7 +34,7 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 	var b bytes.Buffer
 	x, y := v.origin()
 	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" data-theme="light" viewBox="%g %g %g %g" role="img" aria-labelledby="title" data-view-id="%s">`+"\n", x, y, v.Width, v.Height, html.EscapeString(v.ID))
-	fmt.Fprintf(&b, "<title id=\"title\">%s</title>\n<metadata>renderer=skyview-svg-9; source-sha256=%x; view-sha256=%x</metadata>\n", html.EscapeString(v.Title), sha256.Sum256([]byte(source)), sha256.Sum256(config))
+	fmt.Fprintf(&b, "<title id=\"title\">%s</title>\n<metadata>renderer=skyview-svg-10; source-sha256=%x; view-sha256=%x</metadata>\n", html.EscapeString(v.Title), sha256.Sum256([]byte(source)), sha256.Sum256(config))
 	b.WriteString("<style>" + RelationshipCSS() + "</style>\n")
 	fmt.Fprintf(&b, "<rect x=\"%g\" y=\"%g\" width=\"%g\" height=\"%g\" fill=\"var(--canvas-surface, #fcfcf9)\"/>\n", x, y, v.Width, v.Height)
 	b.WriteString(`<defs class="diagram-relationship">
@@ -111,35 +111,78 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 		edges = append(edges, SceneEdge{Key: edge.Element, ElementID: e.ID, From: edge.From, To: edge.To, Points: points, Label: label})
 	}
 	fanSavedPorts(edges, v, parents, portGroups)
-	blocked := make([]bool, len(edges))
+	type routeState struct {
+		obstacles              []routeObstacle
+		source, target         SceneNode
+		sourcePort, targetPort bool
+		clear, preserve        bool
+	}
+	locked := map[string]bool{}
+	for _, node := range v.Nodes {
+		locked[node.Element] = node.Layout != nil && (node.Layout.Locked || node.Layout.PositionLocked)
+	}
+	for _, boundary := range v.Boundaries {
+		locked[boundary.ID] = boundary.Layout != nil && (boundary.Layout.Locked || boundary.Layout.PositionLocked)
+	}
+	routes := make([]routeState, len(edges))
 	var occupied []routeLeg
-	for i, scene := range edges {
-		obstacles := savedObstacles(v, parents, scene)
-		if clearSavedRoute(scene.Points, obstacles, scene) {
-			occupied = reserveSavedTrack(scene.Points, occupied)
-		} else {
-			blocked[i] = true
+	for i, edge := range v.Edges {
+		scene := edges[i]
+		element := m.Element(scene.ElementID)
+		from, to := glyphs[edge.From], glyphs[edge.To]
+		route := &routes[i]
+		route.source, route.target = from, to
+		route.sourcePort = slices.ContainsFunc(from.Ports, func(p ScenePort) bool { return p.ID == element.SourceID })
+		route.targetPort = slices.ContainsFunc(to.Ports, func(p ScenePort) bool { return p.ID == element.TargetID })
+		route.obstacles = savedObstacles(v, parents, scene)
+		route.clear = clearSavedRoute(scene.Points, route.obstacles, scene)
+		route.preserve = edge.RouteMoved || inLockedInterior(parents, locked, edge.From, edge.To)
+		if route.clear && route.preserve {
+			occupied = reserveSavedTrack(scene.Points, occupied, route.sourcePort, route.targetPort)
 		}
 	}
 	for i, edge := range v.Edges {
 		scene := &edges[i]
-		e := m.Element(scene.ElementID)
-		label, points := scene.Label, scene.Points
-		if blocked[i] {
-			obstacles := savedObstacles(v, parents, *scene)
-			from, to := glyphs[edge.From], glyphs[edge.To]
-			sourcePort := slices.ContainsFunc(from.Ports, func(p ScenePort) bool { return p.ID == e.SourceID })
-			targetPort := slices.ContainsFunc(to.Ports, func(p ScenePort) bool { return p.ID == e.TargetID })
-			points = repairSavedRoute(v, *scene, obstacles, from, to, sourcePort, targetPort, occupied)
-			if len(points) < 2 {
+		route := routes[i]
+		if route.clear && route.preserve {
+			continue
+		}
+		points := scene.Points
+		overlap := savedRouteOverlap(points, occupied, route.sourcePort, route.targetPort)
+		if route.clear && len(points) > 2 && scene.EditPoints == nil && edge.From != edge.To {
+			a, z := points[0], points[len(points)-1]
+			direct := []routePoint{a, z}
+			from, to := route.source, route.target
+			if savedDeparture(a, z, from.X, from.Y, from.X+from.Width, from.Y+from.Height) &&
+				savedDeparture(z, a, to.X, to.Y, to.X+to.Width, to.Y+to.Height) &&
+				clearSavedRoute(direct, route.obstacles, *scene) {
+				directOverlap := savedRouteOverlap(direct, occupied, route.sourcePort, route.targetPort)
+				if directOverlap < overlap || directOverlap == overlap && savedRouteCost(direct, occupied) < savedRouteCost(points, occupied) {
+					scene.Points, scene.EditPoints, points = direct, direct, direct
+					overlap = directOverlap
+				}
+			}
+		}
+		if !route.clear || overlap > 0 {
+			repaired := repairSavedRoute(v, *scene, route.obstacles, route.source, route.target, route.sourcePort, route.targetPort, occupied)
+			if len(repaired) >= 2 && (!route.clear || savedRouteOverlap(repaired, occupied, route.sourcePort, route.targetPort) < overlap) {
+				scene.Points, scene.EditPoints, points = repaired, repaired, repaired
+			} else if !route.clear {
 				scene.Points, scene.EditPoints, scene.Unrouted = [][2]float64{}, nil, true
-				fmt.Fprintf(&b, "<g data-relation=\"%s\" data-kind=\"%s\" data-unrouted=\"true\"><title>%s: no clear connector route</title></g>\n",
-					html.EscapeString(edge.Element), e.Kind, html.EscapeString(e.QName))
 				continue
 			}
-			scene.Points, scene.EditPoints = points, points
-			occupied = reserveSavedTrack(points, occupied)
 		}
+		occupied = reserveSavedTrack(points, occupied, route.sourcePort, route.targetPort)
+	}
+	for i, edge := range v.Edges {
+		scene := &edges[i]
+		e := m.Element(scene.ElementID)
+		if scene.Unrouted {
+			fmt.Fprintf(&b, "<g data-relation=\"%s\" data-kind=\"%s\" data-unrouted=\"true\"><title>%s: no clear connector route</title></g>\n",
+				html.EscapeString(edge.Element), e.Kind, html.EscapeString(e.QName))
+			continue
+		}
+		label, points := scene.Label, scene.Points
 		if (edge.LabelMoved || scene.EditPoints != nil) && label != "" {
 			scene.LabelLeader = connectorLabelLeader(points, edge.Label, label)
 		}
@@ -156,6 +199,21 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 	}
 	b.WriteString("</svg>\n")
 	return b.Bytes(), edges, nil
+}
+
+func inLockedInterior(parents map[string]string, locked map[string]bool, from, to string) bool {
+	fromParents := map[string]bool{}
+	for key := parents[from]; key != ""; key = parents[key] {
+		if locked[key] {
+			fromParents[key] = true
+		}
+	}
+	for key := parents[to]; key != ""; key = parents[key] {
+		if fromParents[key] {
+			return true
+		}
+	}
+	return false
 }
 
 func connectorLabelLeader(points [][2]float64, position [2]float64, label string) *[2][2]float64 {

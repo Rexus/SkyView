@@ -9,6 +9,7 @@ import (
 const savedConnectorClearance = 7
 const savedConnectorStub = 12
 const savedConnectorBendCost = 26
+const savedConnectorLaneGap = 10
 
 type routePoint = [2]float64
 type routeLeg [2]routePoint
@@ -50,15 +51,15 @@ func savedObstacles(view View, parents map[string]string, edge SceneEdge) []rout
 	return obstacles
 }
 
-func savedDeparture(p, q routePoint, n Node) bool {
+func savedDeparture(p, q routePoint, left, top, right, bottom float64) bool {
 	x, y := p[0], p[1]
-	if y == q[1] && y >= n.Y && y <= n.Y+n.Height {
-		if x == n.X && q[0] < x || x == n.X+n.Width && q[0] > x {
+	if y == q[1] && y >= top && y <= bottom {
+		if x == left && q[0] < x || x == right && q[0] > x {
 			return true
 		}
 	}
-	return x == q[0] && x >= n.X && x <= n.X+n.Width &&
-		(y == n.Y && q[1] < y || y == n.Y+n.Height && q[1] > y)
+	return x == q[0] && x >= left && x <= right &&
+		(y == top && q[1] < y || y == bottom && q[1] > y)
 }
 
 func clearSavedRoute(points []routePoint, obstacles []routeObstacle, edge SceneEdge) bool {
@@ -69,8 +70,8 @@ func clearSavedRoute(points []routePoint, obstacles []routeObstacle, edge SceneE
 		a := points[i]
 		for _, box := range obstacles {
 			inset := float64(savedConnectorClearance)
-			if i == 0 && box.node.Element == edge.From && savedDeparture(a, b, box.node) ||
-				i == len(points)-2 && box.node.Element == edge.To && savedDeparture(b, a, box.node) {
+			if i == 0 && box.node.Element == edge.From && savedDeparture(a, b, box.left, box.top, box.right, box.bottom) ||
+				i == len(points)-2 && box.node.Element == edge.To && savedDeparture(b, a, box.left, box.top, box.right, box.bottom) {
 				inset = 0
 			}
 			if box.intersects(a, b, inset) {
@@ -121,9 +122,60 @@ func savedTrackCost(a, b routePoint, occupied []routeLeg) float64 {
 	return cost
 }
 
-func reserveSavedTrack(points []routePoint, occupied []routeLeg) []routeLeg {
+func savedRouteCost(points []routePoint, occupied []routeLeg) float64 {
+	points = compactSavedRoute(points)
+	var cost float64
+	for i, b := range points[1:] {
+		cost += savedTrackCost(points[i], b, occupied)
+		if i > 0 {
+			cost += savedConnectorBendCost
+		}
+	}
+	return cost
+}
+
+func savedTrackOverlap(a, b routePoint, occupied []routeLeg) float64 {
+	axis := 0
+	if a[0] == b[0] {
+		axis = 1
+	}
+	across := 1 - axis
+	var overlap float64
+	for _, leg := range occupied {
+		c, d := leg[0], leg[1]
+		if a[across] == b[across] && c[across] == a[across] && d[across] == a[across] {
+			overlap += max(0, min(max(a[axis], b[axis]), max(c[axis], d[axis]))-max(min(a[axis], b[axis]), min(c[axis], d[axis])))
+		}
+	}
+	return overlap
+}
+
+func savedRouteOverlap(points []routePoint, occupied []routeLeg, sourcePort, targetPort bool) float64 {
+	if len(occupied) == 0 {
+		return 0
+	}
+	var overlap float64
+	for _, leg := range reserveSavedTrack(points, nil, sourcePort, targetPort) {
+		overlap += savedTrackOverlap(leg[0], leg[1], occupied)
+	}
+	return overlap
+}
+
+func reserveSavedTrack(points []routePoint, occupied []routeLeg, sourcePort, targetPort bool) []routeLeg {
+	if len(points) < 2 {
+		return occupied
+	}
 	for i, b := range points[1:] {
 		a := points[i]
+		if a[1] == b[1] {
+			// A short native port junction may be shared by its branches.
+			if i == 0 && sourcePort {
+				a[0] += math.Copysign(min(8, math.Abs(b[0]-a[0])), b[0]-a[0])
+			}
+			if i == len(points)-2 && targetPort {
+				b[0] += math.Copysign(min(8, math.Abs(a[0]-b[0])), a[0]-b[0])
+			}
+		}
 		if a != b && (a[0] == b[0] || a[1] == b[1]) {
 			occupied = append(occupied, routeLeg{a, b})
 		}
@@ -174,6 +226,7 @@ func repairSavedRoute(view View, edge SceneEdge, obstacles []routeObstacle, from
 	}
 	var best []routePoint
 	bestCost := math.Inf(1)
+	bestOverlap := math.Inf(1)
 	for _, start := range savedAttachments(edge.Points[0], from, sourcePort) {
 		for _, end := range savedAttachments(edge.Points[len(edge.Points)-1], to, targetPort) {
 			consider := func(points []routePoint) {
@@ -181,29 +234,35 @@ func repairSavedRoute(view View, edge SceneEdge, obstacles []routeObstacle, from
 				if len(points) > 40 || !clearSavedRoute(points, obstacles, edge) {
 					return
 				}
-				cost := 0.0
-				for i, b := range points[1:] {
-					a := points[i]
-					cost += savedTrackCost(a, b, occupied)
-					if i > 0 {
-						cost += savedConnectorBendCost
-					}
+				overlap := savedRouteOverlap(points, occupied, sourcePort, targetPort)
+				if overlap > bestOverlap {
+					return
 				}
-				if cost < bestCost {
-					best, bestCost = points, cost
+				cost := savedRouteCost(points, occupied)
+				if overlap < bestOverlap || overlap == bestOverlap && cost < bestCost {
+					best, bestCost, bestOverlap = points, cost, overlap
 				}
 			}
 			if start.point[0] == end.point[0] || start.point[1] == end.point[1] {
 				consider([]routePoint{start.point, end.point})
 			}
 			a, b := start.stub, end.stub
-			if !within(a) || !within(b) || routeDistance(start.point, end.point) > bestCost {
+			if !within(a) || !within(b) || bestOverlap == 0 && routeDistance(start.point, end.point) > bestCost {
 				continue
 			}
 			xs, ys := []float64{x, right, a[0], b[0]}, []float64{y, bottom, a[1], b[1]}
 			for _, box := range obstacles {
 				xs = append(xs, max(x, box.left-savedConnectorClearance), min(right, box.right+savedConnectorClearance))
 				ys = append(ys, max(y, box.top-savedConnectorClearance), min(bottom, box.bottom+savedConnectorClearance))
+			}
+			for _, leg := range occupied {
+				c, d := leg[0], leg[1]
+				if c[0] == d[0] && max(c[1], d[1]) >= min(a[1], b[1]) && min(c[1], d[1]) <= max(a[1], b[1]) {
+					xs = append(xs, c[0]-savedConnectorLaneGap, c[0]+savedConnectorLaneGap)
+				}
+				if c[1] == d[1] && max(c[0], d[0]) >= min(a[0], b[0]) && min(c[0], d[0]) <= max(a[0], b[0]) {
+					ys = append(ys, c[1]-savedConnectorLaneGap, c[1]+savedConnectorLaneGap)
+				}
 			}
 			for _, track := range xs {
 				if track >= x && track <= right {
@@ -215,7 +274,7 @@ func repairSavedRoute(view View, edge SceneEdge, obstacles []routeObstacle, from
 					consider([]routePoint{start.point, a, {a[0], track}, {b[0], track}, b, end.point})
 				}
 			}
-			if len(best) == 0 || routeDistance(start.point, end.point)+2*savedConnectorBendCost < bestCost {
+			if bestOverlap > 0 || routeDistance(start.point, end.point)+2*savedConnectorBendCost < bestCost {
 				xs = slices.DeleteFunc(xs, func(v float64) bool { return v < x || v > right })
 				ys = slices.DeleteFunc(ys, func(v float64) bool { return v < y || v > bottom })
 				if route := findSavedTrack(a, b, xs, ys, trackClear, occupied); len(route) > 0 {

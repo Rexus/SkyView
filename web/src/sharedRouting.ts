@@ -120,10 +120,10 @@ export function routeOrthogonal(
  // annotations, while unrelated native boxes are obstacles, including containers.
  const right = bounds.x + bounds.width, bottom = bounds.y + bounds.height
  const xs = [...new Set([start[0], end[0], bounds.x, right, ...obstacles.flatMap(box => [
-  Math.max(bounds.x, Math.min(right, box.x - 12)), Math.max(bounds.x, Math.min(right, box.x + box.width + 12)),
+  Math.max(bounds.x, Math.min(right, box.x)), Math.max(bounds.x, Math.min(right, box.x + box.width)),
  ])])].sort((a, b) => a - b)
  const ys = [...new Set([start[1], end[1], bounds.y, bottom, ...obstacles.flatMap(box => [
-  Math.max(bounds.y, Math.min(bottom, box.y - 12)), Math.max(bounds.y, Math.min(bottom, box.y + box.height + 12)),
+  Math.max(bounds.y, Math.min(bottom, box.y)), Math.max(bounds.y, Math.min(bottom, box.y + box.height)),
  ])])].sort((a, b) => a - b)
  if (bestOverlap > 0 && occupied.length) {
   const extraX = verticalTracks.filter(x => x > bounds.x && x < right && !xs.includes(x))
