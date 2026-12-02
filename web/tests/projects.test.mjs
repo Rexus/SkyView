@@ -14,11 +14,12 @@ test('project controls preserve drafts, expose import choices and scope every fi
  }
  const previousFetch=globalThis.fetch, previousAct=globalThis.IS_REACT_ACT_ENVIRONMENT
  const calls=[]
+ const discoveredProjects=[]
  globalThis.IS_REACT_ACT_ENVIRONMENT=true
  globalThis.fetch=async (url,init={})=>{
   calls.push({url,init})
   const data = url==='/api/projects' && init.method==='POST' ? {id:'project-new',name:'Drone',workspaceId:'workspace-design',origin:{kind:'example'}} :
-   url==='/api/projects' ? {workspaces:[{id:'default',name:'Default workspace'},{id:'workspace-design',name:'Design'}],projects:[{id:'project-a',name:'Cart',workspaceId:'workspace-design',origin:{kind:'upload'}},{id:'project-b',name:'Other',workspaceId:'workspace-design',origin:{kind:'new'}},{id:'workspace',name:'Workspace files',origin:{kind:'legacy'}}]} :
+   url==='/api/projects' ? {workspaces:[{id:'default',name:'Default workspace'},{id:'workspace-design',name:'Design'}],projects:[{id:'project-a',name:'Cart',workspaceId:'workspace-design',origin:{kind:'upload'}},{id:'project-b',name:'Other',workspaceId:'workspace-design',origin:{kind:'new'}},{id:'workspace',name:'Workspace files',origin:{kind:'legacy'}},...discoveredProjects]} :
    url==='/api/examples' ? {examples:[{id:'inspection-drone',name:'Drone'}]} :
    url==='/api/projects/project-a' && init.method==='PATCH' ? {id:'project-a',...JSON.parse(init.body),origin:{kind:'upload'}} :
    url==='/api/workspaces/workspace-design' && init.method==='PATCH' ? {id:'workspace-design',...JSON.parse(init.body)} : {}
@@ -37,6 +38,10 @@ test('project controls preserve drafts, expose import choices and scope every fi
    projectStandards:React.createElement('section',{'aria-label':'Project standards'})})))
   assert.equal(document.querySelector('#top #active-workspace').value,'workspace-design','a direct older project link resolves its workspace')
   assert.deepEqual([...host.querySelector('#active-project').options].map(option=>option.value),['project-a','project-b'],'the project list is scoped to the header selection')
+  discoveredProjects.push({ id: 'external', name: 'External project', workspaceId: 'workspace-design', origin: { kind: 'upload' } })
+  await act(async () => window.dispatchEvent(new dom.window.Event('focus')))
+  assert.ok(host.querySelector('#active-project option[value="external"]'), 'returning to the window discovers a new project')
+  assert.equal(host.querySelector('#active-project').value, 'project-a', 'refreshing leaves the open project selected')
 
   const workspaceControls=document.querySelector('#top .catalog-controls')
   const projectControls=host.querySelector('.catalog-controls')

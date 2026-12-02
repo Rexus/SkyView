@@ -23,6 +23,21 @@ const (
 	maxHistoryKeep = 80
 )
 
+func (s *Server) projectDirectory() projects.Directory {
+	if s.localFolder != nil {
+		return *s.localFolder
+	}
+	return projects.Directory{Path: s.workspace}
+}
+
+func (s *Server) workspaceDirectory(name string) projects.Directory {
+	if s.localState != nil && (strings.HasPrefix(name, ".skyview/history/") ||
+		strings.HasPrefix(name, ".skyview/view-drafts/") || strings.HasPrefix(name, ".skyview/cache/")) {
+		return *s.localState
+	}
+	return s.projectDirectory()
+}
+
 // ensureWorkspace creates the workspace and seeds the sample model if it is
 // empty.
 func (s *Server) ensureWorkspace() error {
@@ -105,7 +120,7 @@ func (s *Server) filePath(name string) (string, error) {
 	if s.example != nil {
 		return name, nil
 	}
-	return projects.Resolve(s.workspace, name)
+	return s.projectDirectory().Resolve(name)
 }
 
 func (s *Server) readFile(name string) (string, error) {
@@ -140,7 +155,7 @@ func (s *Server) writeFile(name, content string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := projects.WriteFile(s.workspace, name, []byte(content), 0o644, 0o755); err != nil {
+	if err := s.projectDirectory().WriteFile(name, []byte(content), 0o644, 0o755); err != nil {
 		return err
 	}
 	s.wakeSourceIndex()
@@ -157,7 +172,7 @@ func (s *Server) readWorkspaceFile(full string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return projects.ReadFile(s.workspace, name, limit)
+	return s.workspaceDirectory(name).ReadFile(name, limit)
 }
 
 func (s *Server) writeWorkspaceFile(full string, data []byte) error {
@@ -165,7 +180,7 @@ func (s *Server) writeWorkspaceFile(full string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return projects.WriteFile(s.workspace, name, data, 0o644, 0o755)
+	return s.workspaceDirectory(name).WriteFile(name, data, 0o644, 0o755)
 }
 
 func (s *Server) removeWorkspacePath(full string, tree bool) error {
@@ -173,7 +188,7 @@ func (s *Server) removeWorkspacePath(full string, tree bool) error {
 	if err != nil {
 		return err
 	}
-	return projects.RemoveFile(s.workspace, name, tree)
+	return s.workspaceDirectory(name).RemoveFile(name, tree)
 }
 
 func (s *Server) historyDir(name string) string {
@@ -206,7 +221,7 @@ func (s *Server) openWorkspaceDirectory(full string) (*os.Root, error) {
 	if err != nil {
 		return nil, err
 	}
-	return projects.OpenDirectory(s.workspace, name)
+	return s.workspaceDirectory(name).OpenDirectory(name)
 }
 
 func pruneHistory(dir *os.Root, keep int) error {
@@ -359,5 +374,9 @@ func (s *Server) statePath(full string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return projects.Resolve(s.workspace, filepath.ToSlash(rel))
+	// Retain the logical project path. File operations resolve private state separately.
+	if _, err := s.workspaceDirectory(filepath.ToSlash(rel)).Resolve(filepath.ToSlash(rel)); err != nil {
+		return "", err
+	}
+	return full, nil
 }

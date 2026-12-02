@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/views"
 )
 
@@ -75,7 +74,7 @@ func (s *Server) handlePalette(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "project colours changed; reload before saving", nil)
 		return
 	}
-	name, err := projects.MetadataPath(s.workspace, views.PaletteName, views.LegacyPaletteName)
+	name, err := s.projectDirectory().MetadataPath(views.PaletteName, views.LegacyPaletteName)
 	if err != nil {
 		writeError(w, 500, err.Error(), nil)
 		return
@@ -86,7 +85,7 @@ func (s *Server) handlePalette(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data = append(data, '\n')
-	if err = projects.WriteFile(s.workspace, name, data, 0o644, 0o755); err != nil {
+	if err = s.projectDirectory().WriteFile(name, data, 0o644, 0o755); err != nil {
 		writeError(w, 500, err.Error(), nil)
 		return
 	}

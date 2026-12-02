@@ -25,8 +25,9 @@ func main() {
 	workspace := flag.String("workspace", envOr("SKYVIEW_WORKSPACE", "./workspace"), "server data directory for workspaces and managed projects")
 	mode := flag.String("mode", envOr("SKYVIEW_MODE", "single-user"), "deployment mode: single-user or multi-user")
 	basePath := flag.String("base-path", os.Getenv("SKYVIEW_BASE_PATH"), "optional application URL prefix, for example /skyview")
-	var localProjects projectFlags
+	var localProjects, localRoots projectFlags
 	flag.Var(&localProjects, "project", "expose an existing server directory as NAME=PATH (repeatable)")
+	flag.Var(&localRoots, "project-root", "approve a standalone folder root as NAME=PATH (repeatable)")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -34,10 +35,10 @@ func main() {
 	var handler http.Handler
 	switch *mode {
 	case "single-user":
-		handler = localHandler(ctx, *workspace, localProjects)
+		handler = localHandler(ctx, *workspace, localProjects, localRoots)
 	case "multi-user":
-		if len(localProjects) != 0 {
-			log.Fatal("-project is available in single-user mode only")
+		if len(localProjects) != 0 || len(localRoots) != 0 {
+			log.Fatal("-project and -project-root are available in single-user mode only")
 		}
 		var err error
 		handler, err = server.NewHostedWithIndexing(ctx, *workspace, os.Getenv("SKYVIEW_ACCOUNTS_FILE"), os.Getenv("SKYVIEW_PUBLIC_URL"))
@@ -83,7 +84,7 @@ func main() {
 	}
 }
 
-func localHandler(ctx context.Context, workspace string, localProjects projectFlags) http.Handler {
+func localHandler(ctx context.Context, workspace string, localProjects, localRoots projectFlags) http.Handler {
 	if _, err := os.Stat(workspace); err != nil {
 		if err := os.MkdirAll(workspace, 0o755); err != nil {
 			log.Fatalf("create workspace: %v", err)
@@ -99,6 +100,18 @@ func localHandler(ctx context.Context, workspace string, localProjects projectFl
 		if err := app.ConfigureProject(name, directory); err != nil {
 			log.Fatalf("configure project: %v", err)
 		}
+	}
+	for _, entry := range localRoots {
+		name, directory, ok := strings.Cut(entry, "=")
+		if !ok {
+			log.Fatal("-project-root requires NAME=PATH")
+		}
+		if err := app.ConfigureProjectRoot(name, directory); err != nil {
+			log.Fatalf("configure project root: %v", err)
+		}
+	}
+	if err := app.LoadLocalFolders(); err != nil {
+		log.Fatalf("load local projects: %v", err)
 	}
 	app.StartSourceIndexing(ctx)
 	return app.Handler()

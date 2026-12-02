@@ -37,10 +37,14 @@ func Relative(name string) bool {
 // Resolve returns a path for callers that may create it. Validate existing
 // components inside the trusted root and allow missing files and directories.
 func Resolve(root, name string) (string, error) {
+	return (Directory{Path: root}).Resolve(name)
+}
+
+func (d Directory) Resolve(name string) (string, error) {
 	if !Relative(name) {
 		return "", fmt.Errorf("invalid project-relative path %q", name)
 	}
-	dir, err := os.OpenRoot(root)
+	dir, err := d.Open()
 	if err == nil {
 		defer dir.Close()
 		_, err = statPath(dir, name)
@@ -48,16 +52,20 @@ func Resolve(root, name string) (string, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
-	return filepath.Join(root, filepath.FromSlash(name)), nil
+	return filepath.Join(d.Path, filepath.FromSlash(name)), nil
 }
 
 // OpenRegularFile keeps the filesystem lookup within root. Existing symlinks
 // in the requested path are rejected, even when they point within the project.
 func OpenRegularFile(root, name string) (*os.File, error) {
+	return (Directory{Path: root}).OpenRegularFile(name)
+}
+
+func (d Directory) OpenRegularFile(name string) (*os.File, error) {
 	if !Relative(name) {
 		return nil, fmt.Errorf("invalid project-relative path %q", name)
 	}
-	dir, err := os.OpenRoot(root)
+	dir, err := d.Open()
 	if err != nil {
 		return nil, err
 	}

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Rexus/SkyView/internal/projects"
 )
 
 const MaxSourceBytes = 32 << 20
@@ -250,14 +252,20 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 
 // Collect reads one project only, rejecting source symlinks. No file is modified.
 func Collect(root string) (map[string]string, error) {
+	return CollectDirectory(projects.Directory{Path: root})
+}
+
+func CollectDirectory(directory projects.Directory) (map[string]string, error) {
+	root, err := directory.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	directory.Root, directory.Child = root, "."
 	files := map[string]string{}
 	count := 0
 	total := 0
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, e error) error {
-		if e != nil {
-			return e
-		}
-		rel, e := filepath.Rel(root, path)
+	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, e error) error {
 		if e != nil {
 			return e
 		}
@@ -270,7 +278,7 @@ func Collect(root string) (map[string]string, error) {
 		if d.Type()&os.ModeSymlink != 0 {
 			return fmt.Errorf("symlink is not a model input: %s", rel)
 		}
-		if !strings.HasSuffix(path, ".sysml") && !strings.HasSuffix(path, ".kerml") {
+		if !strings.HasSuffix(rel, ".sysml") && !strings.HasSuffix(rel, ".kerml") {
 			return nil
 		}
 		info, e := d.Info()
@@ -280,11 +288,11 @@ func Collect(root string) (map[string]string, error) {
 		if !info.Mode().IsRegular() || info.Size() > 16<<20 || total+int(info.Size()) > MaxSourceBytes || count >= MaxFiles {
 			return fmt.Errorf("project source exceeds limits: %s", rel)
 		}
-		b, e := os.ReadFile(path)
+		b, e := directory.ReadFile(rel, min(projects.MaxFile, int64(MaxSourceBytes-total)))
 		if e != nil {
 			return e
 		}
-		files[filepath.ToSlash(rel)] = string(b)
+		files[rel] = string(b)
 		total += len(b)
 		count++
 		return nil

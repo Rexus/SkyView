@@ -34,6 +34,28 @@ func zipFixture(t *testing.T, names []string, mode os.FileMode, content []byte) 
 	return b.Bytes()
 }
 
+func TestCatalogDiscoversNewProjectsAfterManifestAppears(t *testing.T) {
+	root := t.TempDir()
+	if _, err := Create(root, Manifest{Name: "Existing project"}, map[string][]byte{"System.sysml": []byte("package Existing;")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(root, "copied-project/System.sysml", []byte("package Copied;"), 0o644, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before, err := List(root)
+	if err != nil || len(before) != 1 || before[0].Name != "Existing project" {
+		t.Fatalf("unfinished copy hid the existing catalog: %+v, %v", before, err)
+	}
+	manifest := []byte(`{"version":1,"name":"Copied project","origin":{"kind":"upload"}}`)
+	if err := WriteFile(root, "copied-project/"+ManifestName, manifest, 0o644, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	after, err := List(root)
+	if err != nil || len(after) != 2 || after[0].ID != "copied-project" {
+		t.Fatalf("new manifest was not picked up: %+v, %v", after, err)
+	}
+}
+
 // PW-01: byte-preserving portable projects, including binary assets and nested layouts.
 func TestPortableProjectRoundTrip(t *testing.T) {
 	original := map[string][]byte{

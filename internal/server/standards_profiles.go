@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/standards"
 )
 
@@ -148,7 +147,7 @@ func (s *Server) handleSelectStandards(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "The project changed during validation. Try switching again.", nil)
 		return
 	}
-	path, err := projects.Resolve(s.workspace, standardsFile)
+	path, err := s.projectDirectory().Resolve(standardsFile)
 	if err == nil {
 		var data []byte
 		data, err = json.MarshalIndent(next, "", "  ")

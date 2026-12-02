@@ -52,7 +52,10 @@ All file routes above and shared-view routes below also exist under
 
 | Method | Path | Body / result |
 | --- | --- | --- |
-| GET | `/api/projects` | Workspaces and projects, including the read-only Examples workspace. Built-in entries include `readOnly: true`. |
+| GET | `/api/projects` | Workspaces and projects, including the read-only Examples workspace. Built-in entries include `readOnly: true`. `localFolders` indicates configured standalone roots. |
+| GET | `/api/local-folders` | `{roots}` without a query. With `root` and optional `path`, returns the selected approved `{path, folders}`. |
+| POST | `/api/projects/local` | JSON `{root, path, name?, workspace?}` opens the original folder and persists a catalog registration. Returns 200 for a folder already registered. |
+| GET | `/api/projects/{project}/git-status` | For a standalone local project, `{status}` with branch, upstream and change counts or `null` for ordinary folders. |
 | GET | `/api/projects/{project}/files` | Model files and an optional `defaultView: {file, id}` for opening a bundled example |
 | GET | `/api/projects/{project}/tree` | `{entries: [{name, kind, skyview?}]}` with actual project-relative paths and kinds `directory`, `model`, and `file`. `skyview: true` marks the manifest, palette and view sidecars, including legacy names. The UI can reveal dot-prefixed paths and these sidecars in place. |
 | GET | `/api/projects/{project}/artifact?path={path}` | Read a UTF-8 project file. Add `download=1` for an attachment. |
@@ -77,8 +80,8 @@ project palette publishes the colours used by subsequent requests.
 Creation returns 201 with metadata. A missing `workspaceId` selects `default`, and an unknown
 workspace ID returns 404. Existing project IDs and file routes are stable across reassignment.
 ZIP exports strip server workspace membership. Invalid imports return 400 without publishing a project;
-unknown project IDs return 404. No browser route accepts a server-local path. See the
-[project guide](projects.md) for selection rules, archive limits and future personal Git integration.
+unknown project IDs return 404. Local-folder routes require configured standalone roots and a
+loopback address. See the [project guide](projects.md) for path selection rules and archive limits.
 The CLI's `import` and `export` accept `-project ID`; `-name` may contain nested paths.
 
 ## Shared views

@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, Upload, GitBranch, Download, Boxes, CircleCheck, Copy, Lock, Settings2, Trash2, X } from 'lucide-react'
+import { Plus, Upload, GitBranch, Download, Boxes, CircleCheck, Copy, FolderOpen, Lock, Settings2, Trash2, X } from 'lucide-react'
 import { API_BASE, PROJECT_ID, WORKSPACE_ID } from '../api'
-import { createProject, createWorkspace, importRepository, projectRequest, removeProject, removeWorkspace, renameWorkspace, updateProject, uploadProject, type ExampleInfo, type ProjectInfo, type WorkspaceInfo } from '../projects'
+import { useDirectoryRefresh } from '../useDirectoryRefresh'
+import { createProject, createWorkspace, importRepository, openLocalFolder, projectRequest, removeProject, removeWorkspace, renameWorkspace, updateProject, uploadProject, type ExampleInfo, type ProjectInfo, type WorkspaceInfo } from '../projects'
+import LocalFolderPicker from './LocalFolderPicker'
 import Modal from './Modal'
 import { ConfirmModal } from './modals'
 import ActionMenu from './ActionMenu'
 import ToolbarButton from './ToolbarButton'
 import './ProjectBar.css'
 
-type Mode = 'examples' | 'new' | 'upload' | 'git'
+type Mode = 'examples' | 'new' | 'upload' | 'git' | 'local'
 type Selection = { workspaceId: string; projectId?: string }
 const defaultWorkspace: WorkspaceInfo = { id: 'default', name: 'Default workspace' }
 const projectWorkspace = (project: ProjectInfo) => project.workspaceId || defaultWorkspace.id
@@ -45,6 +47,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
   const [projects, setProjects] = useState<ProjectInfo[]>([])
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([defaultWorkspace])
   const [catalogReady, setCatalogReady] = useState(false)
+  const [localFolders, setLocalFolders] = useState(false)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [removing, setRemoving] = useState<CatalogItem | null>(null)
   const [settingsName, setSettingsName] = useState('')
@@ -74,20 +77,25 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
     if (dialog === 'projectSettings') projectSettingsHeading.current?.focus()
   }, [dialog])
 
-  useEffect(() => {
-    let active = true
-    Promise.all([
-      projectRequest<{ projects: ProjectInfo[]; workspaces?: WorkspaceInfo[] }>('projects'),
-      projectRequest<{ examples: ExampleInfo[] }>('examples'),
-    ]).then(([catalog, library]) => {
-      if (!active) return
-      setProjects(catalog.projects)
-      setWorkspaces(catalog.workspaces ?? [defaultWorkspace])
-      setExamples(library.examples)
-      setCatalogReady(true)
-    }).catch(e => { if (active) setError(e.message) })
-    return () => { active = false }
+  const refreshCatalog = useCallback(async (signal: AbortSignal) => {
+    const catalog = await projectRequest<{ projects: ProjectInfo[]; workspaces?: WorkspaceInfo[]; localFolders?: boolean }>('projects', { signal, cache: 'no-store' })
+    if (signal.aborted) return
+    setProjects(catalog.projects)
+    setWorkspaces(catalog.workspaces ?? [defaultWorkspace])
+    setLocalFolders(!!catalog.localFolders)
+    setCatalogReady(true)
   }, [])
+  useEffect(() => {
+    const request = new AbortController()
+    Promise.all([
+      refreshCatalog(request.signal),
+      projectRequest<{ examples: ExampleInfo[] }>('examples', { signal: request.signal }).then(library => {
+        if (!request.signal.aborted) setExamples(library.examples)
+      }),
+    ]).catch(e => { if (!request.signal.aborted) setError(e.message) })
+    return () => request.abort()
+  }, [refreshCatalog])
+  useDirectoryRefresh(refreshCatalog, !busy && !saving)
 
   const current = projects.find(p => p.id === PROJECT_ID)
   const workspaceId = current ? projectWorkspace(current) : WORKSPACE_ID || defaultWorkspace.id
@@ -123,8 +131,9 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
     setBusy(true); setError('')
     try {
       const project = await action()
-      setProjects(current => [...current, project])
-      switchTo({ workspaceId: projectWorkspace(project), projectId: project.id })
+      setProjects(current => current.some(item => item.id === project.id) ? current : [...current, project])
+      if (project.id === PROJECT_ID) setDialog(null)
+      else switchTo({ workspaceId: projectWorkspace(project), projectId: project.id })
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
@@ -251,7 +260,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
       {current?.origin.kind === 'git' && <span className="project-origin" title={`${current.origin.repository} · ${current.origin.commit}`}>
         <GitBranch size={13} /> {current.origin.ref} · {current.origin.commit?.slice(0, 8)} · {current.origin.directory}
       </span>}
-      {current?.origin.kind === 'local' && <span className="project-origin">Server folder · edits saved directly</span>}
+      {current && ['local', 'local-folder'].includes(current.origin.kind) && <span className="project-origin">Server folder · edits saved directly</span>}
       {current?.readOnly && <span className="project-origin"><Lock size={13} /> Bundled example · Read only</span>}
       {error && !dialog && <span role="alert" className="form-error">{error}</span>}
     </div>
@@ -306,7 +315,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
     </section>
     {dialog === 'addProject' && <Modal title="Add project" subtitle={`Add a project to ${activeWorkspace?.name ?? workspaceId}.`} wide onClose={close}>
       <div className="project-tabs" role="tablist" aria-label="Add a project">
-        {([['examples', Boxes, 'Examples'], ['new', Plus, 'New project'], ['upload', Upload, 'Upload ZIP'], ['git', GitBranch, 'Git snapshot']] as const).map(([value, Icon, title]) =>
+        {([['examples', Boxes, 'Examples'], ['new', Plus, 'New project'], ['local', FolderOpen, 'Local folder'], ['upload', Upload, 'Upload ZIP'], ['git', GitBranch, 'Git snapshot']] as const).filter(([value]) => value !== 'local' || localFolders).map(([value, Icon, title]) =>
           <button type="button" role="tab" aria-selected={mode === value} className={`btn ${mode === value ? 'btn-primary' : ''}`} key={value} disabled={busy} onClick={() => { setMode(value); setError('') }}><Icon size={14} /> {title}</button>)}
       </div>
       {mode === 'examples' ? <div className="project-examples">
@@ -315,7 +324,8 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
           <div><strong>{example.name}</strong>{example.description && <p>{example.description}</p>}</div>
           <button className="btn" disabled={busy} onClick={() => void run(() => createProject(example.name, example.id, projectDestination))}>Use example</button>
         </div>)}
-      </div> : <form className="project-form" onSubmit={submit}>
+      </div> : mode === 'local' ? <LocalFolderPicker disabled={busy || saving}
+        onOpen={(root, path, title) => void run(() => openLocalFolder(root, path, title, projectDestination))} /> : <form className="project-form" onSubmit={submit}>
         <label className="field"><span className="field-label">Project name{mode === 'upload' ? ' (optional for exported projects)' : ''}</span>
           <input className="input" value={name} maxLength={120} required={mode !== 'upload'} disabled={busy} onChange={e => setName(e.target.value)} placeholder="My project" /></label>
         {mode === 'upload' && <label className="field"><span className="field-label">ZIP archive</span>
@@ -333,7 +343,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
       </form>}
       {busy && mode === 'examples' && <p role="status">Preparing project…</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
-      <p className="form-hint project-local-note">Server folders and existing Git checkouts can also be made available by the person running SkyView.</p>
+      {!localFolders && <p className="form-hint project-local-note">Server folders and existing Git checkouts can also be made available by the person running SkyView.</p>}
     </Modal>}
     {(dialog === 'addWorkspace' || dialog === 'workspaceSettings') && <Modal
       title={dialog === 'addWorkspace' ? 'New workspace' : 'Workspace settings'}

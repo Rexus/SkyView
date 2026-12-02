@@ -24,18 +24,23 @@ test('Project panels navigate files and authored endpoints without inferring dep
   elements.find(e => e.id === 'd').parentId = 'pkg'
   elements.forEach(e=>{e.spans={bodyOpen:-1,bodyClose:-1};e.line=1;e.qname??=e.name})
   const props={panel:'projects',onPanel:value=>panel=value,files:[{name:'models/A.sysml'},{name:'models/nested/B.sysml'}],file:{name:'models/A.sysml',model:{rootId:'root',elements,diagnostics:[],imports:['External::*']}},selectedId:'p',onSelect:id=>selected=id,onOpenFile:(...args)=>opened=args,onOpenDocument:path=>openedDocument=path,onEvaluateFile:path=>evaluatedFile=path,view:null,catalog:{ config:{views:[{id:'overview',title:'System Overall',owner:'.'}]},etag:'one' },settingsPage:'colours',settingsHost:()=>{},actions:{addElement:id=>added=id},projectBar:createElement('div',null,'Project picker')}
-  globalThis.fetch = async () => Response.json({ entries: [
+  const projectEntries = [
     {name:'models/nested/B.sysml',kind:'model'}, {name:'docs/design.md',kind:'file'},
     {name:'models/A.sysml',kind:'model'}, {name:'models/assumptions.md',kind:'file'}, {name:'models/quantities.kerml',kind:'file'},
     {name:'models/A.views.json',kind:'file',skyview:true}, {name:'.skyview.project.json',kind:'file',skyview:true},
     {name:'models/nested/.B.views.json',kind:'file',skyview:true}, {name:'.github/checks.yml',kind:'file'},
-  ] })
+  ]
+  globalThis.fetch = async () => Response.json({ entries: projectEntries })
   await act(async()=>root.render(createElement(Sidebar,props)))
   assert.equal(host.querySelectorAll('.project-model-file').length,3)
   const tree = host.querySelector('.project-tree')
   assert.deepEqual([...tree.querySelectorAll(':scope > details > summary')].map(row => row.textContent.trim()), ['models', 'docs'])
   assert.equal(tree.querySelector(':scope > details > summary').classList.contains('explorer-row-muted'), false)
   assert.ok(tree.querySelector(':scope > details:nth-of-type(2) > summary.explorer-row-muted'))
+  projectEntries.push({ name: 'models/External.sysml', kind: 'model' })
+  await act(async () => window.dispatchEvent(new dom.window.Event('focus')))
+  assert.ok(tree.querySelector('[title="models/External.sysml"]'), 'the open project tree picks up an external model')
+  assert.equal(opened, undefined, 'refreshing the listing does not open a different model')
   const hiddenRows = '[title="models/A.views.json"],[title="models/nested/.B.views.json"],[title=".skyview.project.json"],[title=".github/checks.yml"]'
   assert.equal(tree.querySelectorAll(hiddenRows).length, 0)
   const toggleHidden = async label => {

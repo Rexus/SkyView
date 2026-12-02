@@ -8,7 +8,6 @@ import (
 	"path"
 	"strings"
 
-	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/views"
 )
 
@@ -24,11 +23,11 @@ func (s *Server) viewsPath(name string) (string, error) {
 	if _, err := s.filePath(name); err != nil {
 		return "", fmt.Errorf("invalid model file name")
 	}
-	sidecar, err := projects.MetadataPath(s.workspace, sharedViewFileName(name), legacyViewFileName(name))
+	sidecar, err := s.projectDirectory().MetadataPath(sharedViewFileName(name), legacyViewFileName(name))
 	if err != nil {
 		return "", err
 	}
-	return projects.Resolve(s.workspace, sidecar)
+	return s.projectDirectory().Resolve(sidecar)
 }
 func (s *Server) readViews(name string) ([]byte, error) {
 	if _, err := s.filePath(name); err != nil {
@@ -86,7 +85,7 @@ func (s *Server) handlePutViews(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, err.Error(), nil)
 			return
 		}
-		if _, readErr := projects.Stat(s.workspace, sidecar); !os.IsNotExist(readErr) {
+		if _, readErr := s.projectDirectory().Stat(sidecar); !os.IsNotExist(readErr) {
 			writeError(w, 409, "view changed; reload before saving", nil)
 			return
 		}

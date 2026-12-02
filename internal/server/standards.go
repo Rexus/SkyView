@@ -43,7 +43,7 @@ func (s *Server) nativeSnapshotLocked(name string, draft *string) (map[string]st
 		}
 	} else if s.recursive {
 		var err error
-		files, err = standards.Collect(s.workspace)
+		files, err = standards.CollectDirectory(s.projectDirectory())
 		if err != nil {
 			return nil, err
 		}
