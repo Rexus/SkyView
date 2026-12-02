@@ -1,14 +1,17 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Rexus/SkyView/internal/projects"
@@ -26,6 +29,15 @@ type hostedAccount struct {
 // a separate catalog and storage root. The initial root account adopts the
 // previous deployment's workspace in place.
 func NewHosted(workspace, accountsFile, publicURL string) (http.Handler, error) {
+	return newHosted(nil, workspace, accountsFile, publicURL)
+}
+
+// NewHostedWithIndexing also prepares each account's saved indexes until ctx ends.
+func NewHostedWithIndexing(ctx context.Context, workspace, accountsFile, publicURL string) (http.Handler, error) {
+	return newHosted(ctx, workspace, accountsFile, publicURL)
+}
+
+func newHosted(ctx context.Context, workspace, accountsFile, publicURL string) (http.Handler, error) {
 	origin, err := url.Parse(publicURL)
 	if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
 		origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" ||
@@ -65,7 +77,9 @@ func NewHosted(workspace, accountsFile, publicURL string) (http.Handler, error) 
 	if err != nil {
 		return nil, fmt.Errorf("standards bundles: %w", err)
 	}
-	for name, account := range accounts {
+	apps := make([]*Server, 0, len(accounts))
+	for _, name := range slices.Sorted(maps.Keys(accounts)) {
+		account := accounts[name]
 		root := workspace
 		if name != "root" {
 			root, err = projects.Resolve(workspace, ".skyview/users/"+name)
@@ -80,6 +94,10 @@ func NewHosted(workspace, accountsFile, publicURL string) (http.Handler, error) 
 		}
 		account.handler = app.handler(false, "multi-user", name)
 		accounts[name] = account
+		apps = append(apps, app)
+	}
+	if ctx != nil {
+		startSourceIndexing(ctx, apps)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")

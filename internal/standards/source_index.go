@@ -60,6 +60,43 @@ type SourceIndex struct {
 	ReferencesIncomplete bool           `json:"referencesIncomplete"`
 }
 
+const SourceIndexBatchSize = 8
+
+// IndexSources builds editor indexes in one native session. Large responses may
+// return a prefix of names so callers can request the remaining files separately.
+func (r *Runner) IndexSources(ctx context.Context, files map[string]string, names []string) (map[string]SourceIndex, error) {
+	if err := ValidateSnapshot(files); err != nil {
+		return nil, err
+	}
+	if len(names) == 0 || len(names) > SourceIndexBatchSize {
+		return nil, fmt.Errorf("invalid source index batch size")
+	}
+	for _, name := range names {
+		if _, ok := files[name]; !ok {
+			return nil, fmt.Errorf("source file is outside the indexed snapshot")
+		}
+	}
+	data, err := r.runPilot(ctx, map[string]any{"files": files, "sourceIndexes": names})
+	if err != nil {
+		return nil, err
+	}
+	var response map[string]json.RawMessage
+	if err := json.Unmarshal(data, &response); err != nil || response == nil {
+		return nil, fmt.Errorf("incomplete native source index batch")
+	}
+	indexes := make(map[string]SourceIndex, len(response))
+	for _, name := range names {
+		if payload, ok := response[name]; ok {
+			index, err := decodeSourceIndex(payload)
+			if err != nil {
+				return nil, err
+			}
+			indexes[name] = index
+		}
+	}
+	return indexes, nil
+}
+
 func (r *Runner) IndexSource(ctx context.Context, files map[string]string, name string) (SourceIndex, error) {
 	var index SourceIndex
 	if err := ValidateSnapshot(files); err != nil {

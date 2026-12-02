@@ -134,6 +134,7 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
+	s.wakeSourceIndex()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

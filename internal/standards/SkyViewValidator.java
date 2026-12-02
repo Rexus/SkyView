@@ -68,6 +68,21 @@ public class SkyViewValidator {
             resources.put(entry.getKey(), resource);
             sources.put(entry.getKey(), source);
         }
+        if (request.has("sourceIndexes")) {
+            var gson = new Gson();
+            var result = new JsonObject();
+            int remaining = 8 * 1024 * 1024 - 4096;
+            for (var entry : request.getAsJsonArray("sourceIndexes")) {
+                String name = entry.getAsString();
+                var index = new SkyViewSourceIndex(library, resources, false).build(name);
+                var json = gson.toJsonTree(index);
+                remaining -= gson.toJson(json).getBytes(StandardCharsets.UTF_8).length + name.length() * 6 + 4;
+                if (remaining < 0) break;
+                result.add(name, json);
+            }
+            output.println(gson.toJson(result));
+            return;
+        }
         SkyViewSourceIndex.Index sourceIndex = null;
         if (request.has("sourceIndex")) {
             var index = new SkyViewSourceIndex(library, resources, false);

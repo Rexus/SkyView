@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -34,11 +35,17 @@ type Server struct {
 	localProjects    map[string]localProject
 	recursive        bool
 	example          fs.FS
+	exampleOwner     *Server
+	exampleID        string
 	defaultView      *projects.DefaultView
 	projection       projectProjection
 	native           *standards.Runner
 	standardProfiles map[string]*standards.Runner
 	sourceIndexMu    sync.Mutex
+	indexContext     context.Context
+	indexWake        chan struct{}
+	indexJobsMu      sync.Mutex
+	indexJobs        map[sourceIndexKey]*projectSourceIndexJob
 	renamePreview    *sourceRename
 }
 

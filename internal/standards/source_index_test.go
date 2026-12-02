@@ -3,6 +3,7 @@ package standards
 import (
 	"context"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -40,6 +41,23 @@ func TestNativeSourceIndex(t *testing.T) {
 	}
 	if index.Truncated {
 		t.Fatal("small control was truncated")
+	}
+	batch, err := runner.IndexSources(ctx, files, []string{parts, main})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(batch[main], index) {
+		t.Fatal("batching changed the active file's source index")
+	}
+	// Each result carries the whole project's references and only its own scopes.
+	other := batch[parts]
+	if len(other.Scopes) == 0 || len(other.Sites) != len(index.Sites) {
+		t.Fatal("the companion file needs local scopes and project references")
+	}
+	for _, scope := range other.Scopes {
+		if scope.To > len(files[parts]) {
+			t.Fatal("the companion file contains scopes from another document")
+		}
 	}
 	symbols := map[int]SourceSymbol{}
 	for _, symbol := range index.Symbols {

@@ -145,6 +145,7 @@ func (s *Server) handleApplySourceRename(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.renamePreview = nil
+	s.wakeSourceIndex()
 	content := files[plan.file]
 	if result, changed := plan.changed[plan.file]; changed {
 		content = result

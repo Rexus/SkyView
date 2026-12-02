@@ -28,17 +28,19 @@ func main() {
 	var localProjects projectFlags
 	flag.Var(&localProjects, "project", "expose an existing server directory as NAME=PATH (repeatable)")
 	flag.Parse()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	var handler http.Handler
 	switch *mode {
 	case "single-user":
-		handler = localHandler(*workspace, localProjects)
+		handler = localHandler(ctx, *workspace, localProjects)
 	case "multi-user":
 		if len(localProjects) != 0 {
 			log.Fatal("-project is available in single-user mode only")
 		}
 		var err error
-		handler, err = server.NewHosted(*workspace, os.Getenv("SKYVIEW_ACCOUNTS_FILE"), os.Getenv("SKYVIEW_PUBLIC_URL"))
+		handler, err = server.NewHostedWithIndexing(ctx, *workspace, os.Getenv("SKYVIEW_ACCOUNTS_FILE"), os.Getenv("SKYVIEW_PUBLIC_URL"))
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -64,8 +66,6 @@ func main() {
 	fmt.Printf("  mode         %s\n", *mode)
 	fmt.Printf("  workspace    %s\n", *workspace)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	stopped := make(chan error, 1)
 	go func() { stopped <- httpServer.ListenAndServe() }()
 	select {
@@ -83,7 +83,7 @@ func main() {
 	}
 }
 
-func localHandler(workspace string, localProjects projectFlags) http.Handler {
+func localHandler(ctx context.Context, workspace string, localProjects projectFlags) http.Handler {
 	if _, err := os.Stat(workspace); err != nil {
 		if err := os.MkdirAll(workspace, 0o755); err != nil {
 			log.Fatalf("create workspace: %v", err)
@@ -100,6 +100,7 @@ func localHandler(workspace string, localProjects projectFlags) http.Handler {
 			log.Fatalf("configure project: %v", err)
 		}
 	}
+	app.StartSourceIndexing(ctx)
 	return app.Handler()
 }
 

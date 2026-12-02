@@ -140,7 +140,11 @@ func (s *Server) writeFile(name, content string) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return projects.WriteFile(s.workspace, name, []byte(content), 0o644, 0o755)
+	if err := projects.WriteFile(s.workspace, name, []byte(content), 0o644, 0o755); err != nil {
+		return err
+	}
+	s.wakeSourceIndex()
+	return nil
 }
 
 func (s *Server) workspaceName(full string) (string, error) {

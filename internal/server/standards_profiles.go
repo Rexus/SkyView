@@ -161,5 +161,6 @@ func (s *Server) handleSelectStandards(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, err.Error(), nil)
 		return
 	}
+	s.wakeSourceIndex()
 	s.handleStandardsIdentity(w, r)
 }

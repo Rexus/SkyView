@@ -83,6 +83,7 @@ func (s *Server) updateProject(w http.ResponseWriter, id string, settings projec
 		return
 	}
 	if remove {
+		s.wakeSourceIndex()
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	} else {
 		writeJSON(w, 200, info)

@@ -64,8 +64,8 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 			if openErr != nil {
 				return nil, example, openErr
 			}
-			child = &Server{example: content, defaultView: example.DefaultView, recursive: true,
-				native: s.native, standardProfiles: s.standardProfiles}
+			child = &Server{example: content, exampleOwner: s, exampleID: id, defaultView: example.DefaultView, recursive: true,
+				native: s.native, standardProfiles: s.standardProfiles, indexContext: s.indexContext, indexWake: s.indexWake}
 			s.projectServers[id] = child
 		}
 		return child, example, nil
@@ -78,7 +78,8 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 	}
 	child := s.projectServers[id]
 	if child == nil {
-		child = &Server{workspace: root, recursive: true, native: s.native, standardProfiles: s.standardProfiles}
+		child = &Server{workspace: root, recursive: true, native: s.native, standardProfiles: s.standardProfiles,
+			indexContext: s.indexContext, indexWake: s.indexWake}
 		s.projectServers[id] = child
 	}
 	return child, info, nil
@@ -157,6 +158,7 @@ func (s *Server) publishProject(w http.ResponseWriter, manifest projects.Manifes
 		return
 	}
 	writeJSON(w, 201, info)
+	s.wakeSourceIndex()
 }
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var request struct {

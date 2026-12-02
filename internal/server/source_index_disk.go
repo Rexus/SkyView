@@ -28,14 +28,26 @@ type savedSourceIndex struct {
 	Index    json.RawMessage `json:"index"`
 }
 
+func (key sourceIndexKey) cacheOwner() *Server {
+	if key.project != nil && key.project.example != nil {
+		return key.project.exampleOwner
+	}
+	return key.project
+}
+
 func (key sourceIndexKey) persistedPath() string {
-	if key.project == nil || key.project.example != nil || key.runner == nil {
+	owner := key.cacheOwner()
+	if owner == nil || key.runner == nil {
 		return ""
 	}
 	inputs := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%x", sourceIndexDiskVersion,
 		key.runner.LockSHA256(), standards.BuildIdentity().AdapterSHA256, key.file, key.snapshot)
 	name := fmt.Sprintf("%x.json", sha256.Sum256([]byte(inputs)))
-	path, err := projects.Resolve(key.project.workspace, sourceIndexDirectory+"/"+name)
+	directory := sourceIndexDirectory
+	if key.project.example != nil {
+		directory += "/examples/" + key.project.exampleID
+	}
+	path, err := projects.Resolve(owner.workspace, directory+"/"+name)
 	if err != nil {
 		return ""
 	}

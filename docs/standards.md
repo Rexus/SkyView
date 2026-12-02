@@ -174,12 +174,17 @@ It returns one numeric or Boolean value. Time simulation is a separate engineeri
 
 Messages underline UTF-8 source ranges mapped into the editor's UTF-16 positions. Other-file messages
 retain their project-relative path. Editing, reverting or changing documents invalidates old results.
-Each uncached native request starts an isolated Java run. The editor reuses indexes for the same
-project, full source snapshot, active file, verified bundle and index implementation. Saved-file
-requests share one run, which can finish after the editor closes. Their results are stored in the
-project’s `.skyview/cache/source-index/` directory across app restarts, up to 32 indexes and 64 MiB
-per project. The cache is excluded from project imports and exports. Missing or damaged entries are
-rebuilt. Unsaved indexes stay in memory, and superseded draft requests are cancelled.
+The server prepares saved source indexes in the background at startup and when projects are added or
+saved. It also checks for external source changes periodically. Files in the same batch share the
+project parse in one isolated Java run. If you open Code before the batch is ready, it can join that
+run. The run can continue after you switch files. Only an index for the matching project, full source
+snapshot, file, verified bundle and index implementation is reused.
+
+Projects keep up to 32 file indexes and 64 MiB in `.skyview/cache/source-index/` across server
+restarts. Bundled examples keep these records in the account's workspace cache. On larger projects
+the server prepares the first 32 source files by path and builds indexes for the others on demand.
+Caches are excluded from project imports and exports. Missing or damaged entries are rebuilt when
+requested. Draft indexes stay in bounded memory, and superseded draft requests are cancelled.
 The checker limits concurrency to
 one native run per application, with a 120-second
 deadline and 1 GB Java heap. Projects are bounded to 1,000 files, 32 MB total and 16 MB per file. No model
