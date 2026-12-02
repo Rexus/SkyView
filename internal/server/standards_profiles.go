@@ -153,7 +153,7 @@ func (s *Server) handleSelectStandards(w http.ResponseWriter, r *http.Request) {
 		var data []byte
 		data, err = json.MarshalIndent(next, "", "  ")
 		if err == nil {
-			err = atomicWrite(path, append(data, '\n'))
+			err = s.writeWorkspaceFile(path, append(data, '\n'))
 		}
 	}
 	s.mu.Unlock()

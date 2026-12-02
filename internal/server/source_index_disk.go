@@ -42,20 +42,11 @@ func (key sourceIndexKey) persistedPath() string {
 	return path
 }
 
-func readSavedSourceIndex(path string) []byte {
+func (s *Server) readSavedSourceIndex(path string) []byte {
 	if path == "" {
 		return nil
 	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() > sourceIndexRecordBytes {
-		return nil
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer file.Close()
-	data, err := readLimited(file, sourceIndexRecordBytes)
+	data, err := s.readWorkspaceFile(path, sourceIndexRecordBytes)
 	var record savedSourceIndex
 	if err != nil || json.Unmarshal(data, &record) != nil || record.Key != filepath.Base(path) ||
 		len(record.Index) == 0 || len(record.Index) > sourceIndexCacheBytes ||
@@ -76,19 +67,21 @@ func (s *Server) storeSavedSourceIndex(path string, payload []byte) {
 		return
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return
-	}
 	name := filepath.Base(path)
 	record := savedSourceIndex{Key: name, Checksum: fmt.Sprintf("%x", sha256.Sum256(payload)), Index: payload}
 	data, err := json.Marshal(record)
-	if err == nil && atomicWriteWithMode(path, data, 0o600) == nil {
-		trimSavedSourceIndexes(dir, name)
+	key, pathErr := s.workspaceName(path)
+	if err == nil && pathErr == nil && projects.WriteFile(s.workspace, key, data, 0o600, 0o700) == nil {
+		root, openErr := s.openWorkspaceDirectory(dir)
+		if openErr == nil {
+			defer root.Close()
+			trimSavedSourceIndexes(root, name)
+		}
 	}
 }
 
-func trimSavedSourceIndexes(dir, keep string) {
-	entries, err := os.ReadDir(dir)
+func trimSavedSourceIndexes(dir *os.Root, keep string) {
+	entries, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
 		return
 	}
@@ -98,7 +91,7 @@ func trimSavedSourceIndexes(dir, keep string) {
 		if !recognized || len(hash) != sha256.Size*2 || strings.Trim(hash, "0123456789abcdef") != "" {
 			continue
 		}
-		if info, err := entry.Info(); err == nil && info.Mode().IsRegular() {
+		if info, err := dir.Lstat(entry.Name()); err == nil && info.Mode().IsRegular() {
 			indexes = append(indexes, info)
 		}
 	}
@@ -114,7 +107,7 @@ func trimSavedSourceIndexes(dir, keep string) {
 	remaining := int64(sourceIndexDiskBytes)
 	for i, entry := range indexes {
 		if i >= sourceIndexDiskEntries || entry.Size() > remaining {
-			_ = os.Remove(filepath.Join(dir, entry.Name()))
+			_ = dir.Remove(entry.Name())
 		} else {
 			remaining -= entry.Size()
 		}

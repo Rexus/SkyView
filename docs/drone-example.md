@@ -127,17 +127,6 @@ three-participant scenario and rejects branching, cycles, missing order and self
 of guessing a picture. The SVG uses explicit colors and system fonts and needs no modeling server.
 The generated preview was checked locally; GitHub rendering has not yet been checked after publication.
 
-## README screenshot
-
-To refresh the README screenshot, open the bundled Inspection Drone example in light mode. Choose
-**Split**, set the diagram scope to **InspectionDrone::Drone**, and choose **Interconnection**.
-Use **Fit diagram to window** to show all five nodes and select the controller to reveal its
-declaration in Code. Hide the sidebar and use **Element properties** in the view toolbar to
-hide the panel if it obscures the diagram. Capture the application viewport to `docs/images/skyview-drone.jpg`,
-including the footer and its diagnostics. Update the README caption with the capture date, app
-version and revision from **Copy build report**. Identify the recorded revision as the base
-revision if the build contains uncommitted changes.
-
 ## References
 
 1. PX4, [Mission mode](https://docs.px4.io/main/en/flight_modes_mc/mission): waypoint mission context.

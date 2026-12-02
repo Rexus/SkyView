@@ -2,7 +2,7 @@ import type { Edge } from '@xyflow/react'
 import type { SceneNode } from './diagramScene'
 import { anchor, approachPoint, facingSides, routeSides, segments } from './sharedRouting.ts'
 import type { RouteBox, RouteSegment, RouteSide } from './sharedRouting.ts'
-import { isLabelPosition, placeRouteLabels } from './relationshipLabels.ts'
+import { isLabelPosition, placeRouteLabels, routeMidpoint } from './relationshipLabels.ts'
 import type { Point } from './sharedViews'
 import { alignConnectorEnds, attachmentSide, bestConnector, clearConnector, freeAttachment, routingBounds, samePoint, type LabelEdits, type RouteEdits } from './connectorRoutes.ts'
 
@@ -127,7 +127,7 @@ export function routeModelEdges(edges: Edge[], boxes: Map<string, NodeGeometry>,
   }
   const paths = ends.map((pair, i): Point[] => {
     const edge = edges[i], points = overrides[edge.id]
-    if (!pair || !Array.isArray(points) || !clearConnector(points, obstacles)) return []
+    if (!pair || !Array.isArray(points) || !clearConnector(points, obstacles, [pair.source.box, pair.target.box])) return []
     const { source, target } = pair
     const from = attachmentSide(points[0], source.box), to = attachmentSide(points.at(-1)!, target.box)
     if (!from || !to) return []
@@ -164,39 +164,47 @@ export function routeModelEdges(edges: Edge[], boxes: Map<string, NodeGeometry>,
       return a && b ? [...alignConnectorEnds(a, b, used), { source: a, target: b }] : []
     })
     const bounds = routingBounds(source.box, target.box)
-    const local = obstacles.filter(box => box.x < bounds.x + bounds.width && box.x + box.width > bounds.x &&
-      box.y < bounds.y + bounds.height && box.y + box.height > bounds.y)
     const pairs = options.map(ends => ({ ends, source: ends.source.points, target: ends.target.points }))
-    if (source.port && target.port && source.side === target.side &&
+    if (source.port && target.port && source.box !== target.box &&
       groups.get(source.group)?.length === 1 && groups.get(target.group)?.length === 1) {
-      const other = source.side === 'left' ? 'right' : 'left'
-      const a = endpoint(edge.source, source.box, edge.sourceHandle, 'source', other, other)!
-      const b = endpoint(edge.target, target.box, edge.targetHandle, 'target', other, other)!
-      pairs.push({ ends: { source: a, target: b }, source: a.points, target: b.points })
+      const otherSource = source.side === 'left' ? 'right' : 'left'
+      const otherTarget = target.side === 'left' ? 'right' : 'left'
+      const a = endpoint(edge.source, source.box, edge.sourceHandle, 'source', otherSource, otherSource)!
+      const b = endpoint(edge.target, target.box, edge.targetHandle, 'target', otherTarget, otherTarget)!
+      for (const [from, to] of [[a, b], [source, b], [a, target]]) {
+        pairs.push({ ends: { source: from, target: to }, source: from.points, target: to.points })
+      }
     }
-    const best = bestConnector(pairs, local, bounds, occupied) ?? (source.points.length > 2 || target.points.length > 2
+    const best = bestConnector(pairs, obstacles, bounds, occupied, [source.box, target.box]) ?? (source.points.length > 2 || target.points.length > 2
       ? bestConnector(pairs.map(pair => ({ ...pair,
         source: pair.source.length > 2 ? approachPoint(source.base, source.side) : pair.source,
         target: pair.target.length > 2 ? approachPoint(target.base, target.side) : pair.target,
-      })), local, bounds, occupied) : undefined)
+      })), obstacles, bounds, occupied, [source.box, target.box]) : undefined)
     if (!best) continue
     paths[i] = best.points
     ends[i] = best.pair.ends
     reserveRoute(best.points, best.pair.ends)
   }
-  const labels = placeRouteLabels(paths.map((points, i) => ({
-    points, text: String(edges[i].label ?? ''), fixed: labelOverrides[edges[i].id], showLeader: true,
-  })), obstacles)
+  const labelInputs = paths.map((points, i) => {
+    const saved = labelOverrides[edges[i].id]
+    let fixed = isLabelPosition(saved) ? saved : undefined
+    if (points.length >= 2 && saved && !Array.isArray(saved) && isLabelPosition(saved.offset)) {
+      const [x, y] = routeMidpoint(points)
+      fixed = [x + saved.offset[0], y + saved.offset[1]]
+    }
+    return { points, text: String(edges[i].label ?? ''), fixed, showLeader: true }
+  })
+  const labels = placeRouteLabels(labelInputs, obstacles)
   const gaps = crossingGaps(paths)
   return edges.map((edge, i) => {
     const pair = ends[i]
     const points = paths[i]
-    if (!pair || points.length < 2) return edge
+    if (!pair || points.length < 2) return { ...edge, data: { ...edge.data, unrouted: true } }
     return { ...edge, sourceHandle: pair.source.handle, targetHandle: pair.target.handle, data: {
       ...edge.data, points, anchors: [pair.source.base, pair.target.base], gaps: gaps[i],
       movableAttachments: { source: !pair.source.port, target: !pair.target.port },
       labelPosition: labels[i]?.position, labelBounds: labels[i]?.bounds, labelLeader: labels[i]?.leader,
-      labelMoved: isLabelPosition(labelOverrides[edge.id]),
+      labelMoved: !!labelInputs[i].fixed,
     } }
   })
 }

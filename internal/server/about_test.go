@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Rexus/SkyView"
@@ -67,6 +68,27 @@ func TestAboutShowsAuthenticatedDeploymentAndSharedBuild(t *testing.T) {
 				w.Body.String() != string(want) {
 				t.Fatalf("unexpected notice response for %q: %s returned %d", tc.name, file, w.Code)
 			}
+		}
+	}
+}
+
+func TestAboutOnlyExposesWellFormedOperatorImageDigest(t *testing.T) {
+	for _, input := range []string{"", "unexpected-config", "sha256:" + strings.Repeat("a", 64)} {
+		t.Setenv("SKYVIEW_IMAGE_DIGEST", input)
+		w := httptest.NewRecorder()
+		aboutHandler("single-user", "local").ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/about", nil))
+		var report struct {
+			ImageDigest string `json:"imageDigest"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil {
+			t.Fatal(err)
+		}
+		expected := ""
+		if strings.HasPrefix(input, "sha256:") {
+			expected = input
+		}
+		if report.ImageDigest != expected {
+			t.Fatalf("image digest = %q, want %q", report.ImageDigest, expected)
 		}
 	}
 }

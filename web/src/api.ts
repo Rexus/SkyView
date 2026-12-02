@@ -10,12 +10,14 @@ import type { DiagramPortConnection } from './diagramConnections'
 import type { SourceIndex, SourceLocation, SourceRenamePreview } from './sourceIntelligence'
 import type { LayoutChoice } from './flowLayout'
 import type { StandardsBundle } from './standards'
+import { appPath } from './appPath'
 
 const selection = new URLSearchParams(location.search)
 export const WORKSPACE_ID = selection.get('workspace') || 'default'
 export const PROJECT_ID = selection.get('project') ?? (WORKSPACE_ID === 'default' ? 'workspace' : '')
 export const EXAMPLE_PROJECT = PROJECT_ID.startsWith('example-')
-export const API_BASE = `/api/projects/${encodeURIComponent(PROJECT_ID)}`
+const api = appPath('/api')
+export const API_BASE = `${api}/projects/${encodeURIComponent(PROJECT_ID)}`
 export const PALETTE_PREVIEW_HEADER = 'SkyView-Preview-Palette'
 
 class ApiError extends Error {
@@ -97,14 +99,14 @@ export interface LibraryCatalog {
 }
 
 export async function getLibraryCatalog(signal: AbortSignal): Promise<LibraryCatalog> {
-  const response = await fetch(`${PROJECT_ID ? API_BASE : '/api'}/standards/libraries`, { signal })
+  const response = await fetch(`${PROJECT_ID ? API_BASE : api}/standards/libraries`, { signal })
   if (!response.ok) throw new Error('Standard libraries could not be loaded.')
   return response.json()
 }
 
 export function getLibrarySourceIndex(file: string, signal: AbortSignal): Promise<SourceIndex> {
   return retrySourceIndex(async () => {
-    const response = await fetch(`${PROJECT_ID ? API_BASE : '/api'}/standards/library-index?file=${encodeURIComponent(file)}`, { signal })
+    const response = await fetch(`${PROJECT_ID ? API_BASE : api}/standards/library-index?file=${encodeURIComponent(file)}`, { signal })
     const body = await response.json()
     if (!response.ok) throw new ApiError(body.error ?? 'Library references are unavailable.', response.status)
     return body
@@ -151,7 +153,7 @@ export async function readReferenceSource(location: SourceLocation, signal: Abor
     const result = await request<{ content: string }>(`/files/${encodeURIComponent(location.file)}/readonly-source`, { signal })
     return result.content
   }
-  const response = await fetch(`${PROJECT_ID ? API_BASE : '/api'}/standards/library?file=${encodeURIComponent(location.file)}`, { signal })
+  const response = await fetch(`${PROJECT_ID ? API_BASE : api}/standards/library?file=${encodeURIComponent(location.file)}`, { signal })
   const result = await response.json() as { error?: string; content?: string }
   if (!response.ok || result.content === undefined) throw new Error(result.error ?? 'Library source is unavailable')
   return result.content
@@ -195,17 +197,27 @@ export interface NewElement {
   parent: string
   kind: string
   isDef: boolean
-  name: string
+  name?: string
+  withDefinition?: boolean
   type?: string
   doc?: string
   value?: string
 }
 
-export function addElement(name: string, element: NewElement): Promise<FileResponse> {
+export function addElement(name: string, element: NewElement, revision: string): Promise<FileResponse> {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}/element`, {
     method: 'POST',
+    headers: { 'If-Match': revision },
     body: JSON.stringify(element),
   })
+}
+
+export async function suggestElementName(file: string, content: string, offset: number, kind: string, isDef: boolean): Promise<string> {
+  const result = await request<{ name: string }>(`/files/${encodeURIComponent(file)}/element-name`, {
+    method: 'POST',
+    body: JSON.stringify({ content, offset, kind, isDef }),
+  })
+  return result.name
 }
 
 export function deleteElement(name: string, id: string): Promise<FileResponse> {
@@ -222,9 +234,10 @@ export interface NewConnection {
   target: string
 }
 
-export function addConnection(name: string, conn: NewConnection): Promise<FileResponse> {
+export function addConnection(name: string, conn: NewConnection, revision: string): Promise<FileResponse> {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}/connection`, {
     method: 'POST',
+    headers: { 'If-Match': revision },
     body: JSON.stringify(conn),
   })
 }

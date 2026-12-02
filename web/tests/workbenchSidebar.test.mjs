@@ -27,21 +27,30 @@ test('Project panels navigate files and authored endpoints without inferring dep
   globalThis.fetch = async () => Response.json({ entries: [
     {name:'models/nested/B.sysml',kind:'model'}, {name:'docs/design.md',kind:'file'},
     {name:'models/A.sysml',kind:'model'}, {name:'models/assumptions.md',kind:'file'}, {name:'models/quantities.kerml',kind:'file'},
-    {name:'models/A.views.json',kind:'file',skyview:true}, {name:'skyview.project.json',kind:'file',skyview:true},
+    {name:'models/A.views.json',kind:'file',skyview:true}, {name:'.skyview.project.json',kind:'file',skyview:true},
+    {name:'models/nested/.B.views.json',kind:'file',skyview:true}, {name:'.github/checks.yml',kind:'file'},
   ] })
   await act(async()=>root.render(createElement(Sidebar,props)))
   assert.equal(host.querySelectorAll('.project-model-file').length,3)
   const tree = host.querySelector('.project-tree')
-  assert.deepEqual([...tree.querySelectorAll(':scope > details > summary')].map(row => row.textContent.trim()), ['models', 'docs', 'SkyView files'])
+  assert.deepEqual([...tree.querySelectorAll(':scope > details > summary')].map(row => row.textContent.trim()), ['models', 'docs'])
   assert.equal(tree.querySelector(':scope > details > summary').classList.contains('explorer-row-muted'), false)
   assert.ok(tree.querySelector(':scope > details:nth-of-type(2) > summary.explorer-row-muted'))
-  const metadataFiles = tree.querySelector('.project-file-group')
-  assert.equal(metadataFiles.open, false, 'SkyView files start collapsed')
-  assert.equal(tree.querySelectorAll('[title="models/A.views.json"]').length, 1)
-  await act(async () => metadataFiles.querySelector('summary').click())
-  assert.equal(metadataFiles.open, true)
-  await act(async () => metadataFiles.querySelector('[title="models/A.views.json"]').click())
-  assert.equal(openedDocument, 'models/A.views.json', 'grouped files open through their actual project path')
+  const hiddenRows = '[title="models/A.views.json"],[title="models/nested/.B.views.json"],[title=".skyview.project.json"],[title=".github/checks.yml"]'
+  assert.equal(tree.querySelectorAll(hiddenRows).length, 0)
+  const toggleHidden = async label => {
+    await act(async () => tree.querySelector('[aria-label="Model actions"]').click())
+    await act(async () => [...tree.querySelectorAll('.project-tree-heading button')].find(item => item.textContent === label).click())
+  }
+  await toggleHidden('Show hidden files')
+  assert.equal(tree.querySelectorAll(hiddenRows).length, 4)
+  const sidecar = tree.querySelector('[title="models/nested/.B.views.json"]')
+  assert.equal(sidecar.closest('details').querySelector('summary').textContent.trim(), 'nested')
+  assert.ok(sidecar.classList.contains('explorer-row-muted'))
+  await act(async () => sidecar.click())
+  assert.equal(openedDocument, 'models/nested/.B.views.json')
+  await toggleHidden('Hide hidden files')
+  assert.equal(tree.querySelectorAll(hiddenRows).length, 0)
   const supportingFile = tree.querySelector('[title="models/assumptions.md"]')
   assert.ok(supportingFile.classList.contains('explorer-row-muted'))
   assert.ok(tree.querySelector('.project-model-file[title="models/quantities.kerml"]'))

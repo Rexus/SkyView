@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/Rexus/SkyView/internal/projects"
 	"io"
 	"io/fs"
 	"os"
@@ -14,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/Rexus/SkyView/internal/projects"
 )
 
 const (
@@ -65,7 +66,7 @@ type FileInfo struct {
 
 func (s *Server) listFiles() ([]FileInfo, error) {
 	files := []FileInfo{}
-	err := fs.WalkDir(s.projectFS(), ".", func(rel string, entry fs.DirEntry, walkErr error) error {
+	err := s.walkProject(func(rel string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -128,44 +129,47 @@ func (s *Server) writeFile(name, content string) error {
 	if len(content) > maxFileSize {
 		return fmt.Errorf("file is too large (max %d MiB)", maxFileSize>>20)
 	}
-	path, err := s.filePath(name)
-	if err != nil {
+	if _, err := s.filePath(name); err != nil {
 		return err
 	}
-	if old, err := os.ReadFile(path); err == nil {
+	old, err := s.readProjectFile(name, maxFileSize)
+	if err == nil {
 		if err := s.snapshot(name, string(old)); err != nil {
 			return err
 		}
-	}
-	return atomicWrite(path, []byte(content))
-}
-
-func atomicWrite(path string, data []byte) error {
-	return atomicWriteWithMode(path, data, 0o644)
-}
-
-func atomicWriteWithMode(path string, data []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".skyview-*")
+	return projects.WriteFile(s.workspace, name, []byte(content), 0o644, 0o755)
+}
+
+func (s *Server) workspaceName(full string) (string, error) {
+	rel, err := filepath.Rel(s.workspace, full)
+	return filepath.ToSlash(rel), err
+}
+
+func (s *Server) readWorkspaceFile(full string, limit int64) ([]byte, error) {
+	name, err := s.workspaceName(full)
+	if err != nil {
+		return nil, err
+	}
+	return projects.ReadFile(s.workspace, name, limit)
+}
+
+func (s *Server) writeWorkspaceFile(full string, data []byte) error {
+	name, err := s.workspaceName(full)
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
-	defer os.Remove(tmp)
-	if _, err := f.Write(data); err != nil {
-		f.Close()
+	return projects.WriteFile(s.workspace, name, data, 0o644, 0o755)
+}
+
+func (s *Server) removeWorkspacePath(full string, tree bool) error {
+	name, err := s.workspaceName(full)
+	if err != nil {
 		return err
 	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tmp, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return projects.RemoveFile(s.workspace, name, tree)
 }
 
 func (s *Server) historyDir(name string) string {
@@ -179,23 +183,30 @@ func (s *Server) historyDir(name string) string {
 }
 
 func (s *Server) snapshot(name, content string) error {
-	dir, err := s.statePath(s.historyDir(name))
+	history := s.historyDir(name)
+	ts := time.Now().UTC().Format("20060102T150405.000000000")
+	rev := ts + "-" + randomSuffix(3) + ".sysml"
+	if err := s.writeWorkspaceFile(filepath.Join(history, rev), []byte(content)); err != nil {
+		return err
+	}
+	dir, err := s.openWorkspaceDirectory(history)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	ts := time.Now().UTC().Format("20060102T150405.000000000")
-	rev := ts + "-" + randomSuffix(3) + ".sysml"
-	if err := os.WriteFile(filepath.Join(dir, rev), []byte(content), 0o644); err != nil {
-		return err
-	}
+	defer dir.Close()
 	return pruneHistory(dir, maxHistoryKeep)
 }
 
-func pruneHistory(dir string, keep int) error {
-	entries, err := os.ReadDir(dir)
+func (s *Server) openWorkspaceDirectory(full string) (*os.Root, error) {
+	name, err := s.workspaceName(full)
+	if err != nil {
+		return nil, err
+	}
+	return projects.OpenDirectory(s.workspace, name)
+}
+
+func pruneHistory(dir *os.Root, keep int) error {
+	entries, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
 		return err
 	}
@@ -210,7 +221,7 @@ func pruneHistory(dir string, keep int) error {
 	}
 	sort.Strings(names)
 	for _, n := range names[:len(names)-keep] {
-		_ = os.Remove(filepath.Join(dir, n))
+		_ = dir.Remove(n)
 	}
 	return nil
 }
@@ -232,15 +243,16 @@ func (s *Server) listHistory(name string) ([]Revision, error) {
 	if s.example != nil {
 		return []Revision{}, nil
 	}
-	dir, err := s.statePath(s.historyDir(name))
+	dir, err := s.openWorkspaceDirectory(s.historyDir(name))
+	if errors.Is(err, os.ErrNotExist) {
+		return []Revision{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(dir)
+	defer dir.Close()
+	entries, err := fs.ReadDir(dir.FS(), ".")
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return []Revision{}, nil
-		}
 		return nil, err
 	}
 	revs := make([]Revision, 0, len(entries))
@@ -248,8 +260,8 @@ func (s *Server) listHistory(name string) ([]Revision, error) {
 		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".sysml") {
 			continue
 		}
-		info, err := e.Info()
-		if err != nil {
+		info, err := dir.Lstat(e.Name())
+		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
 		revs = append(revs, Revision{ID: e.Name(), Size: info.Size(), SavedAt: info.ModTime()})
@@ -262,11 +274,7 @@ func (s *Server) readRevision(name, id string) (string, error) {
 	if id == "" || id != filepath.Base(id) || strings.ContainsAny(id, `/\`) || !strings.HasSuffix(id, ".sysml") {
 		return "", fmt.Errorf("invalid revision")
 	}
-	file, err := s.statePath(filepath.Join(s.historyDir(name), id))
-	if err != nil {
-		return "", err
-	}
-	b, err := os.ReadFile(file)
+	b, err := s.readWorkspaceFile(filepath.Join(s.historyDir(name), id), maxFileSize)
 	if err != nil {
 		return "", fmt.Errorf("revision not found")
 	}
@@ -281,19 +289,12 @@ func (s *Server) readLayout(name string) ([]byte, error) {
 	if s.example != nil {
 		return []byte("{}"), nil
 	}
-	file, err := s.statePath(s.layoutPath(name))
-	if err != nil {
-		return nil, err
-	}
-	b, err := os.ReadFile(file)
+	b, err := s.readWorkspaceFile(s.layoutPath(name), maxLayoutSize)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return []byte("{}"), nil
 		}
 		return nil, err
-	}
-	if len(b) > maxLayoutSize {
-		return nil, fmt.Errorf("layout is too large")
 	}
 	return b, nil
 }
@@ -302,11 +303,7 @@ func (s *Server) writeLayout(name string, body []byte) error {
 	if len(body) > maxLayoutSize {
 		return fmt.Errorf("layout is too large")
 	}
-	file, err := s.statePath(s.layoutPath(name))
-	if err != nil {
-		return err
-	}
-	return atomicWrite(file, body)
+	return s.writeWorkspaceFile(s.layoutPath(name), body)
 }
 
 func (s *Server) deleteFile(name string) error {
@@ -330,13 +327,13 @@ func (s *Server) deleteFile(name string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(path); err != nil {
+	if err := s.removeWorkspacePath(path, false); err != nil {
 		return err
 	}
-	_ = os.Remove(layout)
-	_ = os.Remove(viewPath)
-	_ = os.Remove(viewDraft)
-	_ = os.RemoveAll(history)
+	_ = s.removeWorkspacePath(layout, false)
+	_ = s.removeWorkspacePath(viewPath, false)
+	_ = s.removeWorkspacePath(viewDraft, false)
+	_ = s.removeWorkspacePath(history, true)
 	return nil
 }
 

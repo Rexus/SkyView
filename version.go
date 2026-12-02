@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"strings"
 	"sync"
+	"time"
 )
 
 const Repository = "https://github.com/Rexus/SkyView"
@@ -26,25 +27,30 @@ var stampedRevision string
 var stampedSourceState string
 var stampedSourceTime string
 var stampedReleaseTag string
+var stampedBuildTime string
+var stampedValidationLockSHA256 string
 
 var versionPattern = regexp.MustCompile("^v(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$")
 var revisionPattern = regexp.MustCompile("^([0-9a-f]{40}|[0-9a-f]{64})$")
 var digits = regexp.MustCompile("^[0-9]+$")
+var sha256Pattern = regexp.MustCompile("^[0-9a-f]{64}$")
 
 type Build struct {
-	Version          string `json:"version"`
-	Tag              string `json:"tag,omitempty"`
-	Official         bool   `json:"official"`
-	Channel          string `json:"channel"`
-	Revision         string `json:"revision,omitempty"`
-	SourceState      string `json:"sourceState"`
-	SourceTime       string `json:"sourceTime,omitempty"`
-	ExecutableSHA256 string `json:"executableSHA256,omitempty"`
-	Platform         string `json:"platform"`
-	GoVersion        string `json:"goVersion"`
-	Repository       string `json:"repository"`
-	License          string `json:"license"`
-	Copyright        string `json:"copyright"`
+	Version              string `json:"version"`
+	Tag                  string `json:"tag,omitempty"`
+	Official             bool   `json:"official"`
+	Channel              string `json:"channel"`
+	Revision             string `json:"revision,omitempty"`
+	SourceState          string `json:"sourceState"`
+	SourceTime           string `json:"sourceTime,omitempty"`
+	BuiltAt              string `json:"builtAt,omitempty"`
+	ValidationLockSHA256 string `json:"validationLockSHA256,omitempty"`
+	ExecutableSHA256     string `json:"executableSHA256,omitempty"`
+	Platform             string `json:"platform"`
+	GoVersion            string `json:"goVersion"`
+	Repository           string `json:"repository"`
+	License              string `json:"license"`
+	Copyright            string `json:"copyright"`
 }
 
 // Current returns the same immutable identity to the CLI and HTTP interface.
@@ -60,6 +66,12 @@ var Current = sync.OnceValue(func() Build {
 	build.Platform = runtime.GOOS + "/" + runtime.GOARCH
 	build.GoVersion = runtime.Version()
 	build.ExecutableSHA256 = executableSHA256()
+	if built, err := time.Parse(time.RFC3339, stampedBuildTime); err == nil {
+		build.BuiltAt = built.UTC().Format(time.RFC3339)
+	}
+	if build.Official && sha256Pattern.MatchString(stampedValidationLockSHA256) {
+		build.ValidationLockSHA256 = stampedValidationLockSHA256
+	}
 	return build
 })
 

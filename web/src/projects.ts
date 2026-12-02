@@ -1,3 +1,5 @@
+import { appPath } from './appPath'
+
 export type ProjectInfo = {
   id: string
   readOnly?: boolean
@@ -10,7 +12,7 @@ export type WorkspaceInfo = { id: string; name: string; readOnly?: boolean }
 export type ExampleInfo = { id: string; name: string; description?: string }
 
 export async function projectRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/${path}`, init)
+  const response = await fetch(appPath(`/api/${path}`), init)
   const data = await response.json()
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`)
   return data as T

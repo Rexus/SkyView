@@ -376,6 +376,23 @@ func (p *parser) parseDeclaration(parentID string) {
 		return
 	case "comment", "alias", "metadata", "view", "rendering", "concern":
 		p.unsupported(startTok, "not yet projected by SkyView")
+		if keyword != "comment" {
+			p.next()
+			p.accept("def")
+			shortName := p.shortName()
+			if p.model.unprojectedNames == nil {
+				p.model.unprojectedNames = make(map[string][]string)
+			}
+			names := p.model.unprojectedNames[parentID]
+			if shortName != "" {
+				names = append(names, shortName)
+			}
+			if token := p.cur(); token.Kind == TokIdent &&
+				(token.Quoted || token.Text != "for" && token.Text != "about") {
+				names = append(names, token.Text)
+			}
+			p.model.unprojectedNames[parentID] = names
+		}
 		p.skipDeclaration()
 		return
 	}
@@ -491,7 +508,13 @@ func (p *parser) parseNamed(parentID string, startTok Token, kind, direction, do
 		switch {
 		case t.Text == ":":
 			p.next()
+			prefix := p.cur()
+			conjugated := e.Kind == "port" && p.acceptKind(TokPunct, "~")
 			typ, span := p.readPath()
+			if conjugated && typ != "" {
+				typ = "~" + typ
+				span.Start = prefix.Start
+			}
 			e.Type = typ
 			e.Spans.Type = span
 			if typ == "" {
@@ -813,7 +836,7 @@ func (p *parser) resolveTypes() {
 			continue
 		}
 		if e.Type != "" {
-			e.TypeID = p.resolveType(e, e.Type)
+			e.TypeID = p.resolveType(e, strings.TrimPrefix(e.Type, "~"))
 			if e.TypeID == "" {
 				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved type '%s'", e.Type), e.Spans.Type, e.ID)
 			}

@@ -1,12 +1,24 @@
-# SkyView with Go
+# SkyView native installation and Go development
 
 [Deployment options](../README.md)
 
 Run a single-user workbench locally. Go binds to localhost by default.
 
-## Go app
+## Official native binaries
 
-Install [Go](https://go.dev/dl/) 1.24 or later. Reopen your terminal after installation so `go` is
+Download the Linux AMD64 or Windows AMD64 archive and `SHA256SUMS` from the
+[SkyView release](https://github.com/Rexus/SkyView/releases). Verify the archive against the published
+checksum and the release attestation. On Linux, compare it with `sha256sum <archive>`. In PowerShell, use
+`Get-FileHash <archive> -Algorithm SHA256`. For publisher verification, use
+`gh attestation verify <archive> --repo Rexus/SkyView`.
+
+Extract the archive and run `./skyview -addr 127.0.0.1:8081 -workspace /path/to/workspace` on Linux.
+Use `skyview.exe` and a Windows path on Windows. Set up JDK 21+ and run `skyview standards-setup` from the
+same account for native validation. Keep the workspace path when replacing the binary.
+
+## Go development
+
+Install [Go](https://go.dev/dl/) 1.25 or later. Reopen your terminal after installation so `go` is
 on its PATH. The checked-in interface lets you start without Node.js or Nix.
 
 From the repository root:

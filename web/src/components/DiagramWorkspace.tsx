@@ -8,6 +8,7 @@ import DiagramToolbar from './DiagramToolbar'
 import CustomViews, { type CustomViewActions } from './CustomViews'
 import type { ViewHistories } from '../layoutMoveHistory'
 import type { AddDiagramConnection } from '../diagramConnections'
+import type { DiagramAuthoring } from '../diagramAuthoring'
 import UnsavedDot from './UnsavedDot'
 
 interface Props {
@@ -31,7 +32,8 @@ interface Props {
   selectedId?: string | null
   onSelectElement?: (id: string | null) => void
   onAddElement?: (parent?: string) => void
-  onOpenAddConnection?: (parent?: string) => void
+  onOpenAddConnection?: (parent?: string, sourcePart?: string) => void
+  authoring?: DiagramAuthoring
   onAddConnection?: AddDiagramConnection
   children: (navigation: ReactNode) => ReactNode
   onDirtyChange?: (dirty: boolean) => void

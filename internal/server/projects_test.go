@@ -65,6 +65,71 @@ func projectUpload(t *testing.T, h http.Handler, data []byte, name string, statu
 	return info
 }
 
+func TestExistingProjectMetadataStaysAtItsOriginalPath(t *testing.T) {
+	root := t.TempDir()
+	s := New(root)
+	project := filepath.Join(s.projectRoot(), "legacy")
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const model = "models/Plant.sysml"
+	const source = "package Plant { part cart; }\n"
+	for name, content := range map[string]string{
+		projects.LegacyManifestName: `{"version":1,"name":"Old Plant","origin":{"kind":"new"}}`,
+		views.LegacyPaletteName:     `{"version":1,"colours":{}}`,
+		legacyViewFileName(model):   `{"version":2,"views":[]}`,
+		model:                       source,
+	} {
+		if err := projects.WriteFile(project, name, []byte(content), 0o644, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	api := s.Handler()
+	const base = "/api/projects/legacy"
+	projectCall(t, api, "PATCH", base, map[string]string{"name": "Renamed Plant"}, 200)
+	palette := projectCall(t, api, "GET", base+"/palette", nil, 200)
+	var current struct{ Revision string }
+	if err := json.Unmarshal(palette.Body.Bytes(), &current); err != nil {
+		t.Fatal(err)
+	}
+	put := func(path, body, revision, viewsRevision string, status int) {
+		t.Helper()
+		r := httptest.NewRequest("PUT", path, strings.NewReader(body))
+		r.Header.Set("If-Match", revision)
+		if viewsRevision == "*" {
+			r.Header.Set("If-None-Match", viewsRevision)
+		} else if viewsRevision != "" {
+			r.Header.Set("If-View-Match", viewsRevision)
+		}
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: %d, want %d: %s", path, w.Code, status, w.Body)
+		}
+	}
+	put(base+"/palette", `{"version":1,"colours":{"part":"#d4e9f7"}}`, current.Revision, "", 200)
+	viewPath := base + "/files/" + url.PathEscape(model) + "/views"
+	etag := projectCall(t, api, "GET", viewPath, nil, 200).Header().Get("ETag")
+	const updatedViews = `{"version":2,"views":[{"id":"overall","title":"Overall","owner":".","subject":"Plant","width":400,"height":250,"presentation":true,"nodes":[{"element":"Plant::cart","x":40,"y":50,"width":200,"height":110}],"edges":[]}]}`
+	put(viewPath, updatedViews, revisionOf(source), "*", 409)
+	put(viewPath, updatedViews, revisionOf(source), etag, 200)
+	for name, expected := range map[string]string{
+		projects.LegacyManifestName: "Renamed Plant",
+		views.LegacyPaletteName:     "#d4e9f7",
+		legacyViewFileName(model):   updatedViews,
+	} {
+		content, err := projects.ReadFile(project, name, 16<<10)
+		if err != nil || !bytes.Contains(content, []byte(expected)) {
+			t.Errorf("update failed at the original path %s: %v", name, err)
+		}
+	}
+	for _, name := range []string{projects.ManifestName, views.PaletteName, sharedViewFileName(model)} {
+		if _, err := projects.Stat(project, name); !os.IsNotExist(err) {
+			t.Errorf("unexpected replacement at %s: %v", name, err)
+		}
+	}
+}
+
 // PW-01/PW-02: exercise real routes, encoded nested paths, persistence and project isolation.
 func TestProjectLifecycle(t *testing.T) {
 	root := t.TempDir()
@@ -74,12 +139,14 @@ func TestProjectLifecycle(t *testing.T) {
 	const source = "// keep CRLF\r\npackage Plant { part cart; }\r\n"
 	const changed = "package Plant { part cart; part controller; }"
 	original := map[string][]byte{
-		projects.ManifestName:         []byte(`{"version":1,"name":"Plant","origin":{"kind":"upload"}}`),
+		projects.LegacyManifestName:   []byte(`{"version":1,"name":"Plant","origin":{"kind":"upload"}}`),
 		model:                         []byte(source),
 		"models/Plant.views.json":     []byte(`{"version":1,"views":[]}`),
-		views.PaletteName:             []byte(`{"version":1,"colours":{}}`),
+		views.LegacyPaletteName:       []byte(`{"version":1,"colours":{}}`),
 		"assets/reference.views.json": []byte(`{"labels":[]}`),
 		"assets/raw.bin":              {0, 128, 255},
+		"assets/__pycache__/note.txt": []byte("Support file"),
+		".github/checks.yml":          []byte("example: false"),
 	}
 	data, err := projects.Pack(original)
 	if err != nil {
@@ -98,7 +165,7 @@ func TestProjectLifecycle(t *testing.T) {
 	if !bytes.Contains(tree.Body.Bytes(), []byte(`"name":"assets/raw.bin","kind":"file"`)) {
 		t.Fatalf("project tree lost a supporting file: %s", tree.Body.Bytes())
 	}
-	for _, name := range []string{projects.ManifestName, views.PaletteName, "models/Plant.views.json"} {
+	for _, name := range []string{projects.ManifestName, views.LegacyPaletteName, "models/Plant.views.json"} {
 		if !strings.Contains(tree.Body.String(), `{"name":"`+name+`","kind":"file","skyview":true}`) {
 			t.Errorf("missing SkyView file marker for %s", name)
 		}
@@ -106,6 +173,13 @@ func TestProjectLifecycle(t *testing.T) {
 	if !strings.Contains(tree.Body.String(), `{"name":"assets/reference.views.json","kind":"file"}`) {
 		t.Fatal("unrelated views.json file was classified as a SkyView file")
 	}
+	for _, path := range []string{"assets/__pycache__/note.txt", ".github/checks.yml"} {
+		if !strings.Contains(tree.Body.String(), `{"name":"`+path+`","kind":"file"}`) {
+			t.Errorf("missing regular file at %s", path)
+		}
+		projectCall(t, h, "GET", projectA+"/artifact?path="+url.QueryEscape(path), nil, 200)
+	}
+	projectCall(t, h, "GET", projectA+"/palette", nil, 200)
 	artifact := projectA + "/artifact?path=" + url.QueryEscape("assets/raw.bin")
 	projectCall(t, h, "GET", artifact, nil, 415)
 	raw := projectCall(t, h, "GET", artifact+"&download=1", nil, 200)
@@ -139,6 +213,11 @@ func TestProjectLifecycle(t *testing.T) {
 	}
 	if !bytes.Equal(files["assets/raw.bin"], original["assets/raw.bin"]) || !bytes.Equal(files["models/Plant.views.json"], original["models/Plant.views.json"]) {
 		t.Fatal("export changed assets/views")
+	}
+	if files[projects.LegacyManifestName] != nil || files[projects.ManifestName] == nil ||
+		!bytes.Equal(files[views.LegacyPaletteName], original[views.LegacyPaletteName]) ||
+		!bytes.Equal(files[".github/checks.yml"], original[".github/checks.yml"]) {
+		t.Fatal("export failed to retain hidden and legacy project contents")
 	}
 	if len(files[".skyview/layouts/models/Plant.layout.json"]) == 0 {
 		t.Fatal("layout missing from export")
@@ -253,6 +332,14 @@ func TestBundledWorkspaceTreeAndCopy(t *testing.T) {
 		var scene views.Scene
 		if err := json.Unmarshal(response.Body.Bytes(), &scene); err != nil {
 			t.Fatal(err)
+		}
+		if len(scene.Edges) != 7 {
+			t.Fatalf("expected all seven control connections, got %d", len(scene.Edges))
+		}
+		for _, edge := range scene.Edges {
+			if edge.Unrouted || len(edge.Points) < 2 {
+				t.Errorf("control connection %s is no longer drawable", edge.Key)
+			}
 		}
 		nodes := map[string]views.SceneNode{}
 		for _, node := range scene.Nodes {

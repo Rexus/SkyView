@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   CheckCheck,
   CircleAlert,
@@ -18,22 +18,24 @@ import type {
   NewElement,
   NewSatisfy,
 } from '../api'
-import type { SysmlElement, SysmlModel } from '../types'
+import { connectionEndpoints, isConnectionFeature } from '../connectionEndpoints'
+import type { FileResponse, SysmlElement, SysmlModel } from '../types'
 import {
   byId,
+  connectionScope,
   cx,
   displayName,
   elementPaths,
   formatBytes,
   isContainer,
   plural,
-  portPaths,
   refFor,
   requirementsOf,
   safeImportName,
   shortKind,
 } from '../utils'
 import Modal from './Modal'
+import ReferenceField from './ReferenceField'
 
 // ------------------------------------------------------------------ new file
 
@@ -291,8 +293,7 @@ export function ImportModal({
 
 const elementKinds = [
   'package', 'part', 'port', 'attribute', 'requirement', 'action', 'state',
-  'item', 'enum', 'interface', 'allocation', 'constraint', 'calc', 'case',
-  'analysis', 'verification', 'view', 'rendering', 'concern', 'occurrence',
+  'item', 'enum', 'constraint', 'calc', 'use case', 'analysis', 'verification', 'occurrence',
 ]
 
 export function AddElementModal({
@@ -308,9 +309,9 @@ export function AddElementModal({
   defaultKind?: string
   defaultIsDef?: boolean
   onClose: () => void
-  onCreate: (element: NewElement) => Promise<void>
+  onCreate: (element: NewElement) => Promise<unknown>
 }) {
-  const containers = model.elements.filter(isContainer).sort((a, b) => a.qname.localeCompare(b.qname))
+  const containers = model.elements.filter(el => isContainer(el) || el.kind === 'part').sort((a, b) => a.qname.localeCompare(b.qname))
   const fallback = containers.find((e) => e.kind === 'root') ?? containers[0]
   const initialParent = defaultParent && containers.some((e) => e.id === defaultParent)
     ? defaultParent
@@ -318,6 +319,7 @@ export function AddElementModal({
   const [parent, setParent] = useState(initialParent)
   const [kind, setKind] = useState(defaultKind ?? 'part')
   const [isDef, setIsDef] = useState(defaultIsDef ?? false)
+  const [withDefinition, setWithDefinition] = useState(false)
   const [name, setName] = useState('')
   const [type, setType] = useState('')
   const [doc, setDoc] = useState('')
@@ -326,12 +328,15 @@ export function AddElementModal({
   const [busy, setBusy] = useState(false)
 
   const parentEl = byId(model, parent)
-  const showValue = kind === 'attribute'
+  const definitionOnly = kind === 'package' || kind === 'enum'
+  const definition = definitionOnly || isDef
+  const pair = kind === 'part' && !definition && withDefinition
+  const showValue = kind === 'attribute' && !definition
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setError('')
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    if (name.trim() && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name.trim())) {
       setError('Name must be a valid SysML identifier (letters, digits, underscore).')
       return
     }
@@ -340,9 +345,10 @@ export function AddElementModal({
       await onCreate({
         parent,
         kind,
-        isDef: kind === 'package' ? true : isDef,
-        name,
-        type: kind === 'package' ? '' : type,
+        isDef: definition,
+        withDefinition: pair,
+        name: name.trim(),
+        type: definition || pair ? '' : type,
         doc,
         value: showValue ? value : '',
       })
@@ -388,7 +394,7 @@ export function AddElementModal({
             value={kind}
             onChange={(e) => {
               setKind(e.target.value)
-              if (e.target.value === 'package') setIsDef(true)
+              setWithDefinition(false)
             }}
           >
             {elementKinds.map((k) => (
@@ -401,29 +407,26 @@ export function AddElementModal({
       <div className="modal-grid">
         <label className="field">
           <span className="field-label">Name</span>
-          <input className="input mono" value={name} onChange={(e) => setName(e.target.value)} placeholder="myElement" spellCheck={false} autoFocus />
+          <input className="input mono" value={name} onChange={(e) => setName(e.target.value)} placeholder="Automatic if blank" spellCheck={false} autoFocus />
         </label>
         <label className="field">
           <span className="field-label">Type</span>
-          <input className="input mono" value={type} onChange={(e) => setType(e.target.value)} placeholder="e.g. AIStack::DGXSpark" spellCheck={false} disabled={kind === 'package'} />
+          <input className="input mono" value={definition || pair ? '' : type} onChange={(e) => setType(e.target.value)} placeholder="Optional existing type" spellCheck={false} disabled={definition || pair} />
         </label>
       </div>
 
       <div className="modal-grid">
         <div className="field">
           <span className="field-label">Declaration</span>
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
-              checked={isDef}
-              onChange={(e) => setIsDef(e.target.checked)}
-              disabled={kind === 'package'}
-            />
-            Definition (<span className="mono">{kind} def</span>)
-          </label>
-          <span className="form-hint">
-            Definitions describe a type. Usages instantiate a type inside a part or package.
-          </span>
+          <select className="select" aria-label="Declaration" value={definition ? 'definition' : pair ? 'pair' : 'usage'}
+            onChange={event => {
+              setIsDef(event.target.value === 'definition')
+              setWithDefinition(event.target.value === 'pair')
+            }} disabled={definitionOnly}>
+            {!definitionOnly && <option value="usage">Usage</option>}
+            <option value="definition">{kind === 'package' ? 'Package' : 'Definition'}</option>
+            {kind === 'part' && <option value="pair">Part and new definition</option>}
+          </select>
         </div>
         {showValue && (
           <label className="field">
@@ -446,30 +449,44 @@ export function AddElementModal({
 // ------------------------------------------------------------------ add connection
 
 export function AddConnectionModal({
-  model,
+  file,
   defaultParent,
+  defaultSourcePart,
   onClose,
   onCreate,
 }: {
-  model: SysmlModel
+  file: FileResponse
   defaultParent?: string
+  defaultSourcePart?: string
   onClose: () => void
   onCreate: (connection: NewConnection) => Promise<void>
 }) {
+  const { model } = file
   const containers = model.elements.filter(isContainer).sort((a, b) => a.qname.localeCompare(b.qname))
-  const fallback = containers.find((e) => e.kind === 'root') ?? containers[0]
-  const initialParent = defaultParent && containers.some((e) => e.id === defaultParent)
-    ? defaultParent
-    : fallback?.id ?? ''
-  const [parent, setParent] = useState(initialParent)
+  const [parent, setParent] = useState(() => {
+    const preferred = defaultParent ?? connectionScope(model)?.id
+    if (containers.some(element => element.id === preferred) && preferred) return preferred
+    const featuresByOwner = new Map<string, number>()
+    for (const element of model.elements) {
+      if (isConnectionFeature(element)) {
+        featuresByOwner.set(element.parentId, (featuresByOwner.get(element.parentId) ?? 0) + 1)
+      }
+    }
+    return containers.find(element => (featuresByOwner.get(element.id) ?? 0) >= 2)?.id ?? model.rootId
+  })
   const [name, setName] = useState('')
-  const [source, setSource] = useState('')
+  const [source, setSource] = useState(() => {
+    const owner = byId(model, parent)
+    if (!owner || !defaultSourcePart) return ''
+    return connectionEndpoints(file, owner).find(endpoint => endpoint.partId === defaultSourcePart)?.reference ?? ''
+  })
   const [target, setTarget] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
   const parentEl = byId(model, parent)
-  const suggestions = parentEl ? portPaths(model, parentEl) : []
+  const suggestions = useMemo(() => parentEl ? connectionEndpoints(file, parentEl) : [], [file, parentEl])
+  const emptyMessage = suggestions.length ? 'No matching features' : 'No features available in this container'
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -492,7 +509,7 @@ export function AddConnectionModal({
   return (
     <Modal
       title="Add connection"
-      subtitle="Connect two ports in the selected container"
+      subtitle="Connect two features in the selected container"
       icon={<Link2 size={18} />}
       onClose={onClose}
       footer={
@@ -506,7 +523,7 @@ export function AddConnectionModal({
     >
       <label className="field">
         <span className="field-label">Container</span>
-        <select className="select" value={parent} onChange={(e) => setParent(e.target.value)}>
+        <select className="select" value={parent} onChange={(e) => { setParent(e.target.value); setSource(''); setTarget('') }}>
           {containers.map((c) => (
             <option key={c.id} value={c.id}>{c.kind === 'root' ? 'root (top level)' : c.qname}</option>
           ))}
@@ -519,21 +536,11 @@ export function AddConnectionModal({
       </label>
 
       <div className="modal-grid">
-        <label className="field">
-          <span className="field-label">Source feature</span>
-          <input className="input mono" list="skyview-source-paths" value={source} onChange={(e) => setSource(e.target.value)} placeholder="spark1.inferenceApi" spellCheck={false} />
-        </label>
-        <label className="field">
-          <span className="field-label">Target feature</span>
-          <input className="input mono" list="skyview-target-paths" value={target} onChange={(e) => setTarget(e.target.value)} placeholder="servingEngine.api" spellCheck={false} />
-        </label>
+        <ReferenceField label="Source feature" listLabel="Source feature suggestions" value={source} onChange={setSource}
+          placeholder="Search or enter a feature path" emptyMessage={emptyMessage} candidates={suggestions} disabled={busy} />
+        <ReferenceField label="Target feature" listLabel="Target feature suggestions" value={target} onChange={setTarget}
+          placeholder="Search or enter a feature path" emptyMessage={emptyMessage} candidates={suggestions} disabled={busy} />
       </div>
-      <datalist id="skyview-source-paths">
-        {suggestions.map((s) => <option key={s} value={s} />)}
-      </datalist>
-      <datalist id="skyview-target-paths">
-        {suggestions.map((s) => <option key={s} value={s} />)}
-      </datalist>
       <span className="form-hint">
         Ports are shown as <span className="mono">part.port</span>. The source and target must resolve inside the container.
       </span>

@@ -1,4 +1,4 @@
-import { acceptCompletion, autocompletion, type Completion, type CompletionContext } from '@codemirror/autocomplete'
+import { acceptCompletion, autocompletion, snippet, type Completion, type CompletionContext } from '@codemirror/autocomplete'
 import { syntaxTree } from '@codemirror/language'
 import { Prec, StateEffect } from '@codemirror/state'
 import { closeHoverTooltips, Decoration, EditorView, hoverTooltip, keymap, ViewPlugin, type Tooltip, type ViewUpdate } from '@codemirror/view'
@@ -54,6 +54,7 @@ export interface EditorActions {
   file: string
   latest?: { document: string; index: SourceIndex }
   indexFor: (document: string) => Promise<SourceIndex | undefined>
+  suggestName?: (content: string, offset: number, kind: string, isDef: boolean) => Promise<string>
   navigate: (target: SourceLocation, view: EditorView) => void
   references?: (result: SourceReferencesResult, mode: ReferenceMode, from: number, editor: EditorView) => void
   rename?: (symbol: SourceSymbol, line: number, column: number) => void
@@ -78,14 +79,60 @@ export function siteAt(index: SourceIndex, file: string, position: number, side 
     .sort((a, b) => (a.to - a.from) - (b.to - b.from))[0]
 }
 
-function complete(context: CompletionContext, file: string, latest: EditorActions['latest']) {
+const declarationSnippets = [
+  { kind: 'part', definition: false }, { kind: 'part', definition: true },
+  { kind: 'port', definition: false }, { kind: 'port', definition: true },
+  { kind: 'package', definition: true }, { kind: 'attribute', definition: false },
+  { kind: 'requirement', definition: true }, { kind: 'action', definition: true },
+]
+
+function complete(context: CompletionContext, { file, latest, suggestName, notice }: EditorActions) {
   const word = context.matchBefore(/'(?:[^'\\\n]|\\.)*'?|[A-Za-z_$][\w$]*/)
   if (['comment', 'string'].includes(syntaxTree(context.state).resolveInner(context.pos, -1).name)) return null
   const from = word?.from ?? context.pos
   const line = context.state.doc.lineAt(from)
   const before = context.state.doc.sliceString(line.from, from)
+  const phrase = context.state.doc.sliceString(line.from, context.pos)
+    .match(/(?:^|[;{}])\s*([a-z]+(?:\s+[a-z]*)?)?$/i)
+  const prefix = phrase?.[1] ?? ''
+  if (suggestName && phrase && (prefix || context.explicit)) {
+    const first = context.pos - prefix.length
+    const options: Completion[] = declarationSnippets.map(({ kind, definition }) => {
+      const label = kind + (definition && kind !== 'package' ? ' def' : '')
+      return {
+        label, detail: 'Declaration snippet', type: 'snippet', boost: 6,
+        apply: async (view, item, start, end) => {
+          const state = view.state
+          const before = state.doc.sliceString(0, start)
+          const draft = before + state.doc.sliceString(end)
+          const offset = new TextEncoder().encode(before).length
+          try {
+            const name = await suggestName(draft, offset, kind, definition)
+            if (!view.dom.isConnected || view.state.doc !== state.doc || !view.state.selection.eq(state.selection)) return
+            const field = '${' + name + '}'
+            const template = kind === 'package' || definition
+              ? label + ' ' + field + ' {\n\t${}\n}' : label + ' ' + field + ';'
+            snippet(template)(view, item, start, end)
+          } catch (error) {
+            notice(error instanceof Error ? error.message : String(error))
+          }
+        },
+      }
+    })
+    if (options.some(option => option.label.startsWith(prefix.replace(/\s+/g, ' ')))) {
+      if (first !== from) return { from: first, options }
+      const normal = completeSymbols(context, file, latest, from, before)
+      return { from, options: [...options, ...normal] }
+    }
+  }
+  const options = completeSymbols(context, file, latest, from, before)
+  return options.length ? { from, options } : null
+}
+
+function completeSymbols(context: CompletionContext, file: string, latest: EditorActions['latest'], from: number, before: string) {
+  const line = context.state.doc.lineAt(from)
   const member = before.match(/((?:'(?:[^'\\]|\\.)+'|[\w$]+)(?:\s*::\s*(?:'(?:[^'\\]|\\.)+'|[\w$]+))*)(\s*)(::|\.)\s*$/)
-  if (!word && !context.explicit && !member) return null
+  if (from === context.pos && !context.explicit && !member) return []
   const importing = /\bimport\s+(?:all\s+)?[^;{}]*$/.test(before)
   let symbols: SourceSymbol[] = []
   if (latest) {
@@ -124,7 +171,7 @@ function complete(context: CompletionContext, file: string, latest: EditorAction
         info: keywordHelp(title) ? () => keywordCard(title) : undefined })
     }
   }
-  return options.length ? { from, options } : null
+  return options
 }
 
 export const refreshSourceSymbols = StateEffect.define<null>()
@@ -358,10 +405,12 @@ export function sourceIntelligence(actions: () => EditorActions) {
       }
     }, { decorations: plugin => plugin.decorations }),
     autocompletion({ override: [async context => {
-      if (!actions().latest && context.explicit) {
+      const available = complete(context, actions())
+      if (!actions().latest && context.explicit && !available?.options.some(option => option.type === 'snippet')) {
         try { await actions().indexFor(context.state.doc.toString()) } catch { /* keywords remain available */ }
+        return context.aborted ? null : complete(context, actions())
       }
-      return context.aborted ? null : complete(context, actions().file, actions().latest)
+      return context.aborted ? null : available ?? complete(context, actions())
     }] }),
     hoverTooltip(async (view, position, side): Promise<Tooltip | null> => {
       const node = syntaxTree(view.state).resolveInner(position, side)

@@ -1,138 +1,113 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
 
-test('footer distinguishes publisher, version, model revision and hosting in its report', async () => {
-  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' })
+test('Help and the footer open the same About dialog with deployment-scoped, secret-free metadata', async () => {
+  const dom = new JSDOM('<base href="/tools/skyview/"><div id="root"></div>', { url: 'http://localhost/tools/skyview/project?view=local#selected' })
   const temp = await mkdtemp(fileURLToPath(new URL('./.build-status-', import.meta.url)))
-  const globals = new Map(['window', 'document', 'navigator', 'fetch', 'IS_REACT_ACT_ENVIRONMENT']
+  const globals = new Map(['window', 'document', 'navigator', 'Element', 'fetch', 'IS_REACT_ACT_ENVIRONMENT']
     .map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
-  for (const key of ['window', 'document', 'navigator']) {
+  for (const key of ['window', 'document', 'navigator', 'Element']) {
     Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
   }
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   let root
   try {
-    const components = ['BuildStatus', 'ProjectCredits']
+    const components = ['BuildStatus', 'AboutDialog', 'Header']
     await build({ entryPoints: components.map(name =>
       fileURLToPath(new URL(`../src/components/${name}.tsx`, import.meta.url))),
       outdir: temp, outExtension: { '.js': '.mjs' }, bundle: true, packages: 'external',
       platform: 'node', format: 'esm', jsx: 'automatic' })
     const { act, createElement, Fragment, useState } = await import('react')
     const { createRoot } = await import('react-dom/client')
-    const [{ default: BuildStatus }, { default: ProjectCredits }] = await Promise.all(components.map(name =>
-      import(pathToFileURL(`${temp}/${name}.mjs`).href)))
+    const modules = await Promise.all(components.map(name => import(pathToFileURL(`${temp}/${name}.mjs`).href)))
+    const [BuildStatus, AboutDialog, Header] = modules.map(module => module.default)
     function Workbench(props) {
-      const [credits, setCredits] = useState(false)
+      const [about, setAbout] = useState(false)
+      const onOpenAbout = () => setAbout(true)
       return createElement(Fragment, null,
-        createElement(BuildStatus, { ...props, onOpenCredits: () => setCredits(true) }),
-        credits && createElement(ProjectCredits, { onClose: () => setCredits(false) }),
+        createElement(Header, { diagnostics: [], theme: 'light', onOpenAbout }),
+        createElement(BuildStatus, { build: props.about?.build, unavailable: !props.about, onOpenAbout }),
+        about && createElement(AboutDialog, { ...props, onClose: () => setAbout(false) }),
       )
     }
     const host = document.querySelector('#root')
     root = createRoot(host)
-
+    const lock = 'a'.repeat(64)
     const buildInfo = {
-      version: 'v0.2.0-beta.1', tag: 'v0.2.0-beta.1', official: true, channel: 'beta',
-      revision: 'a'.repeat(40), sourceState: 'clean', executableSHA256: 'b'.repeat(64),
-      platform: 'linux/amd64', goVersion: 'go1.24.0', repository: 'https://github.com/Rexus/SkyView',
-      copyright: '© Example Creator', license: 'MIT',
+      version: 'v0.6.0', tag: 'v0.6.0', official: true, channel: 'stable',
+      revision: 'b'.repeat(40), sourceState: 'clean', executableSHA256: 'c'.repeat(64),
+      builtAt: '2026-12-01T10:00:00Z', validationLockSHA256: lock,
+      platform: 'linux/amd64', goVersion: 'go1.25.0', repository: 'https://github.com/Rexus/SkyView', license: 'MIT', copyright: '© SkyView',
     }
-    const props = { about: { mode: 'multi-user', account: 'private-user', build: buildInfo },
-      unavailable: false, modelRevision: 'c'.repeat(16),
-      standards: { release: { release: '2026-04', specification: 'SysML 2.0', releaseCommit: 'release-sha' },
-        lockSHA256: 'lock-hash', adapterSHA256: 'adapter-hash', state: 'verified' } }
+    const props = { about: { mode: 'multi-user', account: 'private-user', build: buildInfo, imageDigest: 'sha256:' + 'd'.repeat(64) },
+      modelRevision: 'c'.repeat(16),
+      standards: { release: { release: '2026-04', specification: 'SysML 2.0 / KerML 1.0', releaseCommit: 'release-sha' },
+        bundle: { release: '2026-04', editions: [{ name: 'SysML', version: '2.0', url: 'https://www.omg.org/spec/SysML/2.0' },
+          { name: 'KerML', version: '1.0', url: 'https://www.omg.org/spec/KerML/1.0' }] },
+        lockSHA256: lock, adapterSHA256: 'adapter-hash', state: 'verified', error: '/private/path' } }
     let copied
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
       async writeText(value) { copied = value },
     } })
-    let creditsStatus = 200
-    let creditRequests = 0
+    const credits = await readFile(new URL('../../CREDITS.md', import.meta.url), 'utf8')
     globalThis.fetch = async path => {
-      assert.equal(path, '/CREDITS.md')
-      creditRequests++
-      return new Response('# SkyView credits\n\n## Project creators\n\n- Example Creator\n', { status: creditsStatus })
+      assert.equal(path, '/tools/skyview/CREDITS.md')
+      return new Response(credits, { headers: { 'Content-Type': 'text/plain' } })
     }
-    await act(async () => root.render(createElement(Workbench, props)))
-    assert.match(host.textContent, /Official beta/)
-    assert.match(host.textContent, /Hosted multi-user/)
-    const attribution = host.querySelector('.build-copyright')
-    const version = host.querySelector('summary')
-    assert.equal(attribution.href, buildInfo.repository)
-    assert.equal(attribution.textContent.trim(), '© SkyView')
-    assert.equal(attribution.title, 'SkyView on GitHub')
-    assert.equal(version.firstElementChild.textContent, buildInfo.version)
-    assert.equal(version.querySelector('.badge-info').textContent, 'Preview')
-    assert.match(version.getAttribute('aria-label'), /Official beta/)
-    await act(async () => version.click())
-    assert.equal(host.querySelector('details').open, true)
-    assert.match(host.querySelector('.build-status-panel').textContent, new RegExp(props.modelRevision))
-    const license = host.querySelector('.build-attribution a')
-    assert.equal(license.textContent, 'MIT License')
-    assert.equal(license.pathname, '/LICENSE')
-    const creditsButton = host.querySelector('.build-attribution button')
-    assert.equal(creditsButton.textContent.trim(), 'Project credits')
-    assert.doesNotMatch(host.textContent, /Example Creator/)
-    assert.equal(creditRequests, 0, 'credits are loaded when requested')
-    const copyButton = host.querySelector('.build-status-panel > button')
-    const pointerDown = target => target.dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true }))
-    await act(async () => pointerDown(copyButton))
-    assert.equal(version.parentElement.open, true, 'clicking inside keeps the menu open')
-    await act(async () => copyButton.click())
-    const report = JSON.parse(copied)
-    assert.equal(report.build.revision, buildInfo.revision)
-    assert.equal(report.build.copyright, '© SkyView')
-    assert.equal(report.modelRevision, props.modelRevision)
-    assert.equal(report.sysml.lockSHA256, 'lock-hash')
-    assert.equal(report.deployment, 'multi-user')
-    assert.doesNotMatch(copied, /private-user/)
-    await act(async () => pointerDown(document.body))
-    assert.equal(version.parentElement.open, false, 'clicking elsewhere dismisses the menu')
-
-    await act(async () => version.click())
-    await act(async () => copyButton.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    assert.equal(version.parentElement.open, false)
-    assert.equal(document.activeElement, version)
-    await act(async () => version.click())
-    await act(async () => creditsButton.click())
-    assert.equal(version.parentElement.open, false)
-    const dialog = host.querySelector('[role="dialog"]')
-    assert.equal(dialog.querySelector('h2').id, dialog.getAttribute('aria-labelledby'))
-    assert.equal(dialog.querySelector('li').textContent, 'Example Creator')
-    assert.equal(creditRequests, 1)
-    await act(async () => dialog.querySelector('button[aria-label="Close"]').click())
-    assert.equal(host.querySelector('[role="dialog"]'), null)
-    assert.equal(document.activeElement, version)
-    assert.doesNotMatch(host.textContent, /Example Creator/)
-    assert.equal(dom.window.location.href, 'http://localhost/')
-
-    creditsStatus = 503
-    await act(async () => version.click())
-    await act(async () => creditsButton.click())
-    assert.match(host.querySelector('[role="alert"]').textContent, /could not be loaded/)
-    await act(async () => dom.window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape' })))
-    assert.equal(host.querySelector('[role="dialog"]'), null)
-
-    await act(async () => root.render(createElement(Workbench, {
-      ...props, about: { ...props.about, mode: 'single-user',
-        build: { ...buildInfo, tag: undefined, official: false, revision: undefined, sourceState: 'unknown' } },
-    })))
-    assert.match(host.textContent, /Unofficial build/)
-    assert.match(host.textContent, /Local single-user/)
-    assert.match(host.textContent, /Unknown/)
-    assert.doesNotMatch(host.textContent, /Official beta/)
-    assert.equal(version.querySelector('.badge-danger').textContent, 'Unofficial')
-    assert.match(version.getAttribute('aria-label'), /Unofficial build · beta base/)
-
-    await act(async () => root.render(createElement(Workbench, {
-      ...props, about: { ...props.about,
-        build: { ...buildInfo, version: 'v0.2.0', tag: 'v0.2.0', channel: 'stable' } },
-    })))
+    const render = value => act(async () => root.render(createElement(Workbench, value)))
+    const click = element => act(async () => element.click())
+    const dismiss = () => act(async () => window.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape' })))
+    const dialog = () => host.querySelector('[role="dialog"]')
+    await render(props)
+    const home = host.querySelector('a.brand')
+    assert.equal(home.href, 'http://localhost/tools/skyview/')
+    assert.equal(home.title, 'Home')
+    const version = host.querySelector('.build-status-summary')
     assert.equal(version.querySelector('.badge-success').textContent, 'Official')
-    assert.match(version.getAttribute('aria-label'), /Official release/)
+    version.focus()
+    await click(version)
+    assert.equal(dialog().querySelector('h2').textContent, 'About SkyView')
+    assert.equal(dialog().querySelector('.about-identity h3').textContent, 'SkyView')
+    assert.match(dialog().querySelector('.about-identity').textContent, /© SkyView/)
+    assert.match(dialog().textContent, /Hosted multi-user/)
+    assert.match(dialog().textContent, /Tested scope passed/)
+    assert.match(dialog().textContent, /not checked by this app/)
+    assert.equal(dialog().querySelector('a[href$="SHA256SUMS"]').href, buildInfo.repository + '/releases/download/v0.6.0/SHA256SUMS')
+    const projectLinks = dialog().querySelector('.modal-head nav[aria-label="Project links"]')
+    assert.deepEqual([...projectLinks.querySelectorAll('a')].map(link => link.textContent),
+      ['MIT license', 'Repository', 'Release notes', 'Verify release artifacts'])
+    assert.equal(projectLinks.querySelector('a[href$="/LICENSE"]').pathname, '/tools/skyview/LICENSE')
+    const contributors = dialog().querySelector('section[aria-labelledby="about-contributors-heading"]')
+    assert.equal(contributors.querySelector('h3').textContent, 'Contributors')
+    assert.equal(contributors.querySelector('.element-doc-preview > p').textContent, 'Founders')
+    assert.equal(contributors.querySelector('a[href$="/frieren14"]').textContent, '@frieren14')
+    assert.equal(contributors.querySelector('a[href$="/Rexus"]').textContent, '@Rexus')
+    await click([...dialog().querySelectorAll('button')].find(button => button.textContent === 'Copy diagnostic report'))
+    assert.equal(JSON.parse(copied).build.revision, buildInfo.revision)
+    assert.equal(JSON.parse(copied).modelRevision, props.modelRevision)
+    assert.doesNotMatch(copied, /private-user|private\/path/)
+    await dismiss()
+    assert.equal(document.activeElement, version)
+
+    await click(host.querySelector('summary[aria-label="Help"]'))
+    await click([...host.querySelectorAll('.header-help button')].find(button => button.textContent === 'About SkyView'))
+    assert.match(dialog().textContent, /Tested scope passed/)
+    await dismiss()
+    await render({ ...props, about: { ...props.about, build: { ...buildInfo, channel: 'beta' } },
+      standards: { ...props.standards, lockSHA256: 'different' } })
+    assert.equal(version.querySelector('.badge-info').textContent, 'Preview')
+    await click(version)
+    assert.match(dialog().textContent, /Validation report for the release bundle/)
+    assert.doesNotMatch(dialog().textContent, /Tested scope passed/)
+    await dismiss()
+    await render({ ...props, about: null })
+    await click(version)
+    assert.match(dialog().textContent, /Version unavailable/)
+    assert.match(dialog().textContent, /Release-bound validation evidence unavailable/)
   } finally {
     if (root) {
       const { act } = await import('react')

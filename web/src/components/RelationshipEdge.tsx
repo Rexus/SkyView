@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { getSmoothStepPath, useReactFlow, type EdgeProps } from '@xyflow/react'
 import { movableSegment, shiftConnectorSegment, type ChangeConnectorLabel, type ChangeConnectorRoute, type ConnectorGeometry } from '../connectorRoutes'
 import { readConnectorGeometry } from '../diagramConnectorGeometry'
-import { labelBounds, labelLeader, placeRouteLabels } from '../relationshipLabels'
+import { followRoute, labelBounds, labelLeader, placeRouteLabels, routeHandlePosition } from '../relationshipLabels'
 import type { RouteSegment } from '../sharedRouting'
 import ConnectorAttachments from './ConnectorAttachments'
 import ConnectorLabel from './ConnectorLabel'
@@ -10,7 +10,7 @@ import ConnectorLabel from './ConnectorLabel'
 type Point = [number, number]
 type RelationshipGeometry = {
   kind: string; points?: Point[]; editPoints?: Point[]; labelPosition?: Point; anchors?: [Point, Point]; gaps?: Point[]; labelLeader?: RouteSegment
-  labelMoved?: boolean; onRouteChange?: ChangeConnectorRoute; onLabelChange?: ChangeConnectorLabel
+  labelMoved?: boolean; unrouted?: boolean; onRouteChange?: ChangeConnectorRoute; onLabelChange?: ChangeConnectorLabel
   movableAttachments?: { source: boolean; target: boolean }
 }
 
@@ -30,6 +30,7 @@ export default function RelationshipEdge(props: EdgeProps) {
     if (!props.selected) { drag.current = undefined; setPreview(undefined) }
   }, [props.selected])
   const geometry = props.data as RelationshipGeometry
+  if (geometry.unrouted) return null
   const [automaticPath, labelX, labelY] = getSmoothStepPath({ ...props, borderRadius: 0 })
   const drawing = geometry.points
   const points = geometry.editPoints ?? drawing
@@ -37,14 +38,18 @@ export default function RelationshipEdge(props: EdgeProps) {
     point && Math.abs(point[0] - x) <= 10 && Math.abs(point[1] - y) <= 10
   const useRoute = points && points.length >= 2 && (!geometry.anchors ||
     (matches(geometry.anchors[0], props.sourceX, props.sourceY) && matches(geometry.anchors[1], props.targetX, props.targetY)))
+  if (geometry.anchors && !useRoute) return null
   const gaps = useRoute && !preview ? geometry.gaps : undefined
   const maskBounds = gaps?.length && drawing ? pathBounds(drawing) : undefined
   const display = useRoute ? preview ?? drawing : undefined
   const path = display ? display.map(([x, y], index) => `${index ? 'L' : 'M'}${x} ${y}`).join(' ') : automaticPath
   const text = String(props.label ?? '')
   const movedLabel = preview && !geometry.labelMoved && placeRouteLabels([{ points: preview, text }], [])[0]
-  const [x, y] = (movedLabel && movedLabel.position) || (useRoute && geometry.labelPosition) || [labelX, labelY - 6]
-  const leader = preview && geometry.labelMoved ? labelLeader(preview, labelBounds(text, [x, y]))
+  const labelPosition: Point = (useRoute && geometry.labelPosition) || [labelX, labelY - 6]
+  const shownLabel = preview && geometry.labelMoved && drawing ? followRoute(labelPosition, drawing, preview)
+    : movedLabel ? movedLabel.position : labelPosition
+  const bounds = text ? labelBounds(text, shownLabel) : undefined
+  const leader = preview && geometry.labelMoved && bounds ? labelLeader(preview, bounds)
     : preview ? movedLabel && movedLabel.leader || undefined : useRoute ? geometry.labelLeader : undefined
   const save = (next: Point[]) => {
     if (next !== points) geometry.onRouteChange?.(props.id, next)
@@ -73,8 +78,8 @@ export default function RelationshipEdge(props: EdgeProps) {
       </defs>
       <path className="relationship-line" d={path} mask={gaps?.length ? `url(#${marker}-crossings)` : undefined} />
       <path className="react-flow__edge-interaction" d={path} stroke="transparent" strokeWidth={18} fill="none" />
-      {text && <ConnectorLabel text={text} position={[x, y]} points={display} leader={leader}
-        onChange={props.selected && useRoute && geometry.onLabelChange
+      {text && <ConnectorLabel id={props.id} text={text} position={shownLabel} points={display} leader={leader} selected={props.selected}
+        onChange={useRoute && geometry.onLabelChange
           ? position => geometry.onLabelChange?.(props.id, position) : undefined} />}
       {props.selected && useRoute && geometry.onRouteChange && points.slice(1).map((b, i) => {
         const a = points[i]
@@ -88,9 +93,10 @@ export default function RelationshipEdge(props: EdgeProps) {
         const axisOffset = active?.offset ?? 0
         const aligned = active?.aligned
         const straight = active?.straight ? preview : undefined
-        const cx = straight ? (straight[0][0] + straight[1][0]) / 2 : (a[0] + b[0]) / 2 + (horizontal ? 0 : axisOffset)
-        const cy = straight ? (straight[0][1] + straight[1][1]) / 2 : (a[1] + b[1]) / 2 + (horizontal ? axisOffset : 0)
+        const shift = ([x, y]: Point): Point => horizontal ? [x, y + axisOffset] : [x + axisOffset, y]
+        const { position: [cx, cy], stem } = routeHandlePosition(straight?.[0] ?? shift(a), straight?.[1] ?? shift(b), bounds)
         return <g key={i}>
+          {stem && <path className="relationship-label-leader" d={`M${stem.join(' ')} L${cx} ${cy}`} />}
           {aligned && <g className="placement-guides"><line className="alignment" x1={aligned[0]} y1={aligned[1]}
             x2={cx} y2={cy} vectorEffect="non-scaling-stroke" /></g>}
           <rect className="connector-route-handle nodrag nopan" data-axis={horizontal ? 'vertical' : 'horizontal'}

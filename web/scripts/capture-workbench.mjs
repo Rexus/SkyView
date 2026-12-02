@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { chromium } from 'playwright'
+
+const [binary, directory] = process.argv.slice(2)
+if (!binary || !directory) throw new Error('Usage: capture-workbench.mjs SERVER OUTPUT_DIRECTORY')
+
+const viewport = { width: 1600, height: 900 }
+const host = '127.0.0.1'
+const fixture = { workspace: 'examples', project: 'example-inspection-drone', file: 'models/InspectionDrone.sysml' }
+const scope = 'InspectionDrone::Drone'
+const output = resolve(directory)
+
+const portProbe = createServer().listen(0, host)
+await once(portProbe, 'listening')
+const { port } = portProbe.address()
+await new Promise((done, reject) => portProbe.close(error => error ? reject(error) : done()))
+const base = new URL('http://' + host + ':' + port)
+const workspace = await mkdtemp(join(tmpdir(), 'skyview-screenshot-'))
+const server = spawn(resolve(binary), ['-addr', base.host, '-workspace', workspace], { stdio: 'inherit' })
+const stopped = new Promise(done => {
+  server.once('close', done)
+  server.once('error', error => {
+    console.error(error.message)
+    done(-1)
+  })
+})
+
+async function ready() {
+  const wait = AbortSignal.timeout(20_000)
+  while (!wait.aborted) {
+    if (server.exitCode !== null || !server.pid) throw new Error('The screenshot server could not start')
+    const response = await fetch(new URL('/api/health', base), { signal: wait }).catch(() => undefined)
+    if (response?.ok && (await response.json()).workspace === workspace) return
+    await delay(150)
+  }
+  throw new Error('Timed out waiting for the screenshot workspace')
+}
+
+async function capture(page) {
+  const location = new URL(base)
+  location.search = new URLSearchParams(fixture)
+  await page.addInitScript(() => localStorage.setItem('skyview-wait-for-reference-index', 'true'))
+  await page.goto(location.href)
+  await page.getByRole('button', { name: 'Split', exact: true }).click()
+  await page.getByLabel('Model scope').selectOption({ label: scope })
+  await page.getByLabel('Diagram projection').selectOption({ label: 'Interconnection' })
+  await page.getByRole('button', { name: 'Hide sidebar' }).click()
+  const diagrams = page.locator('[aria-label="Interactive SysML diagram"]')
+  const relationships = diagrams.locator('path.relationship-line')
+  await relationships.nth(3).waitFor({ state: 'visible' })
+  assert.equal(await relationships.count(), 4, 'expected all four drone connections')
+  await page.getByTitle(/Verified locally/).waitFor({ state: 'visible', timeout: 45_000 })
+  await page.locator('.source-index-notice').waitFor({ state: 'hidden', timeout: 120_000 })
+  await page.locator('.source-editor:not([data-preparing]) .cm-content').waitFor({ state: 'visible' })
+  const fit = page.getByRole('button', { name: 'Fit diagram to window' })
+  await fit.click()
+  const controller = diagrams.locator('.react-flow__node[data-id="InspectionDrone::Drone::controller"]')
+  await controller.click()
+  assert.equal(await diagrams.locator('.react-flow__node').count(), 5, 'expected all five drone components')
+  await page.mouse.move(1, 1)
+  await page.evaluate(() => document.fonts.ready)
+  await mkdir(output, { recursive: true })
+  await page.screenshot({
+    path: join(output, 'skyview-workbench.jpg'),
+    type: 'jpeg',
+    quality: 90,
+    animations: 'disabled',
+  })
+}
+
+try {
+  await ready()
+  const about = await fetch(new URL('/api/about', base), { signal: AbortSignal.timeout(10_000) })
+  assert.ok(about.ok, 'expected build information from SkyView')
+  const { build } = await about.json()
+  if (process.env.GITHUB_SHA) assert.equal(build.revision, process.env.GITHUB_SHA)
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
+    await capture(page)
+    await writeFile(join(output, 'provenance.json'), JSON.stringify({
+      capturedAt: new Date().toISOString(),
+      revision: build.revision,
+      version: build.version,
+      browser: browser.version(),
+      viewport,
+      view: { ...fixture, scope, theme: 'light', mode: 'split', projection: 'interconnection' },
+      runId: process.env.GITHUB_RUN_ID,
+      runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+    }, null, 2) + '\n')
+  } finally {
+    await browser.close()
+  }
+} finally {
+  if (server.exitCode === null && server.pid) {
+    server.kill()
+    const exited = await Promise.race([stopped.then(() => true), delay(3000, false, { ref: false })])
+    if (!exited) {
+      server.kill('SIGKILL')
+      await stopped
+    }
+  }
+  await rm(workspace, { recursive: true, force: true })
+}

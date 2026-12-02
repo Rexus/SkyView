@@ -23,7 +23,7 @@ func (s *Server) prepareRenamedViews(files map[string]string, plan *sourceRename
 		if err != nil {
 			return err
 		}
-		raw, err := os.ReadFile(path)
+		raw, err := s.readWorkspaceFile(path, maxLayoutSize)
 		if errors.Is(err, os.ErrNotExist) {
 			plan.views = append(plan.views, renamedViewFile{model: name})
 			continue
@@ -107,7 +107,7 @@ func (s *Server) applySourceRename(files map[string]string, plan *sourceRename) 
 		if err != nil {
 			return err
 		}
-		revision, err := viewRevision(path)
+		revision, err := s.viewRevision(path)
 		if err != nil || revision != view.revision {
 			return fmt.Errorf("Saved views for %s changed. Preview the rename again.", view.model)
 		}
@@ -118,11 +118,11 @@ func (s *Server) applySourceRename(files map[string]string, plan *sourceRename) 
 		if err != nil {
 			return err
 		}
-		draft, _, err := readViewDraft(draftPath, revision)
+		draft, _, err := s.readViewDraft(draftPath, revision)
 		if err != nil || draft != nil {
 			return fmt.Errorf("Save or discard the layout draft for %s before renaming.", view.model)
 		}
-		raw, err := os.ReadFile(path)
+		raw, err := s.readWorkspaceFile(path, maxLayoutSize)
 		if err != nil || revisionOf(string(raw)) != view.revision {
 			return fmt.Errorf("Saved views for %s changed. Preview the rename again.", view.model)
 		}
@@ -144,10 +144,10 @@ func (s *Server) applySourceRename(files map[string]string, plan *sourceRename) 
 		writes = append(writes, replacement{path, []byte(files[name]), []byte(plan.changed[name])})
 	}
 	for i, change := range writes {
-		if err := atomicWrite(change.path, change.after); err != nil {
+		if err := s.writeWorkspaceFile(change.path, change.after); err != nil {
 			var rollback []error
 			for _, saved := range slices.Backward(writes[:i]) {
-				if failure := atomicWrite(saved.path, saved.before); failure != nil {
+				if failure := s.writeWorkspaceFile(saved.path, saved.before); failure != nil {
 					rollback = append(rollback, failure)
 				}
 			}

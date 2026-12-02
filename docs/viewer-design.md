@@ -22,8 +22,8 @@ tables, the inspector, and code.
 SkyView's own identity uses a cyan hexagon around three model nodes. Use fine, right-angled
 connectors that reflect the workbench's diagram routing, rather than heavy diagonal strokes.
 The original [logo asset](../web/public/skyview.svg) is shared by the README, app header,
-loading and empty-workspace states, build-information panel and browser icon. The header uses
-the compact label **SysML v2 design tool**. The welcome and build-information areas show the
+loading and empty-workspace states, About dialog and browser icon. The header uses
+the compact label **SysML v2 design tool**. The welcome and About areas show the
 full product description below; `BrandMark.tsx` owns the shared in-app wording and logo component.
 Its sky-blue field, pale cyan and white nodes, and fine white connectors keep the mark clear at
 header size in both themes. Use the same asset and palette in both modes; surrounding text follows
@@ -45,6 +45,8 @@ elements in both themes.
 The app-version control uses compact status tags: green **Official** for a verified stable release,
 blue **Preview** for a verified prerelease, and red **Unofficial** for local or test builds. Pair each
 label with its semantic foreground and soft surface; colour alone must not convey release status.
+About centres the app identity, version and project links above the technical details. Contributors
+and standards details share the same surface and sit side by side when there is room.
 
 The shared controls use 3px corners, navigation uses 8px outer padding, and the diagram has a 40px
 square grid with low-contrast lines. Dark diagrams pair a charcoal canvas with neutral light-gray compartments.

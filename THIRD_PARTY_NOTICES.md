@@ -1464,7 +1464,7 @@ SOFTWARE.
 ## Go runtime and standard library
 
 The compiled application includes Go runtime and standard library code.
-Source: Go toolchain LICENSE (container build toolchain: Go 1.24).
+Source: Go toolchain LICENSE (container build toolchain: Go 1.25).
 
 ```text
 Copyright 2009 The Go Authors.

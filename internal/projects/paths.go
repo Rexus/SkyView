@@ -43,7 +43,7 @@ func Resolve(root, name string) (string, error) {
 	dir, err := os.OpenRoot(root)
 	if err == nil {
 		defer dir.Close()
-		_, err = lstatProjectPath(dir, name)
+		_, err = statPath(dir, name)
 	}
 	if err != nil && !os.IsNotExist(err) {
 		return "", err
@@ -62,17 +62,32 @@ func OpenRegularFile(root, name string) (*os.File, error) {
 		return nil, err
 	}
 	defer dir.Close()
-	info, err := lstatProjectPath(dir, name)
+	info, err := statPath(dir, name)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("not a regular project file")
 	}
-	return dir.Open(name)
+	file, err := dir.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	info, err = file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		file.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("not a regular project file")
+	}
+	return file, nil
 }
 
-func lstatProjectPath(dir *os.Root, name string) (os.FileInfo, error) {
+func statPath(dir *os.Root, name string) (os.FileInfo, error) {
+	if !Relative(name) {
+		return nil, fmt.Errorf("invalid project-relative path %q", name)
+	}
 	var info os.FileInfo
 	var current string
 	for _, part := range strings.Split(name, "/") {

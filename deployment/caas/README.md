@@ -49,7 +49,7 @@ volume recovery procedure. For existing deployments, back up the volume before c
 
 ## Deploy
 
-Use the container digest listed with the [official release](https://github.com/Rexus/SkyView/releases),
+Use the digest of the same official image documented for [standalone Podman](../docker/README.md#verify-the-image),
 or build a test image with [the container build script](../docker/). Set the image in the manifest
 and grant the cluster pull access where needed.
 

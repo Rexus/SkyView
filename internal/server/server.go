@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -71,6 +72,7 @@ func (s *Server) handler(allowCORS bool, mode, account string) http.Handler {
 	mux.HandleFunc("GET /api/about", aboutHandler(mode, account))
 	mux.HandleFunc("GET /LICENSE", legalNoticeHandler("LICENSE"))
 	mux.HandleFunc("GET /CREDITS.md", legalNoticeHandler("CREDITS.md"))
+	mux.HandleFunc("GET /api/help", legalNoticeHandler("docs/help/README.md"))
 	mux.HandleFunc("GET /api/standards/updates", handleReleaseUpdates)
 	mux.HandleFunc("GET /api/diagram/relationship.css", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
@@ -85,6 +87,7 @@ func (s *Server) handler(allowCORS bool, mode, account string) http.Handler {
 
 	// Static single-page application.
 	static, _ := fs.Sub(distFS, "dist")
+	index, _ := fs.ReadFile(static, "index.html")
 	fileServer := http.FileServer(http.FS(static))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -92,17 +95,15 @@ func (s *Server) handler(allowCORS bool, mode, account string) http.Handler {
 			return
 		}
 		p := strings.TrimPrefix(r.URL.Path, "/")
-		if p == "" {
-			p = "index.html"
-		}
-		if f, err := static.Open(p); err == nil {
-			_ = f.Close()
+		if _, err := fs.Stat(static, p); err == nil && p != "index.html" && p != "." {
 			fileServer.ServeHTTP(w, r)
 			return
 		}
-		// SPA fallback.
-		r.URL.Path = "/"
-		fileServer.ServeHTTP(w, r)
+		base, _ := r.Context().Value(basePathKey{}).(string)
+		html := bytes.Replace(index, []byte("<head>"), []byte(`<head><base href="`+base+`/">`), 1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(html))
 	})
 
 	return s.withMiddleware(mux, allowCORS)

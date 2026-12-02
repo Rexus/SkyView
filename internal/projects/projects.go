@@ -7,13 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"path"
 	"sort"
 	"strings"
 	"unicode/utf8"
 )
 
-const ManifestName = "skyview.project.json"
+const ManifestName = ".skyview.project.json"
+const LegacyManifestName = "skyview.project.json"
 const MaxFile = 16 << 20
 const MaxArchive = 64 << 20
 const MaxEntries = 4000
@@ -44,7 +45,8 @@ type Info struct {
 	ReadOnly bool   `json:"readOnly,omitempty"`
 	ID       string `json:"id"`
 	Manifest
-	DefaultView *DefaultView `json:"defaultView,omitempty"`
+	DefaultView  *DefaultView `json:"defaultView,omitempty"`
+	ManifestFile string       `json:"-"`
 }
 
 func ValidID(id string) bool {
@@ -62,16 +64,13 @@ func Read(root, id string) (Info, error) {
 	if !ValidID(id) {
 		return Info{}, fmt.Errorf("invalid project ID")
 	}
-	file, err := Resolve(root, id+"/"+ManifestName)
+	name, err := MetadataPath(root, id+"/"+ManifestName, id+"/"+LegacyManifestName)
 	if err != nil {
 		return Info{}, err
 	}
-	data, err := os.ReadFile(file)
+	data, err := ReadFile(root, name, 16<<10)
 	if err != nil {
 		return Info{}, err
-	}
-	if len(data) > 16<<10 {
-		return Info{}, fmt.Errorf("project manifest too large")
 	}
 	var m Manifest
 	if json.Unmarshal(data, &m) != nil || m.Version != 1 || strings.TrimSpace(m.Name) == "" {
@@ -80,7 +79,7 @@ func Read(root, id string) (Info, error) {
 	if m.Removed {
 		return Info{}, errRemoved
 	}
-	return Info{ID: id, Manifest: m}, nil
+	return Info{ID: id, Manifest: m, ManifestFile: name}, nil
 }
 func List(root string) ([]Info, error) {
 	entries, err := os.ReadDir(root)
@@ -119,11 +118,21 @@ func Create(root string, manifest Manifest, files map[string][]byte) (Info, erro
 	if err := os.MkdirAll(root, 0755); err != nil {
 		return Info{}, err
 	}
-	stage, err := os.MkdirTemp(root, ".import-")
+	catalog, err := os.OpenRoot(root)
 	if err != nil {
 		return Info{}, err
 	}
-	defer os.RemoveAll(stage)
+	defer catalog.Close()
+	stage := ".import-" + rand.Text()
+	if err := catalog.Mkdir(stage, 0o700); err != nil {
+		return Info{}, err
+	}
+	defer catalog.RemoveAll(stage)
+	staging, err := catalog.OpenRoot(stage)
+	if err != nil {
+		return Info{}, err
+	}
+	defer staging.Close()
 	modelCount, total := 0, 0
 	names := map[string]bool{}
 	spellings := map[string]string{}
@@ -134,8 +143,8 @@ func Create(root string, manifest Manifest, files map[string][]byte) (Info, erro
 		if !Relative(name) || !Included(name) {
 			return Info{}, fmt.Errorf("unsupported project path %q", name)
 		}
-		if strings.EqualFold(name, ManifestName) {
-			if name != ManifestName {
+		if strings.EqualFold(name, ManifestName) || strings.EqualFold(name, LegacyManifestName) {
+			if name != ManifestName && name != LegacyManifestName {
 				return Info{}, fmt.Errorf("manifest filename must be %s", ManifestName)
 			}
 			continue
@@ -160,11 +169,10 @@ func Create(root string, manifest Manifest, files map[string][]byte) (Info, erro
 			}
 			modelCount++
 		}
-		file := filepath.Join(stage, filepath.FromSlash(name))
-		if err = os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+		if err = staging.MkdirAll(path.Dir(name), 0o755); err != nil {
 			return Info{}, err
 		}
-		if err = os.WriteFile(file, data, 0644); err != nil {
+		if err = staging.WriteFile(name, data, 0o644); err != nil {
 			return Info{}, err
 		}
 	}
@@ -175,7 +183,7 @@ func Create(root string, manifest Manifest, files map[string][]byte) (Info, erro
 	if err != nil {
 		return Info{}, err
 	}
-	if err = os.WriteFile(filepath.Join(stage, ManifestName), append(data, '\n'), 0644); err != nil {
+	if err = staging.WriteFile(ManifestName, append(data, '\n'), 0o644); err != nil {
 		return Info{}, err
 	}
 	suffix := make([]byte, 8)
@@ -183,7 +191,17 @@ func Create(root string, manifest Manifest, files map[string][]byte) (Info, erro
 		return Info{}, err
 	}
 	id := "project-" + hex.EncodeToString(suffix)
-	if err = os.Rename(stage, filepath.Join(root, id)); err != nil {
+	// Close the stage handle before moving the directory on Windows.
+	if err = staging.Close(); err != nil {
+		return Info{}, err
+	}
+	if _, err = catalog.Lstat(id); !os.IsNotExist(err) {
+		if err == nil {
+			err = fmt.Errorf("project ID already exists")
+		}
+		return Info{}, err
+	}
+	if err = catalog.Rename(stage, id); err != nil {
 		return Info{}, err
 	}
 	return Info{ID: id, Manifest: manifest}, nil

@@ -25,6 +25,9 @@ func (s *Server) diagramPreviewPalette(r *http.Request) (views.Palette, error) {
 func (s *Server) readPalette() (views.Palette, string, error) {
 	data, err := s.readProjectFile(views.PaletteName, views.PaletteSize)
 	if errors.Is(err, os.ErrNotExist) {
+		data, err = s.readProjectFile(views.LegacyPaletteName, views.PaletteSize)
+	}
+	if errors.Is(err, os.ErrNotExist) {
 		return views.DefaultPalette(), "default", nil
 	}
 	if err != nil {
@@ -72,7 +75,7 @@ func (s *Server) handlePalette(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "project colours changed; reload before saving", nil)
 		return
 	}
-	path, err := projects.Resolve(s.workspace, views.PaletteName)
+	name, err := projects.MetadataPath(s.workspace, views.PaletteName, views.LegacyPaletteName)
 	if err != nil {
 		writeError(w, 500, err.Error(), nil)
 		return
@@ -83,7 +86,7 @@ func (s *Server) handlePalette(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data = append(data, '\n')
-	if err = atomicWrite(path, data); err != nil {
+	if err = projects.WriteFile(s.workspace, name, data, 0o644, 0o755); err != nil {
 		writeError(w, 500, err.Error(), nil)
 		return
 	}

@@ -21,7 +21,7 @@ function compatible(kind: string, definition: string) {
     kind === 'attribute' && ['DataType', 'EnumerationDefinition'].includes(definition)
 }
 
-function referenceName(name: string) {
+export function referenceName(name: string) {
   if (/^[A-Za-z_][A-Za-z_0-9]*$/.test(name) && !keywords.has(name)) return name
   return "'" + name.replaceAll('\\', '\\\\').replaceAll("'", "\\'")
     .replaceAll('\n', '\\n').replaceAll('\t', '\\t').replaceAll('\b', '\\b').replaceAll('\f', '\\f') + "'"

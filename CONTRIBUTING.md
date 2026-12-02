@@ -22,11 +22,12 @@ first-time fork contributors.
 
 Keep downloaded standards and generated local checker artifacts outside Git.
 
-## Refresh the README screenshot
+## Workbench screenshots
 
-For a push that includes a README screenshot refresh, use the bundled example in light mode.
-Capture the build you are pushing and record its date, app version and revision in the caption.
-Follow the [drone screenshot steps](docs/drone-example.md#readme-screenshot).
+Pull requests targeting `main` get a light-mode Split screenshot in the **Check and build** run's
+`workbench-screenshot-<attempt>` artifact. The artifact includes the build version, revision and capture time.
+After the checks pass on `main`, CI publishes that build's image at the stable README link.
+See [screenshot publication and recovery](docs/maintainer-releases.md#publish-the-readme-screenshot).
 
 ## Track bugs and ideas
 

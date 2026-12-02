@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -70,7 +69,7 @@ func Unpack(data []byte, directory string) (map[string][]byte, error) {
 	}
 	// A root-level manifest identifies our own ZIP format, so never remove a
 	// meaningful model subdirectory from a project export containing one folder.
-	if seen[ManifestName] {
+	if seen[ManifestName] || seen[LegacyManifestName] {
 		common = false
 	}
 	files := map[string][]byte{}
@@ -128,23 +127,23 @@ func Unpack(data []byte, directory string) (map[string][]byte, error) {
 func Export(root string, info Info, recursive bool) ([]byte, error) {
 	files := map[string][]byte{}
 	total := 0
-	err := filepath.WalkDir(root, func(full string, entry fs.DirEntry, walkErr error) error {
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	err = fs.WalkDir(dir.FS(), ".", func(rel string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if full == root {
+		if rel == "." {
 			return nil
 		}
-		rel, err := filepath.Rel(root, full)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
 		if entry.IsDir() {
 			if entry.Name() == ".git" || (rel == ".skyview/history") ||
 				(strings.HasPrefix(rel, ".skyview/") && rel != ".skyview/layouts" && !strings.HasPrefix(rel, ".skyview/layouts/")) ||
 				(!recursive && rel != ".skyview" && rel != ".skyview/layouts" && !strings.HasPrefix(rel, ".skyview/layouts/")) {
-				return filepath.SkipDir
+				return fs.SkipDir
 			}
 			return nil
 		}
@@ -154,21 +153,9 @@ func Export(root string, info Info, recursive bool) ([]byte, error) {
 		if !entry.Type().IsRegular() {
 			return fmt.Errorf("project export does not include links or special files: %s", rel)
 		}
-		file, err := Resolve(root, rel)
+		data, err := ReadFile(root, rel, MaxFile)
 		if err != nil {
 			return err
-		}
-		input, err := os.Open(file)
-		if err != nil {
-			return err
-		}
-		data, readErr := io.ReadAll(io.LimitReader(input, MaxFile+1))
-		input.Close()
-		if readErr != nil {
-			return readErr
-		}
-		if len(data) > MaxFile {
-			return fmt.Errorf("file exceeds export size limit")
 		}
 		total += len(data)
 		if total > MaxArchive || len(files) >= MaxEntries {
@@ -183,6 +170,7 @@ func Export(root string, info Info, recursive bool) ([]byte, error) {
 	// Workspace membership belongs to this server, not the portable project.
 	manifest := info.Manifest
 	manifest.WorkspaceID = ""
+	delete(files, LegacyManifestName)
 	files[ManifestName], err = json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return nil, err

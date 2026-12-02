@@ -31,6 +31,47 @@ export function isLabelPosition(value: unknown): value is Point {
   return Array.isArray(value) && value.length === 2 && value.every(Number.isFinite)
 }
 
+export function routeMidpoint(points: Point[]): Point {
+  const legs = segments(points).map(([a, b]) => ({ a, b, length: Math.hypot(b[0] - a[0], b[1] - a[1]) }))
+  let remaining = legs.reduce((total, leg) => total + leg.length, 0) / 2
+  for (const { a, b, length } of legs) {
+    if (length && remaining <= length) {
+      const t = remaining / length
+      return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+    }
+    remaining -= length
+  }
+  return points[0] ?? [0, 0]
+}
+
+export function followRoute(position: Point, before: Point[], after: Point[]): Point {
+  if (before.length < 2 || after.length < 2) return position
+  const [x, y] = routeMidpoint(before), [u, v] = routeMidpoint(after)
+  return [position[0] + (u - x), position[1] + (v - y)]
+}
+
+// Keep the handle on the connector when there is room on either side of the label.
+export function routeHandlePosition(a: Point, b: Point, label?: RouteBox) {
+  const center: Point = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+  if (!label) return { position: center }
+  const along = a[1] === b[1] ? 0 : 1, across = 1 - along
+  const padding = 9
+  const low = [label.x - padding, label.y - padding]
+  const high = [label.x + label.width + padding, label.y + label.height + padding]
+  if (center.some((value, axis) => value <= low[axis] || value >= high[axis])) return { position: center }
+  const min = Math.min(a[along], b[along]) + padding
+  const max = Math.max(a[along], b[along]) - padding
+  const before = low[along] >= min, after = high[along] <= max
+  const position: Point = [...center]
+  if (before || after) {
+    position[along] = before && (!after || center[along] - low[along] <= high[along] - center[along])
+      ? low[along] : high[along]
+    return { position }
+  }
+  position[across] = center[across] - low[across] < high[across] - center[across] ? low[across] : high[across]
+  return { position, stem: center }
+}
+
 /** Connect the nearest point of the path to the outside of the text and its halo. */
 export function labelLeader(points: Point[], bounds: RouteBox): RouteSegment | undefined {
   const center: Point = [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2]

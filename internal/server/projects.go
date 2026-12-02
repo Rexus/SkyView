@@ -141,7 +141,11 @@ func (s *Server) publishProject(w http.ResponseWriter, manifest projects.Manifes
 	if !s.checkWorkspace(w, manifest.WorkspaceID) {
 		return
 	}
-	if raw, exists := files[views.PaletteName]; exists {
+	raw, exists := files[views.PaletteName]
+	if !exists {
+		raw, exists = files[views.LegacyPaletteName]
+	}
+	if exists {
 		if _, err := views.ParsePalette(raw); err != nil {
 			writeError(w, 400, err.Error(), nil)
 			return
@@ -201,7 +205,11 @@ func (s *Server) handleUploadProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	manifest := projects.Manifest{Name: r.FormValue("name"), WorkspaceID: r.FormValue("workspaceId"), Origin: projects.Origin{Kind: "upload", Directory: r.FormValue("directory")}}
-	if raw, exists := files[projects.ManifestName]; exists {
+	raw, exists := files[projects.ManifestName]
+	if !exists {
+		raw, exists = files[projects.LegacyManifestName]
+	}
+	if exists {
 		var previous projects.Manifest
 		if len(raw) > 16<<10 || json.Unmarshal(raw, &previous) != nil || previous.Version != 1 {
 			writeError(w, 400, "invalid project manifest", nil)

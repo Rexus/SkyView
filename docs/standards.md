@@ -46,7 +46,7 @@ OMG language rules remain defects or documented gaps in metamodel validation.
 
 ## Build channels
 
-From the repository root, with Go 1.24+, Node.js and JDK 21+ installed and `npm --prefix web ci` completed:
+From the repository root, with Go 1.25+, Node.js and JDK 21+ installed and `npm --prefix web ci` completed:
 
 ```sh
 bash deployment/go/build.sh

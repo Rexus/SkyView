@@ -5,13 +5,15 @@ interface ModalProps {
   title: string
   subtitle?: string
   icon?: ReactNode
+  headerContent?: ReactNode
   children: ReactNode
   footer?: ReactNode
   wide?: boolean
+  className?: string
   onClose: () => void
 }
 
-export default function Modal({ title, subtitle, icon, children, footer, wide, onClose }: ModalProps) {
+export default function Modal({ title, subtitle, icon, headerContent, children, footer, wide, className, onClose }: ModalProps) {
   const ref = useRef<HTMLDivElement>(null)
   const titleId = useId()
 
@@ -37,7 +39,20 @@ export default function Modal({ title, subtitle, icon, children, footer, wide, o
 
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} className={wide ? 'modal wide' : 'modal'} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+      <div ref={ref} className={['modal', wide && 'wide', className].filter(Boolean).join(' ')}
+        role="dialog" aria-modal="true" aria-labelledby={titleId}
+        onKeyDown={event => {
+          if (event.key !== 'Tab') return
+          const tabbable = [...event.currentTarget.querySelectorAll<HTMLElement>(
+            'a[href], button, input, select, textarea, summary, [tabindex]',
+          )].filter(element => !element.matches(':disabled') && element.tabIndex >= 0 && element.getClientRects().length > 0)
+          const first = tabbable[0], last = tabbable.at(-1)
+          if (event.shiftKey ? document.activeElement === first : document.activeElement === last) {
+            event.preventDefault()
+            const next = event.shiftKey ? last : first
+            next?.focus()
+          }
+        }}>
         <div className="modal-head">
           {icon && <div style={{ color: 'var(--accent)' }}>{icon}</div>}
           <div style={{ flex: 1, minWidth: 0 }}>
@@ -47,6 +62,7 @@ export default function Modal({ title, subtitle, icon, children, footer, wide, o
           <button className="icon-button" onClick={onClose} aria-label="Close">
             <X size={16} />
           </button>
+          {headerContent}
         </div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}

@@ -44,6 +44,7 @@ jobs:
     needs: [verify, checks]
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
       packages: write
       id-token: write
@@ -83,6 +84,19 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         if: steps.state.outputs.skip != 'true'
+      - name: Bind publishing to the native validation report
+        if: steps.state.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.verify.outputs.revision }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name sysml-validation --dir "$RUNNER_TEMP/validation"
+          report="$RUNNER_TEMP/validation/latest.json"
+          lock=$(jq -er --arg revision "$REVISION" '
+            select(.sourceRevision == $revision and .status == "passed" and
+                   (.checks | length > 0 and all(.[]; .passed == true))) |
+            .lockSHA256 | select(test("^[0-9a-f]{64}$"))' "$report")
+          echo "SKYVIEW_VALIDATION_LOCK_SHA256=$lock" >> "$GITHUB_ENV"
       - name: Build OCI image by digest
         if: steps.state.outputs.skip != 'true'
         id: image
@@ -101,12 +115,16 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           docker run --rm "$IMAGE@$digest" version -json |
             jq -e --arg tag "$RELEASE_TAG" --arg revision "$(git rev-parse HEAD)" \
-              '.official and .tag == $tag and .revision == $revision' >/dev/null
+              --arg lock "$SKYVIEW_VALIDATION_LOCK_SHA256" \
+              '.official and .tag == $tag and .revision == $revision and .validationLockSHA256 == $lock' >/dev/null
       - name: Build release archives
         if: steps.state.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash deployment/release/build-binaries.sh "$RELEASE_TAG"
+        run: |
+          bash deployment/release/build-binaries.sh "$RELEASE_TAG"
+          cp "$RUNNER_TEMP/validation/latest.json" bin/release/sysml-validation.json
+          (cd bin/release && sha256sum sysml-validation.json >> SHA256SUMS)
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         if: steps.state.outputs.skip != 'true'
         with:
@@ -115,6 +133,7 @@ jobs:
             bin/release/*.zip
             bin/release/SHA256SUMS
             bin/release/build-info.json
+            bin/release/sysml-validation.json
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         if: steps.state.outputs.skip != 'true'
         with:
@@ -148,5 +167,5 @@ jobs:
             gh release create "$RELEASE_TAG" --draft --verify-tag --title "$RELEASE_TAG" --notes-file "$notes"
           fi
           gh release upload "$RELEASE_TAG" bin/release/*.tar.gz bin/release/*.zip \
-            bin/release/SHA256SUMS bin/release/build-info.json --clobber
+            bin/release/SHA256SUMS bin/release/build-info.json bin/release/sysml-validation.json --clobber
           gh release edit "$RELEASE_TAG" --draft=false "${flags[@]}"

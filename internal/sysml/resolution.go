@@ -167,6 +167,9 @@ func (p *parser) referencePath(scope *Element, span Span) {
 		if t.Kind == TokEOF {
 			break
 		}
+		if t.Kind == TokPunct && t.Text == "~" && path == "" {
+			continue
+		}
 		path += t.Text
 		if t.Kind != TokIdent {
 			continue

@@ -2,10 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { autoLayout, moveBox } from '../src/sharedLayout.ts'
 import { layoutFlow } from '../src/flowLayout.ts'
-import { routeOrthogonal, routeOverlap, segments } from '../src/sharedRouting.ts'
+import { connectorLaneGap, hasCrowding, routeCrowding, routeOrthogonal, segments } from '../src/sharedRouting.ts'
 import { portHandle, routeModelEdges } from '../src/modelDiagramRouting.ts'
-import { placeRouteLabels } from '../src/relationshipLabels.ts'
-import { slideSegment, clearConnector, reattachConnector, shiftConnectorSegment, snapConnectorAttachment, snapConnectorSegment } from '../src/connectorRoutes.ts'
+import { labelBounds, placeRouteLabels, routeHandlePosition, routeMidpoint } from '../src/relationshipLabels.ts'
+import { slideSegment, clearConnector, connectorObstacles, reattachConnector, shiftConnectorSegment, snapConnectorAttachment, snapConnectorSegment } from '../src/connectorRoutes.ts'
 import { snapPlacement } from '../src/layoutGuides.ts'
 import { editSavedConnector, moveSavedLabel, routeEdges } from '../src/savedDiagramRouting.ts'
 import { emptyMoves, stepMoves } from '../src/layoutMoveHistory.ts'
@@ -205,6 +205,25 @@ test('orthogonal routing chooses a short detour around an existing connector', (
  }
 })
 
+test('parallel connectors get a clear gap even when their lines do not overlap', () => {
+ const occupied = segments([[120, 50], [120, 150]])
+ const crowded = [[122, 20], [122, 180]]
+ const points = routeOrthogonal(crowded[0], crowded[1], [], { x: 0, y: 0, width: 240, height: 200 }, occupied)
+ assert.ok(hasCrowding(routeCrowding(crowded, occupied)))
+ assert.ok(!hasCrowding(routeCrowding(points, occupied)))
+ assert.equal(points.length, 4)
+ assert.ok(Math.abs(points[1][0] - 120) >= connectorLaneGap)
+})
+
+test('a detour uses the clearance boundary instead of adding extra distance', () => {
+ const blocker = { x: 87, y: 62, width: 76, height: 76 }
+ const obstacles = connectorObstacles([blocker])
+ const points = routeOrthogonal([20, 70], [240, 70], obstacles, { x: 0, y: 0, width: 260, height: 150 })
+ assert.equal(points.length, 4)
+ assert.equal(Math.min(...points.map(([, y]) => y)), 55)
+ assert.ok(clearConnector(points, [blocker]))
+})
+
 test('automatic interconnections keep named ports and route around intervening boxes', () => {
  const box = (x, width, ports = []) => ({ x, y: 0, width, height: 100, glyph: { ports } })
  const boxes = new Map([
@@ -315,7 +334,7 @@ test('stacked cards route different port pairs on separate lanes', () => {
   assert.ok(clearConnector(points, [...boxes.values()]))
   assert.equal(points[0][1], ports[i].y)
   assert.equal(points.at(-1)[1], 160 + ports[i].y)
-  assert.equal(routeOverlap(points, routed.slice(0, i).flatMap(edge => segments(edge.data.points))), 0)
+  assert.ok(!hasCrowding(routeCrowding(points, routed.slice(0, i).flatMap(edge => segments(edge.data.points)))))
  }
 })
 
@@ -400,20 +419,50 @@ test('connector drag snapping straightens small jogs without using an occupied a
  assert.deepEqual(slideSegment(jog, 2, snapped.offset), [[80,40],[228,40],[228,44],[240,44]])
 })
 
-test('moved labels survive another route edit and auto layout, including left of the old frame', () => {
+test('moved labels keep their offset from the route midpoint and can return to automatic placement', () => {
  const view = fixture(), labels = new Map([['ab', 'Signal trace']])
  const position = [-40, 260]
- const moved = moveSavedLabel(view, 'ab', position, labels.get('ab'))
+ const moved = moveSavedLabel(view, 'ab', position, labels)
  assert.ok(moved.origin[0] < position[0])
  assert.deepEqual(moved.edges[0].points, view.edges[0].points)
  assert.equal(moved.edges[0].labelMoved, true)
  const edited = editSavedConnector(moved, 'ab', slideSegment(view.edges[0].points, 0, 12), labels)
- assert.deepEqual(edited.edges[0].label, position)
  const arranged = autoLayout(edited, undefined, labels)
- const container = arranged.boundaries.find(box => box.id === 'zone')
- const oldContainer = edited.boundaries.find(box => box.id === 'zone')
- assert.deepEqual(arranged.edges[0].label, [position[0] + container.x - oldContainer.x, position[1] + container.y - oldContainer.y])
- assert.equal(arranged.edges[0].labelMoved, true)
+ const offset = ({ points, label }) => {
+  const [x, y] = routeMidpoint(points)
+  return [label[0] - x, label[1] - y]
+ }
+ for (const result of [edited, arranged]) {
+  assert.equal(result.edges[0].labelMoved, true)
+  assert.deepEqual(offset(result.edges[0]), offset(moved.edges[0]))
+ }
+ const reset = moveSavedLabel(arranged, 'ab', null, labels)
+ assert.equal(reset.edges[0].labelMoved, undefined)
+ assert.notDeepEqual(reset.edges[0].label, arranged.edges[0].label)
+ assert.deepEqual(reset.edges[0].points, arranged.edges[0].points)
+})
+
+test('route handles clear label drag targets even on short segments', () => {
+ const label = labelBounds('Summed force', [80, 48])
+ const wide = routeHandlePosition([0, 48], [160, 48], label)
+ assert.ok(wide.position[0] + 5 < label.x)
+ assert.equal(wide.position[1], 48)
+ const short = routeHandlePosition([62, 48], [98, 48], label)
+ assert.deepEqual(short.stem, [80, 48])
+ assert.ok(short.position[1] - 5 > label.y + label.height)
+})
+
+test('model diagram label offsets follow newly routed connectors while legacy positions still load', () => {
+ const box = (x, y) => ({ x, y, width: 100, height: 80, glyph: { ports: [] } })
+ const edge = { id: 'link', source: 'a', target: 'b', label: 'Signal trace', data: { kind: 'dependency' } }
+ for (const y of [0, 140]) {
+  const boxes = new Map([['a', box(0, 0)], ['b', box(300, y)]])
+  const [result] = routeModelEdges([edge], boxes, [], {}, { link: { offset: [15, -31] } })
+  const [x, yMid] = routeMidpoint(result.data.points)
+  assert.deepEqual(result.data.labelPosition, [x + 15, yMid - 31])
+  assert.ok(result.data.labelLeader)
+  assert.deepEqual(routeModelEdges([edge], boxes, [], {}, { link: [200, 30] })[0].data.labelPosition, [200, 30])
+ }
 })
 
 test('moving a box extends the canvas in every direction without shifting other boxes', () => {
@@ -494,4 +543,21 @@ test('the adjacent relationship routes straight and the long branch clears the i
  const changed = reattachConnector([[150, 135], [150, 385], [272, 385], [272, 457.5], [260, 457.5]],
   boxes.get('a'), boxes.get('c'), 'source', [260, 87.5], [...boxes.values()], segments(short.data.points))
  assert.deepEqual(changed, long.data.points)
+})
+
+test('the model and saved layouts route around a blocker that exceeds the local search bounds', () => {
+ const source = { x: 40, y: 100, width: 80, height: 70 }
+ const target = { x: 290, y: 100, width: 80, height: 70 }
+ const blocker = { x: 170, y: -140, width: 80, height: 500 }
+ const cards = [source, target, blocker]
+ const geometry = new Map(cards.map((box, i) => [['source', 'target', 'blocker'][i], { ...box, glyph: { ports: [] } }]))
+ const [edge] = routeModelEdges([{ id: 'link', source: 'source', target: 'target' }], geometry)
+ const view = { origin: [-100, -190], width: 540, height: 600, nodes: cards.map((box, i) =>
+  ({ ...box, element: ['source', 'target', 'blocker'][i] })), boundaries: [],
+  edges: [{ element: 'link', from: 'source', to: 'target', points: [], label: [0, 0] }] }
+ routeEdges(view)
+ for (const points of [edge.data.points, view.edges[0].points]) {
+  assert.ok(clearConnector(points, cards, [source, target]))
+  assert.ok(points.length <= 6, 'unnecessary bends around a single obstacle')
+ }
 })

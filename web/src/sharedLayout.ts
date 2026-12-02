@@ -112,7 +112,7 @@ export function autoLayout(input: SharedView, only?: string, labels?: ReadonlyMa
  return view
 }
 
-export function moveBox(input: SharedView, key: string, dx: number, dy: number): SharedView {
+export function moveBox(input: SharedView, key: string, dx: number, dy: number, labels?: ReadonlyMap<string, string>): SharedView {
  if (lockedParent(input, key)) throw new Error('Unlock the containing boundary before moving its contents.')
  if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new Error('The drop position is invalid.')
  dx = Math.round(dx); dy = Math.round(dy)
@@ -133,7 +133,7 @@ export function moveBox(input: SharedView, key: string, dx: number, dy: number):
   }
  }
  expandCanvas(view)
- routeEdges(view, input)
+ routeEdges(view, input, false, labels)
  expandCanvas(view, 0)
  return view
 }

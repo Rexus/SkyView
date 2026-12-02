@@ -23,6 +23,8 @@ fi
   --build-arg "SKYVIEW_SOURCE_STATE=$source_state" \
   --build-arg "SKYVIEW_SOURCE_TIME=$source_time" \
   --build-arg "SKYVIEW_RELEASE_TAG=$release_tag" \
+  --build-arg "SKYVIEW_BUILD_TIME=$build_time" \
+  --build-arg "SKYVIEW_VALIDATION_LOCK_SHA256=${SKYVIEW_VALIDATION_LOCK_SHA256:-}" \
   --label "org.opencontainers.image.version=$version" \
   --label "org.opencontainers.image.revision=$revision" \
   --label "org.opencontainers.image.source=https://github.com/Rexus/SkyView" \

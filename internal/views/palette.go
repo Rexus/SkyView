@@ -11,7 +11,8 @@ import (
 	"github.com/Rexus/SkyView/internal/sysml"
 )
 
-const PaletteName = "skyview.palette.json"
+const PaletteName = ".skyview.palette.json"
+const LegacyPaletteName = "skyview.palette.json"
 const PaletteSize = 32 << 10
 
 // Palette records only project overrides. The built-in styles are shared by

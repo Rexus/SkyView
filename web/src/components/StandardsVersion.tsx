@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { bundleLabel, releaseDate, type ReleaseUpdates, type StandardsBundle } from '../standards'
 import StandardsBundleDetails from './StandardsBundleDetails'
+import { appPath } from '../appPath'
 
 export interface StandardsIdentity {
   release: { release: string; specification: string; specificationStatus: string; releaseCommit: string }
@@ -19,7 +20,7 @@ export interface StandardsIdentity {
 type SwitchIssue = { file: string; line: number; message: string; severity: string }
 
 async function identityRequest(url: string, init: RequestInit) {
-  const response = await fetch(url, { ...init, cache: 'no-store' })
+  const response = await fetch(appPath(url), { ...init, cache: 'no-store' })
   const body = await response.json()
   if (!response.ok) return { error: body.error ?? 'Standards could not be verified.', issues: body.diagnostics as SwitchIssue[] | undefined }
   if (!body.release?.release || !body.bundle || !body.lockSHA256) return { error: 'Incomplete standards information.' }
@@ -89,7 +90,7 @@ export function ProjectStandards({ projectId, sourceBusy, onIdentity, onSwitch }
 
   useEffect(() => {
     const load = new AbortController()
-    const refresh = () => fetch('/api/standards/updates', { signal: load.signal, cache: 'no-store' })
+    const refresh = () => fetch(appPath('/api/standards/updates'), { signal: load.signal, cache: 'no-store' })
       .then(response => response.ok ? response.json() : {})
       .then(value => { if (!load.signal.aborted) setUpdates(value) })
       .catch(() => { if (!load.signal.aborted) setUpdates({}) })
