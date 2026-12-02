@@ -1,61 +1,144 @@
-# SkyView with Docker or Podman
+# Standalone SkyView with rootless Podman
 
-[Deployment options](../README.md)
+[Deployment options](../README.md) · [SkyView releases](https://github.com/Rexus/SkyView/releases)
 
-Run a local single-user workbench and keep your projects on a named volume.
+Run the official Linux AMD64 OCI image as your regular user. It includes the web workbench,
+Java and the native SysML checker. Podman uses the same image as Docker and hosted Kubernetes.
 
-## Docker
+## Start SkyView
 
-Install Docker Engine or Docker Desktop with Linux containers enabled and start its engine.
-From the repository root, build and start:
+1. Install Podman. On Windows or macOS with Podman Desktop or the Podman CLI, initialize a
+   Linux VM once with `podman machine init` and start it with `podman machine start`.
+   Run the examples below in a shell on the Linux host or VM.
+2. Set `IMAGE` to the tag from the release you want, then run SkyView.
 
-```sh
-bash deployment/docker/build.sh -t skyview:local
-docker run -d --name skyview -p 127.0.0.1:8081:8080 -v skyview-workspace:/data skyview:local
-```
+   ```sh
+   IMAGE=ghcr.io/rexus/skyview:v0.6.0
+   podman pull "$IMAGE"
+   podman run -d --name skyview \
+     --userns=keep-id:uid=65532,gid=65532 --user 65532:65532 \
+     -p 127.0.0.1:8081:8080 -v skyview-workspace:/data:U "$IMAGE"
+   ```
 
-Open [SkyView](http://127.0.0.1:8081). The image builds the interface and Go executable itself;
-Go and Node.js are not required on the host. Builds default to published OMG standards.
-The commands use Bash to record available Git metadata in the OCI image and running binary.
-On Windows, use Git Bash or WSL with Docker integration.
-For preview selection and refreshing the cached release lookup on rebuild, see [build channels](../../docs/standards.md#build-channels).
+3. Open [SkyView](http://127.0.0.1:8081). Use `podman logs skyview`, `podman stop skyview`
+   and `podman start skyview` to manage the container.
 
-The named volume `skyview-workspace` is created automatically. It retains your models, layouts and
-history when the container is removed. The image runs as UID/GID 65532 and includes a writable
-`/data` directory for the initial volume.
+`8081` is the host port. `8080` is the image’s HTTP port. The loopback binding keeps
+single-user mode local. For the Podman VM, use its localhost forwarding on the desktop host.
+Pods and containers require neither privileged execution nor access to an engine socket.
 
-Inspect logs, stop, and start the same container:
+## Mount an existing project
 
-```sh
-docker logs skyview
-docker stop skyview
-docker start skyview
-```
-
-After rebuilding the image, recreate the stopped container with the same volume:
-
-```sh
-docker stop skyview
-docker rm skyview
-docker run -d --name skyview -p 127.0.0.1:8081:8080 -v skyview-workspace:/data skyview:local
-```
-
-## Podman
-
-Install Podman. On Windows or macOS, initialize a Podman machine once with `podman machine init`,
-then start it with `podman machine start`. A native Linux installation does not need that VM.
-
-From the repository root:
+Create a dedicated directory containing your model and its companion files. Set `PROJECT`
+to its absolute path on the Linux host where Podman runs. For a remote client or VM, verify
+the directory exists on that host.
 
 ```sh
-CONTAINER_ENGINE=podman bash deployment/docker/build.sh -t localhost/skyview:local
-podman run -d --name skyview -p 127.0.0.1:8081:8080 -v skyview-workspace:/data:U localhost/skyview:local
+PROJECT="$HOME/models/airframe"
+podman run -d --name skyview \
+  --userns=keep-id:uid=65532,gid=65532 --user 65532:65532 \
+  -p 127.0.0.1:8081:8080 -v skyview-workspace:/data:U \
+  -v "$PROJECT:/projects/airframe:Z" "$IMAGE" -project airframe=/projects/airframe
 ```
 
-Open [SkyView](http://127.0.0.1:8081). The `:U` option sets ownership of this named volume for the
-container user. Docker and Podman have separate image and volume stores.
+Use this in place of the first launch, or stop and remove the previous container first.
+Select **airframe** in **Projects**. Edits write to the mounted files. Repeat both `-v` and
+`-project` for each additional directory, with distinct names and container paths.
 
-Use `podman logs skyview`, `podman stop skyview` and `podman start skyview` to manage the container.
-To update it, rebuild, stop and remove the container, then repeat the run command with the same volume.
+- `keep-id` maps your host UID/GID to the image's UID/GID 65532. Ensure the starting user can
+  read and write the mounted directory and its files.
+- The `:U` suffix adjusts ownership only in the SkyView named volume. Keep it off bind mounts
+  to avoid changing ownership of your host files.
+- `:Z` gives a directory a private SELinux label. Use it for a dedicated project directory.
+  Leave it out when SELinux is disabled. Use `:z` if multiple confined containers intentionally
+  share the directory. Append `,ro` for a read-only container mount.
+- Mount specific project directories. `-project` names a path inside the container.
+  The managed workspace, catalog and drafts live under `/data`.
 
-See [workspace recovery](../../docs/local-development.md#data-and-recovery) for backups.
+See the [Podman volume and user namespace reference](https://docs.podman.io/en/stable/markdown/podman-run.1.html)
+for mount options and mapping details.
+
+## Back up and upgrade
+
+1. Save your changes and stop SkyView. Export the named volume and back up any mounted
+   project directories using your host backup process.
+
+   ```sh
+   podman stop skyview
+   podman volume export --output skyview-workspace.tar skyview-workspace
+   ```
+
+2. Pull the replacement release. Remove the stopped container with `podman rm skyview`,
+   then repeat the launch command with the new image, the same volume and any project mounts.
+3. Open SkyView and confirm that the workspace and your projects are present. To recover
+   from the export, import it into a fresh volume and use that volume in the launch command.
+
+   ```sh
+   podman volume create skyview-workspace-restored
+   podman volume import skyview-workspace-restored skyview-workspace.tar
+   ```
+
+## Verify the image
+
+The [release notes](https://github.com/Rexus/SkyView/releases) record each image digest.
+Verify that exact digest with an authenticated [GitHub CLI](https://cli.github.com/) session,
+then use the digest reference in the launch command.
+
+```sh
+DIGEST='sha256:<digest-from-release-notes>'
+IMAGE="ghcr.io/rexus/skyview@$DIGEST"
+gh attestation verify "oci://$IMAGE" --repo Rexus/SkyView
+podman pull "$IMAGE"
+```
+
+This checks the image against its publisher attestation. The **Official** badge identifies
+the stamped build. To display the selected digest in **About SkyView**, add
+`-e "SKYVIEW_IMAGE_DIGEST=$DIGEST"` to the launch command. About labels this value as supplied
+by the deployment and reports artifact verification separately.
+
+## Configuration and HTTPS
+
+| Purpose | Flag or environment variable | Image default |
+| --- | --- | --- |
+| HTTP address inside the container | `-addr` or `SKYVIEW_ADDR` | `0.0.0.0:8080` |
+| Writable workspace | `-workspace` or `SKYVIEW_WORKSPACE` | `/data` |
+| Access mode | `-mode` or `SKYVIEW_MODE` | `single-user` |
+| Authorize a mounted project | Repeatable `-project NAME=PATH` | No external projects |
+| Optional URL prefix (v0.6+) | `-base-path` or `SKYVIEW_BASE_PATH` | Root URL |
+| Native checker installation | `SKYVIEW_SYSML_HOME` | `/opt/sysml` |
+| Optional displayed digest (v0.6+) | `SKYVIEW_IMAGE_DIGEST` | Unset |
+
+Use loopback HTTP for standalone access. For shared access use
+[hosted multi-user mode](../caas/) behind a TLS-terminating reverse proxy or ingress.
+When using a URL prefix, forward the prefix intact and adjust health probes to the prefixed path.
+
+## Docker and Compose
+
+Docker can use the same release image and named volume. Omit the Podman user-namespace
+flags and the `:U` suffix for the standard Docker managed-volume setup. Docker and
+Podman keep separate local volume and image stores. Host bind mounts on Docker need permissions
+appropriate to UID/GID 65532 and any daemon user-namespace mapping.
+
+The equivalent managed-volume Compose file for Docker is:
+
+```yaml
+services:
+  skyview:
+    image: ghcr.io/rexus/skyview:v0.6.0
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - skyview-workspace:/data
+volumes:
+  skyview-workspace:
+    name: skyview-workspace
+```
+
+## Test or build from source
+
+From the repository root, `SYSML_CHANNEL=locked CONTAINER_ENGINE=podman bash deployment/docker/build.sh -t localhost/skyview:local`
+builds the same image recipe with the recorded toolchain. Use a disposable workspace to test a development build.
+Run `bash deployment/docker/verify-rootless.sh` with `curl` and `jq` for the startup, upgrade and
+mount smoke test. Pass the original and replacement image references to test a specific upgrade.
+See the [Go development guide](../go/) for source builds and [maintainer releases](../../docs/maintainer-releases.md)
+for publishing.

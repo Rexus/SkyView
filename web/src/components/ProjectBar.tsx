@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { Plus, Upload, GitBranch, Download, Boxes, CircleCheck, Copy, Lock, Settings2, Trash2, X } from 'lucide-react'
-import { PROJECT_ID, WORKSPACE_ID } from '../api'
+import { API_BASE, PROJECT_ID, WORKSPACE_ID } from '../api'
 import { createProject, createWorkspace, importRepository, projectRequest, removeProject, removeWorkspace, renameWorkspace, updateProject, uploadProject, type ExampleInfo, type ProjectInfo, type WorkspaceInfo } from '../projects'
 import Modal from './Modal'
 import { ConfirmModal } from './modals'
@@ -183,7 +183,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
   const exportSaved = async () => {
     setBusy(true); setError('')
     try {
-      const response = await fetch(`/api/projects/${encodeURIComponent(PROJECT_ID)}/export`)
+      const response = await fetch(`${API_BASE}/export`)
       if (!response.ok) {
         const detail = await response.json()
         throw new Error(detail.error || 'Project export failed')

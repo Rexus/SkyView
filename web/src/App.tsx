@@ -1,7 +1,8 @@
 import ProjectBar from './components/ProjectBar'
 import StandardsVersion, { ProjectStandards, type StandardsIdentity } from './components/StandardsVersion'
 import BuildStatus from './components/BuildStatus'
-import ProjectCredits from './components/ProjectCredits'
+import AboutDialog from './components/AboutDialog'
+import WorkbenchDocument from './components/WorkbenchDocument'
 import { useAbout } from './about'
 import { PROJECT_ID, WORKSPACE_ID, EXAMPLE_PROJECT, getProjectPalette, type ProjectPalette } from './api'
 import KeywordPalette from './components/KeywordPalette'
@@ -154,7 +155,8 @@ type ModalState =
   | { type: 'import'; files?: ImportFile[] }
   | { type: 'history' }
   | { type: 'help' }
-  | { type: 'credits' }
+  | { type: 'guide' }
+  | { type: 'about' }
   | null
 
 function requirementsCount(file: FileResponse | null): number {
@@ -415,11 +417,11 @@ export default function App() {
   const activeDraft = useRef({ tab, sourceDirty, viewDirty, saving: saving || layoutSaving, selectedId, inspectorVisible })
   activeDraft.current = { tab, sourceDirty, viewDirty, saving: saving || layoutSaving, selectedId, inspectorVisible }
   useEffect(() => {
-    if (!sourceDirty && !viewDirty) return
+    if (!sourceDirty && !viewDirty && !saving && !layoutSaving) return
     const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
     window.addEventListener('beforeunload', protect)
     return () => window.removeEventListener('beforeunload', protect)
-  }, [sourceDirty, viewDirty])
+  }, [sourceDirty, viewDirty, saving, layoutSaving])
   const setTab = useCallback((next: Tab) => {
     const current = activeDraft.current
     if (current.saving && current.tab !== next) return false
@@ -1431,6 +1433,8 @@ export default function App() {
         diagnostics={file?.diagnostics ?? []}
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
         onOpenHelp={() => setModal({ type: 'help' })}
+        onOpenGuide={() => setModal({ type: 'guide' })}
+        onOpenAbout={() => setModal({ type: 'about' })}
         onShowDiagnostic={showDiagnosticInSource}
       />
 
@@ -1680,8 +1684,7 @@ export default function App() {
         </div>
         <div className="app-status">
           <StandardsVersion info={standards} />
-          <BuildStatus about={about} unavailable={aboutUnavailable} standards={standards ?? null} modelRevision={file?.revision}
-            onOpenCredits={() => setModal({ type: 'credits' })} />
+          <BuildStatus build={about?.build} unavailable={aboutUnavailable} onOpenAbout={() => setModal({ type: 'about' })} />
         </div>
       </footer>
 
@@ -1797,7 +1800,11 @@ export default function App() {
       {modal?.type === 'project-validation' && <ProjectValidationDialog onClose={() => setModal(null)}
         validate={signal => validateNativeFile(modal.name, undefined, signal)} />}
       {modal?.type === 'help' && <HelpModal onClose={() => setModal(null)} />}
-      {modal?.type === 'credits' && <ProjectCredits onClose={() => setModal(null)} />}
+      {modal?.type === 'guide' && <Modal title="SkyView user guide" wide onClose={() => setModal(null)}>
+        <WorkbenchDocument path="/api/help" name="User guide" />
+      </Modal>}
+      {modal?.type === 'about' && <AboutDialog about={about} standards={standards} projectId={PROJECT_ID}
+        modelRevision={file?.revision} onClose={() => setModal(null)} />}
     </div>
   )
 }

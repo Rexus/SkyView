@@ -63,24 +63,31 @@ separately. Reliable preservation of arbitrary SysML models across edits remains
 
 ## Quick start
 
-Install Go 1.25 or later. From the repository root, run:
+Install Podman and run the [official SkyView image](https://github.com/Rexus/SkyView/pkgs/container/skyview).
+Use the version from the [release you want to install](https://github.com/Rexus/SkyView/releases).
+The published image targets Linux AMD64 and includes the native SysML checker and Java runtime.
 
 ```sh
-go run ./cmd/skyview -addr 127.0.0.1:8081
+podman run -d --name skyview \
+  --userns=keep-id:uid=65532,gid=65532 --user 65532:65532 \
+  -p 127.0.0.1:8081:8080 -v skyview-workspace:/data:U \
+  ghcr.io/rexus/skyview:v0.6.0
 ```
 
 Open [SkyView](http://127.0.0.1:8081) and select the **Examples** workspace to browse the inspection
 drone, inverted pendulum, or starter system. Use **Project actions → Duplicate project** to create
 an editable copy in a workspace of your choice.
-The repository includes a built web interface, so this first run does not require Node.js or Nix.
-See the [Go setup guide](deployment/go/) for Windows, AlmaLinux WSL and standalone executables.
-For a container, follow the [Docker or Podman guide](deployment/docker/).
-Both run a single-user workspace on localhost.
+The named volume keeps workspaces across container replacement. See the [standalone deployment guide](deployment/docker/)
+for host projects, backups, upgrades, image verification, Docker and Compose.
+Download the [official native binary](deployment/go/README.md#official-native-binaries) for a container-free installation.
 
 For hosted multi-user access, use the [hosted Kubernetes deployment](deployment/caas/).
 Browse [all deployment options](deployment/) or [all example projects](examples/).
 
 ## Development
+
+Install Go 1.25 or later and run `go run ./cmd/skyview -addr 127.0.0.1:8081` from the repository root
+to use the checked-in interface. See the [Go development guide](deployment/go/).
 
 To rebuild the interface, use Node.js 22 and npm in addition to Go. From the repository root:
 

@@ -80,7 +80,10 @@ After squash merge, the tag job checks the version against the squash commit's f
 signs a tag pointing to that exact squash commit.
 Every release runs the regular Go, web, simulation and native SysML checks on that exact revision.
 Published releases include Linux and Windows amd64 archives, checksums, and a Linux amd64
-container built with the committed SysML lock. The workflow attests the archives and the
+container built with the committed SysML lock. Publishing requires the successful native
+validation report from the same commit, and binds its runtime lock to the release builds.
+The downloadable `sysml-validation.json` records the tested scope. About shows its passing
+badge when the active bundle matches that lock. The workflow attests the archives, report and
 image digest using GitHub's signing identity, verifies the image attestation, and links the
 digest from the release notes.
 

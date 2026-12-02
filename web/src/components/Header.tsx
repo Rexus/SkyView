@@ -5,13 +5,16 @@ import {
   Moon,
   Sun,
   CircleHelp,
+  Info,
+  Keyboard,
   UserRound,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import type { BuildInfo } from '../about'
 import type { Diagnostic } from '../types'
 import { plural } from '../utils'
-import BrandMark, { brandDescription } from './BrandMark'
+import BrandMark from './BrandMark'
+import { appPath } from '../appPath'
 import ActionMenu from './ActionMenu'
 import DiagnosticDetails, { diagnosticKinds } from './DiagnosticDetails'
 import UnsavedDot from './UnsavedDot'
@@ -27,6 +30,8 @@ interface Props {
   diagnostics: Diagnostic[]
   onToggleTheme: () => void
   onOpenHelp: () => void
+  onOpenGuide: () => void
+  onOpenAbout: () => void
   onShowDiagnostic: (diagnostic: Diagnostic) => void
 }
 
@@ -42,6 +47,8 @@ export default function Header(props: Props) {
     diagnostics,
     onToggleTheme,
     onOpenHelp,
+    onOpenGuide,
+    onOpenAbout,
     onShowDiagnostic,
   } = props
   const groups = diagnosticKinds.flatMap(kind => {
@@ -56,13 +63,13 @@ export default function Header(props: Props) {
 
   return (
     <header className="topbar">
-      <div className="brand" title={brandDescription}>
+      <a className="brand" href={appPath('/')} title="Home" aria-label="SkyView home">
         <BrandMark />
         <div className="brand-text">
           <span className="brand-name">SkyView</span>
           <span className="brand-sub">SysML v2 design tool</span>
         </div>
-      </div>
+      </a>
 
       <div className="topbar-divider" />
 
@@ -113,9 +120,14 @@ export default function Header(props: Props) {
         <button className="icon-button tooltip" data-tip="Toggle theme" aria-label="Toggle theme" onClick={onToggleTheme}>
           {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
         </button>
-        <button className="icon-button tooltip" data-tip="Keyboard shortcuts" aria-label="Keyboard shortcuts" onClick={onOpenHelp}>
-          <CircleHelp size={16} />
-        </button>
+        <ActionMenu className="header-menu header-help" label="Help" iconOnly restoreFocus
+          trigger={<CircleHelp size={16} aria-hidden="true" />}>
+          <ul className="header-menu-list">
+            <li><button type="button" aria-haspopup="dialog" onClick={onOpenGuide}><BookOpen size={14} />User guide</button></li>
+            <li><button type="button" aria-haspopup="dialog" onClick={onOpenHelp}><Keyboard size={14} />Keyboard shortcuts</button></li>
+            <li><button type="button" aria-haspopup="dialog" onClick={onOpenAbout}><Info size={14} />About SkyView</button></li>
+          </ul>
+        </ActionMenu>
         {account && <span className="header-account" title={'Current user: ' + account}>
           <UserRound size={15} aria-hidden="true" /> <span>{account}</span>
         </span>}

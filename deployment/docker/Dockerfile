@@ -21,9 +21,11 @@ ARG SKYVIEW_REVISION=""
 ARG SKYVIEW_SOURCE_STATE=unknown
 ARG SKYVIEW_SOURCE_TIME=""
 ARG SKYVIEW_RELEASE_TAG=""
+ARG SKYVIEW_BUILD_TIME=""
+ARG SKYVIEW_VALIDATION_LOCK_SHA256=""
 RUN package=github.com/Rexus/SkyView; \
     CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false \
-    -ldflags="-s -w -X $package.stampedRevision=$SKYVIEW_REVISION -X $package.stampedSourceState=$SKYVIEW_SOURCE_STATE -X $package.stampedSourceTime=$SKYVIEW_SOURCE_TIME -X $package.stampedReleaseTag=$SKYVIEW_RELEASE_TAG" \
+    -ldflags="-s -w -X $package.stampedRevision=$SKYVIEW_REVISION -X $package.stampedSourceState=$SKYVIEW_SOURCE_STATE -X $package.stampedSourceTime=$SKYVIEW_SOURCE_TIME -X $package.stampedReleaseTag=$SKYVIEW_RELEASE_TAG -X $package.stampedBuildTime=$SKYVIEW_BUILD_TIME -X $package.stampedValidationLockSHA256=$SKYVIEW_VALIDATION_LOCK_SHA256" \
     -o /out/skyview ./cmd/skyview
 
 RUN mkdir -p /out/workspace

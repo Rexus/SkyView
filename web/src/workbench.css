@@ -122,6 +122,7 @@
   min-width: 0;
 }
 .header-notices .action-menu-items { width: min(250px, calc(100vw - 12px)); }
+.header-help .action-menu-items { width: min(200px, calc(100vw - 12px)); }
 .header-menu-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 7px 8px; }
 .header-menu-heading span, .header-menu-detail, .header-menu-empty { color: var(--text-muted); font-size: 11px; }
 .header-menu-list { margin: 0; padding: 0; max-height: min(360px, 55vh); overflow-y: auto; list-style: none; }

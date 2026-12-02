@@ -1,6 +1,6 @@
 # SkyView credits
 
-## Project creators
+Founders
 
-- Carl Maier
-- Viktor Ingre
+- Carl Maier [@frieren14](https://github.com/frieren14)
+- Viktor Ingre [@Rexus](https://github.com/Rexus)

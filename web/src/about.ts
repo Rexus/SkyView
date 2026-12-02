@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { appPath } from './appPath'
 
 export interface BuildInfo {
   version: string
@@ -8,6 +9,8 @@ export interface BuildInfo {
   revision?: string
   sourceState: string
   sourceTime?: string
+  builtAt?: string
+  validationLockSHA256?: string
   executableSHA256?: string
   platform: string
   goVersion: string
@@ -20,6 +23,7 @@ export interface AboutInfo {
   build: BuildInfo
   mode: 'single-user' | 'multi-user'
   account: string
+  imageDigest?: string
 }
 
 export const deploymentLabel = (mode: AboutInfo['mode']) =>
@@ -33,7 +37,7 @@ export function useAbout() {
     function refresh() {
       pending?.abort()
       const request = pending = new AbortController()
-      fetch('/api/about', { cache: 'no-store', signal: request.signal })
+      fetch(appPath('/api/about'), { cache: 'no-store', signal: request.signal })
         .then(async response => {
           if (!response.ok) throw new Error('Build information is unavailable')
           const next = await response.json() as AboutInfo

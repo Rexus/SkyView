@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rexus/SkyView"
 	"github.com/Rexus/SkyView/internal/standards"
 )
 
@@ -136,15 +137,21 @@ type gateCheck struct {
 	Result              standards.Result `json:"result"`
 }
 type gateReport struct {
-	Status  string            `json:"status"`
-	Started string            `json:"started"`
-	Release standards.Release `json:"release"`
-	Checks  []gateCheck       `json:"checks"`
-	Error   string            `json:"error,omitempty"`
+	Status         string            `json:"status"`
+	Started        string            `json:"started"`
+	Release        standards.Release `json:"release"`
+	LockSHA256     string            `json:"lockSHA256"`
+	SourceRevision string            `json:"sourceRevision,omitempty"`
+	Scope          string            `json:"scope"`
+	Checks         []gateCheck       `json:"checks"`
+	Error          string            `json:"error,omitempty"`
 }
 
 func repositoryGate(runner *standards.Runner, path string, out, errOut io.Writer) error {
-	report := gateReport{Status: "running", Started: time.Now().UTC().Format(time.RFC3339), Release: standards.Pinned(), Checks: []gateCheck{}}
+	report := gateReport{Status: "running", Started: time.Now().UTC().Format(time.RFC3339),
+		Release: runner.Release(), LockSHA256: runner.LockSHA256(), SourceRevision: skyview.Current().Revision,
+		Scope:  "Native static validation and supplementary model rules. Results apply only to tested cases.",
+		Checks: []gateCheck{}}
 	if e := emitReport(path, report, nil); e != nil {
 		return e
 	}

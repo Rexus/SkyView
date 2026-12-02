@@ -5,7 +5,10 @@ package Deployment {
 
     part def LocalRuntime {
         doc /* One local operator uses the Go executable or a container mapped to localhost.
-            The local operator can explicitly attach a directory from their machine. */
+            The official OCI image is the default standalone distribution and runs under a
+            rootless container engine. Application data stays in a persistent volume and
+            explicitly mounted project directories remain editable at their host location.
+            The same image also supports the hosted deployment mode. */
     }
     part def HostedRuntime {
         doc /* The Kubernetes ingress terminates TLS. The application reads account credentials

@@ -24,6 +24,7 @@ func main() {
 	addr := flag.String("addr", envOr("SKYVIEW_ADDR", "127.0.0.1:8080"), "HTTP listen address")
 	workspace := flag.String("workspace", envOr("SKYVIEW_WORKSPACE", "./workspace"), "server data directory for workspaces and managed projects")
 	mode := flag.String("mode", envOr("SKYVIEW_MODE", "single-user"), "deployment mode: single-user or multi-user")
+	basePath := flag.String("base-path", os.Getenv("SKYVIEW_BASE_PATH"), "optional application URL prefix, for example /skyview")
 	var localProjects projectFlags
 	flag.Var(&localProjects, "project", "expose an existing server directory as NAME=PATH (repeatable)")
 	flag.Parse()
@@ -45,6 +46,10 @@ func main() {
 		log.Fatal("-mode must be single-user or multi-user")
 	}
 
+	handler, err := server.WithBasePath(handler, *basePath)
+	if err != nil {
+		log.Fatal(err)
+	}
 	httpServer := &http.Server{
 		Addr:              *addr,
 		Handler:           handler,
