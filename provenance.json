@@ -1,0 +1,21 @@
+{
+  "capturedAt": "2026-12-02T20:16:36.192Z",
+  "revision": "58e647453be20e963229ec34951f05ab6cec9cb8",
+  "version": "v0.6.0",
+  "browser": "159.0.8154.6",
+  "viewport": {
+    "width": 1600,
+    "height": 900
+  },
+  "view": {
+    "workspace": "examples",
+    "project": "example-inspection-drone",
+    "file": "models/InspectionDrone.sysml",
+    "scope": "InspectionDrone::Drone",
+    "theme": "light",
+    "mode": "split",
+    "projection": "interconnection"
+  },
+  "runId": "46961014064",
+  "runAttempt": "1"
+}
