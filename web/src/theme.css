@@ -11,6 +11,7 @@
   --inspector-w: 348px;
   --unsaved-indicator: #ffcf24;
   --unsaved-outline: transparent;
+  --diagram-lock-red: #bf2a35;
 }
 
 :root[data-theme="light"] {

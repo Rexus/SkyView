@@ -76,7 +76,7 @@ func (s *Server) updateProject(w http.ResponseWriter, id string, settings projec
 	info.Removed = remove
 	data, err := json.MarshalIndent(info.Manifest, "", "  ")
 	if err == nil {
-		err = projects.WriteFile(s.projectRoot(), id+"/"+projects.ManifestName, append(data, '\n'), 0o644, 0o755)
+		err = projects.WriteFile(s.projectRoot(), info.ManifestFile, append(data, '\n'), 0o644, 0o755)
 	}
 	if err != nil {
 		writeError(w, 500, err.Error(), nil)

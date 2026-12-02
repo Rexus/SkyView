@@ -2,7 +2,7 @@ import type { Edge } from '@xyflow/react'
 import type { SceneNode } from './diagramScene'
 import { anchor, approachPoint, facingSides, routeSides, segments } from './sharedRouting.ts'
 import type { RouteBox, RouteSegment, RouteSide } from './sharedRouting.ts'
-import { isLabelPosition, placeRouteLabels } from './relationshipLabels.ts'
+import { isLabelPosition, placeRouteLabels, routeMidpoint } from './relationshipLabels.ts'
 import type { Point } from './sharedViews'
 import { alignConnectorEnds, attachmentSide, bestConnector, clearConnector, freeAttachment, routingBounds, samePoint, type LabelEdits, type RouteEdits } from './connectorRoutes.ts'
 
@@ -185,9 +185,16 @@ export function routeModelEdges(edges: Edge[], boxes: Map<string, NodeGeometry>,
     ends[i] = best.pair.ends
     reserveRoute(best.points, best.pair.ends)
   }
-  const labels = placeRouteLabels(paths.map((points, i) => ({
-    points, text: String(edges[i].label ?? ''), fixed: labelOverrides[edges[i].id], showLeader: true,
-  })), obstacles)
+  const labelInputs = paths.map((points, i) => {
+    const saved = labelOverrides[edges[i].id]
+    let fixed = isLabelPosition(saved) ? saved : undefined
+    if (points.length >= 2 && saved && !Array.isArray(saved) && isLabelPosition(saved.offset)) {
+      const [x, y] = routeMidpoint(points)
+      fixed = [x + saved.offset[0], y + saved.offset[1]]
+    }
+    return { points, text: String(edges[i].label ?? ''), fixed, showLeader: true }
+  })
+  const labels = placeRouteLabels(labelInputs, obstacles)
   const gaps = crossingGaps(paths)
   return edges.map((edge, i) => {
     const pair = ends[i]
@@ -197,7 +204,7 @@ export function routeModelEdges(edges: Edge[], boxes: Map<string, NodeGeometry>,
       ...edge.data, points, anchors: [pair.source.base, pair.target.base], gaps: gaps[i],
       movableAttachments: { source: !pair.source.port, target: !pair.target.port },
       labelPosition: labels[i]?.position, labelBounds: labels[i]?.bounds, labelLeader: labels[i]?.leader,
-      labelMoved: isLabelPosition(labelOverrides[edge.id]),
+      labelMoved: !!labelInputs[i].fixed,
     } }
   })
 }

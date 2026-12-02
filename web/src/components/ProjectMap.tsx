@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, Ellipsis, File, FileCode2, Folder, FolderCog, FolderTree, Network, Package, PanelsTopLeft } from 'lucide-react'
-import { artifactDownload, downloadUrl, getFile, listProjectTree, type ProjectEntry } from '../api'
+import { ChevronDown, ChevronRight, Ellipsis, File, FileCode2, Folder, FolderTree, Network, Package, PanelsTopLeft } from 'lucide-react'
+import { PROJECT_ID, artifactDownload, downloadUrl, getFile, listProjectTree, type ProjectEntry } from '../api'
 import { useModelViews, type ModelViews } from '../modelViews'
 import type { FileInfo, FileResponse, SysmlElement, SysmlModel } from '../types'
 import { displayName } from '../utils'
 import { layoutDirty, type LayoutDraft } from '../diagramTabs'
 import UnsavedDot from './UnsavedDot'
+import ActionMenu from './ActionMenu'
 
 export type OpenModel = (file: string, view?: string | null, element?: string, newTab?: boolean) => void
 type ProjectTarget = { file: string; view?: string; element?: string; modelFile?: boolean; artifact?: boolean }
@@ -179,6 +180,7 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
   const [menu, setMenu] = useState<ProjectMenu | null>(null)
   const [tree, setTree] = useState<ProjectEntry[]>()
   const [treeError, setTreeError] = useState('')
+  const [showHidden, setShowHidden] = useState(false)
   useEffect(() => {
     const request = new AbortController()
     listProjectTree(request.signal).then(setTree).catch(error => {
@@ -212,8 +214,9 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
   const menuItems = menu?.modelFile ? 2 + Number(!!onOpenDocument) + Number(!!onEvaluate) : menu?.artifact ? 2 : 1
   const entries = new Map<string, ProjectEntry>()
   const modelFolders = new Set<string>()
-  for (const entry of tree ?? files.map(item => ({ name: item.name, kind: 'model' as const }))) {
+  for (const entry of tree ?? files.map<ProjectEntry>(item => ({ name: item.name, kind: 'model' }))) {
     const segments = entry.name.split('/')
+    if (!showHidden && (entry.skyview || segments.some(segment => segment.startsWith('.')))) continue
     for (let i = 1; i < segments.length; i++) {
       const name = segments.slice(0, i).join('/')
       entries.set(name, { name, kind: 'directory' })
@@ -222,12 +225,7 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
     entries.set(entry.name, entry)
   }
   const children = new Map<string, ProjectEntry[]>()
-  const skyviewFiles: string[] = []
   for (const entry of entries.values()) {
-    if (entry.skyview) {
-      skyviewFiles.push(entry.name)
-      continue
-    }
     const parent = entry.name.slice(0, entry.name.lastIndexOf('/') + 1)
     const siblings = children.get(parent) ?? []
     siblings.push(entry)
@@ -272,14 +270,17 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
     })}</>
   }
   return <section className="project-tree" aria-label="Project map">
-    <div className="project-tree-heading"><h3 className="pane-heading">Project map</h3>{actions}</div>
-    {entries.size ? rowsAt('') : <p className="explorer-message">No files in this project.</p>}
-    {skyviewFiles.length > 0 && <details className="project-file-group">
-      <summary className="explorer-row explorer-row-muted"><FolderCog size={14} aria-hidden="true" /><span>SkyView files</span></summary>
-      <div className="project-tree-level">
-        {skyviewFiles.sort((a, b) => a.localeCompare(b)).map(path => artifactRow(path, path))}
-      </div>
-    </details>}
+    <div className="project-tree-heading"><h3 className="pane-heading">Project map</h3>
+      {PROJECT_ID && <ActionMenu label="Model actions" iconOnly>
+        {actions}
+        <button type="button" onClick={() => setShowHidden(value => !value)}>
+          {showHidden ? 'Hide hidden files' : 'Show hidden files'}
+        </button>
+      </ActionMenu>}
+    </div>
+    {entries.size ? rowsAt('') : <p className="explorer-message">
+      {tree?.length ? 'No visible files in this project.' : 'No files in this project.'}
+    </p>}
     {treeError && <p className="explorer-message" role="status">{treeError}</p>}
     {menu && createPortal(<div ref={menuRef} className="diagram-tab-menu project-tab-menu" role="menu"
       aria-label={menu.modelFile || menu.artifact ? 'File actions' : 'Project diagram actions'}

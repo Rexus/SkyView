@@ -30,6 +30,8 @@ export function segments(points: Point[]): RouteSegment[] {
 }
 
 const bendCost = 26
+export const connectorLaneGap = 14
+type RouteCrowding = { overlap: number; near: number }
 const distance = (a: Point, b: Point) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1])
 const within = (value: number, a: number, b: number) => value >= Math.min(a, b) && value <= Math.max(a, b)
 
@@ -42,16 +44,34 @@ function spanOverlap(a: Point, b: Point, c: Point, d: Point, axis: number) {
   - Math.max(Math.min(a[axis], b[axis]), Math.min(c[axis], d[axis])))
 }
 
-export function routeOverlap(points: Point[], occupied: RouteSegment[]) {
- let length = 0
+function parallelCrowding(a: Point, b: Point, c: Point, d: Point, axis: number) {
+ const separation = Math.abs(c[1 - axis] - a[1 - axis])
+ return separation < connectorLaneGap
+  ? spanOverlap(a, b, c, d, axis) * (1 - separation / connectorLaneGap) : 0
+}
+
+export function routeCrowding(points: Point[], occupied: RouteSegment[]) {
+ const score: RouteCrowding = { overlap: 0, near: 0 }
  for (const [a, b] of segments(points)) {
   const axis = axisOf(a, b)
   if (axis === undefined) continue
   for (const [c, d] of occupied) {
-   if (axisOf(c, d) === axis && c[1 - axis] === a[1 - axis]) length += spanOverlap(a, b, c, d, axis)
+   if (axisOf(c, d) !== axis) continue
+   const penalty = parallelCrowding(a, b, c, d, axis)
+   if (a[1 - axis] === c[1 - axis]) score.overlap += penalty
+   else score.near += penalty
   }
  }
- return length
+ return score
+}
+
+// Prefer distinct paths before widening the gap between them.
+export function compareCrowding(a: RouteCrowding, b: RouteCrowding) {
+ return a.overlap - b.overlap || a.near - b.near
+}
+
+export function hasCrowding(score: RouteCrowding) {
+ return score.overlap > 0 || score.near > 0
 }
 
 function interference(a: Point, b: Point, occupied: RouteSegment[]) {
@@ -61,10 +81,8 @@ function interference(a: Point, b: Point, occupied: RouteSegment[]) {
  let cost = 0
  for (const [c, d] of occupied) {
   if (c[across] === d[across]) {
-   const separation = Math.abs(c[across] - a[across])
-   if (separation >= 9) continue
-   const overlap = spanOverlap(a, b, c, d, along)
-   if (overlap > 0) cost += separation === 0 ? 180 + overlap * 8 : overlap * (9 - separation) / 14
+   const penalty = parallelCrowding(a, b, c, d, along)
+   if (penalty > 0) cost += penalty * 8 + (c[across] === a[across] ? 180 : 0)
   } else if (c[along] === d[along] && within(c[along], a[along], b[along]) && within(a[across], c[across], d[across]) &&
      !equal(a, c) && !equal(a, d) && !equal(b, c) && !equal(b, d)) {
    cost += 105
@@ -93,7 +111,7 @@ export function routeOrthogonal(
   const nearest = [...lanes].sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle)).slice(0, 4)
   const nearby = lanes.length ? new Set([...nearest, lanes[0], lanes.at(-1)!]) : nearest
   return [middle, start[axis] - 14, start[axis] + 14, end[axis] - 14, end[axis] + 14,
-   middle - 24, middle + 24, ...[...nearby].flatMap(track => [track - 10, track + 10])]
+   middle - 24, middle + 24, ...[...nearby].flatMap(track => [track - connectorLaneGap, track + connectorLaneGap])]
  }
  const horizontalTracks = tracks(1, ymid), verticalTracks = tracks(0, xmid)
  for (const x of verticalTracks) {
@@ -103,19 +121,20 @@ export function routeOrthogonal(
   if (y >= bounds.y && y <= bounds.y + bounds.height) candidates.push([start, [start[0], y], [end[0], y], end])
  }
 
- let best: Point[] | undefined, bestCost = Infinity, bestOverlap = Infinity
+ let best: Point[] | undefined, bestCost = Infinity, bestCrowding = { overlap: Infinity, near: Infinity }
  for (const candidate of candidates) {
   const points = compactRoute(candidate)
   const lines = segments(points)
   if (lines.length < 1 || !lines.every(([a, b]) => clear(a, b))) continue
   const cost = routeCost(points, occupied)
-  const overlap = routeOverlap(points, occupied)
-  if (overlap < bestOverlap || overlap === bestOverlap && cost < bestCost) {
-   best = points; bestCost = cost; bestOverlap = overlap
+  const crowding = routeCrowding(points, occupied)
+  const comparison = compareCrowding(crowding, bestCrowding)
+  if (comparison < 0 || comparison === 0 && cost < bestCost) {
+   best = points; bestCost = cost; bestCrowding = crowding
   }
  }
  const minimum = distance(start, end) + (start[0] !== end[0] && start[1] !== end[1] ? bendCost : 0)
- if (best && bestOverlap === 0 && bestCost <= minimum) return best
+ if (best && !hasCrowding(bestCrowding) && bestCost <= minimum) return best
  // Orthogonal visibility grid; graphlib owns shortest-path search. Boundaries are
  // annotations, while unrelated native boxes are obstacles, including containers.
  const right = bounds.x + bounds.width, bottom = bounds.y + bounds.height
@@ -125,7 +144,7 @@ export function routeOrthogonal(
  const ys = [...new Set([start[1], end[1], bounds.y, bottom, ...obstacles.flatMap(box => [
   Math.max(bounds.y, Math.min(bottom, box.y)), Math.max(bounds.y, Math.min(bottom, box.y + box.height)),
  ])])].sort((a, b) => a - b)
- if (bestOverlap > 0 && occupied.length) {
+ if (hasCrowding(bestCrowding) && occupied.length) {
   const extraX = verticalTracks.filter(x => x > bounds.x && x < right && !xs.includes(x))
   const extraY = horizontalTracks.filter(y => y > bounds.y && y < bottom && !ys.includes(y))
   if ((xs.length + extraX.length) * (ys.length + extraY.length) <= maxGridCells) {
@@ -172,8 +191,8 @@ export function routeOrthogonal(
   result.push([Number(x), Number(y)])
  }
  const points = compactRoute(result.reverse())
- const overlap = routeOverlap(points, occupied)
- return best && (bestOverlap < overlap || bestOverlap === overlap && bestCost <= routeCost(points, occupied)) ? best : points
+ const comparison = compareCrowding(bestCrowding, routeCrowding(points, occupied))
+ return best && (comparison < 0 || comparison === 0 && bestCost <= routeCost(points, occupied)) ? best : points
 }
 export function facingSides(a: RouteBox, b: RouteBox): [RouteSide, RouteSide] {
  const dx = b.x + b.width / 2 - a.x - a.width / 2

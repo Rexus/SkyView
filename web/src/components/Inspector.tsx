@@ -205,6 +205,7 @@ export default function Inspector({
             <span className="field-label">Name</span>
             <input
               className="input"
+              data-element-name
               value={name}
               disabled={saving}
               onChange={event => editField('name', event.target.value)}

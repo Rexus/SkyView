@@ -252,7 +252,6 @@
 .explorer-row svg { flex-shrink: 0; color: var(--text-muted); }
 .explorer-row.project-model-file > svg { color: var(--accent); }
 .explorer-row.project-model-group { color: var(--text-muted); font-size: 11px; font-weight: 600; }
-.project-file-group > summary { font-size: 11px; }
 .explorer-row-muted:not(:hover, :focus-visible) { color: var(--text-muted); }
 summary.explorer-row { list-style: none; }
 summary.explorer-row::-webkit-details-marker { display: none; }
@@ -415,7 +414,7 @@ button.diagnostic-location:hover { background: var(--accent-soft); }
 }
 .inspector :is(.inspector-head, .inspector-toolbar, .inspector-footer) { padding: 6px 9px; gap: 5px; }
 .inspector .inspector-body { min-height: 0; padding: 6px 9px; }
-.type-suggestions {
+.reference-suggestions {
   max-height: 10rem;
   overflow-y: auto;
   margin: 0;
@@ -425,17 +424,17 @@ button.diagnostic-location:hover { background: var(--accent-soft); }
   border-radius: var(--radius-sm);
   background: var(--bg-elev);
 }
-.type-suggestions [role="option"] {
+.reference-suggestions [role="option"] {
   display: grid;
   gap: 2px;
   padding: 5px 7px;
   border-radius: var(--radius-sm);
   cursor: pointer;
 }
-.type-suggestions [role="option"]:hover,
-.type-suggestions [role="option"][aria-selected="true"] { background: var(--accent-soft); }
-.type-suggestions [role="option"] > * { overflow-wrap: anywhere; }
-.type-suggestions .mono { color: var(--text-muted); }
+.reference-suggestions [role="option"]:hover,
+.reference-suggestions [role="option"][aria-selected="true"] { background: var(--accent-soft); }
+.reference-suggestions [role="option"] > * { overflow-wrap: anywhere; }
+.reference-suggestions .mono { color: var(--text-muted); }
 .inspector-delete { color: var(--danger); }
 .inspector-delete:hover { background: var(--danger-soft); color: var(--danger); }
 .inspector-footer .inspector-delete::after {
@@ -568,6 +567,13 @@ button.diagnostic-location:hover { background: var(--accent-soft); }
 .shared-render-status { color: var(--text-muted); font-size: 12px; }
 .shared-workbench { gap: 0; }
 .diagram-canvas, .diagram-canvas .react-flow { min-height: 0; background: var(--canvas-surface); }
+.diagram-empty-message {
+  position: absolute;
+  inset: 45% 16px auto;
+  text-align: center;
+  color: var(--text-muted);
+  pointer-events: none;
+}
 .diagram-scope-frame {
   position: absolute;
   pointer-events: none;
@@ -702,8 +708,12 @@ button.diagnostic-location:hover { background: var(--accent-soft); }
 .connector-route-handle[data-axis="vertical"] { cursor: ns-resize; }
 .connector-route-handle:is(:hover, :focus-visible) { fill: var(--accent-soft); stroke-width: 2.5; }
 .diagram-canvas .relationship-label { pointer-events: visiblePainted; }
+.connector-label-layer { position: absolute; inset: 0; width: 1px; height: 1px; overflow: visible; z-index: 1001; }
 .connector-label-editable { cursor: move; touch-action: none; user-select: none; }
-.connector-label-editable:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
+.connector-label-editable rect { pointer-events: all; }
+.diagram-canvas .connector-label-editable .relationship-label { pointer-events: none; }
+.connector-label-editable:focus-visible { outline: none; }
+.connector-label-editable:is(:focus-visible, [data-snapped]) rect { stroke: var(--accent); }
 
 .placement-guides {
   pointer-events: none;

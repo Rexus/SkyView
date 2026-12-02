@@ -243,11 +243,11 @@ func TestSavedDistinctPortsKeepTheirSeparateBendLanes(t *testing.T) {
 		}
 	}
 
-	// Older views can save two independent ports on the same trunk. Reserve
-	// the explicitly moved connector before repairing the automatic one.
+	// Older views can save two independent ports only a couple of units
+	// apart. Reserve the manual connector before repairing the automatic one.
 	view.Edges[1].RouteMoved = true
 	for i := 1; i < 3; i++ {
-		view.Edges[0].Points[i][0] = 390
+		view.Edges[0].Points[i][0] = 388
 	}
 	stored := slices.Clone(view.Edges[0].Points)
 	manualView := view
@@ -263,7 +263,7 @@ func TestSavedDistinctPortsKeepTheirSeparateBendLanes(t *testing.T) {
 	first, manual := overlapping.Edges[0], overlapping.Edges[1]
 	occupied := reserveSavedTrack(manual.Points, nil, true, true)
 	if first.Unrouted || len(first.Points) != 4 ||
-		savedRouteOverlap(first.Points, occupied, true, true) != 0 ||
+		savedRouteCrowding(first.Points, occupied, true, true) != (routeCrowding{}) ||
 		!clearSavedRoute(first.Points, savedObstacles(view, viewParentIndex(view), first), first) ||
 		first.Points[0][1] != scene.Edges[0].Points[0][1] ||
 		first.Points[len(first.Points)-1][1] != scene.Edges[0].Points[3][1] {
@@ -411,6 +411,8 @@ func TestSavedConnectorRepairsBlockedPortRoute(t *testing.T) {
 	view := config.Views[0]
 	view.Styles = config.Styles
 	view.Nodes = append(view.Nodes, Node{Element: "C", Parent: "zone", X: 305, Y: 150, Width: 85, Height: 130})
+	view.Edges[0].LabelMoved = true
+	view.Edges[0].Label = [2]float64{350, 225}
 	before := slices.Clone(view.Edges[0].Points)
 	scene, err := BuildScene(source, view)
 	if err != nil {
@@ -423,6 +425,10 @@ func TestSavedConnectorRepairsBlockedPortRoute(t *testing.T) {
 	}
 	if !slices.Equal(view.Edges[0].Points, before) {
 		t.Fatal("repair changed the stored connector route")
+	}
+	middle := connectorMidpoint(edge.Points)
+	if edge.LabelPosition != [2]float64{middle[0], middle[1] + 45} || edge.LabelLeader == nil {
+		t.Fatalf("label lost its offset during route repair: %v", edge.LabelPosition)
 	}
 	export, err := Render(source, view)
 	if err != nil || string(export) != scene.SVG {

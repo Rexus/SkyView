@@ -197,17 +197,27 @@ export interface NewElement {
   parent: string
   kind: string
   isDef: boolean
-  name: string
+  name?: string
+  withDefinition?: boolean
   type?: string
   doc?: string
   value?: string
 }
 
-export function addElement(name: string, element: NewElement): Promise<FileResponse> {
+export function addElement(name: string, element: NewElement, revision: string): Promise<FileResponse> {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}/element`, {
     method: 'POST',
+    headers: { 'If-Match': revision },
     body: JSON.stringify(element),
   })
+}
+
+export async function suggestElementName(file: string, content: string, offset: number, kind: string, isDef: boolean): Promise<string> {
+  const result = await request<{ name: string }>(`/files/${encodeURIComponent(file)}/element-name`, {
+    method: 'POST',
+    body: JSON.stringify({ content, offset, kind, isDef }),
+  })
+  return result.name
 }
 
 export function deleteElement(name: string, id: string): Promise<FileResponse> {
@@ -224,9 +234,10 @@ export interface NewConnection {
   target: string
 }
 
-export function addConnection(name: string, conn: NewConnection): Promise<FileResponse> {
+export function addConnection(name: string, conn: NewConnection, revision: string): Promise<FileResponse> {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}/connection`, {
     method: 'POST',
+    headers: { 'If-Match': revision },
     body: JSON.stringify(conn),
   })
 }

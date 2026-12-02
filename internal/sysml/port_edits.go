@@ -39,13 +39,7 @@ func AddPortConnection(src string, before *Model, from, to PortEndpoint) (string
 			return "", before, "", fmt.Errorf("these ports already have a connection")
 		}
 	}
-	name := ""
-	for number := len(owner.Children) + 1; ; number++ {
-		name = fmt.Sprintf("connection_%d", number)
-		if before.Element(qnameOf(owner, name)) == nil {
-			break
-		}
-	}
+	name, _ := NextElementName(before, owner, "connection", false)
 	sourcePath := connectionName(src, source) + "." + connectionName(src, port)
 	targetPath := connectionName(src, target) + "." + connectionName(src, peer)
 	edited, err := AddConnection(src, before, owner.ID, name, sourcePath, targetPath)

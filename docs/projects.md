@@ -6,8 +6,9 @@ Choose a **Workspace** in the header, then choose a **Project** in the left **Pr
 Use **+** beside either selector to add an item and **…** for its settings and other actions.
 The project map follows the selected directory's folder and file paths. Model files and the
 folders that contain them appear first at each level. Supporting files and folders use muted text.
-Expand **SkyView files** at the bottom of the map to see the project manifest, palette and saved-view
-files that are present. The group starts collapsed and shows each file's project-relative path.
+Dot-prefixed files and SkyView metadata are hidden by default. Choose **Model actions → Show hidden
+files** to see them in their actual folders. Git internals and private workspace state stay outside
+the project map.
 Expand a SysML file to open its **Diagrams** and **Packages** on the canvas from the indented
 model branch. This keeps both panes open when you are in **Split**.
 Use the file menu's **Open in Code** to read its SysML text. Supporting text and implementation
@@ -103,16 +104,20 @@ no extra mounts for uploads, snapshots or examples.
 Managed projects live under `<workspace>/projects/<id>/`. Example contents:
 
 ```text
-skyview.project.json
+.skyview.project.json
+.skyview.palette.json
 models/Plant.sysml
-models/Plant.views.json
+models/.Plant.views.json
 assets/reference.png
 README.md
 .skyview/layouts/models/Plant.layout.json
 .skyview/history/<source-path-hash>/...
 ```
 
-`skyview.project.json` version 1 stores a display name and origin (`new`, `example`, `upload` or `git`).
+`.skyview.project.json` version 1 stores a display name and origin (`new`, `example`, `upload` or `git`).
+SkyView keeps reading and saving existing undotted manifests, palettes, and view files at
+their original paths. New files use dot-prefixed names. If both names exist, the dot-prefixed
+file takes precedence. New projects and project ZIP exports use the dot-prefixed manifest.
 Workspace names and IDs are stored in `.skyview/workspaces.json` at the server data root. Managed
 projects record their `workspaceId` in the on-disk manifest. A missing ID means **Default workspace**.
 ZIP exports omit the server workspace ID, and imports use the selected destination workspace.

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 
 	"github.com/Rexus/SkyView/internal/projects"
@@ -12,6 +13,10 @@ import (
 )
 
 func sharedViewFileName(name string) string {
+	return path.Join(path.Dir(name), "."+legacyViewFileName(path.Base(name)))
+}
+
+func legacyViewFileName(name string) string {
 	return strings.TrimSuffix(name, ".sysml") + ".views.json"
 }
 
@@ -19,13 +24,21 @@ func (s *Server) viewsPath(name string) (string, error) {
 	if _, err := s.filePath(name); err != nil {
 		return "", fmt.Errorf("invalid model file name")
 	}
-	return projects.Resolve(s.workspace, sharedViewFileName(name))
+	sidecar, err := projects.MetadataPath(s.workspace, sharedViewFileName(name), legacyViewFileName(name))
+	if err != nil {
+		return "", err
+	}
+	return projects.Resolve(s.workspace, sidecar)
 }
 func (s *Server) readViews(name string) ([]byte, error) {
 	if _, err := s.filePath(name); err != nil {
 		return nil, err
 	}
-	return s.readProjectFile(sharedViewFileName(name), maxLayoutSize)
+	b, err := s.readProjectFile(sharedViewFileName(name), maxLayoutSize)
+	if os.IsNotExist(err) {
+		return s.readProjectFile(legacyViewFileName(name), maxLayoutSize)
+	}
+	return b, err
 }
 func (s *Server) handleViews(w http.ResponseWriter, r *http.Request) {
 	b, err := s.readViews(r.PathValue("name"))
@@ -40,11 +53,6 @@ func (s *Server) handleViews(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) handlePutViews(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	p, err := s.viewsPath(name)
-	if err != nil {
-		writeError(w, 400, err.Error(), nil)
-		return
-	}
 	b, err := io.ReadAll(io.LimitReader(r.Body, maxLayoutSize+1))
 	if err != nil || len(b) > maxLayoutSize {
 		writeError(w, 400, "invalid or oversized view configuration", nil)
@@ -57,6 +65,11 @@ func (s *Server) handlePutViews(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	p, err := s.viewsPath(name)
+	if err != nil {
+		writeError(w, 400, err.Error(), nil)
+		return
+	}
 	source, err := s.readFile(name)
 	if err != nil {
 		writeError(w, 404, err.Error(), nil)
@@ -68,7 +81,12 @@ func (s *Server) handlePutViews(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Header.Get("If-None-Match") == "*" {
-		if _, readErr := projects.Stat(s.workspace, sharedViewFileName(name)); !os.IsNotExist(readErr) {
+		sidecar, err := s.workspaceName(p)
+		if err != nil {
+			writeError(w, 500, err.Error(), nil)
+			return
+		}
+		if _, readErr := projects.Stat(s.workspace, sidecar); !os.IsNotExist(readErr) {
 			writeError(w, 409, "view changed; reload before saving", nil)
 			return
 		}

@@ -2,11 +2,14 @@ import { useCallback, useEffect, useRef, useState, type ReactNode, type SetState
 import { createPortal } from 'react-dom'
 import { addViewConnection, addViewElement, viewKeyFor, viewReference } from '../viewSelection'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
-import { API_BASE, PALETTE_PREVIEW_HEADER } from '../api'
+import { API_BASE, PALETTE_PREVIEW_HEADER, type NewElement } from '../api'
 import type { FileResponse } from '../types'
+import { diagramCreation, type DiagramAuthoring } from '../diagramAuthoring'
+import { byId } from '../utils'
 import { boxKey, boxesOf, descendants, interiorLocked, lockedParent } from '../sharedViews'
 import type { Point, SharedView, ViewConfig } from '../sharedViews'
 import { canEditSavedConnector, editSavedConnector, moveSavedLabel } from '../savedDiagramRouting'
+import { followRoute } from '../relationshipLabels'
 import { autoLayout, moveBox } from '../sharedLayout'
 import DiagramCanvas from './DiagramCanvas'
 import type { DiagramScene } from '../diagramScene'
@@ -33,8 +36,8 @@ function replaceView(config: ViewConfig, view: SharedView): ViewConfig {
   : [...config.views, view] }
 }
 
-interface Props { readOnly?: boolean; split?: boolean; historyControls?: ReactNode; propertiesControl?: ReactNode; initial?: ModelViews; selected?: string; onSelected?: (view: string | null, title?: string, replace?: boolean) => void; onSaved?: (catalog: ModelViews) => void; navigation?: (views?: SharedView[]) => ReactNode; paletteRevision?: string; palettePreview?: string; selectedId?: string | null; onAddElement?: (parent?: string) => void; onOpenAddConnection?: (parent?: string) => void; onAddConnection?: AddDiagramConnection; file: FileResponse; onDirtyChange?: (value: boolean) => void; settingsHost?: HTMLElement | null; layoutSettingsVisible?: boolean; onOpenSettings?: () => void; onActions?: (actions: CustomViewActions | null) => void; onSelectElement?: (id: string | null) => void; onOpenElementDiagram?: (id: string) => void; onElementsInView?: (ids: ReadonlySet<string> | undefined) => void; layoutDraft?: LayoutDraft; moveHistory?: ViewHistories; onMoveHistoryChange?: (update: (history: ViewHistories) => ViewHistories) => void; onLayoutChange?: (update: (config: ViewConfig) => ViewConfig) => void; onLayoutSaving?: (busy: boolean) => void }
-export default function CustomViews({ readOnly, split, historyControls, propertiesControl, initial, selected: controlled, onSelected, onSaved, navigation, paletteRevision, palettePreview, selectedId, file, onDirtyChange, settingsHost, layoutSettingsVisible, onOpenSettings, onActions, onSelectElement, onAddElement, onOpenAddConnection, onAddConnection, onOpenElementDiagram, onElementsInView, layoutDraft, moveHistory: sharedHistory, onMoveHistoryChange, onLayoutChange, onLayoutSaving }: Props) {
+interface Props { readOnly?: boolean; split?: boolean; historyControls?: ReactNode; propertiesControl?: ReactNode; initial?: ModelViews; selected?: string; onSelected?: (view: string | null, title?: string, replace?: boolean) => void; onSaved?: (catalog: ModelViews) => void; navigation?: (views?: SharedView[]) => ReactNode; paletteRevision?: string; palettePreview?: string; selectedId?: string | null; onAddElement?: (parent?: string) => void; onOpenAddConnection?: (parent?: string, sourcePart?: string) => void; onAddConnection?: AddDiagramConnection; authoring?: DiagramAuthoring; file: FileResponse; onDirtyChange?: (value: boolean) => void; settingsHost?: HTMLElement | null; layoutSettingsVisible?: boolean; onOpenSettings?: () => void; onActions?: (actions: CustomViewActions | null) => void; onSelectElement?: (id: string | null) => void; onOpenElementDiagram?: (id: string) => void; onElementsInView?: (ids: ReadonlySet<string> | undefined) => void; layoutDraft?: LayoutDraft; moveHistory?: ViewHistories; onMoveHistoryChange?: (update: (history: ViewHistories) => ViewHistories) => void; onLayoutChange?: (update: (config: ViewConfig) => ViewConfig) => void; onLayoutSaving?: (busy: boolean) => void }
+export default function CustomViews({ readOnly, split, historyControls, propertiesControl, initial, selected: controlled, onSelected, onSaved, navigation, paletteRevision, palettePreview, selectedId, file, onDirtyChange, settingsHost, layoutSettingsVisible, onOpenSettings, onActions, onSelectElement, onAddElement, onOpenAddConnection, onAddConnection, authoring, onOpenElementDiagram, onElementsInView, layoutDraft, moveHistory: sharedHistory, onMoveHistoryChange, onLayoutChange, onLayoutSaving }: Props) {
  const [localConfig, setLocalConfig] = useState<ViewConfig | null>(initial?.config ?? null)
  const [localSaved, setLocalSaved] = useState<ViewConfig | null>(initial?.config ?? null)
  const [localEtag, setLocalEtag] = useState(initial?.etag ?? '')
@@ -191,13 +194,29 @@ export default function CustomViews({ readOnly, split, historyControls, properti
    onSelectElement?.(id)
   } catch (error) { setError(String(error)) }
  }
+ const create = (declaration: NewElement, position?: DropPosition) => {
+  if (!view || !previewReady || connectionPending.current || savingNow.current) return
+  void authoring?.create?.(declaration, ({ file: result, element }) => {
+   const before = currentView.current
+   if (!before || before.id !== view.id || !canPlaceElement(element)) return
+   const after = addViewElement(before, result.model, element.id, position)
+   if (before === after) return
+   setPicked([viewKeyFor(after, result.model, element)])
+   setTargetOverride(undefined)
+   setMoveHistory(history => ({ ...history, [before.id]: { ...history[before.id] ?? emptyMoves, redo: [] } }))
+   return { before, after }
+  })
+ }
+ const creation = diagramCreation({ file, owner: subject, actions: authoring, openConnection: onOpenAddConnection,
+  create: !readOnly && previewReady && !saving && authoring?.create ? create : undefined })
  const latestMove = moveHistory[selected]?.undo.at(-1)
  const nextMove = moveHistory[selected]?.redo.at(-1)
  const moveHistoryBusy = saving
  useEffect(() => {
   onActions?.(view ? { addElement: id => placeElement(id), moveHistoryBusy,
    undoMove: latestMove ? () => replayMove.current('undo') : undefined,
-   redoMove: nextMove ? () => replayMove.current('redo') : undefined } : null)
+   redoMove: nextMove ? () => replayMove.current('redo') : undefined,
+   undoOrder: latestMove?.order, redoOrder: nextMove?.order } : null)
   return () => onActions?.(null)
  }, [view, file.model, onActions, onSelectElement, latestMove, nextMove, moveHistoryBusy])
 
@@ -274,7 +293,8 @@ export default function CustomViews({ readOnly, split, historyControls, properti
   finally { markSaving(false) }
  }
  const rememberMove = (entry: LayoutMove, step: HistoryStep) => {
-  setMoveHistory(history => ({ ...history, [selected]: stepMoves(history[selected] ?? emptyMoves, entry, step) }))
+  const move = step === 'record' ? { ...entry, order: performance.now() } : entry
+  setMoveHistory(history => ({ ...history, [selected]: stepMoves(history[selected] ?? emptyMoves, move, step) }))
  }
  replayMove.current = async step => {
   const entry = step === 'undo' ? latestMove : nextMove
@@ -298,10 +318,13 @@ export default function CustomViews({ readOnly, split, historyControls, properti
    change(next)
   } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
  }
- const moveConnectorLabel = (id: string, position: Point) => {
-  if (!view || !previewReady || savingNow.current || connectionPending.current) return
-  const edge = currentScene?.edges.find(candidate => candidate.elementId === id)
-  if (edge) change(moveSavedLabel(view, edge.key, position, edge.label))
+ const moveConnectorLabel = (id: string, position: Point | null) => {
+  if (!view || !currentScene || !previewReady || savingNow.current || connectionPending.current) return
+  const edge = currentScene.edges.find(candidate => candidate.elementId === id)
+  const route = view.edges.find(candidate => candidate.element === edge?.key)
+  if (!edge || !route) return
+  const stored = position && followRoute(position, edge.points, route.points)
+  change(moveSavedLabel(view, edge.key, stored, new Map(currentScene.edges.map(item => [item.key, item.label]))))
  }
  const finishDrag = (node: Node, dragged: Node[]) => {
   if (!currentScene) return
@@ -316,7 +339,7 @@ export default function CustomViews({ readOnly, split, historyControls, properti
   try {
    if (view && previewReady && !savingNow.current && !connectionPending.current) {
     const dx = Math.round(node.position.x - position.x), dy = Math.round(node.position.y - position.y)
-    const after = moveBox(view, original.key, dx, dy)
+    const after = moveBox(view, original.key, dx, dy, new Map(currentScene.edges.map(item => [item.key, item.label])))
     if (after !== view) { change(after); return }
    }
   } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
@@ -387,7 +410,7 @@ export default function CustomViews({ readOnly, split, historyControls, properti
     {view && !historyControls && <button disabled={!latestMove || moveHistoryBusy} onClick={() => void replayMove.current('undo')}>Undo last move</button>}
     {view && !historyControls && <button disabled={!nextMove || moveHistoryBusy} onClick={() => void replayMove.current('redo')}>Redo last move</button>}</>}
     {view && <button disabled={!svg || !previewReady} onClick={() => download(themedDiagramSVG(svg, document.documentElement.dataset.theme), selected + '.svg', 'image/svg+xml')}>Download SVG</button>}
-    {view && <button onClick={() => download(JSON.stringify(config, null, 2) + '\n', file.name.replace(/\.sysml$/, '.views.json'), 'application/json')}>Download view definitions</button>}
+    {view && <button onClick={() => download(JSON.stringify(config, null, 2) + '\n', '.' + file.name.split('/').at(-1)!.replace(/\.sysml$/, '.views.json'), 'application/json')}>Download view definitions</button>}
     {!readOnly && <button disabled={saving} onClick={() => upload.current?.click()}>Import view file</button>}
     {view && !savedView && <button disabled={saving} onClick={discardNewView}>Discard new view</button>}
   </DiagramToolbar>
@@ -407,6 +430,7 @@ export default function CustomViews({ readOnly, split, historyControls, properti
   {error && <p role="alert" className="shared-error">{error}</p>}
   <div className="shared-workbench">
    {view && scene && previewView?.id === selected && <DiagramCanvas onElementsInView={onElementsInView} nodesDraggable={!readOnly} nodesConnectable={!readOnly} onConnectorRouteChange={readOnly ? undefined : rerouteConnector} onConnectorLabelChange={readOnly ? undefined : moveConnectorLabel} includeRoutes elementDrop={readOnly ? undefined : { file: file.name, place: placeElement }} split={split} key={selected} frameTitle={previewView.title} fitRevision={fitRevision} nodes={graph.nodes} edges={graph.edges} onNodesChange={graph.onNodesChange} onEdgesChange={graph.onEdgesChange}
+    creation={creation} nativeElement={id => byId(file.model, id)}
     onClearSelection={() => selectDiagramElement(null)}
     onNodeClick={(event, node) => pick(String(node.data.viewKey), event.shiftKey || event.ctrlKey || event.metaKey)}
     onNodeDoubleClick={(event, node) => {

@@ -4,7 +4,7 @@ import {
   getNodesBounds, useNodesInitialized, useReactFlow, useStore, useStoreApi,
   type Node, type Edge, type ReactFlowProps, type ReactFlowInstance, type NodeProps, type NodePositionChange, type Rect,
 } from '@xyflow/react'
-import { Hand, Map, Maximize, Minus, MousePointer2, Plus } from 'lucide-react'
+import { Box, Hand, Map, Maximize, Minus, MousePointer2, Plus } from 'lucide-react'
 import SysmlNode, { GlyphNode, type SysmlNodeData } from './SysmlNode'
 import NoteNode from './NoteNode'
 import RelationshipEdge from './RelationshipEdge'
@@ -14,6 +14,9 @@ import { snapPlacement, type PlacementGuide } from '../layoutGuides'
 import type { RouteBox } from '../sharedRouting'
 import type { ChangeConnectorLabel, ChangeConnectorRoute } from '../connectorRoutes'
 import { elementDragType, readElementDrag, type DropPosition } from '../elementDrag'
+import type { DiagramCreation, MenuItem } from '../diagramAuthoring'
+import type { SysmlElement } from '../types'
+import { ContextMenu } from './SourceSymbolMenu'
 
 function BoundaryNode({ data, selected }: NodeProps) {
   return <GlyphNode data={data as Partial<SysmlNodeData>} selected={selected} annotation />
@@ -23,6 +26,7 @@ const edgeTypes = { relationship: RelationshipEdge }
 const overviewMapKey = 'skyview-overview-map'
 const minZoom = .0001
 const maxZoom = 2.5
+const partDragType = 'application/x-skyview-new-part'
 const reducesMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 
 function boundsEqual(a: Rect, b: Rect) {
@@ -165,7 +169,7 @@ function CanvasTools({ title, fitRevision, split, hand, onHand, includeRoutes, o
 /** One interactive canvas, viewport and scope frame for automatic and saved views. */
 export default function DiagramCanvas<N extends Node = Node, E extends Edge = Edge>({
   frameTitle, fitRevision = 0, split = false, elementDrop, includeRoutes = false, onConnectorRouteChange,
-  onConnectorLabelChange, onClearSelection, onElementsInView, ...props
+  onConnectorLabelChange, onClearSelection, onElementsInView, creation, nativeElement, emptyMessage, ...props
 }: ReactFlowProps<N, E> & {
   frameTitle?: string
   fitRevision?: number
@@ -176,10 +180,31 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
   onElementsInView?: (ids: ReadonlySet<string> | undefined) => void
   split?: boolean
   elementDrop?: { file: string; place: (id: string, position: DropPosition) => void }
+  creation?: DiagramCreation
+  nativeElement?: (id: string) => SysmlElement | undefined
+  emptyMessage?: string
 }) {
   const instance = useRef<ReactFlowInstance<N, E> | null>(null)
   const [hand, setHand] = useState(false)
   const [guides, setGuides] = useState<PlacementGuide[]>([])
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; focus: HTMLElement | SVGElement }>()
+  const dismissMenu = useCallback(() => setMenu(undefined), [])
+  const canvasItem = '.react-flow__node, .react-flow__edge, .connector-label-editable'
+  const openMenu = (target: Element, anchor: HTMLElement | SVGElement, x: number, y: number) => {
+    const flow = instance.current
+    if (!creation || !flow || hand) return false
+    const nodeId = target.closest('.react-flow__node')?.getAttribute('data-id')
+    const edgeId = target.closest('.react-flow__edge, .connector-label-editable')?.getAttribute('data-id')
+    const relation = edgeId ? flow.getEdge(edgeId)?.data?.elementId : undefined
+    const element = nodeId ? (flow.getNode(nodeId)?.data as Partial<SysmlNodeData> | undefined)?.element
+      : typeof relation === 'string' ? nativeElement?.(relation) : undefined
+    if ((nodeId || edgeId) && !element) return false
+    const point = flow.screenToFlowPosition({ x, y }, { snapToGrid: false })
+    const items = creation.menu({ element, point })
+    if (!items.length) return false
+    setMenu({ x, y, items, focus: anchor })
+    return true
+  }
   const reportedElements = useRef<ReadonlySet<string> | undefined>(undefined)
   useEffect(() => () => {
     reportedElements.current = undefined
@@ -249,19 +274,43 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
     edge.type === 'relationship' && edge.data?.routeEditable !== false
       ? { ...edge, data: { ...edge.data, onRouteChange: onConnectorRouteChange, onLabelChange: onConnectorLabelChange } } : edge
   ) : props.edges, [props.edges, onConnectorRouteChange, onConnectorLabelChange, hand])
-  return <div className={'diagram-canvas' + (hand ? ' pan-mode' : '')} aria-label="Interactive SysML diagram"
+  return <div className={'diagram-canvas' + (hand ? ' pan-mode' : '')} aria-label="Interactive SysML diagram" tabIndex={0}
+    onContextMenuCapture={event => {
+      if (!(event.target instanceof Element) || event.target.closest('button, .react-flow__panel') ||
+        !event.target.closest(`.react-flow__pane, ${canvasItem}`)) return
+      if (openMenu(event.target, event.target.closest<HTMLElement | SVGElement>(canvasItem) ?? event.currentTarget,
+        event.clientX, event.clientY)) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }}
+    onKeyDown={event => {
+      if (event.defaultPrevented || !(event.target instanceof HTMLElement || event.target instanceof SVGElement) ||
+        !(event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) return
+      if (event.target !== event.currentTarget && !event.target.matches(canvasItem)) return
+      const bounds = event.target.getBoundingClientRect()
+      if (openMenu(event.target, event.target, bounds.left + Math.min(24, bounds.width / 2), bounds.top + Math.min(24, bounds.height / 2))) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }}
     onDragOver={event => {
-      if (!elementDrop || !event.dataTransfer.types.includes(elementDragType)) return
+      const types = event.dataTransfer.types
+      if (!(elementDrop && types.includes(elementDragType) || creation?.addPart && types.includes(partDragType))) return
       event.preventDefault()
       event.dataTransfer.dropEffect = 'copy'
     }}
     onDrop={event => {
-      if (!elementDrop || !event.dataTransfer.types.includes(elementDragType)) return
+      const types = event.dataTransfer.types
+      const newPart = creation?.addPart && types.includes(partDragType) ? creation.addPart : undefined
+      if (!newPart && !(elementDrop && types.includes(elementDragType))) return
       event.preventDefault()
       event.stopPropagation()
+      if (!instance.current) return
+      const position = instance.current.screenToFlowPosition({ x: event.clientX, y: event.clientY }, { snapToGrid: false })
+      if (newPart) { newPart(position); return }
       const item = readElementDrag(event.dataTransfer)
-      if (item?.project !== PROJECT_ID || item.file !== elementDrop.file || !instance.current) return
-      const position = instance.current.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+      if (item?.project !== PROJECT_ID || item.file !== elementDrop?.file) return
       elementDrop.place(item.id, position)
     }}>
     <ReactFlow<N, E> {...props} nodes={nodes} edges={edges}
@@ -311,6 +360,20 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
       minZoom={minZoom} maxZoom={maxZoom} proOptions={{ hideAttribution: true }} deleteKeyCode={null}
       defaultEdgeOptions={{ type: 'smoothstep' }}>
       <Background variant={BackgroundVariant.Lines} gap={40} lineWidth={.65} color="var(--grid-line)" />
+      {emptyMessage && <div className="diagram-empty-message">{emptyMessage}</div>}
+      {creation?.addPart && !hand && <Panel position="top-left">
+        <button type="button" className="icon-button tooltip" aria-label="Add part or drag it onto the canvas"
+          data-tip="Add or drag a part" draggable
+          onDragStart={event => {
+            event.dataTransfer.setData(partDragType, 'part')
+            event.dataTransfer.effectAllowed = 'copy'
+          }}
+          onClick={event => {
+            const button = event.currentTarget
+            const rect = button.getBoundingClientRect()
+            openMenu(button, button, rect.left, rect.bottom + 4)
+          }}><Box size={15} /></button>
+      </Panel>}
       {!!guides.length && <ViewportPortal><svg className="placement-guides" aria-hidden="true">
         {guides.map(({ kind, from: [x1, y1], to: [x2, y2] }, index) => {
           const dx = x1 === x2 ? 4 : 0, dy = y1 === y2 ? 4 : 0
@@ -326,5 +389,6 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
       <CanvasTools split={split} title={frameTitle} fitRevision={fitRevision} hand={hand} onHand={setHand} includeRoutes={includeRoutes}
         onClearSelection={onClearSelection} cancelDrag={cancelDrag} cancelConnection={() => { connectionCancelled.current = true }} />
     </ReactFlow>
+    {menu && <ContextMenu target={menu} label="Diagram actions" onDismiss={dismissMenu} restoreFocus={() => menu.focus.focus()} />}
   </div>
 }

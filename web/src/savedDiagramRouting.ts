@@ -1,6 +1,6 @@
 import { anchor, approachPoint, routeLabel, routeSides, segments } from './sharedRouting.ts'
 import type { RouteBox, RouteSegment } from './sharedRouting.ts'
-import { isLabelPosition, labelBounds, placeRouteLabels } from './relationshipLabels.ts'
+import { followRoute, isLabelPosition, labelBounds, placeRouteLabels } from './relationshipLabels.ts'
 import { boxKey, boxesOf, canvasBounds, expandCanvas, interiorLocked, lockedAncestor } from './sharedViews.ts'
 import type { Point, SharedView } from './sharedViews.ts'
 import { alignConnectorEnds, attachmentSide, bestConnector, clearConnector, freeAttachment, routingBounds } from './connectorRoutes.ts'
@@ -38,27 +38,41 @@ export function editSavedConnector(view: SharedView, key: string, points: Point[
  const adjusted = next.edges.find(candidate => candidate.element === key)!
  adjusted.points = points
  adjusted.routeMoved = true
- if (adjusted.labelMoved) { expandCanvas(next); return next }
- const candidates = next.edges.map(candidate => ({
-  points: candidate.points, text: labels.get(candidate.element) ?? '',
-  fixed: candidate === adjusted ? undefined : candidate.label,
- }))
- expandCanvas(next)
- const label = placeRouteLabels(candidates, obstacles, canvasBounds(next))[next.edges.indexOf(adjusted)]
- adjusted.label = label?.position ?? routeLabel(points)
- expandCanvas(next, 0)
+ if (adjusted.labelMoved) {
+  adjusted.label = followRoute(edge.label, edge.points, points)
+  expandCanvas(next, 12, [labelBounds(labels.get(key) ?? '', adjusted.label)])
+  return next
+ }
+ placeSavedLabel(next, adjusted, labels, obstacles)
  return next
 }
 
-export function moveSavedLabel(view: SharedView, key: string, position: Point, text: string) {
+function placeSavedLabel(view: SharedView, edge: SharedView['edges'][number], labels: ReadonlyMap<string, string>, obstacles: RouteBox[]) {
+ const candidates = view.edges.map(candidate => ({
+  points: candidate.points, text: labels.get(candidate.element) ?? '',
+  fixed: candidate === edge ? undefined : candidate.label,
+ }))
+ expandCanvas(view)
+ const label = placeRouteLabels(candidates, obstacles, canvasBounds(view))[view.edges.indexOf(edge)]
+ edge.label = label?.position ?? routeLabel(edge.points)
+ expandCanvas(view, 0)
+}
+
+export function moveSavedLabel(view: SharedView, key: string, position: Point | null, labels: ReadonlyMap<string, string>) {
  const edge = view.edges.find(candidate => candidate.element === key)
- if (!edge || !canEditSavedConnector(view, edge.from, edge.to) || !isLabelPosition(position)) return view
+ if (!edge || !canEditSavedConnector(view, edge.from, edge.to) ||
+     (position === null ? !edge.labelMoved || edge.points.length < 2 : !isLabelPosition(position))) return view
  const next = structuredClone(view)
  const adjusted = next.edges.find(candidate => candidate.element === key)!
- adjusted.label = position
- adjusted.labelMoved = true
- const bounds = labelBounds(text, position)
- expandCanvas(next, 12, [bounds])
+ if (position === null) {
+  delete adjusted.labelMoved
+  const parents = endpointParents(view, edge.from, edge.to)
+  placeSavedLabel(next, adjusted, labels, next.nodes.filter(node => !parents.has(node.element)))
+ } else {
+  adjusted.label = position
+  adjusted.labelMoved = true
+  expandCanvas(next, 12, [labelBounds(labels.get(key) ?? '', position)])
+ }
  return next
 }
 
@@ -92,9 +106,10 @@ export function routeEdges(view: SharedView, previous?: SharedView, improve = fa
  const used = preserved.flatMap(points => [points[0], points.at(-1)!])
  for (const { edge, a, b, ancestors, obstacles, preserve } of geometry) {
   if (!preserve) {
+   const before = edge.points
    edge.points = routeWithApproach(a, b, obstacles, occupied, used)
    delete edge.routeMoved
-   if (!edge.labelMoved) edge.label = routeLabel(edge.points)
+   edge.label = edge.labelMoved ? followRoute(edge.label, before, edge.points) : routeLabel(edge.points)
    occupied.push(...segments(edge.points))
    used.push(edge.points[0], edge.points.at(-1)!)
   }

@@ -13,7 +13,8 @@ import (
 	"unicode/utf8"
 )
 
-const ManifestName = "skyview.project.json"
+const ManifestName = ".skyview.project.json"
+const LegacyManifestName = "skyview.project.json"
 const MaxFile = 16 << 20
 const MaxArchive = 64 << 20
 const MaxEntries = 4000
@@ -44,7 +45,8 @@ type Info struct {
 	ReadOnly bool   `json:"readOnly,omitempty"`
 	ID       string `json:"id"`
 	Manifest
-	DefaultView *DefaultView `json:"defaultView,omitempty"`
+	DefaultView  *DefaultView `json:"defaultView,omitempty"`
+	ManifestFile string       `json:"-"`
 }
 
 func ValidID(id string) bool {
@@ -62,7 +64,11 @@ func Read(root, id string) (Info, error) {
 	if !ValidID(id) {
 		return Info{}, fmt.Errorf("invalid project ID")
 	}
-	data, err := ReadFile(root, id+"/"+ManifestName, 16<<10)
+	name, err := MetadataPath(root, id+"/"+ManifestName, id+"/"+LegacyManifestName)
+	if err != nil {
+		return Info{}, err
+	}
+	data, err := ReadFile(root, name, 16<<10)
 	if err != nil {
 		return Info{}, err
 	}
@@ -73,7 +79,7 @@ func Read(root, id string) (Info, error) {
 	if m.Removed {
 		return Info{}, errRemoved
 	}
-	return Info{ID: id, Manifest: m}, nil
+	return Info{ID: id, Manifest: m, ManifestFile: name}, nil
 }
 func List(root string) ([]Info, error) {
 	entries, err := os.ReadDir(root)
@@ -137,8 +143,8 @@ func Create(root string, manifest Manifest, files map[string][]byte) (Info, erro
 		if !Relative(name) || !Included(name) {
 			return Info{}, fmt.Errorf("unsupported project path %q", name)
 		}
-		if strings.EqualFold(name, ManifestName) {
-			if name != ManifestName {
+		if strings.EqualFold(name, ManifestName) || strings.EqualFold(name, LegacyManifestName) {
+			if name != ManifestName && name != LegacyManifestName {
 				return Info{}, fmt.Errorf("manifest filename must be %s", ManifestName)
 			}
 			continue

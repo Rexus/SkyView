@@ -85,8 +85,7 @@ func visibleProjectPath(name string) bool {
 		return false
 	}
 	for _, part := range strings.Split(name, "/") {
-		switch part {
-		case ".skyview", "node_modules", "__pycache__":
+		if strings.EqualFold(part, ".skyview") {
 			return false
 		}
 	}
@@ -105,7 +104,10 @@ func (s *Server) handleProjectTree(w http.ResponseWriter, r *http.Request) {
 		SkyView bool   `json:"skyview,omitempty"`
 	}
 	tree := []entry{}
-	skyviewFiles := map[string]bool{projects.ManifestName: true, views.PaletteName: true}
+	skyviewFiles := map[string]bool{
+		projects.ManifestName: true, projects.LegacyManifestName: true,
+		views.PaletteName: true, views.LegacyPaletteName: true,
+	}
 	err = project.walkProject(func(name string, item fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -125,6 +127,7 @@ func (s *Server) handleProjectTree(w http.ResponseWriter, r *http.Request) {
 		case item.Type().IsRegular() && projects.ModelPath(name):
 			tree = append(tree, entry{Name: name, Kind: "model"})
 			skyviewFiles[sharedViewFileName(name)] = true
+			skyviewFiles[legacyViewFileName(name)] = true
 		case project.recursive && item.Type().IsRegular():
 			tree = append(tree, entry{Name: name, Kind: "file"})
 		}

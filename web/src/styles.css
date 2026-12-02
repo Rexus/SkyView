@@ -2614,7 +2614,7 @@ button.diag-item:hover, button.diag-item:focus-visible { background: var(--bg-ho
   padding: 0;
   cursor: pointer;
 }
-.node-layout-lock[data-locked="true"] { color: var(--diagram-ink); }
+.node-layout-lock[data-locked="true"] { color: var(--diagram-lock-red); }
 .node-layout-lock:hover svg { stroke-width: 2.5; }
 .node-layout-lock:focus-visible { outline: 1px solid currentColor; outline-offset: 1px; }
 .native-node-loading { width: 224px; padding: 20px; border: 1px solid var(--border); background: var(--bg-panel); }

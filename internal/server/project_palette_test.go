@@ -80,7 +80,7 @@ func TestProjectColoursReachAutomaticSavedAndOfflineRenderers(t *testing.T) {
 	}
 	archive := projectCall(t, h, "GET", prefix+"/export", nil, 200).Body.Bytes()
 	files, err := projects.Unpack(archive, ".")
-	if err != nil || !bytes.Contains(files[views.PaletteName], []byte(chosen)) || string(files["Model.sysml"]) != source || !bytes.Equal(files["Model.views.json"], raw) {
+	if err != nil || !bytes.Contains(files[views.PaletteName], []byte(chosen)) || string(files["Model.sysml"]) != source || !bytes.Equal(files[".Model.views.json"], raw) {
 		t.Fatalf("palette or project bytes not portable: %v", err)
 	}
 }

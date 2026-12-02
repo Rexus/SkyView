@@ -57,6 +57,7 @@ interface Props {
   onNativeValidate?: (content: string) => Promise<NativeValidation>
   onEvaluateCalculation?: (content: string, name: string, args: (number | boolean)[], signal: AbortSignal) => Promise<CalculationResponse>
   onIndexSource?: (content: string, signal: AbortSignal) => Promise<SourceIndex>
+  onSuggestName?: EditorActions['suggestName']
   referencesPending?: boolean
   waitForReferences?: boolean
   onWaitForReferences?: (wait: boolean) => void
@@ -154,6 +155,7 @@ export default function SourceView({
   onNativeValidate,
   onEvaluateCalculation,
   onIndexSource,
+  onSuggestName,
   referencesPending,
   waitForReferences,
   onWaitForReferences,
@@ -288,6 +290,7 @@ export default function SourceView({
     file: file.name,
     get latest() { return latest.current },
     indexFor,
+    suggestName: readOnly ? undefined : onSuggestName,
     navigate: openLocation,
     references: (result, mode, from, view) => {
       if (mode === 'references') {

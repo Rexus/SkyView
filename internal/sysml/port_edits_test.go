@@ -25,7 +25,7 @@ func TestGraphicalConnectionPreservesPortIdentity(t *testing.T) {
 	if !strings.Contains(edited, "connect 'Sender unit'.output to 'Receiver unit'.'input port';") {
 		t.Fatalf("connection did not retain restricted names: %s", edited)
 	}
-	if !strings.HasPrefix(added, "S::Assembly::connection_") {
+	if added != "S::Assembly::myConnection1" {
 		t.Fatalf("unexpected added connection ID: %q", added)
 	}
 	if got := after.Element(added); got.SourceID != from.PortID || got.TargetID != to.PortID {

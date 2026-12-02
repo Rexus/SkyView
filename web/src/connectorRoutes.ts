@@ -1,11 +1,11 @@
-import { anchor, approachPoint, blocked, compactRoute, routeCost, routeOrthogonal, routeOverlap, segments } from './sharedRouting.ts'
+import { anchor, approachPoint, blocked, compactRoute, compareCrowding, hasCrowding, routeCost, routeCrowding, routeOrthogonal, segments } from './sharedRouting.ts'
 import type { RouteBox, RouteSegment, RouteSide } from './sharedRouting.ts'
 import type { Point } from './sharedViews.ts'
 
 export type RouteEdits = Record<string, Point[]>
 export type ChangeConnectorRoute = (id: string, points: Point[]) => void
-export type LabelEdits = Record<string, Point>
-export type ChangeConnectorLabel = (id: string, position: Point) => void
+export type LabelEdits = Record<string, Point | { offset: Point }>
+export type ChangeConnectorLabel = (id: string, position: Point | null) => void
 
 export const samePoint = (a: Point | undefined, b: Point | undefined) =>
   !!a && !!b && a[0] === b[0] && a[1] === b[1]
@@ -250,12 +250,13 @@ export function bestConnector<T extends { source: Point[]; target: Point[] }>(
   const intersectsBounds = (box: RouteBox) => box.x < bounds.x + bounds.width && box.x + box.width > bounds.x &&
     box.y < bounds.y + bounds.height && box.y + box.height > bounds.y
   let clearance = connectorObstacles(boxes).filter(intersectsBounds)
-  let best: { pair: T; points: Point[]; cost: number; overlap: number } | undefined
-  const hasSeparateLane = () => best?.overlap === 0
+  let best: { pair: T; points: Point[]; cost: number; crowding: ReturnType<typeof routeCrowding> } | undefined
+  const hasSeparateLane = () => best && !hasCrowding(best.crowding)
   const consider = (pair: T, points: Point[]) => {
-    const overlap = routeOverlap(points, occupied)
+    const crowding = routeCrowding(points, occupied)
     const cost = routeCost(points, occupied)
-    if (!best || overlap < best.overlap || overlap === best.overlap && cost < best.cost) best = { pair, points, cost, overlap }
+    const comparison = best ? compareCrowding(crowding, best.crowding) : -1
+    if (!best || comparison < 0 || comparison === 0 && cost < best.cost) best = { pair, points, cost, crowding }
     return cost
   }
   const tryPair = (pair: T, grid: number) => {

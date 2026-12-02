@@ -31,6 +31,18 @@ func Stat(root, name string) (os.FileInfo, error) {
 	return statPath(dir, name)
 }
 
+// MetadataPath keeps an existing file at its real path. New files use the
+// preferred path, and lookup errors never fall back to a different file.
+func MetadataPath(root, preferred, legacy string) (string, error) {
+	if _, err := Stat(root, preferred); !os.IsNotExist(err) {
+		return preferred, err
+	}
+	if _, err := Stat(root, legacy); !os.IsNotExist(err) {
+		return legacy, err
+	}
+	return preferred, nil
+}
+
 // ReadFile reads a regular project file with a byte limit.
 func ReadFile(root, name string, limit int64) ([]byte, error) {
 	file, err := OpenRegularFile(root, name)

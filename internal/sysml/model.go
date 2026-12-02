@@ -92,6 +92,7 @@ type Model struct {
 	file              string
 	files             map[string]string
 	siblingReferences map[string]bool
+	unprojectedNames  map[string][]string
 	// Reference spans support identity-aware edits without rewriting unrelated names.
 	References  []Reference         `json:"-"`
 	Unsupported []Unsupported       `json:"unsupported,omitempty"`

@@ -177,19 +177,12 @@ func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type addElementRequest struct {
-	Parent string `json:"parent"`
-	Kind   string `json:"kind"`
-	IsDef  bool   `json:"isDef"`
-	Name   string `json:"name"`
-	Type   string `json:"type"`
-	Doc    string `json:"doc"`
-	Value  string `json:"value"`
-}
-
 func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	var req addElementRequest
+	var req struct {
+		Parent string `json:"parent"`
+		sysml.ElementDeclaration
+	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), nil)
 		return
@@ -201,17 +194,16 @@ func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
+	if expected := r.Header.Get("If-Match"); expected != "" && expected != revisionOf(src) {
+		writeError(w, http.StatusConflict, "source changed; reopen the model before adding an element", nil)
+		return
+	}
 	m := s.projectModel(name, src)
 	if req.Parent != "" && !m.Owns(req.Parent) {
 		writeError(w, 422, "Select an element in this model file", nil)
 		return
 	}
-	out, err := sysml.AddElement(src, m, req.Parent, req.Kind, req.IsDef, req.Name, req.Type, req.Doc, req.Value)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
-		return
-	}
-	outModel, err := sysml.ValidateEdit(m, out)
+	out, outModel, added, err := sysml.CreateElement(src, m, req.Parent, req.ElementDeclaration)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), outModel.Diagnostics)
 		return
@@ -220,7 +212,40 @@ func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.makeFileResponse(name, out))
+	response := s.makeFileResponse(name, out)
+	response.AddedElementID = added
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (s *Server) handleElementName(w http.ResponseWriter, r *http.Request) {
+	file := r.PathValue("name")
+	var req struct {
+		Content string `json:"content"`
+		Offset  int    `json:"offset"`
+		Kind    string `json:"kind"`
+		IsDef   bool   `json:"isDef"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	if req.Offset < 0 || req.Offset > len(req.Content) {
+		writeError(w, http.StatusBadRequest, "invalid source position", nil)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := s.readFile(file); err != nil {
+		writeError(w, http.StatusNotFound, err.Error(), nil)
+		return
+	}
+	model := s.projectModel(file, req.Content)
+	name, err := sysml.NextElementName(model, sysml.DeclarationOwner(model, req.Offset), req.Kind, req.IsDef)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error(), nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"name": name})
 }
 
 type patchElementRequest struct {
@@ -398,10 +423,25 @@ func (s *Server) handleAddConnection(w http.ResponseWriter, r *http.Request) {
 	if visual {
 		out, outModel, added, err = sysml.AddPortConnection(src, m, *req.From, *req.To)
 	} else {
+		req.Name = strings.TrimSpace(req.Name)
+		if req.Name == "" {
+			req.Name, err = sysml.NextElementName(m, m.Element(req.Parent), "connection", false)
+			if err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error(), nil)
+				return
+			}
+		}
 		out, err = sysml.AddConnection(src, m, req.Parent, req.Name, req.Source, req.Target)
 		outModel = m
 		if err == nil {
 			outModel, err = sysml.ValidateEdit(m, out)
+			element := sysml.DeclaredChild(outModel, req.Parent, req.Name)
+			if err == nil && (element == nil || element.SourceID == "" || element.TargetID == "") {
+				err = fmt.Errorf("both connection endpoints must resolve in the selected container")
+			}
+			if element != nil {
+				added = element.ID
+			}
 		}
 	}
 	if err != nil {

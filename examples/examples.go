@@ -10,7 +10,7 @@ import (
 	"github.com/Rexus/SkyView/internal/projects"
 )
 
-//go:embed */skyview.project.json */README.md */models
+//go:embed */.skyview.project.json */README.md all:*/models
 //go:embed inspection-drone/tools/*.py inverted-pendulum/simulation/*.py inverted-pendulum/simulation/*.json inverted-pendulum/simulation/requirements.txt
 var content embed.FS
 

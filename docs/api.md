@@ -54,7 +54,7 @@ All file routes above and shared-view routes below also exist under
 | --- | --- | --- |
 | GET | `/api/projects` | Workspaces and projects, including the read-only Examples workspace. Built-in entries include `readOnly: true`. |
 | GET | `/api/projects/{project}/files` | Model files and an optional `defaultView: {file, id}` for opening a bundled example |
-| GET | `/api/projects/{project}/tree` | `{entries: [{name, kind, skyview?}]}` with project-relative paths and kinds `directory`, `model`, and `file`. `skyview: true` marks the manifest, palette and files that store saved views for a model. |
+| GET | `/api/projects/{project}/tree` | `{entries: [{name, kind, skyview?}]}` with actual project-relative paths and kinds `directory`, `model`, and `file`. `skyview: true` marks the manifest, palette and view sidecars, including legacy names. The UI can reveal dot-prefixed paths and these sidecars in place. |
 | GET | `/api/projects/{project}/artifact?path={path}` | Read a UTF-8 project file. Add `download=1` for an attachment. |
 | POST | `/api/workspaces` | JSON `{name}` creates a named workspace |
 | PATCH | `/api/workspaces/{workspace}` | JSON `{name}` renames the workspace and preserves its ID |

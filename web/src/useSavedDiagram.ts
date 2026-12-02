@@ -38,9 +38,10 @@ export function useSavedDiagram(scene: DiagramScene | null, view: SharedView | u
   setEdges(scene.edges.map(e=>{
    const from=byKey.get(e.from)!,to=byKey.get(e.to)!,route=view.edges.find(r=>r.element===e.key)
    const relationship = elements.get(e.elementId)
+   const labelPosition = e.labelPosition ?? route?.label
    return {id:e.elementId,source:sceneNodeId(from),target:sceneNodeId(to),sourceHandle:`${from.elementId}-generic-out`,targetHandle:`${to.elementId}-generic-in`,type:'relationship',zIndex:1000,label:e.label,selected: selectedId === e.elementId,
-    data:{kind:relationship?.kind,points:e.points,editPoints:e.editPoints,unrouted:e.unrouted,labelPosition:route?.label,elementId:e.elementId,
-     labelMoved:route?.labelMoved,labelLeader:e.labelLeader,labelBounds:e.label && route ? labelBounds(e.label, route.label) : undefined,
+    data:{kind:relationship?.kind,points:e.points,editPoints:e.editPoints,unrouted:e.unrouted,labelPosition,elementId:e.elementId,
+     labelMoved:route?.labelMoved,labelLeader:e.labelLeader,labelBounds:e.label && labelPosition ? labelBounds(e.label, labelPosition) : undefined,
      movableAttachments: {
       source: !from.ports.some(port => port.id === relationship?.sourceId),
       target: !to.ports.some(port => port.id === relationship?.targetId),

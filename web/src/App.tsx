@@ -56,6 +56,7 @@ import {
   previewSourceRename,
   readReferenceSource,
   restoreRevision,
+  suggestElementName,
   saveFile,
   validateFile,
   validateNativeFile,
@@ -66,7 +67,7 @@ import type {
   NewElement,
   NewSatisfy,
 } from './api'
-import type { Diagnostic, FileInfo, FileResponse, Tab, Toast } from './types'
+import type { Diagnostic, FileInfo, FileResponse, SysmlElement, Tab, Toast } from './types'
 import type { SavedDiagnosticFocus } from './sourceDiagnostics'
 import {
   byId,
@@ -94,6 +95,7 @@ import type { CustomViewActions } from './components/CustomViews'
 import GridEditor from './components/GridEditor'
 import DiagramView from './components/DiagramView'
 import type { AddDiagramConnection } from './diagramConnections'
+import type { CreateDiagramElement, DiagramAuthoring, ViewPlacement } from './diagramAuthoring'
 import RequirementsView from './components/RequirementsView'
 import SourceView from './components/SourceView'
 import SourceReferenceDocument from './components/SourceReferenceDocument'
@@ -125,6 +127,8 @@ type PropertiesVisibility = 'idle' | 'automatic' | 'open' | 'closed'
 type Snapshot = {
   content: string
   selectedId: string | null
+  order: number
+  placement?: ViewPlacement
 }
 
 const MAX_UNDO = 50
@@ -145,7 +149,7 @@ type ModalState =
   | { type: 'project-calculation' | 'project-validation'; name: string }
   | { type: 'new-file' }
   | { type: 'add-element'; parent?: string; kind?: string; isDef?: boolean }
-  | { type: 'add-connection'; parent?: string }
+  | { type: 'add-connection'; parent?: string; sourcePart?: string }
   | { type: 'add-satisfy'; requirement?: string; parent?: string }
   | { type: 'confirm-delete-element'; id: string; name: string }
   | { type: 'confirm-delete-file'; name: string }
@@ -246,8 +250,8 @@ export default function App() {
       return preview !== tabs.preview || kept.some((item, index) => item !== tabs.kept[index]) ? { kept, preview } : tabs
     })
   }, [file?.name, diagramChoices, modelTabs])
-  const updateLayouts = (update: (config: ViewConfig) => ViewConfig) => {
-    if (!file || !modelViews.data) return
+  const updateLayouts = useCallback((update: (config: ViewConfig) => ViewConfig, revision = file?.revision) => {
+    if (!file || !modelViews.data || !revision) return
     const { name } = file
     const catalog = modelViews.data
     setLayoutDrafts(drafts => {
@@ -255,10 +259,13 @@ export default function App() {
       const config = update(drafts[name]?.config ?? base.config)
       const next = { ...drafts }
       if (JSON.stringify(config) === JSON.stringify(base.config)) delete next[name]
-      else next[name] = { base, config, revision: file.revision }
+      else next[name] = { base, config, revision }
       return next
     })
-  }
+  }, [file, modelViews.data])
+  const applyAuthoredPlacement = useCallback((view: SharedView, revision: string) => {
+    updateLayouts(config => ({ ...config, views: config.views.map(item => item.id === view.id ? view : item) }), revision)
+  }, [updateLayouts])
   const acceptLayouts = (name: string, saved: ModelViews) => {
     modelViews.publish(name, saved)
     setLayoutDrafts(drafts => {
@@ -266,6 +273,7 @@ export default function App() {
       delete next[name]
       return next
     })
+    void refreshFiles()
   }
   const currentFile = useRef(file)
   currentFile.current = file
@@ -491,8 +499,9 @@ export default function App() {
     }
   }, [])
 
-  const recordUndo = useCallback((content: string, selected: string | null) => {
-    setUndoStack((current) => [...current.slice(-(MAX_UNDO - 1)), { content, selectedId: selected }])
+  const recordUndo = useCallback((content: string, selected: string | null, placement?: ViewPlacement) => {
+    const snapshot = { content, selectedId: selected, order: performance.now(), placement }
+    setUndoStack((current) => [...current.slice(-(MAX_UNDO - 1)), snapshot])
     setRedoStack([])
   }, [])
 
@@ -637,7 +646,7 @@ export default function App() {
     (id?: string | null): string | undefined => {
       if (!file || !id) return undefined
       const el = byId(file.model, id)
-      return el && isContainer(el) ? el.id : undefined
+      return el && (isContainer(el) || el.kind === 'part') ? el.id : undefined
     },
     [file],
   )
@@ -834,26 +843,39 @@ export default function App() {
     [file, selectedId, pushToast, refreshFiles, recordUndo, sourceBusy, selectElement],
   )
 
-  const handleAddElement = useCallback(
-    async (el: NewElement) => {
-      if (!file) return
-      if (activeDraft.current.sourceDirty || activeDraft.current.saving) {
-        throw new Error('Save or revert the source draft before changing the saved model.')
+  const authoringPending = useRef(false)
+  const handleAddElement: CreateDiagramElement = async (declaration, place) => {
+    const before = currentFile.current
+    if (!before) return
+    if (authoringPending.current || activeDraft.current.sourceDirty || activeDraft.current.saving) {
+      throw new Error('Save or revert the source draft before changing the saved model.')
+    }
+    authoringPending.current = true
+    setSaving(true)
+    try {
+      const result = await addElement(before.name, declaration, before.revision)
+      const element = byId(result.model, result.addedElementId)
+      const created = element ? { file: result, element } : undefined
+      let placement: ViewPlacement | undefined
+      if (created) try { placement = place?.(created) } catch (error) {
+        pushToast('error', `The element is saved in SysML. ${error instanceof Error ? error.message : String(error)}`)
       }
-      const oldContent = file.content
-      const oldSelected = selectedId
-      const resp = await addElement(file.name, el)
-      recordUndo(oldContent, oldSelected)
-      setFile(resp)
-      const created = resp.model.elements.find(
-        (e) => e.parentId === el.parent && e.name === el.name && e.kind === el.kind,
-      )
-      if (created) selectElement(created.id)
-      await refreshFiles()
-      pushToast('success', `Added ${el.kind} ${el.name}`)
-    },
-    [file, selectedId, pushToast, refreshFiles, recordUndo, selectElement],
-  )
+      recordUndo(before.content, activeDraft.current.selectedId, placement)
+      if (placement) applyAuthoredPlacement(placement.after, result.revision)
+      setFile(result)
+      if (element) selectElement(element.id)
+      void refreshFiles()
+      pushToast('success', element ? `Added ${displayName(element)}` : 'Element added')
+      return created
+    } finally {
+      authoringPending.current = false
+      setSaving(false)
+    }
+  }
+  const createFromDiagram: CreateDiagramElement = async (declaration, place) => {
+    try { return await handleAddElement(declaration, place) }
+    catch (error) { pushToast('error', error instanceof Error ? error.message : String(error)) }
+  }
 
   const handleAddConnection = useCallback(
     async (conn: NewConnection) => {
@@ -863,12 +885,10 @@ export default function App() {
       }
       const oldContent = file.content
       const oldSelected = selectedId
-      const resp = await addConnection(file.name, conn)
+      const resp = await addConnection(file.name, conn, file.revision)
       recordUndo(oldContent, oldSelected)
       setFile(resp)
-      const created = [...resp.model.elements]
-        .reverse()
-        .find((e) => e.kind === 'connection' && e.parentId === conn.parent)
+      const created = byId(resp.model, resp.addedElementId)
       if (created) selectElement(created.id)
       await refreshFiles()
       pushToast('success', 'Connection added')
@@ -1019,8 +1039,9 @@ export default function App() {
   )
 
   const viewActions = showsDiagram(tab) && diagramVisible ? (diagramView === null ? placementActions : customActions) : null
-  const undoMove = viewActions?.undoMove
-  const redoMove = viewActions?.redoMove
+  const undoSnapshot = undoStack.at(-1), redoSnapshot = redoStack.at(-1)
+  const undoMove = !undoSnapshot || (viewActions?.undoOrder ?? 0) > undoSnapshot.order ? viewActions?.undoMove : undefined
+  const redoMove = !redoSnapshot || (viewActions?.redoOrder ?? Infinity) < redoSnapshot.order ? viewActions?.redoMove : undefined
   const undo = useCallback(async () => {
     if (layoutSaving) return
     if (undoMove) { await undoMove(); return }
@@ -1030,10 +1051,11 @@ export default function App() {
       pushToast('info', 'Nothing to undo')
       return
     }
-    const current: Snapshot = { content: file.content, selectedId }
+    const current: Snapshot = { ...snapshot, content: file.content, selectedId }
     setSaving(true)
     try {
       const resp = await saveFile(file.name, snapshot.content, file.revision)
+      if (snapshot.placement) applyAuthoredPlacement(snapshot.placement.before, resp.revision)
       setRedoStack((prev) => [...prev.slice(-(MAX_UNDO - 1)), current])
       setUndoStack((prev) => prev.slice(0, -1))
       setFile(resp)
@@ -1047,7 +1069,7 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [file, selectedId, undoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, undoMove, selectElement])
+  }, [file, selectedId, undoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, undoMove, selectElement, applyAuthoredPlacement])
 
   const redo = useCallback(async () => {
     if (layoutSaving) return
@@ -1058,10 +1080,11 @@ export default function App() {
       pushToast('info', 'Nothing to redo')
       return
     }
-    const current: Snapshot = { content: file.content, selectedId }
+    const current: Snapshot = { ...snapshot, content: file.content, selectedId }
     setSaving(true)
     try {
       const resp = await saveFile(file.name, snapshot.content, file.revision)
+      if (snapshot.placement) applyAuthoredPlacement(snapshot.placement.after, resp.revision)
       setUndoStack((prev) => [...prev.slice(-(MAX_UNDO - 1)), current])
       setRedoStack((prev) => prev.slice(0, -1))
       setFile(resp)
@@ -1075,7 +1098,7 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [file, selectedId, redoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, redoMove, selectElement])
+  }, [file, selectedId, redoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, redoMove, selectElement, applyAuthoredPlacement])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1126,16 +1149,32 @@ export default function App() {
     setSourceFocus({ file: file.name, revision: file.revision, diagnostic })
   }
 
-  const showSelectedDeclaration = () => {
-    if (!selectedElement) return
-    const span = selectedElement.spans?.decl
-    if (selectedElement.implicit || !span || span.end <= span.start || sourceDirty) {
-      handleShowInSource(selectedElement.line)
+  const showDeclaration = (element: SysmlElement) => {
+    const span = element.spans?.decl
+    if (element.implicit || !span || span.end <= span.start || sourceDirty) {
+      handleShowInSource(element.line)
       return
     }
     if (!showsSource(tab) && !setTab('source')) return
     setJumpLine(null)
-    setSourceFocus({ id: selectedElement.id })
+    setSourceFocus({ id: element.id })
+  }
+
+  const diagramAuthoring: DiagramAuthoring = {
+    create: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? createFromDiagram : undefined,
+    rename: id => {
+      selectElement(id)
+      setInspectorOpen(true)
+      requestAnimationFrame(() => {
+        const name = document.querySelector<HTMLInputElement>('.inspector input[data-element-name]')
+        name?.focus()
+        name?.select()
+      })
+    },
+    showInCode: element => {
+      selectElement(element.id, false)
+      showDeclaration(element)
+    },
   }
 
   const handleDownload = useCallback(() => {
@@ -1188,9 +1227,9 @@ export default function App() {
   )
 
   const openAddConnection = useCallback(
-    (parent?: string) => {
+    (parent?: string, sourcePart?: string) => {
       if (EXAMPLE_PROJECT) return
-      setModal({ type: 'add-connection', parent: connectionParentFor(parent) })
+      setModal({ type: 'add-connection', parent: connectionParentFor(parent), sourcePart })
     },
     [connectionParentFor],
   )
@@ -1467,20 +1506,23 @@ export default function App() {
           onOpenLibrary={file => setReferenceDocument({ file, library: true, line: 1, column: 1 })}
           standardsVersion={standards?.lockSHA256}
           actions={showsDiagram(tab) ? customActions : null}
-          colourSettings={EXAMPLE_PROJECT ? <p className="panel-help">Duplicate this example to edit project colours.</p> : palette ? <KeywordPalette palette={palette} onSave={setPalette} onPreview={setPaletteDraft} onDirtyChange={setPaletteDirty} /> :
+          colourSettings={EXAMPLE_PROJECT ? <p className="panel-help">Duplicate this example to edit project colours.</p> : palette ? <KeywordPalette palette={palette} onSave={value => {
+            setPalette(value)
+            void refreshFiles()
+          }} onPreview={setPaletteDraft} onDirtyChange={setPaletteDirty} /> :
             paletteError ? <p className="panel-help" role="alert">{paletteError}</p> :
               PROJECT_ID ? <p className="panel-help">Loading project colours…</p> : null}
           projectBar={<ProjectBar ref={projectSettings} sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost}
             onValidateProject={file ? () => setModal({ type: 'project-validation', name: file.name }) : undefined}
             projectStandards={<ProjectStandards projectId={PROJECT_ID} sourceBusy={EXAMPLE_PROJECT || sourceDirty || saving} onIdentity={setStandards}
               onSwitch={() => { setReferenceDocument(undefined); setReferenceSelection(undefined) }} />} />}
-          modelActions={PROJECT_ID && !EXAMPLE_PROJECT && <ActionMenu label="Model actions" iconOnly>
+          modelActions={PROJECT_ID && !EXAMPLE_PROJECT && <>
             <button type="button" onClick={() => setModal({ type: 'new-file' })}>New model</button>
             <button type="button" onClick={() => setModal({ type: 'import' })}>Import SysML file</button>
             <button type="button" disabled={!file} onClick={() => setModal({ type: 'history' })}>Version history</button>
             <button type="button" className="menu-destructive" disabled={!file}
               onClick={() => file && setModal({ type: 'confirm-delete-file', name: file.name })}>Delete model</button>
-          </ActionMenu>}
+          </>}
         />
 
         <main className="main">
@@ -1593,6 +1635,7 @@ export default function App() {
                       onValidate={handleValidate}
                       onNativeValidate={(content) => validateNativeFile(file.name, content)}
                       onIndexSource={standards?.lockSHA256 ? (content, signal) => getSourceIndex(file.name, content, signal) : undefined}
+                      onSuggestName={(content, offset, kind, definition) => suggestElementName(file.name, content, offset, kind, definition)}
                       onEvaluateCalculation={(content, name, args, signal) => evaluateCalculation(file.name, content, name, args, signal)}
                       referencesPending={standards === undefined}
                       waitForReferences={waitForReferences} onWaitForReferences={setWaitForReferences}
@@ -1624,13 +1667,13 @@ export default function App() {
                       paletteRevision={palette?.revision} palettePreview={palettePreview} settingsHost={settingsHost}
                       layoutSettingsVisible={sidebarVisible && sidebarTab === 'settings' && settingsPage === 'layout'}
                       onOpenSettings={openViewSettings} onActions={setCustomActions} selectedId={selectedId} onSelectElement={selectElement}
-                      onAddElement={openAddElement} onOpenElementDiagram={openElementDiagram}
+                      onAddElement={openAddElement} onOpenElementDiagram={openElementDiagram} authoring={diagramAuthoring}
                       onAddConnection={connectFromDiagram} onOpenAddConnection={openAddConnection}>
                       {navigation => <DiagramView readOnly={EXAMPLE_PROJECT} key={currentDiagramKey} historyControls={historyControls} propertiesControl={propertiesControl} onNotice={showDiagramNotice} split={tab === 'split'} navigation={navigation} requestedScope={scopeRequest} scopeStorageKey={scopeStorageKey} onOpenElementDiagram={openElementDiagram}
                         placementHistories={placementHistories[file.name]} onPlacementHistoryChange={updatePlacementHistory} onPlacementActions={setPlacementActions}
                         paletteRevision={palette?.revision} palettePreview={palettePreview} file={file} selectedId={selectedId} onSelect={selectElement}
                         onAddElement={openAddElement} onAddConnection={connectFromDiagram} onElementsInView={setDiagramElementIds}
-                        onOpenAddConnection={openAddConnection} onShowInSource={handleShowInSource} />}
+                        onOpenAddConnection={openAddConnection} authoring={diagramAuthoring} />}
                     </DiagramWorkspace>
                   )}
                 />
@@ -1658,7 +1701,7 @@ export default function App() {
         }}
         onPatch={handlePatch}
         onDelete={openDeleteElement}
-        onShowInSource={showSelectedDeclaration}
+        onShowInSource={() => showDeclaration(selectedElement)}
         onShowDiagnostic={showDiagnosticInSource}
         onSelect={selectRelatedElement}
         readOnly={EXAMPLE_PROJECT}
@@ -1727,8 +1770,9 @@ export default function App() {
       )}
       {modal?.type === 'add-connection' && file && (
         <AddConnectionModal
-          model={file.model}
+          file={file}
           defaultParent={modal.parent}
+          defaultSourcePart={modal.sourcePart}
           onClose={() => setModal(null)}
           onCreate={handleAddConnection}
         />

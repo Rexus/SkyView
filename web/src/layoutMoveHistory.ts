@@ -1,15 +1,16 @@
 import type { SharedView } from './sharedViews'
 import type { LayoutNode } from './types'
 
-export type LayoutMove = { before: SharedView; after: SharedView; refit: boolean }
+export type LayoutMove = { before: SharedView; after: SharedView; refit: boolean; order?: number }
 export type HistoryStep = 'record' | 'undo' | 'redo'
 export type MoveStacks<T = LayoutMove> = { undo: T[]; redo: T[] }
 
 export type ViewHistories = Record<string, MoveStacks>
 export type BoxPositions = Record<string, LayoutNode>
-export type PlacementMove = { before: BoxPositions; after: BoxPositions }
+export type PlacementMove = { before: BoxPositions; after: BoxPositions; order?: number }
 export type PlacementHistory = MoveStacks<PlacementMove> & { positions?: BoxPositions }
-export type MoveHistoryActions = { undoMove?: () => void | Promise<void>; redoMove?: () => void | Promise<void>; moveHistoryBusy?: boolean }
+export type MoveHistoryActions = { undoMove?: () => void | Promise<void>; redoMove?: () => void | Promise<void>;
+  undoOrder?: number; redoOrder?: number; moveHistoryBusy?: boolean }
 
 export const emptyMoves = { undo: [], redo: [] } satisfies MoveStacks
 

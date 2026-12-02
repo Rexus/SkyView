@@ -24,8 +24,8 @@ does not run auto layout; other SkyView instances display its saved geometry.
    outer arrangement, title and owner folder. Choose **Automatic (compact)**, a flow direction
    (**Top to bottom**, **Bottom to top**, **Left to right**, or **Right to left**), **Single row**,
    **Single column**, or **Grid**. Grid also offers a column count.
-4. Click the top-right padlock on any box to pin or unpin it. The padlock is open and amber when
-   unlocked, and closed and red when locked. A pinned box's position and size stay fixed relative
+4. Click the top-right padlock on any box to pin or unpin it. The padlock is open when unlocked
+   and closed and red when locked. A pinned box's position and size stay fixed relative
    to its containing group or the canvas. Pinned groups also preserve their contents. To preserve
    a group's interior while allowing the group to move as a unit, use **Lock contents** in the panel.
    An inherited lock stays in effect while the containing group is locked. Use **Go to locking group**
@@ -85,15 +85,24 @@ same native owner. SkyView writes the connection into the SysML file immediately
 choose **Save views** to keep the resulting connector and other placement changes. Unlock a group
 before adding an internal connector to its layout.
 
+In **Add connection**, choose a container and focus either endpoint field to see its features.
+Type a part name, port name, or path to filter suggestions. Use the arrow keys and Enter to
+choose a result, or enter a feature path directly.
+
 Connectors sharing a native port can meet at one junction. The aligned connector stays straight.
 Nearby branches fan out at progressively steeper angles as their ports move away from that axis.
 Saved diagrams and SVG exports apply this to clear, simple port routes and preserve manually routed
 connectors.
 
 Automatic routing prefers short paths with few turns, separate lanes for distinct connections, and
-clearance around unrelated parts and along the full route. A connector meets its own card or named
+clearance around unrelated parts and along the full route. Parallel connector runs aim for a
+14-unit gap when the layout has room. A connector meets its own card or named
 port perpendicularly. Routes between stacked cards can approach a named port from either side. A
 small gap identifies a remaining crossing without a junction.
+
+Drag a connector label directly to move it. Its offset from the middle of the route follows the
+connector when it changes, and a dotted leader shows which connector it belongs to. Drag the label
+back to the midpoint to restore automatic placement.
 
 Saved diagrams and SVG exports use the same rendered route. Clear manual routes and locked
 interiors keep their geometry. For automatic routes, the renderer removes detours when the
@@ -114,8 +123,9 @@ contents. Detail compartments use theme paper.
 Small saved boxes show the detail that fits using the same type sizes as automatic diagrams.
 Enlarge a box to show more compartments. Group boundaries have one consistent visual style.
 
-The palette is optional `skyview.palette.json` at the project root, included in project ZIP exports.
-Use CLI `render -palette skyview.palette.json` for matching offline output when that file exists.
+The palette is optional `.skyview.palette.json` at the project root, included in project ZIP exports.
+Use CLI `render -palette .skyview.palette.json` for matching offline output. For existing projects
+with an undotted palette filename, pass that path instead.
 
 Code and its **Validate project** action remain available. Pan/zoom, minimap and fit controls are shared. The cursor
 shows an open hand for panning, move for movable nodes/frames, a closed hand during dragging,
@@ -160,7 +170,7 @@ selection outlines and settings buttons are editor controls, not exported model 
 
 ## Portable format
 
-Use `Model.views.json` beside `Model.sysml`, including inside project subdirectories. Autosave drafts
+Use `.Model.views.json` beside `Model.sysml`, including inside project subdirectories. Autosave drafts
 live in the project's hidden `.skyview/view-drafts/` directory and stay local to the workspace.
 Version 1 supports flat selections. Version 2 adds nested placement and arrangement with
 `presentation: true`. Both versions render through the same native drawing primitives.
@@ -180,7 +190,7 @@ Version 1 supports flat selections. Version 2 adds nested placement and arrangem
 | `nodes[].shape` | `rectangle`, `cylinder` or `hexagon` presentation symbol |
 | `nodes[].labels` | Optional presentation captions with box-relative `x`, `y`, `size`, `text`; native identity stays in the tooltip |
 | `edges[].from`, `to`, `points`, `label` | Verified native endpoints, orthogonal route, location of the native relationship label |
-| `edges[].labelMoved` | Preserves an explicitly moved label during rerouting and draws its leader in the canvas and SVG |
+| `edges[].labelMoved` | Keeps an explicitly moved label at its offset from the route midpoint and draws its leader in the canvas and SVG |
 
 For example, a boundary with `"layout": {"pattern": "grid", "columns": 2, "locked": false}` arranges
 its immediate members in two columns. Nested members use their own settings. `locked: true` makes

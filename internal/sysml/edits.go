@@ -22,6 +22,13 @@ const typeName = `(?:[A-Za-z_][A-Za-z0-9_]*|'(?:[^'\\\p{C}]|\\['"bftn\\])*')`
 var typeRe = regexp.MustCompile(`^` + typeName + `(?:[ \t]*::[ \t]*` + typeName + `)*$`)
 var pathRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)?(\.[A-Za-z_][A-Za-z0-9_]*)*$`)
 
+func validType(kind, name string) bool {
+	if kind == "port" {
+		name = strings.TrimSpace(strings.TrimPrefix(name, "~"))
+	}
+	return typeRe.MatchString(name)
+}
+
 // ApplyEdits applies non-overlapping edits to src.
 func ApplyEdits(src string, edits []Edit) (string, error) {
 	if len(edits) == 0 {
@@ -58,11 +65,14 @@ func RenameElement(src string, m *Model, id, newName string) (string, error) {
 	if e.Kind == "root" {
 		return "", fmt.Errorf("the root cannot be renamed")
 	}
-	if !identRe.MatchString(newName) {
+	if !validSimpleName(newName) {
 		return "", fmt.Errorf("invalid SysML identifier %q", newName)
 	}
 	if e.Spans.Name.Start == e.Spans.Name.End {
 		return "", fmt.Errorf("element has no name in the source")
+	}
+	if owner := m.Element(e.ParentID); newName != e.Name && owner != nil && ownerNames(m, owner)[newName] {
+		return "", fmt.Errorf("%q is already used in this scope", newName)
 	}
 	edits := []Edit{{Start: e.Spans.Name.Start, End: e.Spans.Name.End, Text: newName}}
 	seen := map[Span]bool{e.Spans.Name: true}
@@ -85,7 +95,7 @@ func SetType(src string, m *Model, id, typ string) (string, error) {
 		return "", fmt.Errorf("cannot set a type on a %s", e.Kind)
 	}
 	typ = strings.TrimSpace(typ)
-	if typ != "" && !typeRe.MatchString(typ) {
+	if typ != "" && !validType(e.Kind, typ) {
 		return "", fmt.Errorf("invalid type %q", typ)
 	}
 	if typ == "" {
@@ -234,7 +244,7 @@ func AddElement(src string, m *Model, parentID, kind string, isDef bool, name, t
 	if kind == "" {
 		return "", fmt.Errorf("element kind is required")
 	}
-	if !identRe.MatchString(kind) {
+	if !identRe.MatchString(kind) && kind != "use case" && kind != "analysis case" && kind != "verification case" {
 		return "", fmt.Errorf("invalid element kind %q", kind)
 	}
 	if kind == "connection" || kind == "satisfy" {
@@ -243,11 +253,14 @@ func AddElement(src string, m *Model, parentID, kind string, isDef bool, name, t
 	if name == "" {
 		return "", fmt.Errorf("name is required")
 	}
-	if !identRe.MatchString(name) {
+	if !validSimpleName(name) {
 		return "", fmt.Errorf("invalid SysML identifier %q", name)
 	}
+	if ownerNames(m, parent)[name] {
+		return "", fmt.Errorf("%q is already used in this scope", name)
+	}
 	typ = strings.TrimSpace(typ)
-	if typ != "" && !typeRe.MatchString(typ) {
+	if typ != "" && !validType(kind, typ) {
 		return "", fmt.Errorf("invalid type %q", typ)
 	}
 	doc = trimDocLines(doc)
@@ -263,7 +276,7 @@ func AddElement(src string, m *Model, parentID, kind string, isDef bool, name, t
 	childIndent := parentIndent + "    "
 	if parent.Kind == "root" {
 		parentIndent = ""
-		childIndent = "    "
+		childIndent = ""
 	}
 
 	var b strings.Builder
@@ -283,9 +296,10 @@ func AddElement(src string, m *Model, parentID, kind string, isDef bool, name, t
 	if kind == "package" || doc != "" {
 		b.WriteString(" {")
 		if doc != "" {
-			b.WriteString("\n" + childIndent + "doc " + formatDocComment(doc, childIndent))
+			docIndent := childIndent + "    "
+			b.WriteString("\n" + docIndent + "doc " + formatDocComment(doc, docIndent))
 		}
-		b.WriteString("\n" + parentIndent + "}")
+		b.WriteString("\n" + childIndent + "}")
 	} else {
 		b.WriteString(";")
 	}
@@ -302,10 +316,13 @@ func AddConnection(src string, m *Model, parentID, name, source, target string) 
 	source = strings.TrimSpace(source)
 	target = strings.TrimSpace(target)
 	if name == "" {
-		name = fmt.Sprintf("connection_%d", len(parent.Children)+1)
+		name, _ = NextElementName(m, parent, "connection", false)
 	}
-	if !identRe.MatchString(name) {
+	if !validSimpleName(name) {
 		return "", fmt.Errorf("invalid connection name %q", name)
+	}
+	if ownerNames(m, parent)[name] {
+		return "", fmt.Errorf("%q is already used in this scope", name)
 	}
 	if !validConnectionPath(source) || !validConnectionPath(target) {
 		return "", fmt.Errorf("invalid connection endpoint path")

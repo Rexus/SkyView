@@ -1,10 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import type { SourceSymbolMenuTarget } from '../sourceIntelligence'
+import type { MenuItem } from '../diagramAuthoring'
 
 export default function SourceSymbolMenu({ target, onDismiss }: {
   target: SourceSymbolMenuTarget
   onDismiss: () => void
+}) {
+  return <ContextMenu target={target} label="Code symbol actions" onDismiss={onDismiss} restoreFocus={() => target.view.focus()} />
+}
+
+export function ContextMenu({ target, label, onDismiss, restoreFocus }: {
+  target: { x: number; y: number; items: MenuItem[] }
+  label: string
+  onDismiss: () => void
+  restoreFocus: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -32,7 +42,7 @@ export default function SourceSymbolMenu({ target, onDismiss }: {
 
   const close = () => {
     onDismiss()
-    target.view.focus()
+    restoreFocus()
   }
   const keyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'Escape' || event.key === 'Tab') {
@@ -52,10 +62,10 @@ export default function SourceSymbolMenu({ target, onDismiss }: {
   }
 
   return createPortal(<div ref={ref} className="diagram-tab-menu source-symbol-menu" role="menu"
-    aria-label="Code symbol actions" onKeyDown={keyDown}>
+    aria-label={label} onKeyDown={keyDown}>
     {target.items.map(item => <button type="button" role="menuitem" tabIndex={-1} key={item.label}
       aria-keyshortcuts={item.shortcut} disabled={item.disabled} onClick={() => { close(); item.run() }}>
-      <span>{item.label}</span><span className="mono" aria-hidden="true">{item.shortcut}</span>
+      <span>{item.label}</span>{item.shortcut && <span className="mono" aria-hidden="true">{item.shortcut}</span>}
     </button>)}
   </div>, document.body)
 }

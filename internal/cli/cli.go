@@ -81,7 +81,7 @@ func run(args []string, out, errOut io.Writer) error {
 	project := f.String("project", "", "project ID for import/export; omit for legacy workspace")
 	base := f.String("url", "http://127.0.0.1:8081", "SkyView server URL")
 	check := f.Bool("check", false, "render: fail if the output differs, without writing")
-	palettePath := f.String("palette", "", "optional skyview.palette.json for offline SVG rendering")
+	palettePath := f.String("palette", "", "optional project palette (for example .skyview.palette.json) for offline SVG rendering")
 	if err := f.Parse(args[1:]); err != nil {
 		if err == flag.ErrHelp {
 			return nil

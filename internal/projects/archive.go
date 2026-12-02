@@ -69,7 +69,7 @@ func Unpack(data []byte, directory string) (map[string][]byte, error) {
 	}
 	// A root-level manifest identifies our own ZIP format, so never remove a
 	// meaningful model subdirectory from a project export containing one folder.
-	if seen[ManifestName] {
+	if seen[ManifestName] || seen[LegacyManifestName] {
 		common = false
 	}
 	files := map[string][]byte{}
@@ -170,6 +170,7 @@ func Export(root string, info Info, recursive bool) ([]byte, error) {
 	// Workspace membership belongs to this server, not the portable project.
 	manifest := info.Manifest
 	manifest.WorkspaceID = ""
+	delete(files, LegacyManifestName)
 	files[ManifestName], err = json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return nil, err

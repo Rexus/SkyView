@@ -34,7 +34,7 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 	var b bytes.Buffer
 	x, y := v.origin()
 	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" data-theme="light" viewBox="%g %g %g %g" role="img" aria-labelledby="title" data-view-id="%s">`+"\n", x, y, v.Width, v.Height, html.EscapeString(v.ID))
-	fmt.Fprintf(&b, "<title id=\"title\">%s</title>\n<metadata>renderer=skyview-svg-10; source-sha256=%x; view-sha256=%x</metadata>\n", html.EscapeString(v.Title), sha256.Sum256([]byte(source)), sha256.Sum256(config))
+	fmt.Fprintf(&b, "<title id=\"title\">%s</title>\n<metadata>renderer=skyview-svg-12; source-sha256=%x; view-sha256=%x</metadata>\n", html.EscapeString(v.Title), sha256.Sum256([]byte(source)), sha256.Sum256(config))
 	b.WriteString("<style>" + RelationshipCSS() + "</style>\n")
 	fmt.Fprintf(&b, "<rect x=\"%g\" y=\"%g\" width=\"%g\" height=\"%g\" fill=\"var(--canvas-surface, #fcfcf9)\"/>\n", x, y, v.Width, v.Height)
 	b.WriteString(`<defs class="diagram-relationship">
@@ -148,7 +148,7 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 			continue
 		}
 		points := scene.Points
-		overlap := savedRouteOverlap(points, occupied, route.sourcePort, route.targetPort)
+		crowding := savedRouteCrowding(points, occupied, route.sourcePort, route.targetPort)
 		if route.clear && len(points) > 2 && scene.EditPoints == nil && edge.From != edge.To {
 			a, z := points[0], points[len(points)-1]
 			direct := []routePoint{a, z}
@@ -156,16 +156,17 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 			if savedDeparture(a, z, from.X, from.Y, from.X+from.Width, from.Y+from.Height) &&
 				savedDeparture(z, a, to.X, to.Y, to.X+to.Width, to.Y+to.Height) &&
 				clearSavedRoute(direct, route.obstacles, *scene) {
-				directOverlap := savedRouteOverlap(direct, occupied, route.sourcePort, route.targetPort)
-				if directOverlap < overlap || directOverlap == overlap && savedRouteCost(direct, occupied) < savedRouteCost(points, occupied) {
+				directCrowding := savedRouteCrowding(direct, occupied, route.sourcePort, route.targetPort)
+				comparison := directCrowding.compare(crowding)
+				if comparison < 0 || comparison == 0 && savedRouteCost(direct, occupied) < savedRouteCost(points, occupied) {
 					scene.Points, scene.EditPoints, points = direct, direct, direct
-					overlap = directOverlap
+					crowding = directCrowding
 				}
 			}
 		}
-		if !route.clear || overlap > 0 {
+		if !route.clear || crowding != (routeCrowding{}) {
 			repaired := repairSavedRoute(v, *scene, route.obstacles, route.source, route.target, route.sourcePort, route.targetPort, occupied)
-			if len(repaired) >= 2 && (!route.clear || savedRouteOverlap(repaired, occupied, route.sourcePort, route.targetPort) < overlap) {
+			if len(repaired) >= 2 && (!route.clear || savedRouteCrowding(repaired, occupied, route.sourcePort, route.targetPort).compare(crowding) < 0) {
 				scene.Points, scene.EditPoints, points = repaired, repaired, repaired
 			} else if !route.clear {
 				scene.Points, scene.EditPoints, scene.Unrouted = [][2]float64{}, nil, true
@@ -183,8 +184,14 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 			continue
 		}
 		label, points := scene.Label, scene.Points
+		scene.LabelPosition = edge.Label
+		if edge.LabelMoved {
+			before, after := connectorMidpoint(edge.Points), connectorMidpoint(points)
+			scene.LabelPosition[0] += after[0] - before[0]
+			scene.LabelPosition[1] += after[1] - before[1]
+		}
 		if (edge.LabelMoved || scene.EditPoints != nil) && label != "" {
-			scene.LabelLeader = connectorLabelLeader(points, edge.Label, label)
+			scene.LabelLeader = connectorLabelLeader(points, scene.LabelPosition, label)
 		}
 		fmt.Fprintf(&b, "<g class=\"diagram-relationship\" style=\"--flow-end:url(#flow);--dependency-end:url(#dependency)\" data-relation=\"%s\" data-kind=\"%s\" data-from=\"%s\" data-to=\"%s\"><title>%s</title><polyline class=\"relationship-line\" points=\"", html.EscapeString(edge.Element), e.Kind, html.EscapeString(edge.From), html.EscapeString(edge.To), html.EscapeString(e.QName))
 		for _, p := range points {
@@ -195,7 +202,7 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 			fmt.Fprintf(&b, "<path class=\"relationship-label-leader\" d=\"M%g %g L%g %g\"/>\n",
 				leader[0][0], leader[0][1], leader[1][0], leader[1][1])
 		}
-		fmt.Fprintf(&b, "<text x=\"%g\" y=\"%g\" class=\"relationship-label\">%s</text></g>\n", edge.Label[0], edge.Label[1], html.EscapeString(label))
+		fmt.Fprintf(&b, "<text x=\"%g\" y=\"%g\" class=\"relationship-label\">%s</text></g>\n", scene.LabelPosition[0], scene.LabelPosition[1], html.EscapeString(label))
 	}
 	b.WriteString("</svg>\n")
 	return b.Bytes(), edges, nil

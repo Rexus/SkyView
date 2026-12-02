@@ -77,18 +77,19 @@ Organize all concerns under their subject owner; do not make an automatic view f
 Changing coordinates does not create model parts or relationships.
 
 ```sh
-./bin/skyview render -in /path/to/Model.sysml -views /path/to/Model.views.json \
+./bin/skyview render -in /path/to/Model.sysml -views /path/to/.Model.views.json \
   -view system-overall -out /path/to/SystemOverall.svg
-./bin/skyview import -in /path/to/Model.sysml -views /path/to/Model.views.json
+./bin/skyview import -in /path/to/Model.sysml -views /path/to/.Model.views.json
 ./bin/skyview export -name Model.sysml -out /path/to/Export.sysml \
   -views-out /path/to/Export.views.json
 ```
 
-The workspace stores the sidecar as `Model.views.json`, beside `Model.sysml`. Commit both inputs
+New sidecars are stored as `.Model.views.json`, beside `Model.sysml`. Existing `Model.views.json`
+sidecars continue to be read and edited at their original paths. Commit both inputs
 in their owning repository; copy or import both on another machine. In SkyView open **Diagram** and pick a saved diagram from **Diagram view**.
 The selected view is shareable at `/?file=Model.sysml&view=system-overall`. The recipient needs that
 same model and sidecar in their server workspace. **Download SVG** uses the same bytes as CLI render
-when both use the same project palette. Pass `-palette /path/to/skyview.palette.json` to render
+when both use the same project palette. Pass `-palette /path/to/.skyview.palette.json` to render
 with the colours saved under **Settings → Language colours**.
 Use [boundary controls and shared presentation](shared-presentation.md) to edit saved layouts,
 colours and local arrangement settings. **Diagram → Model diagram** retains its existing automatic layout behavior.
@@ -104,7 +105,7 @@ source and view hashes.
 ```sh
 go test -timeout 90s ./cmd/... ./internal/...
 go vet ./cmd/... ./internal/...
-./bin/skyview render -in /path/to/Model.sysml -views /path/to/Model.views.json \
+./bin/skyview render -in /path/to/Model.sysml -views /path/to/.Model.views.json \
   -view system-overall -out /path/to/SystemOverall.svg -check
 ```
 

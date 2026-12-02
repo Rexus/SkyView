@@ -181,26 +181,6 @@ export function refFor(parent: SysmlElement, target: SysmlElement): string {
   return target.parentId === parent.id ? target.name : target.qname
 }
 
-export function portPaths(model: SysmlModel, parent?: SysmlElement): string[] {
-  const out = new Set<string>()
-  const parts = parent
-    ? childrenOf(model, parent.id).filter((c) => ['part', 'requirement', 'action', 'state', 'item'].includes(c.kind))
-    : model.elements.filter((c) => ['part', 'requirement', 'action', 'state', 'item'].includes(c.kind))
-  for (const part of parts) {
-    for (const port of childrenOf(model, part.id)) {
-      if (port.kind === 'port') out.add(`${part.name}.${port.name}`)
-    }
-  }
-  // Add qualified forms so nested features can be targeted too.
-  for (const el of model.elements) {
-    if (el.kind === 'port' && el.parentId) {
-      const p = byId(model, el.parentId)
-      if (p) out.add(`${p.qname}::${el.name}`)
-    }
-  }
-  return [...out].sort()
-}
-
 export function elementPaths(model: SysmlModel): string[] {
   return model.elements
     .filter((e) => ['part', 'requirement', 'action', 'state', 'item', 'interface', 'package'].includes(e.kind))
@@ -288,9 +268,7 @@ export function attributesOf(model: SysmlModel, el: SysmlElement): SysmlElement[
 }
 
 export function portsOf(model: SysmlModel, el: SysmlElement): SysmlElement[] {
-  // Interconnection views show the ports a part actually has, including ports
-  // inherited from its type and specialisation chain (e.g. spark1 : DGXSpark
-  // gets inferenceApi/interconnect/nfsExport from the DGXSpark definition).
+  // Show declared ports and ports inherited through typing and specialisation.
   const out: SysmlElement[] = []
   const names = new Set<string>()
   const add = (port: SysmlElement) => {

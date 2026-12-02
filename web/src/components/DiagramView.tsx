@@ -10,11 +10,13 @@ import { layoutArrangement, type LayoutChoice } from '../flowLayout'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
 import { visibleOwner } from '../sourceNavigation'
 import { routeModelEdges } from '../modelDiagramRouting'
+import { routeMidpoint } from '../relationshipLabels'
 import { attachmentSide, clearConnector, samePoint, type RouteEdits } from '../connectorRoutes'
 import { emptyMoves, stepMoves, type BoxPositions, type MoveHistoryActions, type PlacementHistory } from '../layoutMoveHistory'
 import type { Point } from '../sharedViews'
 import { Link2, Plus } from 'lucide-react'
-import { API_BASE, PALETTE_PREVIEW_HEADER, getLayout, putLayout, rememberLayoutArrangement } from '../api'
+import { API_BASE, PALETTE_PREVIEW_HEADER, getLayout, putLayout, rememberLayoutArrangement, type NewElement } from '../api'
+import { diagramCreation, type DiagramAuthoring } from '../diagramAuthoring'
 import type {
   DiagramMode,
   DiagramNote,
@@ -69,8 +71,8 @@ interface Props {
   onAddElement: (parent?: string) => void
   onAddConnection: AddDiagramConnection
   onNotice?: (message: string) => void
-  onOpenAddConnection: (parent?: string) => void
-  onShowInSource: (line: number) => void
+  onOpenAddConnection: (parent?: string, sourcePart?: string) => void
+  authoring?: DiagramAuthoring
 }
 
 interface EdgeData {
@@ -233,6 +235,7 @@ export default function DiagramView({
   onAddElement,
   onAddConnection,
   onOpenAddConnection,
+  authoring,
   onNotice,
 }: Props) {
   const model = file.model
@@ -288,6 +291,7 @@ export default function DiagramView({
   const [layout, setLayout] = useState<LayoutFile>({})
   const [layoutLoaded, setLayoutLoaded] = useState(false)
   const [fitRevision, setFitRevision] = useState(0)
+  const skipAuthorFit = useRef<string>(undefined)
   const [routeOverride, setRouteOverride] = useState<{ key: string; routes?: RouteEdits }>()
   const scopeKey = JSON.stringify([file.name, scopeId, mode])
   const placement = placementHistories?.[scopeKey]
@@ -301,7 +305,10 @@ export default function DiagramView({
     setRouteOverride(current => current?.key === scopeKey ? current : undefined)
   }, [scopeKey])
   useEffect(() => {
-    if (scopeId && layoutLoaded && glyphRevision === file.revision) setFitRevision(revision => revision + 1)
+    if (scopeId && layoutLoaded && glyphRevision === file.revision) {
+      if (skipAuthorFit.current === file.revision) skipAuthorFit.current = undefined
+      else setFitRevision(revision => revision + 1)
+    }
   }, [scopeKey, scopeId, layoutLoaded, glyphRevision, file.revision])
   const [nodes, setNodes, onNodesChange] = useNodesState<DiagramFlowNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
@@ -571,8 +578,9 @@ export default function DiagramView({
     }
     if (!Object.keys(after).length) return
     const placed = { ...positions, ...after }
+    const move = { before, after, order: performance.now() }
     onPlacementHistoryChange(file.name, scopeKey, current => ({
-      ...stepMoves(current, { before, after }, 'record'), positions: placed,
+      ...stepMoves(current, move, 'record'), positions: placed,
     }))
     persistLayout(placed)
   }
@@ -596,6 +604,8 @@ export default function DiagramView({
     onPlacementActions({
       undoMove: layoutLoaded && undoPlacement ? () => replayPlacement('undo') : undefined,
       redoMove: layoutLoaded && redoPlacement ? () => replayPlacement('redo') : undefined,
+      undoOrder: undoPlacement?.order,
+      redoOrder: redoPlacement?.order,
     })
     return () => onPlacementActions(null)
   }, [layoutLoaded, onPlacementActions, replayPlacement, undoPlacement, redoPlacement])
@@ -634,10 +644,20 @@ export default function DiagramView({
     persistLayout(positions, scope?.id, routes)
   }
 
-  const moveConnectorLabel = (id: string, position: Point) => {
+  const moveConnectorLabel = (id: string, position: Point | null) => {
     if (!scope) return
+    const labels = { ...connectorLabels }
+    if (position) {
+      const points = routedEdges.find(edge => edge.id === id)?.data?.points as Point[] | undefined
+      if (!points?.length) return
+      const [x, y] = routeMidpoint(points)
+      labels[id] = { offset: [position[0] - x, position[1] - y] }
+    } else {
+      if (!labels[id]) return
+      delete labels[id]
+    }
     const next = { ...layout, connectorLabels: { ...layout.connectorLabels,
-      [scope.id]: { ...layout.connectorLabels?.[scope.id], [mode]: { ...connectorLabels, [id]: position } },
+      [scope.id]: { ...layout.connectorLabels?.[scope.id], [mode]: labels },
     } }
     setLayout(next)
     putLayout(file.name, next).catch(() => onNotice?.('Could not save the connector label position.'))
@@ -684,6 +704,23 @@ export default function DiagramView({
       setFitRevision(revision => revision + 1)
     }
   }
+
+  const create = (declaration: NewElement, point?: DropPosition) => {
+    void authoring?.create?.(declaration, ({ file: result, element }) => {
+      if (!isDiagramNode(element)) return undefined
+      if (point && declaration.parent === scopeId) {
+        const placed = { ...positions, [element.id]: { x: Math.round(point.x), y: Math.round(point.y) } }
+        skipAuthorFit.current = result.revision
+        onPlacementHistoryChange(file.name, scopeKey, current => ({ ...current, positions: placed, redo: [] }))
+        persistLayout(placed)
+      } else if (declaration.parent !== scopeId) {
+        chooseScope(declaration.parent)
+      }
+      return undefined
+    })
+  }
+  const creation = diagramCreation({ file, owner: scope, actions: authoring, openConnection: onOpenAddConnection,
+    create: !readOnly && layoutLoaded && authoring?.create ? create : undefined })
 
   if (!scope) {
     return (
@@ -734,21 +771,11 @@ export default function DiagramView({
         No clear route was found for some connectors. Try moving the boxes apart.
       </p>}
       <div className="diagram-wrap">
-        {nodes.length === 0 ? (
-          <div className="empty-state">
-            <div className="icon-wrap">
-              <Link2 size={22} />
-            </div>
-            <h2>Empty scope</h2>
-            <p>This element has no drawable children. Add a part or pick another scope.</p>
-            {!readOnly && <button className="btn btn-primary" onClick={() => onAddElement(scope.id)}>
-              <Plus size={13} /> Add part
-            </button>}
-          </div>
-        ) : (
             <DiagramCanvas onConnectorRouteChange={readOnly ? undefined : rerouteConnector} onConnectorLabelChange={readOnly ? undefined : moveConnectorLabel}
               onElementsInView={onElementsInView}
               elementDrop={readOnly ? undefined : { file: file.name, place: placeElement }} split={split}
+              creation={creation} nativeElement={id => byId(model, id)}
+              emptyMessage={!graph.nodes.length ? 'This scope has no drawable elements.' : undefined}
               frameTitle={scope.kind === 'root' ? 'Entire model' : displayName(scope)} fitRevision={fitRevision} includeRoutes
               nodes={nodes}
               nodesDraggable={!readOnly && layoutLoaded} nodesConnectable={!readOnly}
@@ -768,7 +795,6 @@ export default function DiagramView({
               onNodeDragStop={onNodeDragStop}
               onConnect={handleConnect}
             />
-        )}
       </div>
     </>
   )
