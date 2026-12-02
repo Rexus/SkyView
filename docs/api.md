@@ -80,8 +80,9 @@ project palette publishes the colours used by subsequent requests.
 Creation returns 201 with metadata. A missing `workspaceId` selects `default`, and an unknown
 workspace ID returns 404. Existing project IDs and file routes are stable across reassignment.
 ZIP exports strip server workspace membership. Invalid imports return 400 without publishing a project;
-unknown project IDs return 404. Local-folder routes require configured standalone roots and a
-loopback address. See the [project guide](projects.md) for path selection rules and archive limits.
+unknown project IDs return 404. Local-folder routes require configured standalone roots, a loopback
+listener and a loopback connection. Local Git status also requires a loopback connection. See the
+[project guide](projects.md) for path selection rules and archive limits.
 The CLI's `import` and `export` accept `-project ID`; `-name` may contain nested paths.
 
 ## Shared views

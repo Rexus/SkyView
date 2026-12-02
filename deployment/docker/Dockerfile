@@ -49,6 +49,9 @@ RUN --mount=type=cache,target=/tmp/sysml-downloads \
 
 FROM docker.io/library/eclipse-temurin:21-jdk-jammy
 WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/skyview /app/skyview
 COPY --from=build /src/internal/standards/release.json /app/standards-release.json
 COPY --from=native-tools /opt/sysml /opt/sysml

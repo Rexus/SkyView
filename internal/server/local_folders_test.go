@@ -49,12 +49,19 @@ func TestLocalFolderInPlaceAndPersistentRegistration(t *testing.T) {
 	if err := os.Symlink(sibling, filepath.Join(approved, "outside")); err == nil {
 		call(a, "POST", "/api/projects/local", localFolderRecord{Root: "engineering", Path: "outside"}, 404)
 	}
-	request := httptest.NewRequest("GET", "http://localhost/api/local-folders", nil)
-	request.Header.Set("Origin", "https://unrelated.example")
-	response := httptest.NewRecorder()
-	a.ServeHTTP(response, request)
-	if response.Code != 403 {
-		t.Fatal("a cross-origin request reached the local catalog")
+	for _, connection := range []struct{ peer, host, origin string }{
+		{peer: "192.0.2.1:1234", host: "localhost"},
+		{peer: "127.0.0.1:1234", host: "localhost", origin: "https://unrelated.example"},
+		{peer: "127.0.0.1:1234", host: "unrelated.example"},
+	} {
+		request := httptest.NewRequest("GET", "http://"+connection.host+"/api/local-folders", nil)
+		request.RemoteAddr = connection.peer
+		request.Header.Set("Origin", connection.origin)
+		response := httptest.NewRecorder()
+		a.ServeHTTP(response, request)
+		if response.Code != 403 {
+			t.Fatalf("the local catalog admitted request %+v", connection)
+		}
 	}
 	call(a, "POST", "/api/projects/local", localFolderRecord{Root: "engineering", Path: "Cart"}, 201)
 	registration := call(a, "POST", "/api/projects/local", localFolderRecord{Root: "engineering", Path: filepath.Join(approved, "Cart")}, 200)
@@ -118,6 +125,32 @@ func TestLocalGitStatusReadsStagedAndUntrackedFiles(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Status.Branch != "design" || result.Status.Staged != 1 || result.Status.Untracked != 1 {
 		t.Fatalf("unexpected Git status %+v (%v): %s", result, err, w.Body)
 	}
-	run("config", "filter.example.clean", "unused-external-filter")
+	run("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false",
+		"-c", "core.hooksPath="+os.DevNull, "commit", "-m", "Initial")
+	run("update-ref", "refs/remotes/origin/design", "HEAD")
+	run("config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	run("config", "branch.design.remote", "origin")
+	run("config", "branch.design.merge", "refs/heads/design")
+	run("pack-refs", "--all")
+	if err := os.WriteFile(filepath.Join(root, "Main.sysml"), []byte("package Updated;"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	indexPath := filepath.Join(root, ".git", "index")
+	indexBefore, err := os.ReadFile(indexPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = projectCall(t, s.Handler(), "GET", endpoint, nil, 200)
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || result.Status.Revision == "" ||
+		result.Status.Upstream != "origin/design" || result.Status.Ahead == nil || *result.Status.Ahead != 0 ||
+		result.Status.Behind == nil || *result.Status.Behind != 0 || result.Status.Modified != 1 ||
+		result.Status.Staged != 0 || result.Status.Untracked != 1 {
+		t.Fatalf("unexpected Git status %+v (%v): %s", result, err, w.Body)
+	}
+	if indexAfter, err := os.ReadFile(indexPath); err != nil || string(indexAfter) != string(indexBefore) {
+		t.Fatalf("Git status changed the checkout index: %v", err)
+	}
+
+	run("config", "filter.example.required", "true")
 	projectCall(t, s.Handler(), "GET", endpoint, nil, 503)
 }

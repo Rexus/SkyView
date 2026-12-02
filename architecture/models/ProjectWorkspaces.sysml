@@ -131,9 +131,10 @@ package ProjectWorkspaces {
         use case openLocalFolder {
             subject system : WorkspaceService = service;
             objective { doc /* Operator authorizes a directory or a mounted parent root. Browser
-                opens a selected folder in place on the loopback workbench, sees it after restart,
+                opens a selected folder in place over a loopback connection, sees it after restart,
                 and can remove its registration while retaining its files. History, drafts and index
-                caches remain in server state. Standalone Git status reads the selected checkout. */ }
+                caches remain in server state. Standalone Git status reads the selected checkout
+                with restricted configuration. */ }
         }
         use case startExample {
             subject system : WorkspaceService = service;

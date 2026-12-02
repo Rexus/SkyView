@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Rexus/SkyView/internal/projects"
 )
 
 var gitStatusSlots = make(chan struct{}, 2)
@@ -60,7 +61,7 @@ func (s *Server) handleLocalGitStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	status, err := readLocalGitStatus(ctx, directory.Path)
+	status, err := readLocalGitStatus(ctx, directory)
 	if err != nil {
 		writeError(w, 503, err.Error(), nil)
 		return
@@ -68,40 +69,51 @@ func (s *Server) handleLocalGitStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"status": status})
 }
 
-func readLocalGitStatus(ctx context.Context, directory string) (localGitStatus, error) {
+func readLocalGitStatus(ctx context.Context, directory projects.Directory) (localGitStatus, error) {
 	git, err := exec.LookPath("git")
 	if err != nil {
 		return localGitStatus{}, fmt.Errorf("Install Git on the SkyView server to see repository status")
 	}
-	// Status can run external clean filters. In that case the terminal's own Git
-	// workflow remains authoritative, and SkyView does not launch the filters.
-	filters, err := boundedGitRead(ctx, git, directory, "config", "--includes", "--name-only", "--get-regexp", `^filter\.`)
-	if err == nil && len(filters) != 0 {
-		return localGitStatus{}, fmt.Errorf("This repository uses Git filters. Run git status in its terminal.")
+	metadata, err := directory.OpenDirectory(".git")
+	if err != nil {
+		return localGitStatus{}, fmt.Errorf("Git metadata could not be opened")
 	}
-	var exited *exec.ExitError
-	if err != nil && (!errors.As(err, &exited) || exited.ExitCode() != 1) {
-		return localGitStatus{}, fmt.Errorf("Git could not read this checkout")
+	defer metadata.Close()
+	snapshot, err := os.MkdirTemp("", "skyview-git-")
+	if err != nil {
+		return localGitStatus{}, fmt.Errorf("Git status could not create temporary storage")
 	}
-	data, err := boundedGitRead(ctx, git, directory, "status", "--porcelain=v2", "--branch", "--ahead-behind", "--no-renames", "--ignore-submodules=all", "-z")
+	defer os.RemoveAll(snapshot)
+	settings, err := prepareGitStatus(ctx, git, metadata, snapshot)
+	if err != nil {
+		return localGitStatus{}, err
+	}
+
+	objects, err := directory.Stat(".git/objects")
+	if err != nil || !objects.IsDir() {
+		return localGitStatus{}, fmt.Errorf("Git objects could not be opened")
+	}
+	settings = append(settings, "--git-dir="+snapshot, "--work-tree="+directory.Path,
+		"status", "--porcelain=v2", "--branch", "--ahead-behind", "--no-renames", "--ignore-submodules=all", "-z")
+	env := []string{"GIT_OBJECT_DIRECTORY=" + filepath.Join(directory.Path, ".git", "objects")}
+	data, err := boundedGitRead(ctx, git, snapshot, env, settings...)
 	if err != nil {
 		return localGitStatus{}, fmt.Errorf("Git could not read this checkout. Run git status in its terminal for details.")
 	}
 	return parseLocalGitStatus(string(data)), nil
 }
 
-func boundedGitRead(ctx context.Context, git, directory string, args ...string) ([]byte, error) {
-	settings := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull,
-		"--git-dir=" + filepath.Join(directory, ".git"), "--work-tree=" + directory}
-	cmd := exec.CommandContext(ctx, git, append(settings, args...)...)
+func boundedGitRead(ctx context.Context, git, directory string, env []string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, git, args...)
 	cmd.Dir = directory
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(strings.ToUpper(entry), "GIT_") {
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
-	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
+	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_ATTR_NOSYSTEM=1",
 		"GIT_TERMINAL_PROMPT=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
+	cmd.Env = append(cmd.Env, env...)
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, err

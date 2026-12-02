@@ -324,6 +324,10 @@ func (s *Server) updateLocalFolder(w http.ResponseWriter, id string, record loca
 }
 
 func localRequest(r *http.Request) bool {
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || !net.ParseIP(peer).IsLoopback() {
+		return false
+	}
 	host := r.Host
 	if withoutPort, _, err := net.SplitHostPort(host); err == nil {
 		host = withoutPort

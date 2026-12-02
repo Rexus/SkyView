@@ -110,6 +110,8 @@ by the deployment and reports artifact verification separately.
 
 Use loopback HTTP for standalone access. For shared access use
 [hosted multi-user mode](../caas/) behind a TLS-terminating reverse proxy or ingress.
+The [local folder picker setup](../../docs/projects.md#local-folders) uses host networking and an
+explicit loopback address.
 When using a URL prefix, forward the prefix intact and adjust health probes to the prefixed path.
 
 ## Docker and Compose

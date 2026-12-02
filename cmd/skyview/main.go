@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -32,15 +33,20 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if *mode == "multi-user" && (len(localProjects) != 0 || len(localRoots) != 0) {
+		log.Fatal("-project and -project-root are available in single-user mode only")
+	}
+	listener, err := listenHTTP(*addr, len(localRoots) != 0)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer listener.Close()
+
 	var handler http.Handler
 	switch *mode {
 	case "single-user":
 		handler = localHandler(ctx, *workspace, localProjects, localRoots)
 	case "multi-user":
-		if len(localProjects) != 0 || len(localRoots) != 0 {
-			log.Fatal("-project and -project-root are available in single-user mode only")
-		}
-		var err error
 		handler, err = server.NewHostedWithIndexing(ctx, *workspace, os.Getenv("SKYVIEW_ACCOUNTS_FILE"), os.Getenv("SKYVIEW_PUBLIC_URL"))
 		if err != nil {
 			log.Fatal(err)
@@ -49,12 +55,11 @@ func main() {
 		log.Fatal("-mode must be single-user or multi-user")
 	}
 
-	handler, err := server.WithBasePath(handler, *basePath)
+	handler, err = server.WithBasePath(handler, *basePath)
 	if err != nil {
 		log.Fatal(err)
 	}
 	httpServer := &http.Server{
-		Addr:              *addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
@@ -63,12 +68,12 @@ func main() {
 	}
 
 	fmt.Printf("SkyView — SysML v2 workbench\n")
-	fmt.Printf("  listening on http://%s\n", *addr)
+	fmt.Printf("  listening on http://%s\n", listener.Addr())
 	fmt.Printf("  mode         %s\n", *mode)
 	fmt.Printf("  workspace    %s\n", *workspace)
 
 	stopped := make(chan error, 1)
-	go func() { stopped <- httpServer.ListenAndServe() }()
+	go func() { stopped <- httpServer.Serve(listener) }()
 	select {
 	case err := <-stopped:
 		if !errors.Is(err, http.ErrServerClosed) {
@@ -82,6 +87,21 @@ func main() {
 			log.Printf("server shutdown: %v", err)
 		}
 	}
+}
+
+func listenHTTP(addr string, localFolders bool) (*net.TCPListener, error) {
+	resolved, err := net.ResolveTCPAddr("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("resolve HTTP listen address: %w", err)
+	}
+	if localFolders && !resolved.IP.IsLoopback() {
+		return nil, errors.New("-project-root requires a loopback -addr, such as 127.0.0.1:8080")
+	}
+	listener, err := net.ListenTCP("tcp", resolved)
+	if err != nil {
+		return nil, fmt.Errorf("listen for HTTP: %w", err)
+	}
+	return listener, nil
 }
 
 func localHandler(ctx context.Context, workspace string, localProjects, localRoots projectFlags) http.Handler {
