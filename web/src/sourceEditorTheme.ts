@@ -1,4 +1,4 @@
-import { bracketMatching, HighlightStyle, syntaxHighlighting } from '@codemirror/language'
+import { bracketMatching, HighlightStyle, syntaxHighlighting, syntaxTree, syntaxTreeAvailable } from '@codemirror/language'
 import { EditorView, tooltips } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
 import { sysmlBraceMatching, sysmlFolding, sysmlLanguage } from './sourceLanguage'
@@ -70,5 +70,9 @@ export const sourceEditorTheme = cmTheme
 export const languageExtensions = [
   sysmlLanguage, sysmlFolding, sysmlBraceMatching, bracketMatching({ brackets: '()[]' }),
   syntaxHighlighting(highlightStyle), sourceEditorTheme,
+  // Syntax parsing follows the viewport independently of the reference index.
+  EditorView.editorAttributes.of(({ state, viewport }) => ({
+    'data-syntax-ready': String(syntaxTree(state).length >= viewport.to && syntaxTreeAvailable(state, viewport.to)),
+  })),
   tooltips({ tooltipSpace: view => view.scrollDOM.getBoundingClientRect() }),
 ]

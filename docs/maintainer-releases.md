@@ -91,6 +91,8 @@ digest from the release notes.
 
 1. Open a successful **Check and build** run for `main` and check its `workbench-screenshot-<attempt>` artifact.
    It contains the bundled inspection drone in light-mode Split and a `provenance.json` record.
+   Capture waits for the Code viewport to finish parsing after diagram selection and verifies
+   token colours across the visible source. The browser check also exercises reload and scrolling.
 2. Check **Publish workbench screenshot** in Actions. The first successful run creates the
    `screenshots` branch. Later runs update the same image URL. The publisher only accepts a successful
    `main` push from this repository and verifies that the captured revision is still the tip of `main`.
