@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
+import { verifyCapturedSource, verifyReloadedSource } from './source-highlight-check.mjs'
 
 const [binary, directory] = process.argv.slice(2)
 if (!binary || !directory) throw new Error('Usage: capture-workbench.mjs SERVER OUTPUT_DIRECTORY')
@@ -66,9 +67,8 @@ async function capture(page) {
   assert.equal(await diagrams.locator('.react-flow__node').count(), 5, 'expected all five drone components')
   await page.mouse.move(1, 1)
   await page.evaluate(() => document.fonts.ready)
-  await mkdir(output, { recursive: true })
-  await page.screenshot({
-    path: join(output, 'skyview-workbench.jpg'),
+  await verifyCapturedSource(page)
+  return page.screenshot({
     type: 'jpeg',
     quality: 90,
     animations: 'disabled',
@@ -84,7 +84,13 @@ try {
   const browser = await chromium.launch()
   try {
     const page = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
-    await capture(page)
+    const errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    const screenshot = await capture(page)
+    await verifyReloadedSource(page)
+    assert.deepEqual(errors, [], 'expected no browser errors during the screenshot and syntax checks')
+    await mkdir(output, { recursive: true })
+    await writeFile(join(output, 'skyview-workbench.jpg'), screenshot)
     await writeFile(join(output, 'provenance.json'), JSON.stringify({
       capturedAt: new Date().toISOString(),
       revision: build.revision,

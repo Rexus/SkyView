@@ -138,3 +138,84 @@ Install JDK 21+ alongside Go, then run `go run ./cmd/skyview standards-setup` to
 **Validation → Validate project**. The default Docker/Podman image includes the native toolchain.
 See [native validation](standards.md) for WSL setup, CLI lint, CI gates, configuration, version limits
 and the optional smaller Go-only container target.
+
+## Source-index benchmark
+
+Run the benchmark from the repository root on Linux or AlmaLinux WSL with Python 3 and the installed
+native checker. Use a built SkyView executable or the official native release binary with the same
+SysML bundle for each comparison.
+
+```sh
+go build -o bin/skyview ./cmd/skyview
+python3 -B scripts/benchmark_source_index.py bin/skyview --samples 3
+```
+
+The benchmark starts SkyView on a temporary loopback port and uses fresh copies of the inspection
+drone and inverted pendulum models for each sample. It measures the editor's source-index HTTP
+request from submission through the full response. Use `--fixture inspection-drone` for a shorter
+run or `--output bin/source-index-before.json` to retain a separate report for comparison.
+On builds with background indexing, add `--verify-background` to check a second fresh startup without
+opening a source file. The report includes the time to prepare all fixture files and the first-open
+latency once their indexes are ready. If the checker is busy, the timer includes the retry wait.
+
+| Scenario | What it measures |
+| --- | --- |
+| `cold_saved` | First request with an empty project index cache and a fresh server |
+| `repeat_saved` | Repeating the unchanged request in the same process |
+| `switch_file`, `return_to_file` | Opening another file for the first time and returning to the original file in the pendulum project |
+| `draft_edit` | Indexing an unsaved change while verifying that the saved revision and persisted cache stay intact |
+| `restart_saved` | Reopening an unchanged file in a fresh process and checking that it reuses the saved index |
+| `saved_edit` | Indexing a saved change and verifying that it gets its own cache entry |
+| `background_ready` | With `--verify-background`, time from server launch to all fixture indexes being persisted before any file opens |
+| `first_open_after_background` | With `--verify-background`, first request after startup preparation finishes |
+
+`bin/source-index-benchmark.json` records per-request timings, index sizes and completeness flags,
+fixture hashes, build and checker identity, and host details. Compare medians and the observed ranges
+on the same machine with the same fixture hashes and checker. A cold sample starts with an empty SkyView
+index cache. The operating system's file cache and preinstalled checker can already be warm.
+To compare mounted and native filesystems on WSL, set `TMPDIR` to an existing directory on the
+filesystem you want to measure and record that location alongside the report.
+Browser work, rendering, routing, and capacity limits require separate measurements.
+
+### v0.6.0 indexing baseline
+
+The official Linux build at `58e6474` ran on AlmaLinux WSL2 on 2 December 2026 with an Intel Core
+Ultra 7 258V (8 logical CPUs), OpenJDK 21.0.13.1, and standards bundle `2026-04`. Each median comes
+from three fresh copies of the fixture under the Linux temporary directory.
+
+| Source-index request | Inspection drone (1 file) | Inverted pendulum (8 files) |
+| --- | ---: | ---: |
+| First open | 7.54 s | 7.97 s |
+| Repeat unchanged | 81 ms | 83 ms |
+| First switch to another file | — | 7.58 s |
+| Return to previous file | — | 89 ms |
+| Unsaved edit | 7.30 s | 7.66 s |
+| Reopen after server restart | 82 ms | 82 ms |
+| Saved edit | 7.11 s | 7.74 s |
+
+The restart samples reused the persisted response without rewriting its cache file. Cold requests,
+first-time file switches, and new drafts and saves are the scenarios to compare when evaluating
+[background indexing](https://github.com/Rexus/SkyView/issues/48).
+
+### v0.7 background indexing comparison
+
+The development build ran on the same host and pinned standards bundle with the same fixture hashes.
+Each value is the median of three fresh samples. The `--verify-background` runs also checked that
+every fixture file's index was ready before requesting a source file.
+
+| Source-index request | Drone v0.6.0 | Drone development | Pendulum v0.6.0 | Pendulum development |
+| --- | ---: | ---: | ---: | ---: |
+| First open with an empty cache | 7.54 s | 8.83 s | 7.97 s | 8.60 s |
+| Repeat unchanged | 81 ms | 93 ms | 83 ms | 80 ms |
+| First switch to another file | — | — | 7.58 s | 82 ms |
+| Return to previous file | — | — | 89 ms | 76 ms |
+| Unsaved edit | 7.30 s | 8.98 s | 7.66 s | 7.77 s |
+| Reopen after server restart | 82 ms | 92 ms | 82 ms | 83 ms |
+| Saved edit | 7.11 s | 9.84 s | 7.74 s | 8.86 s |
+| Startup to background readiness | — | 9.31 s | — | 9.04 s |
+| First open after background readiness | — | 94 ms | — | 83 ms |
+
+The pendulum's first file switch took about 99% less time. Startup preparation still took around
+nine seconds for the benchmark project, which was the first project in the queue. Opening it before
+preparation finished still waited for the native checker. An unseen draft or saved revision still
+needed a new semantic pass.

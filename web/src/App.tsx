@@ -4,6 +4,7 @@ import BuildStatus from './components/BuildStatus'
 import AboutDialog from './components/AboutDialog'
 import WorkbenchDocument from './components/WorkbenchDocument'
 import { useAbout } from './about'
+import { useDirectoryRefresh } from './useDirectoryRefresh'
 import { PROJECT_ID, WORKSPACE_ID, EXAMPLE_PROJECT, getProjectPalette, type ProjectPalette } from './api'
 import KeywordPalette from './components/KeywordPalette'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
@@ -491,13 +492,21 @@ export default function App() {
     }
   }, [layoutDrafts, autosaveLayout, pushToast])
 
-  const refreshFiles = useCallback(async () => {
+  const fileListRequest = useRef(0)
+  const refreshFiles = useCallback(async (signal?: AbortSignal) => {
+    const request = ++fileListRequest.current
     try {
-      setFiles(await listFiles())
+      const next = await listFiles(signal)
+      if (signal?.aborted || request !== fileListRequest.current) return
+      setFiles(current => current.length === next.length && current.every((item, index) => {
+        const other = next[index]
+        return item.name === other.name && item.size === other.size && item.modified === other.modified
+      }) ? current : next)
     } catch {
       /* the workspace may be briefly unavailable */
     }
   }, [])
+  useDirectoryRefresh(refreshFiles, !!PROJECT_ID && !EXAMPLE_PROJECT)
 
   const recordUndo = useCallback((content: string, selected: string | null, placement?: ViewPlacement) => {
     const snapshot = { content, selectedId: selected, order: performance.now(), placement }
@@ -798,6 +807,7 @@ export default function App() {
     setLayoutHistories(histories => { const next = { ...histories }; delete next[file.name]; return next })
     setPlacementHistories(histories => { const next = { ...histories }; delete next[file.name]; return next })
     checkedAutosaves.current.delete(file.name)
+    ++fileListRequest.current
     const fs = await listFiles()
     setFiles(fs)
     if (fs.length > 0) {

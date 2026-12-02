@@ -48,15 +48,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
-export async function listFiles(): Promise<FileInfo[]> {
-  return (await listProjectFiles()).files
+export async function listFiles(signal?: AbortSignal): Promise<FileInfo[]> {
+  return (await listProjectFiles(signal)).files
 }
 
 type ProjectFiles = { files: FileInfo[]; defaultView?: { file: string; id: string } }
 
-export async function listProjectFiles(): Promise<ProjectFiles> {
+export async function listProjectFiles(signal?: AbortSignal): Promise<ProjectFiles> {
   if (!PROJECT_ID) return { files: [] }
-  const { files, defaultView } = await request<ProjectFiles>('/files')
+  const { files, defaultView } = await request<ProjectFiles>('/files', { signal, cache: 'no-store' })
   return { files: files ?? [], defaultView }
 }
 
@@ -64,7 +64,7 @@ export type ProjectEntry = { name: string; kind: 'directory' | 'model' | 'file';
 
 export async function listProjectTree(signal: AbortSignal): Promise<ProjectEntry[]> {
   if (!PROJECT_ID) return []
-  return (await request<{ entries: ProjectEntry[] }>('/tree', { signal })).entries
+  return (await request<{ entries: ProjectEntry[] }>('/tree', { signal, cache: 'no-store' })).entries
 }
 
 export const artifactDownload = (path: string) => API_BASE + '/artifact?' + new URLSearchParams({ path, download: '1' })

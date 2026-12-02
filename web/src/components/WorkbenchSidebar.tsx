@@ -11,6 +11,7 @@ import Sidebar from './Sidebar'
 import { canPlaceElement } from '../elementDrag'
 import UnsavedDot from './UnsavedDot'
 import LibraryNavigator from './LibraryNavigator'
+import LocalGitStatus from './LocalGitStatus'
 import ModelKindIcon from './ModelKindIcon'
 import { ElementDiagnostics } from './DiagnosticDetails'
 
@@ -83,6 +84,7 @@ export default function WorkbenchSidebar({
         <ProjectMap files={files} file={file} view={view} actions={modelActions} views={catalog} viewError={catalogError} onOpenDocument={onOpenDocument} onEvaluate={onEvaluateFile}
           layoutDrafts={layoutDrafts} sourceDirtyFile={sourceDirty ? file?.name : undefined} onOpen={onOpenFile} onOpenDiagram={onOpenDiagram} />
         {onOpenLibrary && <LibraryNavigator onOpen={onOpenLibrary} version={standardsVersion} />}
+        <LocalGitStatus visible={panel === 'projects' && !hidden} />
       </div>
       <div className="workbench-panel elements-panel" hidden={!openElements}>
         <Sidebar canDrag={canDragElements} model={file?.model ?? null} fileKey={file?.name ?? ''} selectedId={selectedId}

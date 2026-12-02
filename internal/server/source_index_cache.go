@@ -104,7 +104,7 @@ func (c *sourceIndexCache) buildSaved(ctx context.Context, key sourceIndexKey, l
 func (c *sourceIndexCache) finishSaved(ctx context.Context, key sourceIndexKey, job *sourceIndexJob, draft []byte, load func(context.Context) ([]byte, error)) {
 	path := key.persistedPath()
 	if path != "" {
-		job.payload = key.project.readSavedSourceIndex(path)
+		job.payload = key.cacheOwner().readSavedSourceIndex(path)
 	}
 	if job.payload == nil {
 		// Once the exact draft is saved, promote its existing index without rerunning Java.
@@ -113,7 +113,7 @@ func (c *sourceIndexCache) finishSaved(ctx context.Context, key sourceIndexKey, 
 			job.payload, job.err = load(ctx)
 		}
 		if job.err == nil && path != "" {
-			key.project.storeSavedSourceIndex(path, job.payload)
+			key.cacheOwner().storeSavedSourceIndex(path, job.payload)
 		}
 	}
 	if job.err == nil {

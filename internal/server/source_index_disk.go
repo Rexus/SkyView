@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/standards"
 )
 
@@ -28,18 +27,29 @@ type savedSourceIndex struct {
 	Index    json.RawMessage `json:"index"`
 }
 
+func (key sourceIndexKey) cacheOwner() *Server {
+	if key.project != nil && key.project.example != nil {
+		return key.project.exampleOwner
+	}
+	return key.project
+}
+
 func (key sourceIndexKey) persistedPath() string {
-	if key.project == nil || key.project.example != nil || key.runner == nil {
+	owner := key.cacheOwner()
+	if owner == nil || key.runner == nil {
 		return ""
 	}
 	inputs := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%x", sourceIndexDiskVersion,
 		key.runner.LockSHA256(), standards.BuildIdentity().AdapterSHA256, key.file, key.snapshot)
 	name := fmt.Sprintf("%x.json", sha256.Sum256([]byte(inputs)))
-	path, err := projects.Resolve(key.project.workspace, sourceIndexDirectory+"/"+name)
-	if err != nil {
+	directory := sourceIndexDirectory
+	if key.project.example != nil {
+		directory += "/examples/" + key.project.exampleID
+	}
+	if _, err := owner.workspaceDirectory(directory + "/" + name).Resolve(directory + "/" + name); err != nil {
 		return ""
 	}
-	return path
+	return filepath.Join(owner.workspace, filepath.FromSlash(directory), name)
 }
 
 func (s *Server) readSavedSourceIndex(path string) []byte {
@@ -71,7 +81,7 @@ func (s *Server) storeSavedSourceIndex(path string, payload []byte) {
 	record := savedSourceIndex{Key: name, Checksum: fmt.Sprintf("%x", sha256.Sum256(payload)), Index: payload}
 	data, err := json.Marshal(record)
 	key, pathErr := s.workspaceName(path)
-	if err == nil && pathErr == nil && projects.WriteFile(s.workspace, key, data, 0o600, 0o700) == nil {
+	if err == nil && pathErr == nil && s.workspaceDirectory(key).WriteFile(key, data, 0o600, 0o700) == nil {
 		root, openErr := s.openWorkspaceDirectory(dir)
 		if openErr == nil {
 			defer root.Close()

@@ -23,8 +23,9 @@ package StandardsValidation {
         doc /* Run the pinned pilot with official release libraries in an isolated Java process.
             Parse and index all project files before validating. No model behavior execution.
             Time out, cancel and bound concurrent processes; failures never become a clean result.
-            Share saved-file indexing across requests for the matching project, source snapshot
-            and verified toolchain. Reuse bounded project indexes after refresh or service restart.
+            Prepare saved-file indexes in the background and share a native parse across files
+            in each batch. Reuse indexes for the matching project, source snapshot and verified
+            toolchain. Reuse bounded on-disk indexes after refresh or service restart.
             Keep draft indexes transient. An editor may stop waiting while a saved-file run continues. */
     }
     part def StandardsCatalogue {

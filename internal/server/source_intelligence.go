@@ -27,7 +27,7 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	saved := true
 	if req.Content != nil && *req.Content != files[name] {
-		saved = *req.Content == strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(files[name])
+		saved = *req.Content == editorLineEndings.Replace(files[name])
 		files[name] = *req.Content
 		if err = standards.ValidateSnapshot(files); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error(), nil)
@@ -37,6 +37,13 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 	runner, err := s.projectRunner()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
+		return
+	}
+	if saved && !strings.ContainsRune(files[name], '\r') {
+		normalizeEditorSources(files)
+		key := sourceIndexKey{project: s, runner: runner, file: name, snapshot: sourceIndexSnapshot(files)}
+		payload, err := s.savedProjectSource(r.Context(), key, files, nil)
+		respondSourceIndex(w, r.Context(), key, payload, err, true)
 		return
 	}
 	key := sourceIndexKey{project: s, runner: runner, file: name, snapshot: sourceIndexSnapshot(files)}
@@ -66,6 +73,10 @@ func writeSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceInde
 	} else {
 		verify = true
 	}
+	respondSourceIndex(w, ctx, key, payload, err, verify)
+}
+
+func respondSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceIndexKey, payload []byte, err error, verify bool) {
 	if err != nil {
 		if ctx.Err() == nil {
 			writeSourceIndexError(w, err)

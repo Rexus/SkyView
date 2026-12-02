@@ -148,6 +148,12 @@ func (s *Server) handleRemoveWorkspace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	for _, record := range s.localRecords {
+		if record.Workspace == id {
+			writeError(w, 409, "move or remove the workspace's projects before removing the workspace", nil)
+			return
+		}
+	}
 	if err := s.saveWorkspaces(slices.Delete(list, index, index+1)); err != nil {
 		writeError(w, 500, err.Error(), nil)
 		return

@@ -24,12 +24,14 @@ package ProjectWorkspaces {
     part def Browser {
         doc /* Choose a workspace in the header and a project in the Projects panel. Both selectors use the same add and management controls.
             Upload ZIP, request a Git snapshot, copy an example, export for review.
+            Refresh the catalog and project listings without switching the active project or replacing an open draft.
             Project switching unloads drafts, diagnostics and undo state after an unsaved-edit check. */
     }
     part def ProjectCatalog {
         doc /* Catalog managed project directories and explicitly configured server-local directories.
             Legacy root models remain accessible in the default workspace. Renaming retains catalog IDs. Removing a managed project retains its saved directory.
-            Only empty named workspaces can be removed. No arbitrary server paths from browser requests. */
+            Only empty named workspaces can be removed. Standalone local selections stay within
+            an operator-approved filesystem root and persist under the workspace data directory. */
     }
     part def ProjectStore {
         doc /* Native files remain authoritative; preserve nested relative paths and binary assets.
@@ -128,8 +130,11 @@ package ProjectWorkspaces {
         }
         use case openLocalFolder {
             subject system : WorkspaceService = service;
-            objective { doc /* Operator exposes an existing directory or Git checkout at startup.
-                Browser selects its named project. The directory is on the server, not the remote client. */ }
+            objective { doc /* Operator authorizes a directory or a mounted parent root. Browser
+                opens a selected folder in place over a loopback connection, sees it after restart,
+                and can remove its registration while retaining its files. History, drafts and index
+                caches remain in server state. Standalone Git status reads the selected checkout
+                with restricted configuration. */ }
         }
         use case startExample {
             subject system : WorkspaceService = service;

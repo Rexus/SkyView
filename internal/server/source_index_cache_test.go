@@ -121,6 +121,33 @@ func TestProjectSourceIndexDiskLimit(t *testing.T) {
 	}
 }
 
+func TestBundledSourceIndexUsesAccountCache(t *testing.T) {
+	runner := standards.NewRunner(t.TempDir(), "java")
+	first := newServer(t.TempDir(), runner)
+	second := newServer(t.TempDir(), runner)
+	exampleID := bundledProjects()[0].ID
+	example, _, err := first.project(exampleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameExample, _, err := second.project(exampleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := sourceIndexKey{project: example, runner: runner, file: "Example.sysml"}
+	payload := []byte(`{"symbols":[],"sites":[],"scopes":[]}`)
+	var cache sourceIndexCache
+	cache.publishSaved(key, payload)
+	var restarted sourceIndexCache
+	if got := restarted.savedPayload(key); !bytes.Equal(got, payload) {
+		t.Fatalf("bundled source index did not survive memory eviction: %s", got)
+	}
+	key.project = sameExample
+	if got := restarted.savedPayload(key); got != nil {
+		t.Fatal("the bundled index was reused across account caches")
+	}
+}
+
 func TestSavedIndexSurvivesNavigationAndSharesOneRun(t *testing.T) {
 	var cache sourceIndexCache
 	key := sourceIndexKey{file: "Active.sysml", snapshot: sourceIndexSnapshot(map[string]string{"Active.sysml": "package Active;"})}

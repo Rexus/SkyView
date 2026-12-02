@@ -10,6 +10,11 @@ export type ProjectInfo = {
 }
 export type WorkspaceInfo = { id: string; name: string; readOnly?: boolean }
 export type ExampleInfo = { id: string; name: string; description?: string }
+export type LocalFolderListing = { path: string; folders: string[] }
+export type LocalGitStatus = {
+  branch: string; revision?: string; upstream?: string; ahead?: number; behind?: number;
+  staged: number; modified: number; untracked: number; conflicts: number
+}
 
 export async function projectRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(appPath(`/api/${path}`), init)
@@ -21,6 +26,24 @@ export function createProject(name: string, example?: string, workspaceId?: stri
   return projectRequest<ProjectInfo>('projects', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, example, workspaceId }),
   })
+}
+
+export function listLocalFolderRoots(signal: AbortSignal) {
+  return projectRequest<{ roots: string[] }>('local-folders', { signal, cache: 'no-store' })
+}
+
+export function listLocalFolders(root: string, path: string, signal: AbortSignal) {
+  return projectRequest<LocalFolderListing>('local-folders?' + new URLSearchParams({ root, path }), { signal, cache: 'no-store' })
+}
+
+export function openLocalFolder(root: string, path: string, name: string, workspace?: string) {
+  return projectRequest<ProjectInfo>('projects/local', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root, path, name, workspace }),
+  })
+}
+
+export function getLocalGitStatus(project: string, signal: AbortSignal) {
+  return projectRequest<{ status: LocalGitStatus | null }>(`projects/${encodeURIComponent(project)}/git-status`, { signal, cache: 'no-store' })
 }
 export function importRepository(name: string, repository: string, ref: string, directory: string, workspaceId?: string) {
   return projectRequest<ProjectInfo>('projects/git', {

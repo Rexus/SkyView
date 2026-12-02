@@ -29,6 +29,9 @@ func projectCall(t *testing.T, h http.Handler, method, path string, body any, st
 		input = bytes.NewReader(data)
 	}
 	r := httptest.NewRequest(method, path, input)
+	if r.Host == "localhost" {
+		r.RemoteAddr = "127.0.0.1:1234"
+	}
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)

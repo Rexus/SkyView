@@ -49,6 +49,10 @@ func (s *Server) updateProject(w http.ResponseWriter, id string, settings projec
 		writeError(w, 403, "This example is read-only. Duplicate it to make changes.", nil)
 		return
 	}
+	if local, ok := s.localProjects[id]; ok && local.folder != nil {
+		s.updateLocalFolder(w, id, s.localRecords[id], settings, remove)
+		return
+	}
 	if _, local := s.localProjects[id]; local || id == "workspace" {
 		writeError(w, 400, "project settings are available for managed projects", nil)
 		return
@@ -83,6 +87,7 @@ func (s *Server) updateProject(w http.ResponseWriter, id string, settings projec
 		return
 	}
 	if remove {
+		s.wakeSourceIndex()
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	} else {
 		writeJSON(w, 200, info)

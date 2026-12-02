@@ -95,7 +95,8 @@ func List(root string) ([]Info, error) {
 			continue
 		}
 		info, err := Read(root, entry.Name())
-		if errors.Is(err, errRemoved) {
+		// A directory copied into the catalog only becomes a project once its manifest exists.
+		if errors.Is(err, errRemoved) || errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {

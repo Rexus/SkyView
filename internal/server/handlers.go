@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/sysml"
 )
 
@@ -66,7 +65,7 @@ func (s *Server) handleCreateFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, pathErr.Error(), nil)
 		return
 	}
-	if _, err := projects.Stat(s.workspace, req.Name); err == nil {
+	if _, err := s.projectDirectory().Stat(req.Name); err == nil {
 		writeError(w, http.StatusConflict, "a file with that name already exists", nil)
 		return
 	}
@@ -134,6 +133,7 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
+	s.wakeSourceIndex()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

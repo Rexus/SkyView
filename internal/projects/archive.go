@@ -125,13 +125,18 @@ func Unpack(data []byte, directory string) (map[string][]byte, error) {
 }
 
 func Export(root string, info Info, recursive bool) ([]byte, error) {
+	return (Directory{Path: root}).Export(info, recursive)
+}
+
+func (d Directory) Export(info Info, recursive bool) ([]byte, error) {
 	files := map[string][]byte{}
 	total := 0
-	dir, err := os.OpenRoot(root)
+	dir, err := d.Open()
 	if err != nil {
 		return nil, err
 	}
 	defer dir.Close()
+	d.Root, d.Child = dir, "."
 	err = fs.WalkDir(dir.FS(), ".", func(rel string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -153,7 +158,7 @@ func Export(root string, info Info, recursive bool) ([]byte, error) {
 		if !entry.Type().IsRegular() {
 			return fmt.Errorf("project export does not include links or special files: %s", rel)
 		}
-		data, err := ReadFile(root, rel, MaxFile)
+		data, err := d.ReadFile(rel, MaxFile)
 		if err != nil {
 			return err
 		}

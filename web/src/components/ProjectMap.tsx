@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronRight, Ellipsis, File, FileCode2, Folder, FolderTree, Network, Package, PanelsTopLeft } from 'lucide-react'
-import { PROJECT_ID, artifactDownload, downloadUrl, getFile, listProjectTree, type ProjectEntry } from '../api'
+import { EXAMPLE_PROJECT, PROJECT_ID, artifactDownload, downloadUrl, getFile, listProjectTree, type ProjectEntry } from '../api'
+import { useDirectoryRefresh } from '../useDirectoryRefresh'
 import { useModelViews, type ModelViews } from '../modelViews'
 import type { FileInfo, FileResponse, SysmlElement, SysmlModel } from '../types'
 import { displayName } from '../utils'
@@ -181,13 +182,28 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
   const [tree, setTree] = useState<ProjectEntry[]>()
   const [treeError, setTreeError] = useState('')
   const [showHidden, setShowHidden] = useState(false)
+  const treeRequest = useRef(0)
+  const refreshTree = useCallback(async (signal: AbortSignal) => {
+    const request = ++treeRequest.current
+    try {
+      const entries = await listProjectTree(signal)
+      if (signal.aborted || request !== treeRequest.current) return
+      setTree(current => current?.length === entries.length && current.every((item, index) => {
+        const other = entries[index]
+        return item.name === other.name && item.kind === other.kind && item.skyview === other.skyview
+      }) ? current : entries)
+      setTreeError('')
+    } catch (error) {
+      if (signal.aborted || request !== treeRequest.current) return
+      setTreeError(error instanceof Error ? error.message : String(error))
+    }
+  }, [])
   useEffect(() => {
     const request = new AbortController()
-    listProjectTree(request.signal).then(setTree).catch(error => {
-      if (!request.signal.aborted) setTreeError(error.message)
-    })
+    void refreshTree(request.signal)
     return () => request.abort()
-  }, [files])
+  }, [files, refreshTree])
+  useDirectoryRefresh(refreshTree, !!PROJECT_ID && !EXAMPLE_PROJECT)
   const changedFiles = Object.keys(layoutDrafts ?? {})
   if (sourceDirtyFile) changedFiles.push(sourceDirtyFile)
   const menuRef = useRef<HTMLDivElement>(null)

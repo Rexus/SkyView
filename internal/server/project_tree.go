@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
-	"os"
 	"path"
 	"strings"
 	"unicode/utf8"
@@ -49,7 +48,7 @@ func (s *Server) walkProject(visit fs.WalkDirFunc) error {
 	if s.example != nil {
 		return fs.WalkDir(s.example, ".", visit)
 	}
-	dir, err := os.OpenRoot(s.workspace)
+	dir, err := s.projectDirectory().Open()
 	if err != nil {
 		return err
 	}
@@ -61,7 +60,7 @@ func (s *Server) openProjectFile(name string) (fs.File, error) {
 	if s.example != nil {
 		return s.example.Open(name)
 	}
-	return projects.OpenRegularFile(s.workspace, name)
+	return s.projectDirectory().OpenRegularFile(name)
 }
 
 func (s *Server) readProjectFile(name string, limit int64) ([]byte, error) {

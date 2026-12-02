@@ -3,9 +3,11 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/Rexus/SkyView/examples"
 	"github.com/Rexus/SkyView/internal/projects"
@@ -13,13 +15,18 @@ import (
 )
 
 type localProject struct {
-	root string
-	info projects.Info
+	root   string
+	info   projects.Info
+	folder *projects.Directory
 }
 
 func (s *Server) ConfigureProject(name, root string) error {
 	if !projects.ValidID(name) || len(name) > 84 {
 		return fmt.Errorf("local project name must use 1–84 letters, digits, dashes or underscores")
+	}
+	root, err := expandLocalPath(root)
+	if err != nil {
+		return err
 	}
 	absolute, err := filepath.Abs(root)
 	if err != nil {
@@ -42,7 +49,7 @@ func (s *Server) ConfigureProject(name, root string) error {
 	if _, exists := s.localProjects[id]; exists {
 		return fmt.Errorf("duplicate local project name")
 	}
-	s.localProjects[id] = localProject{absolute, projects.Info{ID: id, Manifest: projects.Manifest{Version: 1, Name: name, Origin: projects.Origin{Kind: "local"}}}}
+	s.localProjects[id] = localProject{root: absolute, info: localProjectInfo(id, name, "", "local")}
 	return nil
 }
 func (s *Server) projectRoot() string { return filepath.Join(s.workspace, "projects") }
@@ -55,8 +62,10 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 	root := ""
 	var info projects.Info
 	var err error
+	var folder *projects.Directory
 	if local, ok := s.localProjects[id]; ok {
 		root, info = local.root, local.info
+		folder = local.folder
 	} else if example, ok := bundledProject(id); ok {
 		child := s.projectServers[id]
 		if child == nil {
@@ -64,8 +73,8 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 			if openErr != nil {
 				return nil, example, openErr
 			}
-			child = &Server{example: content, defaultView: example.DefaultView, recursive: true,
-				native: s.native, standardProfiles: s.standardProfiles}
+			child = &Server{example: content, exampleOwner: s, exampleID: id, defaultView: example.DefaultView, recursive: true,
+				native: s.native, standardProfiles: s.standardProfiles, indexContext: s.indexContext, indexWake: s.indexWake}
 			s.projectServers[id] = child
 		}
 		return child, example, nil
@@ -78,7 +87,11 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 	}
 	child := s.projectServers[id]
 	if child == nil {
-		child = &Server{workspace: root, recursive: true, native: s.native, standardProfiles: s.standardProfiles}
+		child = &Server{workspace: root, recursive: true, native: s.native, standardProfiles: s.standardProfiles,
+			indexContext: s.indexContext, indexWake: s.indexWake, localFolder: folder}
+		if folder != nil {
+			child.localState = s.localProjectState(id)
+		}
 		s.projectServers[id] = child
 	}
 	return child, info, nil
@@ -94,6 +107,9 @@ func (s *Server) registerProjectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects", s.handleCreateProject)
 	mux.HandleFunc("POST /api/projects/upload", s.handleUploadProject)
 	mux.HandleFunc("POST /api/projects/git", s.handleGitProject)
+	mux.HandleFunc("GET /api/local-folders", s.handleLocalFolders)
+	mux.HandleFunc("POST /api/projects/local", s.handleOpenLocalFolder)
+	mux.HandleFunc("GET /api/projects/{project}/git-status", s.handleLocalGitStatus)
 	mux.HandleFunc("GET /api/projects/{project}/export", s.handleExportProject)
 	mux.HandleFunc("GET /api/projects/{project}/tree", s.handleProjectTree)
 	mux.HandleFunc("GET /api/projects/{project}/artifact", s.handleProjectArtifact)
@@ -123,8 +139,8 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err.Error(), nil)
 		return
 	}
-	for _, local := range s.localProjects {
-		list = append(list, local.info)
+	for _, id := range slices.Sorted(maps.Keys(s.localProjects)) {
+		list = append(list, s.localProjects[id].info)
 	}
 	list = append(list, projects.Info{ID: "workspace", Manifest: projects.Manifest{Version: 1, Name: "Workspace files", Origin: projects.Origin{Kind: "legacy"}}})
 	list = append(list, bundledProjects()...)
@@ -133,7 +149,7 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err.Error(), nil)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"projects": list, "workspaces": workspaces})
+	writeJSON(w, 200, map[string]any{"projects": list, "workspaces": workspaces, "localFolders": len(s.localRoots) > 0})
 }
 func (s *Server) publishProject(w http.ResponseWriter, manifest projects.Manifest, files map[string][]byte) {
 	s.catalogMu.Lock()
@@ -157,6 +173,7 @@ func (s *Server) publishProject(w http.ResponseWriter, manifest projects.Manifes
 		return
 	}
 	writeJSON(w, 201, info)
+	s.wakeSourceIndex()
 }
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var request struct {
@@ -261,7 +278,7 @@ func (s *Server) handleExportProject(w http.ResponseWriter, r *http.Request) {
 			data, err = projects.Pack(files)
 		}
 	} else {
-		data, err = projects.Export(project.workspace, info, project.recursive)
+		data, err = project.projectDirectory().Export(info, project.recursive)
 	}
 	if err != nil {
 		writeError(w, 400, err.Error(), nil)

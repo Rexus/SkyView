@@ -8,15 +8,17 @@
 <p>Create, visualize, edit and validate system models in your browser.</p>
 
 [![Check and build](https://img.shields.io/github/actions/workflow/status/Rexus/SkyView/check.yml?branch=main&label=checks&logo=github)](https://github.com/Rexus/SkyView/actions/workflows/check.yml)
+[![Latest release](https://img.shields.io/github/v/release/Rexus/SkyView?label=release&logo=github)](https://github.com/Rexus/SkyView/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0891b2?logo=opensourceinitiative&logoColor=white)](LICENSE)
 [![Go 1.25+](https://img.shields.io/badge/Go-1.25%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![React 19](https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white)](web/package.json)
+[![JDK 21+ for native SysML tools](https://img.shields.io/badge/native%20SysML-JDK%2021%2B-3b6978)](docs/standards.md#run-locally)
 
 **[Quick start](#quick-start) · [Examples](examples/) · [Documentation](#documentation) · [Contribute](#contributing) · [Issues](https://github.com/Rexus/SkyView/issues)**
 
 </div>
 
-SkyView is a browser-based workbench with a Go backend and a React interface.
+SkyView is a browser-based workbench with a Go backend and a React frontend written in TypeScript.
 Explore and edit systems through diagrams, tables, requirements and source code, with models
 stored as plain `.sysml` files.
 
@@ -44,8 +46,8 @@ and an optional runnable scientific simulation.
 - **Grid editing:** edit element names, types, values and documentation; add or remove elements.
 - Review **requirements** in a configurable table, filter for model gaps, and edit Markdown
   documentation. Export the current table as CSV. [Requirements guide](docs/viewer-design.md#review-requirements)
-- **Native validation:** project-wide checks against the pinned official SysML pilot, including unsaved drafts,
-  with source hashes and per-file diagnostics. [Set up the native checker](docs/standards.md#run-locally).
+- **Native validation:** project-wide checks against the pinned SysML 2.0 and KerML 1.0 pilot tooling,
+  including unsaved drafts, with source hashes and per-file diagnostics. [Standards and checker setup](docs/standards.md).
 - **Code editor:** syntax highlighting, [inline diagnostics and suggested fixes](docs/local-development.md#source-validation), and direct access to the model text.
 - **File workflows:** import and download `.sysml` files, undo and redo visual model edits,
   and restore saved model snapshots.
@@ -65,7 +67,7 @@ separately. Reliable preservation of arbitrary SysML models across edits remains
 
 Install Podman and run the [official SkyView image](https://github.com/Rexus/SkyView/pkgs/container/skyview).
 Use the version from the [release you want to install](https://github.com/Rexus/SkyView/releases).
-The published image targets Linux AMD64 and includes the native SysML checker and Java runtime.
+The published Linux AMD64 OCI image includes the pinned native SysML checker and JDK 21.
 
 ```sh
 podman run -d --name skyview \
@@ -79,7 +81,8 @@ drone, inverted pendulum, or starter system. Use **Project actions → Duplicate
 an editable copy in a workspace of your choice.
 The named volume keeps workspaces across container replacement. See the [standalone deployment guide](deployment/docker/)
 for host projects, backups, upgrades, image verification, Docker and Compose.
-Download the [official native binary](deployment/go/README.md#official-native-binaries) for a container-free installation.
+The [official native archives](deployment/go/README.md#official-native-binaries) support Linux and Windows AMD64.
+They include the built web interface. Install JDK 21 or later and run `skyview standards-setup` to enable native checks and source indexing.
 
 For hosted multi-user access, use the [hosted Kubernetes deployment](deployment/caas/).
 Browse [all deployment options](deployment/) or [all example projects](examples/).
@@ -152,6 +155,7 @@ See [build channels](docs/standards.md#build-channels).
 | Arrange and share a diagram | [Custom diagram views](docs/shared-presentation.md) |
 | Understand the checker and language limits | [Standards and validation](docs/standards.md) |
 | Understand the workbench design | [SkyView design language](docs/viewer-design.md) |
+| Measure source-index performance | [Indexing benchmark](docs/local-development.md#source-index-benchmark) |
 | Work on the code | [Contributing](CONTRIBUTING.md) · [Repository map](docs/repository-layout.md) · [Architecture](architecture/README.md) · [HTTP API](docs/api.md) |
 
 ## Language support

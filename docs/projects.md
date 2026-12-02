@@ -6,6 +6,9 @@ Choose a **Workspace** in the header, then choose a **Project** in the left **Pr
 Use **+** beside either selector to add an item and **…** for its settings and other actions.
 The project map follows the selected directory's folder and file paths. Model files and the
 folders that contain them appear first at each level. Supporting files and folders use muted text.
+While the page is visible, SkyView refreshes the project picker and file listings about every ten
+seconds and when you return to the window. New and removed entries appear without replacing the
+open document or discarding edits.
 Dot-prefixed files and SkyView metadata are hidden by default. Choose **Model actions → Show hidden
 files** to see them in their actual folders. Git internals and private workspace state stay outside
 the project map.
@@ -45,6 +48,7 @@ legacy files.
 | --- | --- |
 | Examples workspace | Browse the drone, inverted pendulum and starter system shipped in this build. Use **Project actions → Duplicate project** to create an editable copy in any writable workspace. |
 | New project | Creates a project containing `System.sysml`. |
+| Local folder | On an approved standalone root, opens the original folder and remembers it in the chosen workspace. |
 | Upload ZIP | Imports a directory from a ZIP on your computer. Nested paths, binary assets, model text and view files are retained. |
 | Git snapshot | Imports a public GitHub.com or GitLab.com repository at a branch, tag or commit, optionally selecting a subdirectory. |
 | Export project | Downloads saved models, view files, layouts, supporting assets and a manifest as a ZIP for review or re-import. Save your source draft before exporting. |
@@ -68,15 +72,27 @@ examples automatically. Copies and previously imported projects live in the acco
 can be edited, moved, exported or removed independently. **Add project → Examples** is a shortcut
 to copying an example into the current editable workspace.
 
-Private and self-hosted repositories currently use ZIP upload or an explicitly configured local checkout.
-SkyView does not ask for Git credentials, execute repository scripts, fetch submodules, commit, push or
-pull updates. **Personal accounts and account-bound Git writes belong to a later distributed version.**
-There is no shared server Git identity to accidentally attribute your changes to someone else.
+Private and self-hosted repositories currently use ZIP upload or a local checkout. Use your terminal's
+Git workflow for authentication, cloning, commits and synchronization.
 
 ## Local folders
 
-A local folder is on the **server running SkyView**, not necessarily the computer running your browser.
-The operator exposes chosen directories at startup. From the SkyView repository root:
+A local folder is on the **server running SkyView**. In standalone mode the operator can approve a
+base directory once. Visit SkyView at its loopback address, then choose **Add project → Local folder**.
+Pick a root, browse its subfolders, or enter a relative, absolute or `~/` path inside that root.
+Relative paths start at the selected root. SkyView remembers the folder in the chosen workspace, edits
+its files directly, and keeps drafts, source history and index caches in the server's data directory.
+Portable view and layout files belong to the project. Removing the project from the picker retains its
+files. Hosted mode uses its account workspaces.
+
+```sh
+go run ./cmd/skyview -addr 127.0.0.1:8081 -project-root models="${HOME}/models"
+```
+
+Repeat `-project-root NAME=PATH` to approve more roots. The selected root and its project paths must
+remain available at the same locations on restart. When a root is configured, SkyView requires a
+loopback listener and accepts connections only from the same host. Keep that listener private.
+To expose one named project directly at startup:
 
 ```sh
 go run ./cmd/skyview -addr 127.0.0.1:8081 -project cart=./examples/inverted-pendulum
@@ -85,19 +101,31 @@ go run ./cmd/skyview -addr 127.0.0.1:8081 -project cart=./examples/inverted-pend
 Choose `cart` in the **Default workspace** project selector. Repeat `-project NAME=PATH` for more folders. Names use letters,
 digits, dashes or underscores. This opens the actual directory: saves change its files directly,
 including files in an existing Git checkout. Use **Examples** when you want an independent copy.
-The browser cannot request an arbitrary server filesystem path.
+The picker accepts only paths under approved roots. Symbolic links in folder paths are rejected.
 
-For Docker or Podman, mount the chosen directory and pass its **container** path. Example in a shell
-that supports `$(pwd)` (Linux/macOS/WSL), with an existing `my-project` directory at the repository root:
+For standalone Podman on Linux or WSL, bind-mount the authorized host directory and approve its
+**container** path. Use host networking and an explicit loopback `-addr` so SkyView sees local
+connections directly. Keep the `/data` volume across replacements. The existing `projects` folder is
+mounted read/write for in-place saves.
 
 ```sh
-docker run --rm -p 127.0.0.1:8081:8080 -v skyview-workspace:/data --mount "type=bind,src=$(pwd)/my-project,dst=/projects/cart" skyview:local -project cart=/projects/cart
+podman run --rm --network host --userns=keep-id:uid=65532,gid=65532 \
+  -v skyview-workspace:/data:U -v "$(pwd)/projects:/projects:Z" \
+  skyview:local -addr 127.0.0.1:8081 -project-root host=/projects
 ```
 
-The mounted directory must be writable by the container's UID/GID 65532. On SELinux hosts use a
-suitably labelled bind mount, for example Podman's `-v ./my-project:/projects/cart:Z` for a dedicated
-project directory. The ordinary named-volume command in the [run guide](local-development.md) needs
-no extra mounts for uploads, snapshots or examples.
+With Docker Engine on Linux, also use host networking and grant the container's UID/GID 65532 access
+to the mount. On SELinux systems `:Z` labels a mount for one container. Adding `:ro` lets SkyView
+browse and read the files, and the filesystem rejects saves to the mount. The ordinary named volume
+in the [run guide](local-development.md) suffices for uploads, snapshots and examples.
+
+### Git status for a local checkout
+
+Open the checkout root to see its branch, working-tree changes and the ahead/behind counts against
+the locally recorded upstream under **Projects**. The default container image includes Git.
+For a native install, install Git on the SkyView host. SkyView reads a bounded copy of checkout
+metadata with restricted Git settings. For linked worktrees, included Git configuration or
+external clean filters, check status in the terminal.
 
 ## Directory format
 
@@ -126,6 +154,8 @@ remove that flag, and set `workspaceId` to an existing workspace or omit it for 
 
 A managed ID is its directory name. Display names may repeat. Imported origin metadata is descriptive
 and grants no access to a path, repository or account. A configured local folder needs no manifest.
+To make a managed project visible after copying it into the catalog, copy its files first and
+publish its valid project manifest last. A directory without a manifest stays out of the picker.
 
 Native `.sysml` files own model meaning. [Shared-view sidecars](model-exchange.md) own selections and
 layout. Interactive diagram layouts remain under `.skyview/layouts/`. ZIP exports include layouts and
@@ -161,7 +191,7 @@ The versioned example sources now live under [`examples/`](../examples/) and are
 
 The native [project contract](../architecture/models/ProjectWorkspaces.sysml) defines PW-01–PW-06.
 Its complete source passed the published SysML v2 pilot 2026-04 checker with standard libraries on
-2026-11-29, with no reported model errors or warnings. The implementation map is in the
+2026-12-03, with no reported model errors or warnings. The implementation map is in the
 [architecture guide](../architecture/README.md).
 
 | Contract | Executable evidence |
@@ -173,6 +203,10 @@ Its complete source passed the published SysML v2 pilot 2026-04 checker with sta
 | PW-05: workspace selection and project identity | `TestWorkspaceCatalogPreservesProjectIdentityAndPortability`, `TestCatalogSettingsAndRemoval`, and `web/tests/projects.test.mjs` |
 | PW-06: protected templates, tree and independent copies | `TestBundledWorkspaceTreeAndCopy`, `TestBundledExamplesAreIndependent` |
 
+The standalone local-folder checks cover loopback access, registration persistence and Git status.
+Native AlmaLinux and rootless Podman both opened an approved checkout, saved a model change in place
+and reported the edit without modifying the checkout index.
+
 The current browser check opened the bundled pendulum, followed links across model files and into
 its simulation, and duplicated it into an editable workspace. Earlier browser checks also exported
 and uploaded a project ZIP and imported the public SkyView GitHub
@@ -182,7 +216,7 @@ also exercised unsaved-draft switch cancellation, inline lint hover/jump/correct
 revert, and the saved-project download button. The Docker image was built
 with Go 1.24 and checked for all three bundled examples, a configured bind-mounted folder, ZIP export
 and project survival after container removal/recreation with the same named volume. Disposable test
-containers and their volume were removed. Podman was not installed for a separate runtime check. GitLab protocol behavior
+containers and their volume were removed. GitLab protocol behavior
 is covered by controlled HTTP tests; a live GitLab import has not been checked. These checks establish
 project storage and supported UI behavior. For hosted account checks, see the [deployment design](../architecture/README.md#deployment).
 

@@ -8,9 +8,43 @@ import (
 	"path"
 )
 
+// Directory retains the boundary of an approved root when opening a project below it.
+type Directory struct {
+	Path  string
+	Root  *os.Root
+	Child string
+}
+
+func (d Directory) Open() (*os.Root, error) {
+	if d.Root == nil {
+		return os.OpenRoot(d.Path)
+	}
+	if d.Child == "." {
+		return d.Root.OpenRoot(".")
+	}
+	info, err := statPath(d.Root, d.Child)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := d.Root.OpenRoot(d.Child)
+	if err != nil {
+		return nil, err
+	}
+	current, err := opened.Stat(".")
+	if err != nil || !os.SameFile(info, current) {
+		opened.Close()
+		return nil, fmt.Errorf("project folder changed while opening it")
+	}
+	return opened, nil
+}
+
 // OpenDirectory opens a directory relative to an existing project root.
 func OpenDirectory(root, name string) (*os.Root, error) {
-	dir, err := os.OpenRoot(root)
+	return (Directory{Path: root}).OpenDirectory(name)
+}
+
+func (d Directory) OpenDirectory(name string) (*os.Root, error) {
+	dir, err := d.Open()
 	if err != nil || name == "." {
 		return dir, err
 	}
@@ -23,7 +57,11 @@ func OpenDirectory(root, name string) (*os.Root, error) {
 
 // Stat checks a relative path without following symbolic links.
 func Stat(root, name string) (os.FileInfo, error) {
-	dir, err := os.OpenRoot(root)
+	return (Directory{Path: root}).Stat(name)
+}
+
+func (d Directory) Stat(name string) (os.FileInfo, error) {
+	dir, err := d.Open()
 	if err != nil {
 		return nil, err
 	}
@@ -34,10 +72,14 @@ func Stat(root, name string) (os.FileInfo, error) {
 // MetadataPath keeps an existing file at its real path. New files use the
 // preferred path, and lookup errors never fall back to a different file.
 func MetadataPath(root, preferred, legacy string) (string, error) {
-	if _, err := Stat(root, preferred); !os.IsNotExist(err) {
+	return (Directory{Path: root}).MetadataPath(preferred, legacy)
+}
+
+func (d Directory) MetadataPath(preferred, legacy string) (string, error) {
+	if _, err := d.Stat(preferred); !os.IsNotExist(err) {
 		return preferred, err
 	}
-	if _, err := Stat(root, legacy); !os.IsNotExist(err) {
+	if _, err := d.Stat(legacy); !os.IsNotExist(err) {
 		return legacy, err
 	}
 	return preferred, nil
@@ -45,7 +87,11 @@ func MetadataPath(root, preferred, legacy string) (string, error) {
 
 // ReadFile reads a regular project file with a byte limit.
 func ReadFile(root, name string, limit int64) ([]byte, error) {
-	file, err := OpenRegularFile(root, name)
+	return (Directory{Path: root}).ReadFile(name, limit)
+}
+
+func (d Directory) ReadFile(name string, limit int64) ([]byte, error) {
+	file, err := d.OpenRegularFile(name)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +106,11 @@ func ReadFile(root, name string, limit int64) ([]byte, error) {
 // WriteFile atomically replaces a regular file. The temporary file and the
 // publication share a directory handle, even if a path changes concurrently.
 func WriteFile(root, name string, data []byte, mode, directoryMode os.FileMode) error {
-	dir, err := os.OpenRoot(root)
+	return (Directory{Path: root}).WriteFile(name, data, mode, directoryMode)
+}
+
+func (d Directory) WriteFile(name string, data []byte, mode, directoryMode os.FileMode) error {
+	dir, err := d.Open()
 	if err != nil {
 		return err
 	}
@@ -119,7 +169,11 @@ func checkWritablePath(dir *os.Root, name string) error {
 
 // RemoveFile removes a checked project path. Tree removal is used for history.
 func RemoveFile(root, name string, tree bool) error {
-	dir, err := os.OpenRoot(root)
+	return (Directory{Path: root}).RemoveFile(name, tree)
+}
+
+func (d Directory) RemoveFile(name string, tree bool) error {
+	dir, err := d.Open()
 	if err != nil {
 		return err
 	}

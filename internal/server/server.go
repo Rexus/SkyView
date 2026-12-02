@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -32,13 +33,24 @@ type Server struct {
 	catalogMu        sync.Mutex
 	projectServers   map[string]*Server
 	localProjects    map[string]localProject
+	localRoots       map[string]projects.Directory
+	localFolder      *projects.Directory
+	localStateRoot   *os.Root
+	localState       *projects.Directory
+	localRecords     map[string]localFolderRecord
 	recursive        bool
 	example          fs.FS
+	exampleOwner     *Server
+	exampleID        string
 	defaultView      *projects.DefaultView
 	projection       projectProjection
 	native           *standards.Runner
 	standardProfiles map[string]*standards.Runner
 	sourceIndexMu    sync.Mutex
+	indexContext     context.Context
+	indexWake        chan struct{}
+	indexJobsMu      sync.Mutex
+	indexJobs        map[sourceIndexKey]*projectSourceIndexJob
 	renamePreview    *sourceRename
 }
 
@@ -62,6 +74,9 @@ func newServer(workspace string, native *standards.Runner) *Server {
 
 // Handler returns the application's HTTP handler.
 func (s *Server) Handler() http.Handler {
+	if len(s.localRoots) != 0 {
+		return localOnly(s.handler(false, "single-user", "local"))
+	}
 	return s.handler(true, "single-user", "local")
 }
 
