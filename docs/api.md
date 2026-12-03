@@ -36,6 +36,7 @@ Local Go and local containers run in single-user mode. With the [hosted deployme
 all application routes use HTTP Basic authentication over HTTPS. The account owns its workspace and
 project routes, including the legacy aliases. `/api/health` remains available to probes without credentials
 and returns only service status.
+Hosted requests receive `429` with `Retry-After` when the password verification queue is full.
 
 `/api/about` responds with `{build, mode, account}` and uses `Cache-Control: no-store`. The account
 is `local` in single-user mode and the authenticated username in hosted mode. `build` is the

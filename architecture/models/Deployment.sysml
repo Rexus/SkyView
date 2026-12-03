@@ -13,6 +13,8 @@ package Deployment {
     part def HostedRuntime {
         doc /* The Kubernetes ingress terminates TLS. The application reads account credentials
             from a deployment secret and serves each account through its own workspace catalog.
+            Each account has a separately salted password verifier. A bounded verification queue
+            limits the password checking work admitted by the service.
             The initial root account adopts the pre-existing persistent workspace.
             Account configuration is administered by the deployment operator. One replica owns
             the filesystem state. Personal Git write credentials and collaborative project
