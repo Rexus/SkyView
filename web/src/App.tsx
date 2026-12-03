@@ -531,6 +531,7 @@ export default function App() {
     try {
       await retryProjectSourceIndex()
       await refreshFiles()
+      pushToast('info', 'Source index check queued.')
     } catch (error) {
       pushToast('error', error instanceof Error ? error.message : String(error))
     }
@@ -1570,6 +1571,7 @@ export default function App() {
             paletteError ? <p className="panel-help" role="alert">{paletteError}</p> :
               PROJECT_ID ? <p className="panel-help">Loading project colours…</p> : null}
           projectBar={<ProjectBar ref={projectSettings} sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost}
+            onCheckSourceIndex={PROJECT_ID ? retryIndex : undefined}
             onValidateProject={file ? () => setModal({ type: 'project-validation', name: file.name }) : undefined}
             projectStandards={<ProjectStandards projectId={PROJECT_ID} sourceBusy={EXAMPLE_PROJECT || sourceDirty || saving} onIdentity={setStandards} onUpdates={setStandardsUpdates}
               onSwitch={() => { setReferenceDocument(undefined); setReferenceSelection(undefined) }} />} />}

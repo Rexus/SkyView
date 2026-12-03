@@ -17,15 +17,18 @@ package StandardsValidation {
     }
     part def ProjectSnapshot {
         doc /* Collect bounded UTF-8 SysML/KerML sources within one project, with a draft overlay
-            when checking an unsaved browser document. Do not combine independent projects. */
+            when checking an unsaved browser document. Do not combine independent projects.
+            Filesystem notices queue saved snapshots. Periodic scans reconcile missing notices. */
     }
     part def OfficialChecker {
         doc /* Run the pinned pilot with official release libraries in an isolated Java process.
             Parse and index all project files before validating. No model behavior execution.
             Time out, cancel and bound concurrent processes; failures never become a clean result.
-            Prepare saved-file indexes in the background and share a native parse across files
-            in each batch. Reuse indexes for the matching project, source snapshot and verified
-            toolchain. Reuse bounded on-disk indexes after refresh or service restart.
+            Prepare saved-file indexes in the background for registered projects. The official pilot
+            establishes a project-wide name catalogue. Changed resources, affected lookups and their
+            dependent resources regenerate semantic fragments. Unaffected fragments are reused from
+            a bounded on-disk index. Reassemble the project's references for the chosen file. Verify
+            the source snapshot and selected toolchain before publishing new native results.
             Keep draft indexes transient. An editor may stop waiting while a saved-file run continues. */
     }
     part def StandardsCatalogue {

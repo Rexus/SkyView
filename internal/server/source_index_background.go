@@ -16,19 +16,28 @@ import (
 const sourceIndexRescan = 15 * time.Second
 
 type projectIndexProgress struct {
-	State     string `json:"state"`
-	Completed int    `json:"completed"`
-	Total     int    `json:"total"`
+	State          string `json:"state"`
+	Completed      int    `json:"completed"`
+	Total          int    `json:"total"`
+	NativeRuns     uint64 `json:"nativeRuns"`
+	IndexedFiles   uint64 `json:"indexedFiles"`
+	WatchEvents    uint64 `json:"watchEvents"`
+	Watching       bool   `json:"watching"`
+	InventoryCount int    `json:"inventoryCount"`
+	InventoryState string `json:"inventoryState,omitempty"`
 }
 
 type sourceIndexPreparation struct {
-	key       sourceIndexKey
-	completed int
-	ready     bool
+	key           sourceIndexKey
+	generation    uint64
+	inventoriedAt time.Time
+	completed     int
+	ready         bool
+	watcher       sourceIndexWatcher
 }
 
 func (s *Server) setIndexProgress(state string, completed, total int) {
-	next := projectIndexProgress{state, completed, total}
+	next := projectIndexProgress{State: state, Completed: completed, Total: total}
 	if previous := s.indexProgress.Load(); previous == nil || *previous != next {
 		s.indexProgress.Store(&next)
 	}
@@ -39,13 +48,20 @@ func (s *Server) handleRetrySourceIndex(w http.ResponseWriter, _ *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "Background indexing is unavailable.", nil)
 		return
 	}
+	s.indexJobsMu.Lock()
 	status := s.indexProgress.Load()
-	if status != nil && status.State == "unavailable" {
-		queued := projectIndexProgress{State: "queued", Total: status.Total}
-		if s.indexProgress.CompareAndSwap(status, &queued) {
-			s.wakeSourceIndex()
+	if status == nil || (status.State != "queued" && status.State != "preparing") {
+		total := 0
+		if status != nil {
+			total = status.Total
 		}
+		s.supersedeIndexJobs()
+		editorIndexes.forgetProject(s)
+		forgetSourceGraph(s)
+		s.setIndexProgress("queued", 0, total)
+		s.wakeSourceIndex()
 	}
+	s.indexJobsMu.Unlock()
 	w.WriteHeader(http.StatusAccepted)
 }
 
@@ -70,23 +86,52 @@ func (s *Server) wakeSourceIndex() {
 	}
 }
 
+func (s *Server) noticeWatchedSourceChange(semantic bool) {
+	s.indexWatchEvents.Add(1)
+	s.indexInventoryDirty.Store(true)
+	if semantic {
+		if revision := s.indexSource.Load(); revision != nil {
+			files, err := s.nativeSnapshot("", nil)
+			if err != nil {
+				s.invalidateSourceIndex()
+				return
+			}
+			normalizeEditorSources(files)
+			snapshot := sourceIndexSnapshot(files)
+			if hex.EncodeToString(snapshot[:]) != *revision && revision == s.indexSource.Load() {
+				s.invalidateSourceIndex()
+				return
+			}
+		}
+	}
+	s.wakeSourceIndex()
+}
+
 // A committed edit supersedes any queued or running work for the old snapshot.
 func (s *Server) invalidateSourceIndex() {
 	s.indexJobsMu.Lock()
+	defer s.indexJobsMu.Unlock()
+	s.supersedeIndexJobs()
+	if s.indexWake != nil {
+		s.setIndexProgress("stale", 0, 0)
+		s.indexSource.Store(nil)
+		s.wakeSourceIndex()
+	}
+}
+
+func (s *Server) supersedeIndexJobs() {
 	s.indexGeneration.Add(1)
 	for key, job := range s.indexJobs {
 		job.cancel()
 		delete(s.indexJobs, key)
 	}
-	s.indexJobsMu.Unlock()
-	if s.indexWake != nil {
-		s.indexSource.Store(nil)
-		s.setIndexProgress("stale", 0, 0)
-		s.wakeSourceIndex()
-	}
 }
 
 func runSourceIndexing(ctx context.Context, wake <-chan struct{}, apps []*Server) {
+	watcher := newSourceIndexWatcher(ctx)
+	if watcher != nil {
+		defer watcher.close()
+	}
 	preparations := make(map[*Server]sourceIndexPreparation)
 	ticker := time.NewTicker(sourceIndexRescan)
 	defer ticker.Stop()
@@ -104,7 +149,8 @@ func runSourceIndexing(ctx context.Context, wake <-chan struct{}, apps []*Server
 				}
 				seen[project] = true
 				last := preparations[project]
-				if last.ready && project.example != nil {
+				last.watcher = watcher
+				if last.ready && project.example != nil && last.generation == project.indexGeneration.Load() {
 					continue // Bundled sources cannot change while the server is running.
 				}
 				next, more := project.prepareSourceIndex(ctx, last)
@@ -112,7 +158,15 @@ func runSourceIndexing(ctx context.Context, wake <-chan struct{}, apps []*Server
 				pending = pending || more
 			}
 		}
-		maps.DeleteFunc(preparations, func(project *Server, _ sourceIndexPreparation) bool { return !seen[project] })
+		maps.DeleteFunc(preparations, func(project *Server, _ sourceIndexPreparation) bool {
+			if seen[project] {
+				return false
+			}
+			if watcher != nil {
+				watcher.sync(project, nil)
+			}
+			return true
+		})
 		var nextRound <-chan time.Time
 		if pending {
 			// Give interactive checks and edits a chance to use the native runner
@@ -124,6 +178,10 @@ func runSourceIndexing(ctx context.Context, wake <-chan struct{}, apps []*Server
 			return
 		case <-wake:
 		case <-ticker.C:
+			for project, last := range preparations {
+				last.inventoriedAt = time.Time{}
+				preparations[project] = last
+			}
 		case <-nextRound:
 		}
 	}
@@ -146,6 +204,20 @@ func (s *Server) sourceIndexProjects() []string {
 
 func (s *Server) prepareSourceIndex(ctx context.Context, last sourceIndexPreparation) (sourceIndexPreparation, bool) {
 	generation := s.indexGeneration.Load()
+	reconcile := s.indexInventoryDirty.Swap(false) || last.generation != generation || time.Since(last.inventoriedAt) >= sourceIndexRescan
+	if last.ready && !reconcile {
+		return last, false
+	}
+	if reconcile {
+		inventory := s.scanSourceIndexInventory(ctx)
+		if ctx.Err() == nil && generation == s.indexGeneration.Load() {
+			s.indexInventory.Store(&inventory)
+			if last.watcher != nil && s.example == nil {
+				last.watcher.sync(s, inventory.directories)
+			}
+		}
+		last.inventoriedAt = time.Now()
+	}
 	files, err := s.nativeSnapshot("", nil)
 	if ctx.Err() != nil || generation != s.indexGeneration.Load() {
 		return sourceIndexPreparation{}, false
@@ -153,33 +225,54 @@ func (s *Server) prepareSourceIndex(ctx context.Context, last sourceIndexPrepara
 	if errors.Is(err, standards.ErrEmptySnapshot) {
 		s.indexSource.Store(nil)
 		s.setIndexProgress("ready", 0, 0)
-		return sourceIndexPreparation{key: sourceIndexKey{project: s}, ready: true}, false
+		return sourceIndexPreparation{key: sourceIndexKey{project: s}, generation: generation, inventoriedAt: last.inventoriedAt, ready: true}, false
 	}
 	if err != nil {
 		s.indexSource.Store(nil)
 		s.setIndexProgress("unavailable", 0, 0)
-		return sourceIndexPreparation{}, false
+		return sourceIndexPreparation{generation: generation, inventoriedAt: last.inventoriedAt}, false
 	}
 	total := len(files)
 	normalizeEditorSources(files)
 	snapshot := sourceIndexSnapshot(files)
 	revision := hex.EncodeToString(snapshot[:])
 	if previous := s.indexSource.Load(); previous == nil || *previous != revision {
+		s.setIndexProgress("stale", 0, total)
 		s.indexSource.Store(&revision)
 	}
 	runner, err := s.projectRunner()
 	if err != nil {
 		s.setIndexProgress("unavailable", 0, total)
-		return sourceIndexPreparation{}, false
+		return sourceIndexPreparation{generation: generation, inventoriedAt: last.inventoriedAt}, false
 	}
 	key := sourceIndexKey{project: s, runner: runner, snapshot: snapshot}
-	if key != last.key {
+	if key != last.key || last.generation != generation {
 		s.cancelObsoleteSourceIndexes(key)
-		last = sourceIndexPreparation{key: key}
+		last = sourceIndexPreparation{key: key, generation: generation, inventoriedAt: last.inventoriedAt, watcher: last.watcher}
 	}
 	if last.ready {
 		s.setIndexProgress("ready", total, total)
 		return last, false
+	}
+	if last.completed == 0 {
+		s.setIndexProgress("preparing", 0, total)
+		if _, err := s.savedProjectGraph(ctx, key, files, true); !errors.Is(err, standards.ErrSourceDeltaLimit) {
+			if ctx.Err() != nil || generation != s.indexGeneration.Load() {
+				return sourceIndexPreparation{}, false
+			}
+			if err != nil {
+				queued := errors.Is(err, standards.ErrBusy) || errors.Is(err, context.Canceled) || errors.Is(err, errSourceIndexChanged)
+				if queued {
+					s.setIndexProgress("queued", 0, total)
+				} else {
+					s.setIndexProgress("unavailable", 0, total)
+				}
+				return last, queued
+			}
+			last.ready, last.completed = true, total
+			s.setIndexProgress("ready", total, total)
+			return last, false
+		}
 	}
 	names := slices.Sorted(maps.Keys(files))
 	nextBatch := (last.completed/standards.SourceIndexBatchSize + 1) * standards.SourceIndexBatchSize
@@ -191,12 +284,12 @@ func (s *Server) prepareSourceIndex(ctx context.Context, last sourceIndexPrepara
 		s.setIndexProgress("preparing", i, total)
 		fileKey := key
 		fileKey.file = names[i]
-		if _, err := s.savedProjectSource(ctx, fileKey, files, names, true); err != nil {
+		if _, err := s.savedProjectBatch(ctx, fileKey, files, names, true); err != nil {
 			if ctx.Err() != nil || generation != s.indexGeneration.Load() {
 				return sourceIndexPreparation{}, false
 			}
 			state := "unavailable"
-			if errors.Is(err, standards.ErrBusy) || errors.Is(err, context.Canceled) {
+			if errors.Is(err, standards.ErrBusy) || errors.Is(err, context.Canceled) || errors.Is(err, errSourceIndexChanged) {
 				state = "queued"
 			}
 			s.setIndexProgress(state, i, total)

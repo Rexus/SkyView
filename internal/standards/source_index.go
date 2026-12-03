@@ -60,7 +60,7 @@ type SourceIndex struct {
 	ReferencesIncomplete bool           `json:"referencesIncomplete"`
 }
 
-const SourceIndexBatchSize = 8
+const SourceIndexBatchSize = 32
 
 // IndexSources builds editor indexes in one native session. Large responses may
 // return a prefix of names so callers can request the remaining files separately.
@@ -88,17 +88,33 @@ func (r *Runner) indexSources(ctx context.Context, files map[string]string, name
 	if err != nil {
 		return nil, err
 	}
-	var response map[string]json.RawMessage
-	if err := json.Unmarshal(data, &response); err != nil || response == nil {
+	var response struct {
+		Common SourceIndex `json:"common"`
+		Files  map[string]struct {
+			Symbols   []SourceSymbol `json:"symbols"`
+			Scopes    []SourceScope  `json:"scopes"`
+			Truncated bool           `json:"truncated"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal(data, &response); err != nil || response.Files == nil {
 		return nil, fmt.Errorf("incomplete native source index batch")
 	}
-	indexes := make(map[string]SourceIndex, len(response))
+	if len(response.Files) > 0 && (response.Common.Sites == nil || response.Common.Symbols == nil) {
+		return nil, fmt.Errorf("missing shared native source index")
+	}
+	indexes := make(map[string]SourceIndex, len(response.Files))
 	for _, name := range names {
-		if payload, ok := response[name]; ok {
-			index, err := decodeSourceIndex(payload)
-			if err != nil {
-				return nil, err
+		if file, ok := response.Files[name]; ok {
+			if file.Scopes == nil || file.Symbols == nil {
+				return nil, fmt.Errorf("missing native index for %s", name)
 			}
+			index := response.Common
+			index.Symbols = slices.Concat(index.Symbols, file.Symbols)
+			if index.Symbols == nil {
+				index.Symbols = []SourceSymbol{}
+			}
+			index.Scopes = file.Scopes
+			index.Truncated = index.Truncated || file.Truncated
 			indexes[name] = index
 		}
 	}

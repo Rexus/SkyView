@@ -4,6 +4,7 @@
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import gzip
 import hashlib
 import json
 import os
@@ -19,6 +20,11 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import ProxyHandler, Request, build_opener
+
+try:
+    import resource
+except ImportError:
+    resource = None
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -119,14 +125,41 @@ def cache_records(project):
             for pattern in ("*.json", "*.json.gz") for path in directory.glob(pattern)}
 
 
+def index_manifest(project):
+    path = project / ".skyview/cache/source-index/incremental.json.gz"
+    if not path.is_file():
+        return None
+    with gzip.open(path, "rt", encoding="utf-8") as source:
+        return json.load(source)["index"]
+
+
 def wait_for_background(project, previous, count, started=None):
     if started is None:
         started = time.monotonic()
     while time.monotonic() - started < 120:
-        if len(cache_records(project).keys() - previous.keys()) >= count:
+        current = cache_records(project)
+        manifest = index_manifest(project)
+        if manifest is not None:
+            if current.get("incremental.json.gz") != previous.get("incremental.json.gz") and len(manifest["files"]) == count:
+                return round((time.monotonic() - started) * 1000, 3)
+        elif len(current.keys() - previous.keys()) >= count:
             return round((time.monotonic() - started) * 1000, 3)
         time.sleep(0.05)
     raise RuntimeError("The server did not prepare the changed snapshot in the background")
+
+
+def index_status(base, project_url=PROJECT):
+    return json.loads(request(base, project_url + "/files")).get("sourceIndex", {})
+
+
+def wait_for_index_status(base, complete, project_url=PROJECT, timeout=120):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = index_status(base, project_url)
+        if status.get("state") == "ready" and status.get("completed") == complete:
+            return status
+        time.sleep(0.1)
+    raise RuntimeError(f"Background status did not become ready for {project_url}")
 
 
 def verify_external_changes(base, rows, project, active, source, count):
@@ -178,26 +211,80 @@ def verify_large_project(binary):
         for name, body in sources.items():
             (project / name).write_text(body, encoding="utf-8")
         (secondary / "Independent.sysml").write_text("package Independent;\n", encoding="utf-8")
+        (project / "README.md").write_text("Supporting project documentation.\n", encoding="utf-8")
+        (project / ".env").write_text("DUMMY_TEST_VALUE=excluded\n", encoding="utf-8")
         rows = {}
+        usage_before = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
         started = time.monotonic()
         with serve(binary, project, workspace, secondary) as base:
             rows["inactive_ready_ms"] = wait_for_background(secondary, {}, 1, started)
             rows["background_ready_ms"] = wait_for_background(project, {}, len(sources), started)
+            ready = wait_for_index_status(base, len(sources))
+            rows["cold_native_runs"] = ready["nativeRuns"]
+            rows["cold_indexed_files"] = ready["indexedFiles"]
+            inventory = json.loads(request(base, PROJECT + "/source-index/inventory"))
+            paths = {entry["name"]: entry["kind"] for entry in inventory["files"]}
+            if inventory["state"] != "ready" or paths.get("README.md") != "supporting" or ".env" in paths:
+                raise RuntimeError("The background project inventory has the wrong scope")
             records = cache_records(project)
             name, content = next(reversed(sources.items()))
+            document = json.loads(request(base, file_path(name)))
+            request(base, file_path(name) + "/diagram/nodes", headers={"If-Match": document["revision"]})
             measure(base, rows, "open_last_file", name, content)
             measure(base, rows, "open_first_file", next(iter(sources)), next(iter(sources.values())))
-            if cache_records(project) != records:
+            if cache_records(project) != records or index_status(base)["nativeRuns"] != ready["nativeRuns"]:
                 raise RuntimeError("Opening prewarmed files rebuilt the large-project index")
+            rows["navigation_native_runs"] = 0
+            measure(base, rows, "draft_edit", name, content.replace("Example", "DraftExample"), "DraftExample")
+            draft = index_status(base)
+            rows["draft_indexed_files"] = draft["indexedFiles"] - ready["indexedFiles"]
+            if rows["draft_indexed_files"] != 1 or cache_records(project) != records:
+                raise RuntimeError("Draft indexing rebuilt an unrelated file or changed the saved cache")
+            created = json.loads(request(base, "/api/projects", "POST", {"name": "Background index test"}))
+            created_at = time.monotonic()
+            wait_for_index_status(base, 1, f"/api/projects/{created['id']}")
+            rows["new_project_ready_ms"] = round((time.monotonic() - created_at) * 1000, 3)
         started = time.monotonic()
         with serve(binary, project, workspace, secondary) as base:
+            ready = wait_for_index_status(base, len(sources))
+            rows["warm_native_runs"] = ready["nativeRuns"]
+            rows["warm_indexed_files"] = ready["indexedFiles"]
             measure(base, rows, "restart_last_file", name, content)
             rows["warm_start_and_open_ms"] = round((time.monotonic() - started) * 1000, 3)
-            if cache_records(project) != records:
+            if cache_records(project) != records or ready["nativeRuns"] != 0:
                 raise RuntimeError("Warm startup rebuilt the large-project index")
+            manifest = index_manifest(project)
+            cache = project / ".skyview/cache/source-index"
+            record = cache / (manifest["files"][name]["chunk"] + ".chunk.gz")
+            record.write_bytes(b"corrupt disposable benchmark cache")
+            recheck_at = time.monotonic()
+            request(base, PROJECT + "/source-index/retry", "POST")
+            recovered = wait_for_index_status(base, len(sources))
+            if recovered["nativeRuns"] == 0 or record.read_bytes() == b"corrupt disposable benchmark cache":
+                raise RuntimeError("Manual recheck did not repair the cache")
+            rows["cache_recovery_ms"] = round((time.monotonic() - recheck_at) * 1000, 3)
+            rows["cache_recovery_indexed_files"] = recovered["indexedFiles"] - ready["indexedFiles"]
+            if rows["cache_recovery_indexed_files"] != 1:
+                raise RuntimeError("Index repair regenerated an unrelated file")
+
+            replacement = project / ".editor-replacement"
+            replacement.write_text(content.replace("Example", "Revised"), encoding="utf-8")
+            repaired_records = cache_records(project)
+            edited_at = time.monotonic()
+            replacement.replace(project / name)
+            rows["incremental_edit_ms"] = wait_for_background(project, repaired_records, len(sources), edited_at)
+            edited = wait_for_index_status(base, len(sources))
+            rows["incremental_indexed_files"] = edited["indexedFiles"] - recovered["indexedFiles"]
+            rows["edit_watch_events"] = edited["watchEvents"] - recovered["watchEvents"]
+            if rows["incremental_indexed_files"] != 1:
+                raise RuntimeError("An independent edit regenerated an unrelated file")
         rows["files"] = len(sources)
-        rows["cache_bytes"] = sum((project / ".skyview/cache/source-index" / record).stat().st_size
-                                  for record in records)
+        cache = project / ".skyview/cache/source-index"
+        rows["cache_bytes"] = sum(path.stat().st_size for path in cache.glob("*.gz"))
+        if usage_before and resource:
+            usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+            rows["child_cpu_seconds"] = round(usage.ru_utime + usage.ru_stime - usage_before.ru_utime - usage_before.ru_stime, 3)
+            rows["child_peak_rss_kib"] = usage.ru_maxrss // 1024 if sys.platform == "darwin" else usage.ru_maxrss
         return rows
 
 
@@ -229,7 +316,9 @@ def benchmark(binary, fixture, verify_background):
                 if measure(base, rows, "return_to_file", active, source) != cold:
                     raise RuntimeError("Returning to the original file changed its index")
             records = cache_records(project)
-            if len(records) < (2 if alternate else 1):
+            manifest = index_manifest(project)
+            cached_files = len(manifest["files"]) if manifest else len(records)
+            if cached_files < (2 if alternate else 1):
                 raise RuntimeError("Expected a persisted index for each saved file that was opened")
             draft = source + "\npackage IndexBenchmarkDraft { part def DraftMarker; }\n"
             measure(base, rows, "draft_edit", active, draft, "DraftMarker")
@@ -242,7 +331,7 @@ def benchmark(binary, fixture, verify_background):
             edited = source + "\npackage IndexBenchmarkSaved { part def SavedMarker; }\n"
             request(base, file_path(active), "PUT", {"content": edited}, {"If-Match": saved["revision"]})
             measure(base, rows, "saved_edit", active, edited, "SavedMarker")
-            if len(cache_records(project)) <= len(records):
+            if cache_records(project) == records:
                 raise RuntimeError("The saved edit did not create an index for its new snapshot")
         if verify_background:
             # Start without persisted records and wait for every model index before

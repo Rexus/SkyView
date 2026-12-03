@@ -41,7 +41,16 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		response["sourceRevision"] = *revision
 	}
 	if progress := s.indexProgress.Load(); progress != nil {
-		response["sourceIndex"] = progress
+		status := *progress
+		status.NativeRuns = s.indexRuns.Load()
+		status.IndexedFiles = s.indexFiles.Load()
+		status.WatchEvents = s.indexWatchEvents.Load()
+		status.Watching = s.indexWatchActive.Load()
+		if inventory := s.indexInventory.Load(); inventory != nil {
+			status.InventoryState = inventory.State
+			status.InventoryCount = len(inventory.Files)
+		}
+		response["sourceIndex"] = status
 	}
 	if s.defaultView != nil {
 		response["defaultView"] = s.defaultView

@@ -181,20 +181,35 @@ It returns one numeric or Boolean value. Time simulation is a separate engineeri
 Messages underline UTF-8 source ranges mapped into the editor's UTF-16 positions. Other-file messages
 retain their project-relative path. Editing, reverting or changing documents invalidates old results.
 The server prepares saved source indexes in the background at startup and when projects are added or
-saved. It also checks for external source changes periodically. Files in the same batch share the
-project parse in one isolated Java run. If you open Code before the batch is ready, it can join that
-run. Code refreshes its references when it sees a new project source revision, including changes in
-other files. The run can continue after you switch files. Only an index for the matching project, full source
-snapshot, file, verified bundle and index implementation is reused.
+saved. If you open Code before the index is ready, it can join that run. Code refreshes its
+references when the project source revision changes, including changes in other files. The run
+can continue after you switch files. The index is scoped to the project, verified standards
+bundle and index implementation.
 
-Projects keep up to 32 file indexes and 64 MiB in `.skyview/cache/source-index/` across server
-restarts. Bundled examples keep these records in the account's workspace cache. On larger projects
-the server prepares the first 32 source files by path and builds indexes for the others on demand.
-Caches are excluded from project imports and exports. Missing or damaged entries are rebuilt when
-requested. Draft indexes stay in bounded memory, and superseded draft requests are cancelled.
-The checker limits concurrency to
-one native run per application, with a 120-second
-deadline and 1 GB Java heap. Projects are bounded to 1,000 files, 32 MB total and 16 MB per file. No model
+SkyView prepares all eligible SysML and KerML files, including in inactive projects, and reads
+supporting files for inventory metadata only. The inventory excludes dot-prefixed entries,
+`node_modules`, `bin`, `__pycache__`, common private-key extensions and symbolic links. The project
+map follows its own visibility rules. Inventory scans report when the 4,000-file limit is reached.
+Internal writes queue a refresh. On Linux, filesystem notifications from project directories
+detect external edits, saves that replace a file, renames and deletions. A 15-second scan
+reconciles missed notifications and covers other platforms and mounted filesystems.
+
+Each project keeps up to 4,000 compressed cache records and 64 MiB in `.skyview/cache/source-index/`
+across restarts. The cache stores a verified manifest and per-file records by content hash.
+The native checker loads the project snapshot for name resolution. It regenerates reference and
+scope records for changed files, their semantic dependants and lookups affected by changes to
+exported names. Unchanged records are reused. If syntax errors or incomplete dependencies make
+the affected set uncertain, the checker recomputes all records. Projects that exceed the
+incremental cache limits use the bounded batch path. SkyView discards newly computed results if
+the saved inputs change during the run. Bundled examples keep records in each account's workspace
+cache. Project imports and exports exclude caches.
+Use **Project actions → Check source index** to recheck the saved inputs and repair missing or damaged
+records. Drafts reuse the saved dependency graph when available and keep their own results in
+bounded memory. Superseded draft requests are cancelled.
+
+The checker runs one native job per application, with a 120-second deadline and a 1 GB Java heap.
+Interactive work gets priority and a waiting background job can claim a later slot. Projects are
+bounded to 1,000 source files, 32 MB total and 16 MB per file. No model
 simulation runs. Large projects can exceed these bounds and report unavailable. The CLI accepts
 `-timeout` for larger batch checks; the repository/CI gate uses five minutes per project because the
 official Annex A vehicle example can exceed the interactive deadline. Timeouts remain failed attempts.

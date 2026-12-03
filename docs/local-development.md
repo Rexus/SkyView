@@ -51,15 +51,13 @@ The **Indexing references…** notice above the editor appears when preparing li
 Under **Validation**, enable **Wait for reference index** to show Code or Split after links are
 ready. Choose **Open Code now** to keep working while the index runs. Switching away from Code
 keeps an in-progress saved-file index available when you return. Saved project indexes survive
-page refreshes and app restarts. SkyView rebuilds an index when the source snapshot, standards
-bundle or index format changes. Unsaved drafts are indexed in memory.
+page refreshes and app restarts. After an edit, only changed files and affected dependants
+normally need fresh index records. A new standards bundle or index format starts a fresh
+index. Unsaved drafts are indexed in memory.
 
-The server prepares saved `.sysml` and `.kerml` indexes in the background when a project is
-registered or saved, and periodically reconciles external changes. Other project files appear
-in the project tree. Hidden directories, `node_modules` and `bin` are excluded from semantic scans.
-Saved indexes are keyed to the whole model snapshot so that a change in one file invalidates
-references in its dependants. The background pass prepares every supported model file within
-the native project limits. Compressed cache records share a 64 MiB disk budget per project.
+The server prepares saved `.sysml` and `.kerml` files in the background. On Linux it watches
+project directories for external edits, and on all platforms a periodic scan reconciles changes.
+See [source indexing in the standards guide](standards.md) for exclusions, cache limits and recovery.
 Opening an uncached file requests its index on demand. Code shows the project's progress during a background
 pass. If it reports **Project indexing unavailable**, resolve the problem and choose
 **Retry project indexing** to request another pass.
@@ -172,7 +170,8 @@ opening a source file. The report includes the time to prepare all fixture files
 latency once their indexes are ready. It also checks that references are updated after an external
 file is created, renamed or deleted. If the checker is busy, the timer includes the retry wait.
 Add `--verify-large-project` to check a 40-file background pass, a second inactive project,
-warm restart, and compressed cache size.
+new project creation, warm restart, cache repair, and compressed cache size. The report includes
+the native run count before and after navigation, child CPU time, and peak child resident memory.
 
 | Scenario | What it measures |
 | --- | --- |
@@ -236,3 +235,29 @@ The pendulum's first file switch took about 99% less time. Startup preparation s
 nine seconds for the benchmark project, which was the first project in the queue. Opening it before
 preparation finished still waited for the native checker. An unseen draft or saved revision still
 needed a new semantic pass.
+
+### v0.9 background indexing verification
+
+One sample per fixture ran on AlmaLinux WSL2 with the same two bundled models and the `2026-04`
+standards bundle. Opening Code after preparation took 135 ms for the drone and 99 ms for the
+pendulum. Detecting and indexing an external model creation took about 22 seconds with the
+periodic scan. Renaming and deleting that model also updated its dependent references.
+
+The 40-file test prepared its project in 41 seconds with two native indexing runs. Opening a
+diagram and switching between the first and last files started zero native runs. Warm startup
+and reopening took 783 ms with zero native runs. The inactive and newly created projects were
+prepared before they were opened. The project cache used about 32 KiB and a manual recheck repaired
+an intentionally damaged record in 5.2 seconds. An earlier v0.9 development run of the same 40-file
+fixture took 118 seconds to prepare and stored 313 KiB before the cache shared graph data. These
+timings are single development measurements.
+
+With per-file indexing and Linux filesystem notifications, two runs of the same 40-file fixture
+prepared in 14.3 and 16.9 seconds with one native run each. Warm startup and first open took
+219–237 ms and ran no native jobs. An independent external save refreshed one file in
+7.6–8.7 seconds. A draft also refreshed one file in memory, and manual repair rebuilt only
+the damaged record. The project cache used about 27 KiB with the same standards bundle.
+
+On a Windows-backed WSL workspace, the reconciliation scan detected edits made from both
+AlmaLinux and Windows. Editing a shared declaration refreshed its file and its reader,
+leaving the other 28 records intact. The saved model returned to its original 27 files
+after the temporary test inputs were removed.

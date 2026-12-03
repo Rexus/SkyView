@@ -29,33 +29,39 @@ var sampleModel = examples.Starter()
 
 // Server is the SkyView HTTP application.
 type Server struct {
-	workspace        string
-	mu               sync.Mutex
-	catalogMu        sync.Mutex
-	projectServers   map[string]*Server
-	localProjects    map[string]localProject
-	localRoots       map[string]projects.Directory
-	localFolder      *projects.Directory
-	localStateRoot   *os.Root
-	localState       *projects.Directory
-	localRecords     map[string]localFolderRecord
-	recursive        bool
-	example          fs.FS
-	exampleOwner     *Server
-	exampleID        string
-	defaultView      *projects.DefaultView
-	projection       projectProjection
-	native           *standards.Runner
-	standardProfiles map[string]*standards.Runner
-	sourceIndexMu    sync.Mutex
-	indexContext     context.Context
-	indexWake        chan struct{}
-	indexSource      atomic.Pointer[string]
-	indexProgress    atomic.Pointer[projectIndexProgress]
-	indexGeneration  atomic.Uint64
-	indexJobsMu      sync.Mutex
-	indexJobs        map[sourceIndexKey]*projectSourceIndexJob
-	renamePreview    *sourceRename
+	workspace           string
+	mu                  sync.Mutex
+	catalogMu           sync.Mutex
+	projectServers      map[string]*Server
+	localProjects       map[string]localProject
+	localRoots          map[string]projects.Directory
+	localFolder         *projects.Directory
+	localStateRoot      *os.Root
+	localState          *projects.Directory
+	localRecords        map[string]localFolderRecord
+	recursive           bool
+	example             fs.FS
+	exampleOwner        *Server
+	exampleID           string
+	defaultView         *projects.DefaultView
+	projection          projectProjection
+	native              *standards.Runner
+	standardProfiles    map[string]*standards.Runner
+	sourceIndexMu       sync.Mutex
+	indexContext        context.Context
+	indexWake           chan struct{}
+	indexSource         atomic.Pointer[string]
+	indexProgress       atomic.Pointer[projectIndexProgress]
+	indexGeneration     atomic.Uint64
+	indexRuns           atomic.Uint64
+	indexFiles          atomic.Uint64
+	indexWatchEvents    atomic.Uint64
+	indexWatchActive    atomic.Bool
+	indexInventoryDirty atomic.Bool
+	indexInventory      atomic.Pointer[sourceIndexInventory]
+	indexJobsMu         sync.Mutex
+	indexJobs           map[sourceIndexKey]*projectSourceIndexJob
+	renamePreview       *sourceRename
 }
 
 // New creates a server rooted at the given workspace directory. If the

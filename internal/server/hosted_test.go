@@ -78,6 +78,7 @@ func TestHostedModeSeparatesAccountWorkspaces(t *testing.T) {
 	call("GET", "/api/projects", "root", strings.Repeat("x", 257), "", "", http.StatusUnauthorized)
 	call("GET", "/api/projects", "unknown", testRootPassword, "", "", http.StatusUnauthorized)
 	call("GET", "/api/files/legacy.sysml/download", "", "", "", "", http.StatusUnauthorized)
+	call("GET", "/api/projects/workspace/source-index/inventory", "", "", "", "", http.StatusUnauthorized)
 	workbench := call("GET", "/", "root", testRootPassword, "", "", http.StatusOK)
 	if workbench.Header().Get("Referrer-Policy") != "no-referrer" || workbench.Header().Get("X-Frame-Options") != "DENY" {
 		t.Fatal("authenticated workbench is missing browser security headers")

@@ -14,7 +14,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -52,13 +52,26 @@ type Result struct {
 	Error              string       `json:"error,omitempty"`
 }
 type Runner struct {
-	Home, Java       string
-	StrictLibrary    bool
-	Timeout          time.Duration
-	active           chan struct{}
-	interactiveUntil atomic.Int64
-	release          Release
+	Home, Java    string
+	StrictLibrary bool
+	Timeout       time.Duration
+	active        chan struct{}
+	schedule      *pilotSchedule
+	release       Release
 }
+
+type pilotSchedule struct {
+	mu               sync.Mutex
+	interactiveUntil time.Time
+	backgroundSince  time.Time
+	lastBackground   time.Time
+}
+
+const (
+	interactiveReservation = 2500 * time.Millisecond
+	backgroundMaxWait      = 10 * time.Second
+	backgroundRetryWindow  = 5 * time.Second
+)
 
 func NewRunner(home, java string) *Runner {
 	if java == "" {
@@ -73,7 +86,7 @@ func NewRunner(home, java string) *Runner {
 			}
 		}
 	}
-	return &Runner{Home: home, Java: java, Timeout: 120 * time.Second, active: make(chan struct{}, 1), release: Pinned()}
+	return &Runner{Home: home, Java: java, Timeout: 120 * time.Second, active: make(chan struct{}, 1), schedule: &pilotSchedule{}, release: Pinned()}
 }
 func ValidateSnapshot(files map[string]string) error {
 	if len(files) == 0 {
@@ -197,17 +210,33 @@ func (r *Runner) runPilot(ctx context.Context, request map[string]any) ([]byte, 
 }
 
 func (r *Runner) acquirePilot(background bool, now time.Time) bool {
-	if background && now.UnixNano() < r.interactiveUntil.Load() {
+	schedule := r.schedule
+	schedule.mu.Lock()
+	defer schedule.mu.Unlock()
+	if now.Sub(schedule.lastBackground) > backgroundRetryWindow {
+		schedule.backgroundSince = time.Time{}
+	}
+	if background {
+		if schedule.backgroundSince.IsZero() {
+			schedule.backgroundSince = now
+		}
+		schedule.lastBackground = now
+	}
+	backgroundDue := !schedule.backgroundSince.IsZero() && now.Sub(schedule.backgroundSince) >= backgroundMaxWait
+	if (background && !backgroundDue && now.Before(schedule.interactiveUntil)) || (!background && backgroundDue) {
 		return false
 	}
 	select {
 	case r.active <- struct{}{}:
+		if background {
+			schedule.backgroundSince = time.Time{}
+		}
 		return true
 	default:
 		if !background {
 			// A foreground caller receiving Retry-After needs a chance to take the
 			// next slot after the running background batch finishes.
-			r.interactiveUntil.Store(now.Add(2500 * time.Millisecond).UnixNano())
+			schedule.interactiveUntil = now.Add(interactiveReservation)
 		}
 		return false
 	}

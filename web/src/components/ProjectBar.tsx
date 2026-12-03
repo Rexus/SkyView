@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, Upload, GitBranch, Download, Boxes, CircleCheck, Copy, FolderOpen, Lock, Settings2, Trash2, X } from 'lucide-react'
+import { Plus, Upload, GitBranch, Download, Boxes, CircleCheck, Copy, FolderOpen, Lock, RefreshCw, Settings2, Trash2, X } from 'lucide-react'
 import { API_BASE, PROJECT_ID, WORKSPACE_ID } from '../api'
 import { useDirectoryRefresh } from '../useDirectoryRefresh'
 import { createProject, createWorkspace, importRepository, openLocalFolder, projectRequest, removeProject, removeWorkspace, renameWorkspace, updateProject, uploadProject, type ExampleInfo, type ProjectInfo, type WorkspaceInfo } from '../projects'
@@ -36,13 +36,14 @@ function CatalogControls({ kind, onAdd, addDisabled, menu, children }: {
   </div>
 }
 
-export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, workspaceHost, projectStandards, onValidateProject }: {
+export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, workspaceHost, projectStandards, onValidateProject, onCheckSourceIndex }: {
   ref?: Ref<{ openSettings: (trigger?: HTMLElement) => void }>
   sourceDirty: boolean
   saving: boolean
   workspaceHost?: HTMLElement | null
   projectStandards?: ReactNode
   onValidateProject?: () => void
+  onCheckSourceIndex?: () => void
 }) {
   const [projects, setProjects] = useState<ProjectInfo[]>([])
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([defaultWorkspace])
@@ -248,6 +249,9 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
           <button disabled={controlsDisabled || !current} onClick={() => openDialog('projectSettings')}>
             <Settings2 size={14} /> Project settings
           </button>
+          {onCheckSourceIndex && <button type="button" disabled={controlsDisabled || !current} onClick={onCheckSourceIndex}>
+            <RefreshCw size={14} /> Check source index
+          </button>}
           <button disabled={controlsDisabled || !current} onClick={() => void exportSaved()}>
             <Download size={14} /> Export project
           </button>

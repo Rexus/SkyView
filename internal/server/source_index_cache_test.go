@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +41,73 @@ func TestProjectIndexRetryQueuesOneBackgroundPass(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil ||
 		response.SourceIndex != (projectIndexProgress{State: "queued", Total: 3}) {
 		t.Fatalf("unexpected project indexing status: %s (%v)", w.Body, err)
+	}
+}
+
+func TestReadyProjectIndexCanBeRechecked(t *testing.T) {
+	s := newServer(t.TempDir(), nil)
+	s.indexWake = make(chan struct{}, 1)
+	before, _ := s.prepareSourceIndex(t.Context(), sourceIndexPreparation{})
+	projectCall(t, s.Handler(), http.MethodPost, "/api/projects/workspace/source-index/retry", nil, http.StatusAccepted)
+	if got := s.indexProgress.Load().State; got != "queued" {
+		t.Fatalf("got %s, want queued", got)
+	}
+	after, _ := s.prepareSourceIndex(t.Context(), before)
+	if !after.ready || after.generation == before.generation {
+		t.Fatal("recheck reused the previous completion state")
+	}
+}
+
+func TestSourceIndexInventoryKeepsMetadataAndExcludesPrivateInputs(t *testing.T) {
+	root := t.TempDir()
+	project := newServer(root, standards.NewRunner(t.TempDir(), "java"))
+	project.recursive = true
+	for name, source := range map[string]string{
+		"model/A.sysml": "package A;", "model/Types.kerml": "package Types;",
+		"README.md": "documentation", "assets/image.bin": "asset",
+		".env": "password", ".skyview/cache/secret": "cache", ".git/config": "configuration",
+		"node_modules/model.sysml": "package Dependency;", "bin/generated.sysml": "package Generated;",
+		"private.key": "secret",
+	} {
+		file := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project.prepareSourceIndex(t.Context(), sourceIndexPreparation{})
+	response := projectCall(t, project.Handler(), http.MethodGet, "/api/projects/workspace/source-index/inventory", nil, http.StatusOK)
+	var inventory sourceIndexInventory
+	if err := json.Unmarshal(response.Body.Bytes(), &inventory); err != nil || inventory.State != "ready" || len(inventory.Files) != 4 {
+		t.Fatalf("unexpected inventory: %s (%v)", response.Body, err)
+	}
+	for _, entry := range inventory.Files {
+		model := entry.Name == "model/A.sysml" || entry.Name == "model/Types.kerml"
+		if (entry.Kind == "model") != model || entry.Size <= 0 || entry.Modified.IsZero() {
+			t.Fatalf("wrong metadata for %s", entry.Name)
+		}
+	}
+}
+
+func TestIndexCompletionDetectsChangedDependency(t *testing.T) {
+	root := t.TempDir()
+	project := newServer(root, nil)
+	name := filepath.Join(root, "Types.kerml")
+	const before = "package Types;\r\n"
+	if err := os.WriteFile(name, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	initial := sourceIndexSnapshot(map[string]string{"Types.kerml": "package Types;\n"})
+	if err := project.checkSourceIndexSnapshot(t.Context(), initial, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, []byte("package Other;"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := project.checkSourceIndexSnapshot(t.Context(), initial, true); !errors.Is(err, errSourceIndexChanged) {
+		t.Fatalf("changed dependency would publish a stale result: %v", err)
 	}
 }
 
@@ -222,6 +290,54 @@ func TestProjectSourceIndexDiskLimit(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, keep)); err != nil {
 		t.Fatalf("the freshly stored entry was evicted: %v", err)
+	}
+}
+
+func TestSavedIndexReusesSharedGraphAcrossFilesAndRevisions(t *testing.T) {
+	project := newServer(t.TempDir(), standards.NewRunner(t.TempDir(), "java"))
+	first := sourceIndexKey{project: project, runner: project.native, file: "First.sysml"}
+	second := first
+	second.file = "Second.sysml"
+	second.snapshot = sourceIndexSnapshot(map[string]string{"Second.sysml": "package Second;"})
+	index := standards.SourceIndex{
+		Symbols: []standards.SourceSymbol{{ID: 1, Name: "Shared", Documentation: strings.Repeat("Documentation ", 200)}},
+		Sites:   []standards.SourceSite{}, Scopes: []standards.SourceScope{{From: 1, To: 2}},
+	}
+	firstPayload, err := json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index.Scopes[0].To = 8
+	secondPayload, err := json.Marshal(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.storeSavedSourceIndex(first.persistedPath(), firstPayload)
+	project.storeSavedSourceIndex(second.persistedPath(), secondPayload)
+	var firstRecord, secondRecord savedSourceIndex
+	if err := json.Unmarshal(project.readPackedSourceIndex(first.persistedPath()), &firstRecord); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(project.readPackedSourceIndex(second.persistedPath()), &secondRecord); err != nil {
+		t.Fatal(err)
+	}
+	if firstRecord.Symbols == "" || firstRecord.Symbols != secondRecord.Symbols || firstRecord.Sites != secondRecord.Sites {
+		t.Fatal("unchanged graph data was not shared")
+	}
+	if !bytes.Equal(project.readSavedSourceIndex(first.persistedPath()), firstPayload) ||
+		!bytes.Equal(project.readSavedSourceIndex(second.persistedPath()), secondPayload) {
+		t.Fatal("shared graph changed a file's indexed scopes")
+	}
+	chunk := filepath.Join(filepath.Dir(first.persistedPath()), firstRecord.Symbols+".chunk.gz")
+	if err := os.WriteFile(chunk, []byte("corrupt cache"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if project.readSavedSourceIndex(first.persistedPath()) != nil {
+		t.Fatal("corrupt shared graph was reported as current")
+	}
+	project.storeSavedSourceIndex(second.persistedPath(), secondPayload)
+	if !bytes.Equal(project.readSavedSourceIndex(first.persistedPath()), firstPayload) {
+		t.Fatal("rebuilding an index did not repair its shared graph")
 	}
 }
 
