@@ -479,6 +479,24 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     for (let attempt = 0; attempt < 20 && view.state.doc.toString() !== saved; attempt++) await pause(75)
     assert.equal(view.state.doc.toString(), saved)
     assert.equal(host.querySelector('.cm-source-change'), null)
+
+    let reloads = 0
+    await act(async () => root.render(createElement(SourceView, {
+      ...props, key: 'changes/Example.sysml', linkedElement: null, file: { ...props.file, content: saved },
+      diskChange: 'changed', onReloadDiskFile: () => { reloads++ },
+    })))
+    const diskNotice = host.querySelector('.source-disk-notice')
+    const reloadFile = diskNotice.querySelector('button')
+    assert.match(diskNotice.textContent, /File changed on disk/)
+    assert.equal(host.querySelector('.source-sync-status'), null)
+    await act(async () => reloadFile.click())
+    assert.equal(reloads, 1)
+    await edit(saved + '\n// unsaved draft')
+    assert.match(diskNotice.textContent, /Your unsaved edits are still open/)
+    assert.ok(reloadFile.disabled)
+    await act(async () => reloadFile.click())
+    assert.equal(reloads, 1, 'reloading must preserve the unsaved draft')
+
     await act(async () => root.unmount())
     root = null
   } finally {

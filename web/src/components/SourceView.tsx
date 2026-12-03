@@ -53,6 +53,8 @@ interface Props {
   jumpNonce: number
   saving: boolean
   onSave: (content: string) => Promise<void>
+  diskChange?: 'changed' | 'missing'
+  onReloadDiskFile?: () => void
   onValidate: (content: string) => Promise<Diagnostic[]>
   onNativeValidate?: (content: string) => Promise<NativeValidation>
   onEvaluateCalculation?: (content: string, name: string, args: (number | boolean)[], signal: AbortSignal) => Promise<CalculationResponse>
@@ -151,6 +153,8 @@ export default function SourceView({
   jumpNonce,
   saving,
   onSave,
+  diskChange,
+  onReloadDiskFile,
   onValidate,
   onNativeValidate,
   onEvaluateCalculation,
@@ -519,7 +523,7 @@ export default function SourceView({
           <div className="source-toolbar-status">
             {dirty ? (
               <span className="source-draft-status">{diagramVisible ? 'Diagram shows saved source' : 'Unsaved changes'}</span>
-            ) : readOnly ? <span className="badge badge-muted">Read only</span> : (
+            ) : readOnly ? <span className="badge badge-muted">Read only</span> : !diskChange && (
               <span className="badge badge-success source-sync-status"><CheckCircle2 size={10} /> synced</span>
             )}
             <span className="source-line-count">{plural(draft.split('\n').length, 'line')}</span>
@@ -527,6 +531,18 @@ export default function SourceView({
         </div>
         {versionHistory && <div className="source-toolbar-history">{versionHistory}</div>}
       </div>
+
+      {diskChange && <div className="source-disk-notice">
+        <div role="status">
+          <TriangleAlert size={15} aria-hidden="true" />
+          <strong>{diskChange === 'missing' ? 'File unavailable on disk' : 'File changed on disk'}</strong>
+          {dirty ? <span>Your unsaved edits are still open.</span> : diskChange === 'missing'
+            ? <span>Check Projects if the file was moved.</span> : null}
+        </div>
+        {diskChange === 'changed' && <button type="button" className="btn btn-xs" onClick={onReloadDiskFile}
+          disabled={dirty || !onReloadDiskFile}
+          title={dirty ? 'Revert your unsaved changes before reloading' : undefined}>Reload file</button>}
+      </div>}
 
       {showIndexNotice && <div className="source-index-notice" data-unavailable={indexUnavailable || undefined}>
         <div role="status">

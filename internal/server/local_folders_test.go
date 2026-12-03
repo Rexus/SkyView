@@ -82,6 +82,17 @@ func TestLocalFolderInPlaceAndPersistentRegistration(t *testing.T) {
 	restarted := start()
 	call(restarted, "GET", endpoint+"/history", nil, 200)
 	call(restarted, "GET", endpoint, nil, 200)
+	head := call(restarted, "HEAD", endpoint, nil, 200)
+	if head.Body.Len() != 0 || head.Header().Get("SkyView-Source-Revision") != revisionOf(changed) {
+		t.Fatal("the file revision probe should identify the saved source without returning its projection")
+	}
+	const external = "package Main { part external; }"
+	if err := projects.WriteFile(approved, "Cart/"+file, []byte(external), 0o644, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if probe := call(restarted, "HEAD", endpoint, nil, 200); probe.Header().Get("SkyView-Source-Revision") != revisionOf(external) {
+		t.Fatal("the file revision probe missed the external edit")
+	}
 	if err := projects.WriteFile(approved, "Cart/models/External.sysml", []byte("package External;"), 0o644, 0o755); err != nil {
 		t.Fatal(err)
 	}

@@ -104,6 +104,12 @@ project ZIP and records the release tag and exact lock hash. If the destination 
 reports the checker as unavailable for that project. Library navigation, native checks and source
 assistance use the same chosen bundle.
 
+Select the standards badge at the bottom left to open **Project settings**. The badge shows the
+active SysML and KerML editions, bundle, and status. **Latest supported** refers to the configured
+bundles in the active release channel. **Older** means a newer bundle is configured. **Unknown**
+appears when SkyView cannot establish freshness, including when discovery is off. Hover for
+the latest upstream bundle when known and the reason a checker is unavailable.
+
 When an administrator has provisioned multiple bundles, choose a **Project bundle** in **Project settings**,
 then select **Check and switch**. SkyView validates the complete saved project
 against that bundle before saving the pin. A failed check leaves the prior selection in place and

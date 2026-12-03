@@ -16,6 +16,7 @@ and [the frontend client](../web/src/api.ts).
 | GET | `/api/files` | List workspace models |
 | POST | `/api/files` | Create a model or import content |
 | GET | `/api/files/{name}` | Read source, parsed model and diagnostics |
+| HEAD | `/api/files/{name}` | Read the saved source fingerprint in `SkyView-Source-Revision` |
 | PUT | `/api/files/{name}` | Save source |
 | DELETE | `/api/files/{name}` | Delete a model, its layouts and history |
 | GET | `/api/files/{name}/download` | Download model source |
