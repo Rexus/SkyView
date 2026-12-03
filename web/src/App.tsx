@@ -1635,6 +1635,8 @@ export default function App() {
                   historyControls={historyControls}
                   propertiesControl={propertiesControl}
                   model={file.model}
+                  source={file}
+                  standardsVersion={standards?.lockSHA256}
                   selectedId={selectedId}
                   onSelect={selectElement}
                   onPatch={handlePatch}

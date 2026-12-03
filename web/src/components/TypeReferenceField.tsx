@@ -3,11 +3,11 @@ import { getLibraryCatalog, getLibrarySourceIndex, getSourceIndex } from '../api
 import { modelTypes } from '../modelTypes'
 import type { SourceIndex } from '../sourceIntelligence'
 import type { FileResponse, SysmlElement, SysmlModel } from '../types'
-import ReferenceField from './ReferenceField'
+import ReferenceField, { type InlineReferenceEdit } from './ReferenceField'
 
 export type TypeSource = Pick<FileResponse, 'name' | 'content' | 'revision'>
 
-export default function TypeReferenceField({ value, onChange, disabled, source, standardsVersion, model, element }: {
+export default function TypeReferenceField({ value, onChange, disabled, source, standardsVersion, model, element, inline }: {
   value: string
   onChange: (value: string) => void
   disabled: boolean
@@ -15,6 +15,7 @@ export default function TypeReferenceField({ value, onChange, disabled, source, 
   standardsVersion?: string
   model: SysmlModel
   element: SysmlElement
+  inline?: InlineReferenceEdit
 }) {
   const [requested, setRequested] = useState(false)
   const [projectIndex, setProjectIndex] = useState<SourceIndex | null>()
@@ -53,5 +54,6 @@ export default function TypeReferenceField({ value, onChange, disabled, source, 
   const loading = canLookup && (projectIndex === undefined || isAttribute && scalarIndex === undefined)
   return <ReferenceField label="Type" listLabel="Type suggestions" placeholder="Type name or qualified reference"
     emptyMessage={loading ? 'Looking up types…' : 'No matching types found'}
-    value={value} candidates={types} disabled={disabled} onChange={onChange} onRequest={() => setRequested(true)} />
+    value={value} candidates={types} disabled={disabled} onChange={onChange}
+    onRequest={() => setRequested(true)} inline={inline} />
 }

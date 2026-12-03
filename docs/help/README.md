@@ -12,6 +12,10 @@ Use **Diagram** for the model and saved views, **Code** for SysML source, or **S
 Select a diagram element to locate its declaration in Code. Use the context menu on a symbol to
 jump to its definition or find references. **Model** lists elements that can be added to a view.
 
+In **Grid**, select an editable **Type / link** cell and start typing to filter type suggestions.
+Choose a match with the mouse or arrow keys and Enter. Press Enter to save a typed reference or
+Escape to cancel the edit.
+
 In an editable project, right-click open space in a diagram to add a part, a part
 definition, or both. Drag the **Add or drag a part** control onto the canvas to
 create a part at that position. Right-click a part definition to create a usage of

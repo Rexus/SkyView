@@ -96,6 +96,30 @@ badge when the active bundle matches that lock. The workflow attests the archive
 image digest using GitHub's signing identity, verifies the image attestation, and links the
 digest from the release notes.
 
+### Qualify Java scanning
+
+Keep GitHub's default CodeQL setup active during qualification. The supplemental
+[Java workflow](../.github/workflows/java-codeql.yml) traces JDK 21 compiling the tracked Java
+sources against the checksum-pinned SysML pilot. It runs on Java and toolchain changes, and can
+also run on demand for the exact release candidate. Its report requires at least 85% resolved call
+targets and known expression types across SkyView's Java sources, coverage for every tracked Java
+file, and zero high or critical results from the standard Java CodeQL suite. Download the
+`java-codeql-qualification` artifact for the commit being qualified.
+
+To reproduce the check on Linux, use the CodeQL Java bundle version pinned in the workflow and
+install the native pilot using `skyview standards-setup`. From the repository root, pass the CodeQL
+executable and directory containing the verified `kernel.jar`:
+
+```sh
+bash deployment/security/qualify-java.sh /path/to/codeql /path/to/pilot bin/security/java
+```
+
+`qualification.json` contains aggregate results and per-file coverage. Keep the detailed
+`java.sarif` in the local report directory and handle findings through the private reporting route.
+The supplemental workflow publishes only the aggregate report. Assess equivalent coverage across
+Go, JavaScript/TypeScript, Python and GitHub Actions before any switch to advanced CodeQL setup.
+Track the remaining release qualification in [#25](https://github.com/Rexus/SkyView/issues/25).
+
 ## Promote a beta
 
 The v0.x public beta series keeps its existing release numbering. A branch named `v1.0` or
