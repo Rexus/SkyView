@@ -52,12 +52,12 @@ export async function listFiles(signal?: AbortSignal): Promise<FileInfo[]> {
   return (await listProjectFiles(signal)).files
 }
 
-type ProjectFiles = { files: FileInfo[]; defaultView?: { file: string; id: string } }
+type ProjectFiles = { files: FileInfo[]; defaultView?: { file: string; id: string }; sourceRevision?: string }
 
 export async function listProjectFiles(signal?: AbortSignal): Promise<ProjectFiles> {
   if (!PROJECT_ID) return { files: [] }
-  const { files, defaultView } = await request<ProjectFiles>('/files', { signal, cache: 'no-store' })
-  return { files: files ?? [], defaultView }
+  const { files, defaultView, sourceRevision } = await request<ProjectFiles>('/files', { signal, cache: 'no-store' })
+  return { files: files ?? [], defaultView, sourceRevision }
 }
 
 export type ProjectEntry = { name: string; kind: 'directory' | 'model' | 'file'; skyview?: boolean }

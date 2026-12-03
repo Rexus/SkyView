@@ -238,7 +238,7 @@ func savedAttachments(point routePoint, node SceneNode, fixed bool) []savedAttac
 	return choices
 }
 
-func repairSavedRoute(view View, edge SceneEdge, obstacles []routeObstacle, from, to SceneNode, sourcePort, targetPort bool, occupied []routeLeg) []routePoint {
+func repairSavedRoute(view View, edge SceneEdge, obstacles []routeObstacle, from, to SceneNode, sourcePort, targetPort bool, occupied []routeLeg, keepAttachments bool) []routePoint {
 	x, y := view.origin()
 	right, bottom := x+view.Width, y+view.Height
 	within := func(p routePoint) bool { return x <= p[0] && p[0] <= right && y <= p[1] && p[1] <= bottom }
@@ -248,11 +248,19 @@ func repairSavedRoute(view View, edge SceneEdge, obstacles []routeObstacle, from
 	var best []routePoint
 	bestCost := math.Inf(1)
 	bestCrowding := routeCrowding{math.Inf(1), math.Inf(1)}
-	for _, start := range savedAttachments(edge.Points[0], from, sourcePort) {
-		for _, end := range savedAttachments(edge.Points[len(edge.Points)-1], to, targetPort) {
+	starts := savedAttachments(edge.Points[0], from, sourcePort)
+	ends := savedAttachments(edge.Points[len(edge.Points)-1], to, targetPort)
+	if keepAttachments {
+		starts, ends = starts[:1], ends[:1]
+	}
+	for _, start := range starts {
+		for _, end := range ends {
 			consider := func(points []routePoint) {
 				points = compactSavedRoute(points)
-				if len(points) > 40 || !clearSavedRoute(points, obstacles, edge) {
+				if len(points) < 2 || len(points) > 40 ||
+					!savedDeparture(start.point, points[1], from.X, from.Y, from.X+from.Width, from.Y+from.Height) ||
+					!savedDeparture(end.point, points[len(points)-2], to.X, to.Y, to.X+to.Width, to.Y+to.Height) ||
+					!clearSavedRoute(points, obstacles, edge) {
 					return
 				}
 				crowding := savedRouteCrowding(points, occupied, sourcePort, targetPort)

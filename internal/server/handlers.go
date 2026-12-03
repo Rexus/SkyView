@@ -37,6 +37,9 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]any{"files": files}
+	if revision := s.indexSource.Load(); revision != nil {
+		response["sourceRevision"] = *revision
+	}
 	if s.defaultView != nil {
 		response["defaultView"] = s.defaultView
 	}

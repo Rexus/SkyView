@@ -179,6 +179,7 @@ export default function App() {
   const [referenceDocument, setReferenceDocument] = useState<SourceLocation>()
   const [referenceSelection, setReferenceSelection] = useState<ReferenceSelection>()
   const [files, setFiles] = useState<FileInfo[]>([])
+  const [projectSourceRevision, setProjectSourceRevision] = useState<string>()
   const [file, setFile] = useState<FileResponse | null>(null)
   const lastReferenceRevision = useRef<{ name: string; revision: string } | undefined>(undefined)
   useEffect(() => {
@@ -496,8 +497,9 @@ export default function App() {
   const refreshFiles = useCallback(async (signal?: AbortSignal) => {
     const request = ++fileListRequest.current
     try {
-      const next = await listFiles(signal)
+      const { files: next, sourceRevision } = await listProjectFiles(signal)
       if (signal?.aborted || request !== fileListRequest.current) return
+      setProjectSourceRevision(sourceRevision)
       setFiles(current => current.length === next.length && current.every((item, index) => {
         const other = next[index]
         return item.name === other.name && item.size === other.size && item.modified === other.modified
@@ -575,9 +577,10 @@ export default function App() {
     let cancelled = false
     ;(async () => {
       try {
-        const { files: fs, defaultView } = await listProjectFiles()
+        const { files: fs, defaultView, sourceRevision } = await listProjectFiles()
         if (cancelled) return
         setFiles(fs)
+        setProjectSourceRevision(sourceRevision)
         const modelNames = new Set(fs.map(item => item.name))
         setModelTabs(tabs => ({
           kept: tabs.kept.filter(item => modelNames.has(item.file)),
@@ -1651,7 +1654,7 @@ export default function App() {
                       waitForReferences={waitForReferences} onWaitForReferences={setWaitForReferences}
                       onPreviewRename={EXAMPLE_PROJECT ? undefined : (line, column, name, signal) => previewSourceRename(file.name, file.revision, line, column, name, signal)}
                       onApplyRename={handleSourceRename}
-                      sourceIndexVersion={`${file.revision}:${standards?.lockSHA256 ?? ''}`}
+                      sourceIndexVersion={`${file.revision}:${standards?.lockSHA256 ?? ''}:${projectSourceRevision ?? ''}`}
                       onOpenSource={requestSourceLocation}
                       referenceSelection={referenceSelection}
                       onReferenceSelection={setReferenceSelection}

@@ -105,8 +105,8 @@ connector when it changes, and a dotted leader shows which connector it belongs 
 back to the midpoint to restore automatic placement.
 
 Saved diagrams and SVG exports use the same rendered route. Clear manual routes and locked
-interiors keep their geometry. For automatic routes, the renderer removes detours when the
-endpoints can meet directly and separates overlapping tracks when an alternative fits. If a stored
+interiors keep their geometry. For automatic routes, the renderer removes unnecessary bends while
+keeping clear port attachments, and separates overlapping tracks when an alternative fits. If a stored
 route crosses a card when projected onto its native ports, the renderer looks for a clear detour.
 These display repairs leave the saved view file intact. The workbench reports connectors with no
 clear route until there is enough room to draw them.

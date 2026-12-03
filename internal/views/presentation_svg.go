@@ -164,9 +164,15 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 				}
 			}
 		}
-		if !route.clear || crowding != (routeCrowding{}) {
-			repaired := repairSavedRoute(v, *scene, route.obstacles, route.source, route.target, route.sourcePort, route.targetPort, occupied)
-			if len(repaired) >= 2 && (!route.clear || savedRouteCrowding(repaired, occupied, route.sourcePort, route.targetPort).compare(crowding) < 0) {
+		extraBends := route.clear && len(points) > 4 && scene.EditPoints == nil && edge.From != edge.To
+		if !route.clear || crowding != (routeCrowding{}) || extraBends {
+			// A clear route with extra bends can be shortened on the same ports.
+			// A blocked or crowded route can also choose another side.
+			keepAttachments := extraBends && crowding == (routeCrowding{})
+			repaired := repairSavedRoute(v, *scene, route.obstacles, route.source, route.target, route.sourcePort, route.targetPort, occupied, keepAttachments)
+			comparison := savedRouteCrowding(repaired, occupied, route.sourcePort, route.targetPort).compare(crowding)
+			if len(repaired) >= 2 && (!route.clear || comparison < 0 ||
+				extraBends && comparison == 0 && savedRouteCost(repaired, occupied) < savedRouteCost(points, occupied)) {
 				scene.Points, scene.EditPoints, points = repaired, repaired, repaired
 			} else if !route.clear {
 				scene.Points, scene.EditPoints, scene.Unrouted = [][2]float64{}, nil, true

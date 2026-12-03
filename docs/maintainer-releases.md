@@ -8,7 +8,16 @@
    release in its milestone. Prioritize regressions in startup, opening projects and preserving work.
 2. Link every selected fix to its PR and check the reported scenario on the release branch.
    Use [the issue-linking convention](../CONTRIBUTING.md#track-bugs-and-ideas) so GitHub closes fixed issues on merge.
-3. Keep deferred issues open and record any known release limitations in the PR and release notes.
+3. Keep deferred issues open and record known limitations in the PR. Before squashing, check that
+   the PR's [Release notes](../CONTRIBUTING.md#track-bugs-and-ideas) cover each user-visible change.
+
+## What goes into release notes
+
+The tag workflow collects **Release notes** bullets from the main-branch PRs included in the tag.
+It groups them by Added, Fixed and Improved, links issues and PRs, and appends the comparison and
+container digest. Earlier PRs without notes use their change summary or reformatted title. Stable
+and beta releases both compare against the previous published stable release, so the final release includes all
+changes tested during beta. Version-only promotion PRs are omitted.
 
 ## Enable automatic releases once
 

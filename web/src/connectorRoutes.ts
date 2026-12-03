@@ -272,7 +272,7 @@ export function bestConnector<T extends { source: Point[]; target: Point[] }>(
       }
     }
     try {
-      const track = samePoint(start, end) ? [start] : routeOrthogonal(start, end, clearance, bounds, occupied, grid)
+      const track = samePoint(start, end) ? [start] : routeOrthogonal(start, end, clearance, bounds, occupied, grid, pair)
       const points = compactRoute([...source.slice(0, -1), ...track, ...target.slice(0, -1).reverse()])
       if (points.some(([x, y]) => x < bounds.x || x > bounds.x + bounds.width ||
           y < bounds.y || y > bounds.y + bounds.height) || !clearConnector(points, boxes, ends)) return

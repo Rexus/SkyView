@@ -177,7 +177,8 @@ retain their project-relative path. Editing, reverting or changing documents inv
 The server prepares saved source indexes in the background at startup and when projects are added or
 saved. It also checks for external source changes periodically. Files in the same batch share the
 project parse in one isolated Java run. If you open Code before the batch is ready, it can join that
-run. The run can continue after you switch files. Only an index for the matching project, full source
+run. Code refreshes its references when it sees a new project source revision, including changes in
+other files. The run can continue after you switch files. Only an index for the matching project, full source
 snapshot, file, verified bundle and index implementation is reused.
 
 Projects keep up to 32 file indexes and 64 MiB in `.skyview/cache/source-index/` across server

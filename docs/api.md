@@ -152,6 +152,8 @@ validation. It returns symbols, project reference and declaration sites, complet
 active file, and a `truncated` flag for bounded results. Sites use zero-based UTF-16 offsets and
 one-based line and column numbers. A reference with symbol ID zero has no indexed target.
 Each completion scope may include an `owner` symbol ID for the declaration that owns it.
+The project file list can include a `sourceRevision` fingerprint for the latest SysML and KerML
+snapshot observed by background indexing. It can change before a new index is ready.
 `GET /api/projects/{project}/standards/libraries` lists browsable source and metadata paths and their pinned release.
 `GET /api/standards/library?file={path}` returns read-only UTF-8 source or release-supplied `.meta.json`
 and `.project.json` from the verified installation. `GET /api/standards/library-index?file={path}`

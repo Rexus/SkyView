@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +15,48 @@ import (
 
 	"github.com/Rexus/SkyView/internal/standards"
 )
+
+func TestFileListReportsExternalSourceRevision(t *testing.T) {
+	root := t.TempDir()
+	s := newServer(root, standards.NewRunner(t.TempDir(), "java"))
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	observed := func() string {
+		t.Helper()
+		s.prepareSourceIndex(t.Context(), sourceIndexKey{})
+		resp := httptest.NewRecorder()
+		s.handleListFiles(resp, httptest.NewRequest(http.MethodGet, "/api/files", nil))
+		var listing struct {
+			Files          []FileInfo `json:"files"`
+			SourceRevision string     `json:"sourceRevision"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &listing); err != nil || len(listing.Files) != 1 || listing.SourceRevision == "" {
+			t.Fatalf("missing source revision for the open file: %s (%v)", resp.Body, err)
+		}
+		return listing.SourceRevision
+	}
+
+	write("Active.sysml", "package Active { private import Types::*; }")
+	initial := observed()
+	write("Types.kerml", "package Types;")
+	added := observed()
+	write("Types.kerml", "package Other;")
+	edited := observed()
+	if err := os.Rename(filepath.Join(root, "Types.kerml"), filepath.Join(root, "Renamed.kerml")); err != nil {
+		t.Fatal(err)
+	}
+	renamed := observed()
+	if err := os.Remove(filepath.Join(root, "Renamed.kerml")); err != nil {
+		t.Fatal(err)
+	}
+	if initial == added || added == edited || edited == renamed || initial != observed() {
+		t.Fatal("Code would reuse stale references after an external dependency changed")
+	}
+}
 
 func TestEditorIndexCacheScopesAndVerifiesHits(t *testing.T) {
 	project := newServer(t.TempDir(), standards.NewRunner(t.TempDir(), "java"))

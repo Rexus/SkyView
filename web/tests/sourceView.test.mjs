@@ -404,12 +404,13 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     let openedImport
     let resolveIndex, rejectIndex
     const delayedIndex = () => new Promise((resolve, reject) => { resolveIndex = resolve; rejectIndex = reject })
-    await act(async () => root.render(createElement(SourceView, {
+    const renderImports = version => act(async () => root.render(createElement(SourceView, {
       ...props, key: 'imports/Example.sysml', linkedElement: null,
       file: { ...props.file, content: importing },
       onOpenSource: location => { openedImport = location },
-      onIndexSource: delayedIndex,
+      onIndexSource: delayedIndex, sourceIndexVersion: version,
     })))
+    await renderImports('project-source-before-edit')
     await pause(25)
     const notice = () => host.querySelector('.source-index-notice')
     assert.equal(notice(), null, 'quick index loads do not flash the notice')
@@ -423,6 +424,16 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.equal(host.querySelectorAll('.cm-source-import').length, 1, 'unresolved imports receive no link')
     await act(async () => link.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true })))
     assert.deepEqual(openedImport, library, 'plain click opens the resolved read-only source')
+    await renderImports('project-source-after-edit')
+    await pause(25)
+    assert.equal(host.querySelector('.cm-source-import'), null, 'a changed sibling file clears obsolete links')
+    await act(async () => resolveIndex({
+      ...importIndex, symbols: [{ ...importIndex.symbols[0], location: { ...library, file: 'Renamed.kerml' } }],
+    }))
+    const newLink = host.querySelector('.cm-source-import')
+    assert.ok(newLink, 'the still-open Code view refreshes the link')
+    await act(async () => newLink.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true })))
+    assert.equal(openedImport.file, 'Renamed.kerml')
     const renderWaiting = async key => {
       await act(async () => root.render(createElement(SourceView, {
         ...props, key, linkedElement: null, waitForReferences: true,

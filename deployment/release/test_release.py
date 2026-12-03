@@ -10,6 +10,59 @@ import tempfile
 import unittest
 
 from version import beta_ready, next_version, promotion_target, release_intent
+from notes import entries, previous_stable, release_notes
+
+
+class ReleaseNotes(unittest.TestCase):
+    def test_explicit_notes_replace_one_line_title_with_individual_changes(self):
+        body = (
+            "## Change\r\nFixes #47\r\nRefs #6\r\n\r\n## Release notes\r\n"
+            "<!-- - Added template text -->\r\n"
+            "- Added a local folder picker (#8)\r\n- Fixed #47\r\n"
+            "- Improved connector clearance (#6)\r\n\r\n## Verification\r\n- Added a test\r\n"
+        )
+        self.assertEqual(entries("feat: prepare v0.8.0", body), [
+            ("Added", "Added a local folder picker (#8)"),
+            ("Fixed", "Fixed #47"),
+            ("Improved", "Improved connector clearance (#6)"),
+        ])
+        self.assertEqual(entries("fix(canvas): fix zoom", "Fixes #47 and closes #51; Refs #6"),
+                         [("Fixed", "Fixed #47, #51")])
+        self.assertEqual(entries("feat(editor): add folding controls", ""), [("Added", "Added folding controls")])
+
+    def test_existing_change_summaries_keep_the_separate_bullets(self):
+        body = (
+            "## Change\n- Add background indexing (#48).\n"
+            "- Open approved standalone folders in place.\n- Fix import navigation (#47).\n"
+            "## Issues\n- Fixes #47\n- Fixes #26\n- Refs #8\n"
+            "## Verification\n- Ran browser tests.\n"
+        )
+        self.assertEqual(entries("feat: prepare SkyView v0.7.0", body), [
+            ("Added", "Add background indexing (#48)."),
+            ("Added", "Open approved standalone folders in place."),
+            ("Fixed", "Fix import navigation (#47)."),
+            ("Fixed", "Fixed #26"),
+        ])
+
+    def test_stable_and_beta_keep_all_changes_since_published_stable(self):
+        tags = ["v1.0.0", "v1.0.1", "v1.1.0-beta.1", "v1.1.0-beta.2", "v2.0.0"]
+        releases = [
+            {"tag_name": tag, "draft": tag == "v1.0.1", "prerelease": "-beta." in tag}
+            for tag in [*tags, "v1.0.2"]
+        ]
+        for target in ("v1.1.0-beta.2", "v1.1.0"):
+            self.assertEqual(previous_stable(target, tags, releases), "v1.0.0")
+        notes = release_notes("Rexus/SkyView", "v1.1.0", "v1.0.0", [
+            ("rev1", "feat: fallback", {"number": 56, "title": "feat: fallback", "head": {"ref": "feat/tabs"},
+                                       "body": "## Release notes\n- Added diagram tabs (#42)"}),
+            ("rev2", "fix: fallback", {"number": 58, "title": "fix: fallback", "head": {"ref": "fix/reopen"},
+                                      "body": "Fixes #47"}),
+            ("rev3", "chore: promote", {"number": 60, "title": "chore: promote", "head": {"ref": "release/promote/v1.1.0"}}),
+        ])
+        self.assertIn("Added diagram tabs ([#42](https://github.com/Rexus/SkyView/issues/42))", notes)
+        self.assertIn("Fixed [#47](https://github.com/Rexus/SkyView/issues/47)", notes)
+        self.assertIn("compare/v1.0.0...v1.1.0", notes)
+        self.assertNotIn("promote", notes)
 
 
 class VersionRules(unittest.TestCase):

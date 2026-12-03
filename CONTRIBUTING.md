@@ -45,6 +45,16 @@ and small fixes with clear verification are good candidates. Leave broader work 
 In a PR targeting `main`, write `Fixes #123` to close an issue on merge, or `Refs #123` for partial work.
 Include the verification that covers the issue.
 
+Under **Release notes** in the PR, write one short bullet per user-visible change. Start each
+bullet with `Added`, `Fixed`, or `Improved` and include the relevant issue number when available.
+
+- Added a folder picker for local projects (#8)
+- Fixed #47
+- Improved connector spacing in dense diagrams (#6)
+
+Use the **Change** section for GitHub's closing keywords and the **Release notes** section for
+what ships. Write `Improved` for partial fixes so the entry reflects the scope of the change.
+
 ## Version and release workflow
 
 Use short branch names such as `feat/diagram-tabs`, `fix/zoom` or `docs/setup`. The release workflow
