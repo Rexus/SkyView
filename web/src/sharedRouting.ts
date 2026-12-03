@@ -98,8 +98,12 @@ export function routeCost(points: Point[], occupied: RouteSegment[]) {
 
 export function routeOrthogonal(
  start: Point, end: Point, obstacles: RouteBox[], bounds: RouteBox, occupied: RouteSegment[] = [], maxGridCells = Infinity,
+ approaches?: { source: Point[]; target: Point[] },
 ): Point[] {
  const clear = (a: Point, b: Point) => obstacles.every(box => !blocked(a, b, box))
+ const complete = (points: Point[]) => approaches
+  ? compactRoute([...approaches.source.slice(0, -1), ...points, ...approaches.target.slice(0, -1).reverse()])
+  : points
  const xmid = (start[0] + end[0]) / 2, ymid = (start[1] + end[1]) / 2
  const candidates: Point[][] = [[start, [end[0], start[1]], end], [start, [start[0], end[1]], end]]
  const tracks = (axis: 0 | 1, middle: number) => {
@@ -126,14 +130,16 @@ export function routeOrthogonal(
   const points = compactRoute(candidate)
   const lines = segments(points)
   if (lines.length < 1 || !lines.every(([a, b]) => clear(a, b))) continue
-  const cost = routeCost(points, occupied)
-  const crowding = routeCrowding(points, occupied)
+  const route = complete(points)
+  const cost = routeCost(route, occupied)
+  const crowding = routeCrowding(route, occupied)
   const comparison = compareCrowding(crowding, bestCrowding)
   if (comparison < 0 || comparison === 0 && cost < bestCost) {
    best = points; bestCost = cost; bestCrowding = crowding
   }
  }
- const minimum = distance(start, end) + (start[0] !== end[0] && start[1] !== end[1] ? bendCost : 0)
+ const a = approaches?.source[0] ?? start, b = approaches?.target[0] ?? end
+ const minimum = distance(a, b) + (a[0] !== b[0] && a[1] !== b[1] ? bendCost : 0)
  if (best && !hasCrowding(bestCrowding) && bestCost <= minimum) return best
  // Orthogonal visibility grid; graphlib owns shortest-path search. Boundaries are
  // annotations, while unrelated native boxes are obstacles, including containers.
@@ -176,9 +182,13 @@ export function routeOrthogonal(
   if (y) connect([xs[x], ys[y - 1]], [xs[x], ys[y]], 'v')
  }
  const source = 'start', target = 'finish'
+ const beforeStart = approaches?.source.at(-2), afterEnd = approaches?.target.at(-2)
+ const entryAxis = beforeStart && axisOf(beforeStart, start)
+ const exitAxis = afterEnd && axisOf(end, afterEnd)
  for (const axis of axes) {
-  graph.setEdge(source, key(start, axis), { weight: 0 })
-  graph.setEdge(key(end, axis), target, { weight: 0 })
+  const orientation = axis === 'h' ? 0 : 1
+  if (entryAxis === undefined || orientation === entryAxis) graph.setEdge(source, key(start, axis), { weight: 0 })
+  graph.setEdge(key(end, axis), target, { weight: exitAxis === undefined || orientation === exitAxis ? 0 : bendCost })
  }
  const found = dagre.graphlib.alg.dijkstra(graph, source, e => graph.edge(e.v, e.w).weight)
  if (!Number.isFinite(found[target]?.distance)) {
@@ -191,8 +201,9 @@ export function routeOrthogonal(
   result.push([Number(x), Number(y)])
  }
  const points = compactRoute(result.reverse())
- const comparison = compareCrowding(bestCrowding, routeCrowding(points, occupied))
- return best && (comparison < 0 || comparison === 0 && bestCost <= routeCost(points, occupied)) ? best : points
+ const route = complete(points)
+ const comparison = compareCrowding(bestCrowding, routeCrowding(route, occupied))
+ return best && (comparison < 0 || comparison === 0 && bestCost <= routeCost(route, occupied)) ? best : points
 }
 export function facingSides(a: RouteBox, b: RouteBox): [RouteSide, RouteSide] {
  const dx = b.x + b.width / 2 - a.x - a.width / 2

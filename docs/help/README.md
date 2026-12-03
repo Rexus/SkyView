@@ -33,7 +33,11 @@ Yellow dots mark areas with unsaved edits.
 ## Review the build and diagnostics
 
 Open **Issues** to review model findings. The **Requirements** view shows requirement coverage.
-Use **Project settings** to inspect the active standards bundle and native checker.
+Select the standards badge at the bottom left to inspect the active bundle and native checker in
+**Project settings**. Hover over the badge for the version and release status.
+
+If a file you have open in **Code** changes on disk, select **Reload file** to read the new version.
+SkyView keeps any unsaved edits open. Copy edits you want to keep before reverting and reloading.
 
 Open **Help → About SkyView** or select the footer version to view release identity, runtime
 details and any available validation evidence. **Copy diagnostic report** provides those details

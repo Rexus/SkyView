@@ -37,6 +37,9 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response := map[string]any{"files": files}
+	if revision := s.indexSource.Load(); revision != nil {
+		response["sourceRevision"] = *revision
+	}
 	if s.defaultView != nil {
 		response["defaultView"] = s.defaultView
 	}
@@ -83,10 +86,16 @@ func (s *Server) handleCreateFile(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGetFile(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	w.Header().Set("Cache-Control", "no-store")
 	name := r.PathValue("name")
 	content, err := s.readFile(name)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
+		return
+	}
+	if r.Method == http.MethodHead {
+		w.Header().Set("SkyView-Source-Revision", revisionOf(content))
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.makeFileResponse(name, content))

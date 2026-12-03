@@ -2,7 +2,9 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -67,6 +69,8 @@ func TestHostedModeSeparatesAccountWorkspaces(t *testing.T) {
 		t.Fatal("browser did not receive an authentication challenge")
 	}
 	call("GET", "/api/projects", "root", "wrong", "", "", http.StatusUnauthorized)
+	call("GET", "/api/projects", "root", testUserPassword, "", "", http.StatusUnauthorized)
+	call("GET", "/api/projects", "root", strings.Repeat("x", 257), "", "", http.StatusUnauthorized)
 	call("GET", "/api/projects", "unknown", testRootPassword, "", "", http.StatusUnauthorized)
 	call("GET", "/api/files/legacy.sysml/download", "", "", "", "", http.StatusUnauthorized)
 	call("GET", "/", "root", testRootPassword, "", "", http.StatusOK)
@@ -108,6 +112,56 @@ func TestHostedModeSeparatesAccountWorkspaces(t *testing.T) {
 	call("GET", "/api/projects", "alice", testUserPassword, "", "", http.StatusUnauthorized)
 	call("GET", "/api/projects", "root", testRootPassword, "", "", http.StatusUnauthorized)
 	call("GET", "/api/files/legacy.sysml/download", "root", rotated, "", "", http.StatusOK)
+}
+
+func TestHostedVerifiersUseSeparateSalts(t *testing.T) {
+	first, err := newHostedVerifier(testRootPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := newHostedVerifier(testRootPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.salt == second.salt || first.key == second.key {
+		t.Fatal("account verifiers for the same password must have distinct salts and keys")
+	}
+}
+
+func TestHostedSignInBoundsVerification(t *testing.T) {
+	access := newHostedAccess(nil, testPublicURL)
+	for range cap(access.admitted) {
+		access.admitted <- struct{}{}
+	}
+	call := func(path string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, testPublicURL+path, nil)
+		req.SetBasicAuth("root", testRootPassword)
+		response := httptest.NewRecorder()
+		access.ServeHTTP(response, req)
+		return response
+	}
+	response := call("/api/projects")
+	if response.Code != http.StatusTooManyRequests || response.Header().Get("Retry-After") == "" ||
+		response.Header().Get("WWW-Authenticate") != "" {
+		t.Fatalf("busy verifier must ask the client to retry, got %d: %s", response.Code, response.Body)
+	}
+	if health := call("/api/health"); health.Code != http.StatusOK {
+		t.Fatalf("health should remain available when sign-in is busy: %d", health.Code)
+	}
+
+	<-access.admitted
+	for range cap(access.workers) {
+		access.workers <- struct{}{}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if valid, err := access.verify(ctx, testRootPassword, hostedVerifier{}); valid || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled request should leave the verification queue: %v, %v", valid, err)
+	}
+	if len(access.admitted) != cap(access.admitted)-1 {
+		t.Fatal("cancelled request leaked its queue slot")
+	}
 }
 
 func TestHostedModeRejectsInvalidBootstrap(t *testing.T) {

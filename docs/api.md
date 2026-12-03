@@ -16,6 +16,7 @@ and [the frontend client](../web/src/api.ts).
 | GET | `/api/files` | List workspace models |
 | POST | `/api/files` | Create a model or import content |
 | GET | `/api/files/{name}` | Read source, parsed model and diagnostics |
+| HEAD | `/api/files/{name}` | Read the saved source fingerprint in `SkyView-Source-Revision` |
 | PUT | `/api/files/{name}` | Save source |
 | DELETE | `/api/files/{name}` | Delete a model, its layouts and history |
 | GET | `/api/files/{name}/download` | Download model source |
@@ -36,6 +37,7 @@ Local Go and local containers run in single-user mode. With the [hosted deployme
 all application routes use HTTP Basic authentication over HTTPS. The account owns its workspace and
 project routes, including the legacy aliases. `/api/health` remains available to probes without credentials
 and returns only service status.
+Hosted requests receive `429` with `Retry-After` when the password verification queue is full.
 
 `/api/about` responds with `{build, mode, account}` and uses `Cache-Control: no-store`. The account
 is `local` in single-user mode and the authenticated username in hosted mode. `build` is the
@@ -152,6 +154,8 @@ validation. It returns symbols, project reference and declaration sites, complet
 active file, and a `truncated` flag for bounded results. Sites use zero-based UTF-16 offsets and
 one-based line and column numbers. A reference with symbol ID zero has no indexed target.
 Each completion scope may include an `owner` symbol ID for the declaration that owns it.
+The project file list can include a `sourceRevision` fingerprint for the latest SysML and KerML
+snapshot observed by background indexing. It can change before a new index is ready.
 `GET /api/projects/{project}/standards/libraries` lists browsable source and metadata paths and their pinned release.
 `GET /api/standards/library?file={path}` returns read-only UTF-8 source or release-supplied `.meta.json`
 and `.project.json` from the verified installation. `GET /api/standards/library-index?file={path}`

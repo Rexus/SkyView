@@ -17,6 +17,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -49,6 +50,7 @@ type Server struct {
 	sourceIndexMu    sync.Mutex
 	indexContext     context.Context
 	indexWake        chan struct{}
+	indexSource      atomic.Pointer[string]
 	indexJobsMu      sync.Mutex
 	indexJobs        map[sourceIndexKey]*projectSourceIndexJob
 	renamePreview    *sourceRename

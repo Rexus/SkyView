@@ -52,12 +52,12 @@ export async function listFiles(signal?: AbortSignal): Promise<FileInfo[]> {
   return (await listProjectFiles(signal)).files
 }
 
-type ProjectFiles = { files: FileInfo[]; defaultView?: { file: string; id: string } }
+type ProjectFiles = { files: FileInfo[]; defaultView?: { file: string; id: string }; sourceRevision?: string }
 
 export async function listProjectFiles(signal?: AbortSignal): Promise<ProjectFiles> {
   if (!PROJECT_ID) return { files: [] }
-  const { files, defaultView } = await request<ProjectFiles>('/files', { signal, cache: 'no-store' })
-  return { files: files ?? [], defaultView }
+  const { files, defaultView, sourceRevision } = await request<ProjectFiles>('/files', { signal, cache: 'no-store' })
+  return { files: files ?? [], defaultView, sourceRevision }
 }
 
 export type ProjectEntry = { name: string; kind: 'directory' | 'model' | 'file'; skyview?: boolean }
@@ -70,7 +70,15 @@ export async function listProjectTree(signal: AbortSignal): Promise<ProjectEntry
 export const artifactDownload = (path: string) => API_BASE + '/artifact?' + new URLSearchParams({ path, download: '1' })
 
 export function getFile(name: string, signal?: AbortSignal): Promise<FileResponse> {
-  return request<FileResponse>(`/files/${encodeURIComponent(name)}`, { signal })
+  return request<FileResponse>(`/files/${encodeURIComponent(name)}`, { signal, cache: 'no-store' })
+}
+
+export async function getFileRevision(name: string, signal?: AbortSignal) {
+  const response = await fetch(`${API_BASE}/files/${encodeURIComponent(name)}`, { method: 'HEAD', signal, cache: 'no-store' })
+  if (response.status === 404) return null
+  const revision = response.headers.get('SkyView-Source-Revision')
+  if (!response.ok || !revision) throw new Error('Could not check the file on disk.')
+  return revision
 }
 
 export type CalculationResponse = { value?: number | boolean; evaluationError?: string }

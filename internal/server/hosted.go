@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -12,7 +10,6 @@ import (
 	"os"
 	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/standards"
@@ -21,8 +18,8 @@ import (
 var accountName = regexp.MustCompile("^[a-z][a-z0-9-]{0,31}$")
 
 type hostedAccount struct {
-	digest  [sha256.Size]byte
-	handler http.Handler
+	verifier hostedVerifier
+	handler  http.Handler
 }
 
 // NewHosted protects every application route and gives each authenticated user
@@ -52,21 +49,29 @@ func newHosted(ctx context.Context, workspace, accountsFile, publicURL string) (
 		return nil, fmt.Errorf("read account secret: %w", err)
 	}
 	var entries []struct{ Name, Password string }
-	if err := json.Unmarshal(raw, &entries); err != nil {
+	err = json.Unmarshal(raw, &entries)
+	clear(raw)
+	if err != nil {
 		return nil, fmt.Errorf("account secret must be a JSON array of name and password entries")
 	}
 	accounts := make(map[string]hostedAccount, len(entries))
-	for _, entry := range entries {
+	for i := range entries {
+		entry := &entries[i]
 		if !accountName.MatchString(entry.Name) || !projects.Relative(entry.Name) {
 			return nil, fmt.Errorf("account names must be portable lowercase usernames")
 		}
-		if len(entry.Password) < 24 || len(entry.Password) > 256 || strings.TrimSpace(entry.Password) != entry.Password {
+		if !validHostedPassword(entry.Password) {
 			return nil, fmt.Errorf("account %q requires a generated password of 24–256 characters", entry.Name)
 		}
 		if _, exists := accounts[entry.Name]; exists {
 			return nil, fmt.Errorf("duplicate account %q", entry.Name)
 		}
-		accounts[entry.Name] = hostedAccount{digest: sha256.Sum256([]byte(entry.Password))}
+		verifier, err := newHostedVerifier(entry.Password)
+		entry.Password = ""
+		if err != nil {
+			return nil, fmt.Errorf("initialize verifier for account %q: %w", entry.Name, err)
+		}
+		accounts[entry.Name] = hostedAccount{verifier: verifier}
 	}
 	if _, ok := accounts["root"]; !ok {
 		return nil, fmt.Errorf("multi-user mode requires the root account")
@@ -99,32 +104,5 @@ func newHosted(ctx context.Context, workspace, accountsFile, publicURL string) (
 	if ctx != nil {
 		startSourceIndexing(ctx, apps)
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if r.URL.Path == "/api/health" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-			writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "skyview"})
-			return
-		}
-		if requestOrigin := r.Header.Get("Origin"); requestOrigin != "" && requestOrigin != publicURL {
-			writeError(w, http.StatusForbidden, "cross-origin request", nil)
-			return
-		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			fetchSite := r.Header.Get("Sec-Fetch-Site")
-			if fetchSite != "" && fetchSite != "same-origin" {
-				writeError(w, http.StatusForbidden, "cross-origin request", nil)
-				return
-			}
-		}
-		name, password, supplied := r.BasicAuth()
-		digest := sha256.Sum256([]byte(password))
-		account, exists := accounts[name]
-		valid := subtle.ConstantTimeCompare(digest[:], account.digest[:]) == 1
-		if !supplied || !exists || !valid {
-			w.Header().Set("WWW-Authenticate", "Basic realm=\"SkyView\", charset=\"UTF-8\"")
-			writeError(w, http.StatusUnauthorized, "sign in to SkyView", nil)
-			return
-		}
-		account.handler.ServeHTTP(w, r)
-	}), nil
+	return newHostedAccess(accounts, publicURL), nil
 }

@@ -37,7 +37,7 @@ function CatalogControls({ kind, onAdd, addDisabled, menu, children }: {
 }
 
 export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, workspaceHost, projectStandards, onValidateProject }: {
-  ref?: Ref<{ openSettings: () => void }>
+  ref?: Ref<{ openSettings: (trigger?: HTMLElement) => void }>
   sourceDirty: boolean
   saving: boolean
   workspaceHost?: HTMLElement | null
@@ -65,12 +65,15 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
   const [pending, setPending] = useState<Selection | null>(null)
   const projectBar = useRef<HTMLDivElement>(null)
   const projectSettingsHeading = useRef<HTMLHeadingElement>(null)
+  const projectSettingsTrigger = useRef<HTMLElement>(null)
   const close = useCallback(() => { if (!busy) setDialog(null) }, [busy])
   const closeProjectSettings = () => {
     if (busy) return
     setError('')
     close()
-    projectBar.current?.querySelector('summary')?.focus()
+    const trigger = projectSettingsTrigger.current
+    const control = trigger?.isConnected ? trigger : projectBar.current?.querySelector('summary')
+    control?.focus()
   }
 
   useEffect(() => {
@@ -137,7 +140,8 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
     finally { setBusy(false) }
   }
-  const openDialog = (next: Dialog) => {
+  const openDialog = (next: Dialog, trigger?: HTMLElement) => {
+    projectSettingsTrigger.current = trigger ?? null
     setError('')
     setProjectSaved(false)
     setSettingsName(next === 'workspaceSettings' ? activeWorkspace?.name ?? '' :
@@ -145,7 +149,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
     setDestination(next === 'duplicateExample' ? defaultWorkspace.id : workspaceId)
     setDialog(next)
   }
-  useImperativeHandle(settingsRef, () => ({ openSettings: () => openDialog('projectSettings') }))
+  useImperativeHandle(settingsRef, () => ({ openSettings: trigger => openDialog('projectSettings', trigger) }))
   const submitSettings = async (event: FormEvent) => {
     event.preventDefault()
     if (busy || saving) return
@@ -283,7 +287,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
         <button className="btn btn-primary" type="submit" disabled={busy}>Duplicate project</button>
       </form>
     </Modal>}
-    <section className="project-settings" hidden={dialog !== 'projectSettings'} aria-labelledby="project-settings-title"
+    <section id="project-settings-panel" className="project-settings" hidden={dialog !== 'projectSettings'} aria-labelledby="project-settings-title"
       onKeyDown={event => {
         if (event.key === 'Escape' && !event.defaultPrevented) {
           event.stopPropagation()

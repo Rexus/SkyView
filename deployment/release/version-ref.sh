@@ -11,8 +11,22 @@ repository=$(git rev-parse --show-toplevel)
 version_tool="$repository/deployment/release/version.py"
 main_ref=refs/heads/main
 
+signed_version_commit() (
+  local base=$1 version=$2 message=$3 index_dir blob tree
+  shift 3
+  # Read the source as data without checking out or executing any PR content.
+  index_dir=$(mktemp -d)
+  trap 'rm -rf "$index_dir"' EXIT
+  export GIT_INDEX_FILE="$index_dir/index"
+  blob=$(printf '%s\n' "$version" | git hash-object -w --stdin)
+  git read-tree "$base"
+  git update-index --add --cacheinfo "100644,$blob,.version"
+  tree=$(git write-tree)
+  git -c gpg.format=openpgp commit-tree -S"$fingerprint" "$tree" -p "$base" "$@" -m "$message"
+)
+
 prepare_version() {
-  local branch=${1:?Pull request branch required} branch_ref base expected current blob tree commit
+  local branch=${1:?Pull request branch required} branch_ref base expected current commit
   branch_ref="refs/heads/$branch"
   git check-ref-format "$branch_ref"
   [[ "$branch_ref" != "$main_ref" ]] || { echo 'Version commits must go to the PR branch' >&2; return 1; }
@@ -31,16 +45,43 @@ prepare_version() {
     return 0
   fi
 
-  # Read the branch as data. Never check out or execute it with release credentials.
-  index_dir=$(mktemp -d)
-  trap 'rm -rf "$index_dir"' EXIT
-  blob=$(printf '%s\n' "$expected" | git hash-object -w --stdin)
-  GIT_INDEX_FILE="$index_dir/index" git read-tree "$revision"
-  GIT_INDEX_FILE="$index_dir/index" git update-index --add --cacheinfo "100644,$blob,.version"
-  tree=$(GIT_INDEX_FILE="$index_dir/index" git write-tree)
-  commit=$(git -c gpg.format=openpgp commit-tree -S"$fingerprint" "$tree" -p "$revision" -m "chore(release): prepare $expected")
+  commit=$(signed_version_commit "$revision" "$expected" "chore(release): prepare $expected")
   # The new commit is a direct child of the leased tip. Reject changes and deletion of that tip.
   git push --force-with-lease="$branch_ref:$revision" origin "$commit:$branch_ref"
+}
+
+prepare_promotion() {
+  local branch_ref base expected previous remote_ref commit message
+  local -a parents=()
+  [[ "$intent" == promote/* ]]
+  [[ "$(git ls-remote origin "$main_ref" | cut -f1)" == "$revision" ]] || {
+    echo 'Main advanced before the beta promotion could be prepared.' >&2
+    return 1
+  }
+  base=$(git show "$revision:.version")
+  expected=$(python3 "$version_tool" next -- "$base" "$intent")
+  branch_ref="refs/heads/release/$intent"
+  git check-ref-format "$branch_ref"
+  message="chore(release): promote $expected"
+  remote_ref=$(git ls-remote --heads origin "$branch_ref")
+  previous=$(cut -f1 <<< "$remote_ref")
+  if [[ -n "$previous" ]]; then
+    git fetch --quiet --no-tags origin "$branch_ref"
+    [[ "$(git rev-parse FETCH_HEAD)" == "$previous" ]]
+    git -c gpg.format=openpgp verify-commit "$previous" >&2
+    [[ "$(git -c gpg.format=openpgp log -1 --format=%GP "$previous")" == "$fingerprint" ]]
+    [[ "$(git log -1 --format=%s "$previous")" == "$message" ]]
+    [[ "$(git show "$previous:.version")" == "$expected" ]]
+    if [[ "$(git rev-parse "$previous^1")" == "$revision" ]]; then
+      printf '%s\n' "$previous"
+      return
+    fi
+    # Rebuild from current main and keep the previous promotion tip as a parent.
+    parents=(-p "$previous")
+  fi
+  commit=$(signed_version_commit "$revision" "$expected" "$message" "${parents[@]}")
+  git push --force-with-lease="$branch_ref:$previous" origin "$commit:$branch_ref" >&2
+  printf '%s\n' "$commit"
 }
 
 tag_release() {
@@ -76,6 +117,7 @@ tag_release() {
 
 case "$mode" in
   prepare) prepare_version "${4:-}" ;;
+  promote) prepare_promotion ;;
   tag) tag_release ;;
-  *) echo 'Expected prepare or tag' >&2; exit 1 ;;
+  *) echo 'Expected prepare, promote or tag' >&2; exit 1 ;;
 esac

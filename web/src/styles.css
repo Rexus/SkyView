@@ -1670,7 +1670,7 @@ a {
 .source-workarea { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .source-workarea > .source-editor { min-width: 0; }
 .source-editor[data-preparing="true"] { visibility: hidden; }
-.source-index-notice, .standards-notice {
+.source-index-notice, .standards-notice, .source-disk-notice {
   display: flex;
   flex: 0 0 auto;
   flex-wrap: wrap;
@@ -1684,15 +1684,15 @@ a {
   color: var(--text);
   font-size: 12px;
 }
-.source-index-notice [role="status"], .standards-notice [role="alert"] {
+.source-index-notice [role="status"], .standards-notice [role="alert"], .source-disk-notice [role="status"] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
   min-width: 0;
 }
-.standards-notice { background: var(--warning-soft); }
-.standards-notice svg { flex: 0 0 auto; color: var(--warning); }
+.standards-notice, .source-disk-notice { background: var(--warning-soft); }
+.standards-notice svg, .source-disk-notice svg { flex: 0 0 auto; color: var(--warning); }
 .standards-notice span { overflow-wrap: anywhere; }
 .source-index-notice [role="status"] svg { flex: 0 0 auto; color: var(--accent); }
 .source-index-notice [role="status"] span { overflow-wrap: anywhere; }
@@ -2283,7 +2283,7 @@ a {
   color: var(--text-muted);
 }
 
-.model-status, .app-status, .status-file, .status-diagnostics, .status-diagnostics > span, .status-standard {
+.model-status, .app-status, .status-diagnostics, .status-diagnostics > span, .status-standard {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -2291,8 +2291,9 @@ a {
 }
 .model-status { overflow: hidden; }
 .app-status { position: relative; flex: none; gap: 12px; white-space: nowrap; }
-.status-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.status-file svg, .status-diagnostics { flex: none; }
+.status-standard-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.status-standard:disabled { cursor: default; }
+.status-standard svg, .status-standard .badge, .status-diagnostics { flex: none; }
 .status-diagnostics { gap: 7px; }
 .status-error { color: var(--danger); }
 .status-warning { color: var(--warning); }
@@ -2407,7 +2408,7 @@ a {
 @media (max-width: 420px) {
   .statusbar { padding-inline: 6px; gap: 5px; }
   .app-status { gap: 6px; }
-  .status-file svg { display: none; }
+  .status-standard svg { display: none; }
 }
 
 /* ---------------------------------------------------------------- misc */

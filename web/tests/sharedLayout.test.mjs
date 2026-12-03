@@ -5,7 +5,7 @@ import { layoutFlow } from '../src/flowLayout.ts'
 import { connectorLaneGap, hasCrowding, routeCrowding, routeOrthogonal, segments } from '../src/sharedRouting.ts'
 import { portHandle, routeModelEdges } from '../src/modelDiagramRouting.ts'
 import { labelBounds, placeRouteLabels, routeHandlePosition, routeMidpoint } from '../src/relationshipLabels.ts'
-import { slideSegment, clearConnector, connectorObstacles, reattachConnector, shiftConnectorSegment, snapConnectorAttachment, snapConnectorSegment } from '../src/connectorRoutes.ts'
+import { bestConnector, slideSegment, clearConnector, connectorObstacles, reattachConnector, shiftConnectorSegment, snapConnectorAttachment, snapConnectorSegment } from '../src/connectorRoutes.ts'
 import { snapPlacement } from '../src/layoutGuides.ts'
 import { editSavedConnector, moveSavedLabel, routeEdges } from '../src/savedDiagramRouting.ts'
 import { emptyMoves, stepMoves } from '../src/layoutMoveHistory.ts'
@@ -222,6 +222,14 @@ test('a detour uses the clearance boundary instead of adding extra distance', ()
  assert.equal(points.length, 4)
  assert.equal(Math.min(...points.map(([, y]) => y)), 55)
  assert.ok(clearConnector(points, [blocker]))
+})
+
+test('connector routing includes both attachment approaches when choosing an elbow', () => {
+ const from = { x: 20, y: 20, width: 100, height: 80 }
+ const to = { x: 250, y: 250, width: 100, height: 100 }
+ const ends = { source: [[70, 100], [70, 112]], target: [[250, 300], [238, 300]] }
+ const route = bestConnector([ends], [from, to], { x: 0, y: 0, width: 400, height: 400 }, [], [from, to])
+ assert.deepEqual(route?.points, [[70, 100], [70, 300], [250, 300]])
 })
 
 test('automatic interconnections keep named ports and route around intervening boxes', () => {

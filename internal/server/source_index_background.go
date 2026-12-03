@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/hex"
 	"maps"
 	"slices"
 	"time"
@@ -94,15 +95,24 @@ func (s *Server) sourceIndexProjects() []string {
 
 func (s *Server) prepareSourceIndex(ctx context.Context, last sourceIndexKey) (sourceIndexKey, bool) {
 	files, err := s.nativeSnapshot("", nil)
-	if err != nil || len(files) == 0 || ctx.Err() != nil {
+	if err != nil || len(files) == 0 {
+		s.indexSource.Store(nil)
 		return sourceIndexKey{}, false
+	}
+	if ctx.Err() != nil {
+		return sourceIndexKey{}, false
+	}
+	normalizeEditorSources(files)
+	snapshot := sourceIndexSnapshot(files)
+	revision := hex.EncodeToString(snapshot[:])
+	if previous := s.indexSource.Load(); previous == nil || *previous != revision {
+		s.indexSource.Store(&revision)
 	}
 	runner, err := s.projectRunner()
 	if err != nil {
 		return sourceIndexKey{}, false
 	}
-	normalizeEditorSources(files)
-	key := sourceIndexKey{project: s, runner: runner, snapshot: sourceIndexSnapshot(files)}
+	key := sourceIndexKey{project: s, runner: runner, snapshot: snapshot}
 	if key == last {
 		return sourceIndexKey{}, false
 	}

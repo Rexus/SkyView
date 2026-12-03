@@ -32,7 +32,8 @@ configuration. Account-bound Git writes remain a future capability.
 
 `TestHostedModeSeparatesAccountWorkspaces` checks DP-01 through the HTTP routes. It covers anonymous
 access, a root workspace upgrade, an example imported into a second account, cross-account reads
-and exports, restart persistence and credential rotation.
+and exports, restart persistence and credential rotation. Hosted authentication tests also check
+independently salted verifiers, bounded password checking and health probe availability.
 
 ## Standards validation
 

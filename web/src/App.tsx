@@ -1,5 +1,6 @@
 import ProjectBar from './components/ProjectBar'
 import StandardsVersion, { ProjectStandards, type StandardsIdentity } from './components/StandardsVersion'
+import type { ReleaseUpdates } from './standards'
 import BuildStatus from './components/BuildStatus'
 import AboutDialog from './components/AboutDialog'
 import WorkbenchDocument from './components/WorkbenchDocument'
@@ -17,7 +18,6 @@ import {
   Code2,
   Command,
   Download,
-  FileCode2,
   FilePlus2,
   History,
   LayoutGrid,
@@ -50,6 +50,7 @@ import {
   downloadUrl,
   evaluateCalculation,
   getFile,
+  getFileRevision,
   getSourceIndex,
   listFiles,
   listProjectFiles,
@@ -78,7 +79,6 @@ import {
   isContainer,
   kindColor,
   plural,
-  requirementCount,
   safeImportName,
 } from './utils'
 import Header from './components/Header'
@@ -164,14 +164,11 @@ type ModalState =
   | { type: 'about' }
   | null
 
-function requirementsCount(file: FileResponse | null): number {
-  return file ? requirementCount(file.model) : 0
-}
-
 export default function App() {
   const { about, unavailable: aboutUnavailable } = useAbout()
   const [standards, setStandards] = useState<StandardsIdentity | null>()
-  const projectSettings = useRef<{ openSettings: () => void }>(null)
+  const [standardsUpdates, setStandardsUpdates] = useState<ReleaseUpdates>()
+  const projectSettings = useRef<{ openSettings: (trigger?: HTMLElement) => void }>(null)
   const standardsProblem = standards === null ? 'Could not read the checker status. Check the SkyView server connection.'
     : standards?.state === 'unavailable' ? standards.error || 'Check the standards installation on the SkyView host.' : undefined
   const [waitForReferences, setWaitForReferences] = useState(() => localStorage.getItem('skyview-wait-for-reference-index') === 'true')
@@ -179,7 +176,10 @@ export default function App() {
   const [referenceDocument, setReferenceDocument] = useState<SourceLocation>()
   const [referenceSelection, setReferenceSelection] = useState<ReferenceSelection>()
   const [files, setFiles] = useState<FileInfo[]>([])
+  const [projectSourceRevision, setProjectSourceRevision] = useState<string>()
   const [file, setFile] = useState<FileResponse | null>(null)
+  const [sourceDiskChange, setSourceDiskChange] = useState<{ file: FileResponse; kind: 'changed' | 'missing' }>()
+  const diskChange = sourceDiskChange && sourceDiskChange.file === file ? sourceDiskChange.kind : undefined
   const lastReferenceRevision = useRef<{ name: string; revision: string } | undefined>(undefined)
   useEffect(() => {
     const previous = lastReferenceRevision.current
@@ -203,6 +203,11 @@ export default function App() {
     setSidebarTab(panel => panel === 'properties' ? previousNavigator.current : panel)
   }, [])
   const [sidebarVisible, setSidebarVisible] = useState(() => localStorage.getItem(sidebarStorageKey) !== 'false')
+  const openProjectSettings = (trigger: HTMLElement) => {
+    openPanel('projects')
+    setSidebarVisible(true)
+    projectSettings.current?.openSettings(trigger)
+  }
   const sidebarLabel = sidebarVisible ? 'Hide sidebar' : 'Show sidebar'
   useEffect(() => {
     localStorage.setItem(sidebarStorageKey, String(sidebarVisible))
@@ -234,8 +239,8 @@ export default function App() {
     })
   }, [])
   const [layoutSaving, setLayoutSaving] = useState(false)
-  const [sourceRenameRevision, setSourceRenameRevision] = useState(0)
-  const modelViews = useModelViews(file?.name, true, sourceRenameRevision)
+  const [sourceEditorRevision, setSourceEditorRevision] = useState(0)
+  const modelViews = useModelViews(file?.name, true, sourceEditorRevision)
   const currentLayout = file ? layoutDrafts[file.name] : undefined
   const diagramChoices = currentLayout?.config.views ?? modelViews.data?.config.views
   useEffect(() => {
@@ -496,17 +501,52 @@ export default function App() {
   const refreshFiles = useCallback(async (signal?: AbortSignal) => {
     const request = ++fileListRequest.current
     try {
-      const next = await listFiles(signal)
+      const { files: next, sourceRevision } = await listProjectFiles(signal)
       if (signal?.aborted || request !== fileListRequest.current) return
+      setProjectSourceRevision(sourceRevision)
       setFiles(current => current.length === next.length && current.every((item, index) => {
         const other = next[index]
         return item.name === other.name && item.size === other.size && item.modified === other.modified
       }) ? current : next)
+      const opened = currentFile.current
+      if (!opened || EXAMPLE_PROJECT || !showsSource(activeDraft.current.tab)) return
+      const revision = await getFileRevision(opened.name, signal)
+      if (signal?.aborted || request !== fileListRequest.current || opened !== currentFile.current) return
+      setSourceDiskChange(current => {
+        if (revision === opened.revision) return undefined
+        const kind = revision === null ? 'missing' : 'changed'
+        return current?.file === opened && current.kind === kind ? current : { file: opened, kind }
+      })
     } catch {
       /* the workspace may be briefly unavailable */
     }
   }, [])
   useDirectoryRefresh(refreshFiles, !!PROJECT_ID && !EXAMPLE_PROJECT)
+
+  const reloadOpenSource = async () => {
+    const opened = currentFile.current
+    const canReload = () => {
+      const { sourceDirty, viewDirty, saving, tab } = activeDraft.current
+      return !sourceDirty && !viewDirty && !saving && showsSource(tab)
+    }
+    if (!opened || !canReload() || loading) return
+    const request = ++openSequence.current
+    try {
+      const saved = await getFile(opened.name)
+      if (request !== openSequence.current || opened !== currentFile.current || !canReload()) return
+      const selected = activeDraft.current.selectedId
+      if (selected && !byId(saved.model, selected)) selectElement(null)
+      setFile(saved)
+      setUndoStack([])
+      setRedoStack([])
+      setSourceEditorRevision(value => value + 1)
+      setSourceDiskChange(undefined)
+    } catch (error) {
+      if (request !== openSequence.current || opened !== currentFile.current) return
+      pushToast('error', error instanceof Error ? error.message : String(error))
+      void refreshFiles()
+    }
+  }
 
   const recordUndo = useCallback((content: string, selected: string | null, placement?: ViewPlacement) => {
     const snapshot = { content, selectedId: selected, order: performance.now(), placement }
@@ -575,9 +615,10 @@ export default function App() {
     let cancelled = false
     ;(async () => {
       try {
-        const { files: fs, defaultView } = await listProjectFiles()
+        const { files: fs, defaultView, sourceRevision } = await listProjectFiles()
         if (cancelled) return
         setFiles(fs)
+        setProjectSourceRevision(sourceRevision)
         const modelNames = new Set(fs.map(item => item.name))
         setModelTabs(tabs => ({
           kept: tabs.kept.filter(item => modelNames.has(item.file)),
@@ -987,6 +1028,7 @@ export default function App() {
         else pushToast('success', 'Source saved')
       } catch (err) {
         pushToast('error', err instanceof Error ? err.message : String(err))
+        void refreshFiles()
         throw err
       } finally {
         setSaving(false)
@@ -1009,7 +1051,7 @@ export default function App() {
       setJumpNonce(nonce => nonce + 1)
       setUndoStack([])
       setRedoStack([])
-      setSourceRenameRevision(revision => revision + 1)
+      setSourceEditorRevision(revision => revision + 1)
       void refreshFiles()
       pushToast('success', 'Renamed symbol across the project')
     } finally {
@@ -1415,11 +1457,6 @@ export default function App() {
     redo,
   ])
 
-  const elementCount = file ? Math.max(0, file.model.elements.length - 1) : 0
-  const connectionCount = file
-    ? file.model.elements.filter((e) => e.kind === 'connection').length
-    : 0
-  const reqCount = requirementsCount(file)
   const errors = file?.diagnostics.filter((d) => d.severity === 'error').length ?? 0
   const warnings = file?.diagnostics.filter((d) => d.severity === 'warning').length ?? 0
 
@@ -1493,11 +1530,7 @@ export default function App() {
           <strong>SysML checker unavailable</strong>
           <span>{standardsProblem}</span>
         </div>
-        <button type="button" className="btn btn-xs" onClick={() => {
-          openPanel('projects')
-          setSidebarVisible(true)
-          projectSettings.current?.openSettings()
-        }}>Project settings</button>
+        <button type="button" className="btn btn-xs" onClick={event => openProjectSettings(event.currentTarget)}>Project settings</button>
       </div>}
 
       <div className="shell">
@@ -1524,7 +1557,7 @@ export default function App() {
               PROJECT_ID ? <p className="panel-help">Loading project colours…</p> : null}
           projectBar={<ProjectBar ref={projectSettings} sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost}
             onValidateProject={file ? () => setModal({ type: 'project-validation', name: file.name }) : undefined}
-            projectStandards={<ProjectStandards projectId={PROJECT_ID} sourceBusy={EXAMPLE_PROJECT || sourceDirty || saving} onIdentity={setStandards}
+            projectStandards={<ProjectStandards projectId={PROJECT_ID} sourceBusy={EXAMPLE_PROJECT || sourceDirty || saving} onIdentity={setStandards} onUpdates={setStandardsUpdates}
               onSwitch={() => { setReferenceDocument(undefined); setReferenceSelection(undefined) }} />} />}
           modelActions={PROJECT_ID && !EXAMPLE_PROJECT && <>
             <button type="button" onClick={() => setModal({ type: 'new-file' })}>New model</button>
@@ -1630,7 +1663,7 @@ export default function App() {
                 <ModelPanes
                   source={diagramVisible && showsSource(tab) && (
                     <SourceView readOnly={EXAMPLE_PROJECT}
-                      key={`${PROJECT_ID}:${file.name}:${sourceRenameRevision}`}
+                      key={`${PROJECT_ID}:${file.name}:${sourceEditorRevision}`}
                       file={file}
                       propertiesControl={tab === 'source' ? propertiesControl : undefined}
                       linkedElement={sourceFocus && 'id' in sourceFocus ? sourceFocus : undefined}
@@ -1642,6 +1675,8 @@ export default function App() {
                       jumpNonce={jumpNonce}
                       saving={saving}
                       onSave={handleSaveSource}
+                      diskChange={diskChange}
+                      onReloadDiskFile={!viewDirty && !saving && !layoutSaving && !loading ? reloadOpenSource : undefined}
                       onValidate={handleValidate}
                       onNativeValidate={(content) => validateNativeFile(file.name, content)}
                       onIndexSource={standards?.lockSHA256 ? (content, signal) => getSourceIndex(file.name, content, signal) : undefined}
@@ -1651,7 +1686,7 @@ export default function App() {
                       waitForReferences={waitForReferences} onWaitForReferences={setWaitForReferences}
                       onPreviewRename={EXAMPLE_PROJECT ? undefined : (line, column, name, signal) => previewSourceRename(file.name, file.revision, line, column, name, signal)}
                       onApplyRename={handleSourceRename}
-                      sourceIndexVersion={`${file.revision}:${standards?.lockSHA256 ?? ''}`}
+                      sourceIndexVersion={`${file.revision}:${standards?.lockSHA256 ?? ''}:${projectSourceRevision ?? ''}`}
                       onOpenSource={requestSourceLocation}
                       referenceSelection={referenceSelection}
                       onReferenceSelection={setReferenceSelection}
@@ -1720,9 +1755,7 @@ export default function App() {
 
       <footer className="statusbar">
         <div className="model-status">
-          <span className="status-file" title={file ? `${file.name}\n${plural(elementCount, 'element')} · ${plural(connectionCount, 'connection')} · ${plural(reqCount, 'requirement')}` : undefined}>
-            <FileCode2 size={13} aria-hidden="true" /><span>{file?.name.split('/').at(-1) ?? 'No model'}</span>
-          </span>
+          <StandardsVersion info={standards} updates={standardsUpdates} onOpen={PROJECT_ID ? openProjectSettings : undefined} />
           {file && <span className="status-diagnostics">
             {errors > 0 && <span className="status-error" role="img" aria-label={plural(errors, 'error')} title={plural(errors, 'error')}>
               <CircleAlert size={13} aria-hidden="true" />{errors}
@@ -1736,7 +1769,6 @@ export default function App() {
           </span>}
         </div>
         <div className="app-status">
-          <StandardsVersion info={standards} />
           <BuildStatus build={about?.build} unavailable={aboutUnavailable} onOpenAbout={() => setModal({ type: 'about' })} />
         </div>
       </footer>

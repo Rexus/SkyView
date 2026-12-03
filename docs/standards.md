@@ -104,6 +104,12 @@ project ZIP and records the release tag and exact lock hash. If the destination 
 reports the checker as unavailable for that project. Library navigation, native checks and source
 assistance use the same chosen bundle.
 
+Select the standards badge at the bottom left to open **Project settings**. The badge shows the
+active SysML and KerML editions, bundle, and status. **Latest supported** refers to the configured
+bundles in the active release channel. **Older** means a newer bundle is configured. **Unknown**
+appears when SkyView cannot establish freshness, including when discovery is off. Hover for
+the latest upstream bundle when known and the reason a checker is unavailable.
+
 When an administrator has provisioned multiple bundles, choose a **Project bundle** in **Project settings**,
 then select **Check and switch**. SkyView validates the complete saved project
 against that bundle before saving the pin. A failed check leaves the prior selection in place and
@@ -177,7 +183,8 @@ retain their project-relative path. Editing, reverting or changing documents inv
 The server prepares saved source indexes in the background at startup and when projects are added or
 saved. It also checks for external source changes periodically. Files in the same batch share the
 project parse in one isolated Java run. If you open Code before the batch is ready, it can join that
-run. The run can continue after you switch files. Only an index for the matching project, full source
+run. Code refreshes its references when it sees a new project source revision, including changes in
+other files. The run can continue after you switch files. Only an index for the matching project, full source
 snapshot, file, verified bundle and index implementation is reused.
 
 Projects keep up to 32 file indexes and 64 MiB in `.skyview/cache/source-index/` across server

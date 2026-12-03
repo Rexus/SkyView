@@ -325,17 +325,21 @@ func TestBundledWorkspaceTreeAndCopy(t *testing.T) {
 			t.Fatal(err)
 		}
 		config := projectCall(t, api, "GET", controlURL+"/views", nil, 200)
-		request := httptest.NewRequest("POST", controlURL+"/views/preview?format=scene&view=control-loop", config.Body)
-		request.Header.Set("If-Match", file.Revision)
-		response := httptest.NewRecorder()
-		api.ServeHTTP(response, request)
-		if response.Code != 200 {
-			t.Fatalf("scene preview failed: %s", response.Body)
+		preview := func(data []byte) views.Scene {
+			request := httptest.NewRequest("POST", controlURL+"/views/preview?format=scene&view=control-loop", bytes.NewReader(data))
+			request.Header.Set("If-Match", file.Revision)
+			response := httptest.NewRecorder()
+			api.ServeHTTP(response, request)
+			if response.Code != 200 {
+				t.Fatalf("scene preview failed: %s", response.Body)
+			}
+			var scene views.Scene
+			if err := json.Unmarshal(response.Body.Bytes(), &scene); err != nil {
+				t.Fatal(err)
+			}
+			return scene
 		}
-		var scene views.Scene
-		if err := json.Unmarshal(response.Body.Bytes(), &scene); err != nil {
-			t.Fatal(err)
-		}
+		scene := preview(config.Body.Bytes())
 		if len(scene.Edges) != 7 {
 			t.Fatalf("expected all seven control connections, got %d", len(scene.Edges))
 		}
@@ -387,6 +391,41 @@ func TestBundledWorkspaceTreeAndCopy(t *testing.T) {
 			}
 			if !found {
 				t.Errorf("missing connection %s", relation)
+			}
+		}
+
+		// Reopen the same view with extra jogs in its saved automatic routes.
+		// It should recover without changing the model, port sides, or view file.
+		var legacy views.Config
+		if err := json.Unmarshal(config.Body.Bytes(), &legacy); err != nil {
+			t.Fatal(err)
+		}
+		repairs := map[string][][2]float64{}
+		for i, edge := range legacy.Views[0].Edges {
+			if !strings.HasSuffix(edge.Element, "::externalForce") && !strings.HasSuffix(edge.Element, "::trueState") {
+				continue
+			}
+			a, b, c, d := edge.Points[0], edge.Points[1], edge.Points[2], edge.Points[3]
+			mid := (b[1] + c[1]) / 2
+			legacy.Views[0].Edges[i].Points = [][2]float64{
+				a, b, {b[0], mid}, {b[0] + 20, mid}, {b[0] + 20, mid + 20}, {b[0], mid + 20}, c, d,
+			}
+			for _, original := range scene.Edges {
+				if original.Key == edge.Element {
+					repairs[edge.Element] = original.Points
+				}
+			}
+		}
+		data, err := json.Marshal(legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, edge := range preview(data).Edges {
+			if original, ok := repairs[edge.Key]; ok {
+				if edge.Unrouted || len(edge.Points) != 4 ||
+					edge.Points[0] != original[0] || edge.Points[3] != original[3] {
+					t.Errorf("%s should lose all extra bends and retain both ports: %v", edge.Key, edge.Points)
+				}
 			}
 		}
 	})

@@ -8,7 +8,16 @@
    release in its milestone. Prioritize regressions in startup, opening projects and preserving work.
 2. Link every selected fix to its PR and check the reported scenario on the release branch.
    Use [the issue-linking convention](../CONTRIBUTING.md#track-bugs-and-ideas) so GitHub closes fixed issues on merge.
-3. Keep deferred issues open and record any known release limitations in the PR and release notes.
+3. Keep deferred issues open and record known limitations in the PR. Before squashing, check that
+   the PR's [Release notes](../CONTRIBUTING.md#track-bugs-and-ideas) cover each user-visible change.
+
+## What goes into release notes
+
+The tag workflow collects **Release notes** bullets from the main-branch PRs included in the tag.
+It groups them by Added, Fixed and Improved, links issues and PRs, and appends the comparison and
+container digest. Earlier PRs without notes use their change summary or reformatted title. Stable
+and beta releases both compare against the previous published stable release, so the final release includes all
+changes tested during beta. Version-only promotion PRs are omitted.
 
 ## Enable automatic releases once
 
@@ -86,6 +95,47 @@ The downloadable `sysml-validation.json` records the tested scope. About shows i
 badge when the active bundle matches that lock. The workflow attests the archives, report and
 image digest using GitHub's signing identity, verifies the image attestation, and links the
 digest from the release notes.
+
+## Promote a beta
+
+The v0.x public beta series keeps its existing release numbering. A branch named `v1.0` or
+`release/v1.0.0` opens the first major beta when it merges. Later major releases follow the same
+path. For a stable v1.x baseline, a feature starts the next minor beta.
+
+```mermaid
+flowchart TD
+    MERGE["Squash PR into protected main"] --> RELEASE["Sign tag, run release checks, attest and publish"]
+    RELEASE -->|Stable| DOWNLOAD["Stable download"]
+    RELEASE -->|Numbered beta| WINDOW["Test latest beta<br/>72h minor · 168h major"]
+    WINDOW -->|Window elapsed and promotion enabled| PROMOTE["Signed version-only promotion PR"]
+    PROMOTE -->|Required checks pass| MERGE
+```
+
+The [version workflow](../.github/workflows/version-main.yml) signs the tags, the
+[promotion workflow](../.github/workflows/promote-beta.yml) drives the protected PR, and the
+[release workflow](../.github/workflows/release.yml) publishes the artifacts.
+
+1. In the **SkyView Release** App's **Permissions & events**, grant **Pull requests: Read and
+   write**. Save and approve the permission update for the installation on **Rexus/SkyView**.
+   The existing version workflow still requests a contents-only token. The promotion workflow
+   uses a separate short-lived token to open and squash-merge its version PR through the main rules.
+2. Leave the default test windows or set the repository Actions variables
+   `SKYVIEW_BETA_WINDOW_HOURS` (72 hours for minor betas) and
+   `SKYVIEW_MAJOR_BETA_WINDOW_HOURS` (168 hours for major betas) to positive whole numbers. Set
+   `SKYVIEW_BETA_PROMOTION_PAUSED=true` to pause automatic promotion while investigating a regression.
+   Clear the variable when promotion can continue.
+3. Merge the major release PR or a feature PR from a stable v1.x release. A major merge from v0.x
+   starts `v1.0.0-beta.1`. A feature merge from `v1.0.0` starts `v1.1.0-beta.1`.
+   Further compatible features and fixes advance the active beta sequence, including from
+   `beta.9` to `beta.10`. Each newly published beta restarts its test window.
+4. After the test window, **Promote SkyView beta** opens or updates the signed
+   `release/promote/v1.1.0` PR with only the version change. It checks twice an hour and
+   squash-merges through the protected branch rules when the checks pass. The usual release job
+   signs and publishes `v1.1.0` from the squash commit. The next fix starts at `v1.1.1`.
+   Run **Promote SkyView beta** on `main` to check sooner without shortening the test window.
+
+Beta builds use their versioned container tags and GitHub's prerelease flag. The latest stable
+release stays the default download during the test window.
 
 ## Publish the README screenshot
 

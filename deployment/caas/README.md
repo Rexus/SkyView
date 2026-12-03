@@ -46,6 +46,8 @@ kubectl -n skyview create secret generic skyview-accounts \
 
 The Secret is mounted read-only. Store a secure backup of the account configuration alongside your
 volume recovery procedure. For existing deployments, back up the volume before changing modes.
+SkyView derives a separate salted PBKDF2-HMAC-SHA256 verifier for each account at startup.
+The deployment Secret still contains the original passwords.
 
 ## Deploy
 
@@ -62,6 +64,8 @@ kubectl -n skyview rollout status deployment/skyview
 Open the configured HTTPS address and sign in as `root` in the browser prompt. Use a separate browser
 profile or private window to sign in as another account. `curl --user root https://skyview.example.com/api/projects`
 prompts for the password when checking the API. `GET /api/health` returns service status for probes.
+SkyView limits concurrent password checks. When the sign-in queue is full, HTTP clients receive
+`429 Too Many Requests` with a `Retry-After` header.
 
 For development, `make deploy` or `make deploy-dev` uses the [Skaffold configuration](skaffold.yaml)
 from the repository root. Its build uses Docker and Skopeo. Authenticate Skopeo to a trusted registry

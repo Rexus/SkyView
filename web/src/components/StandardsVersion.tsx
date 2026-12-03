@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { TriangleAlert } from 'lucide-react'
+import { BookOpen } from 'lucide-react'
 import { bundleLabel, releaseDate, type ReleaseUpdates, type StandardsBundle } from '../standards'
 import StandardsBundleDetails from './StandardsBundleDetails'
 import { appPath } from '../appPath'
@@ -24,31 +24,61 @@ async function identityRequest(url: string, init: RequestInit) {
   const body = await response.json()
   if (!response.ok) return { error: body.error ?? 'Standards could not be verified.', issues: body.diagnostics as SwitchIssue[] | undefined }
   if (!body.release?.release || !body.bundle || !body.lockSHA256) return { error: 'Incomplete standards information.' }
-  return { info: body as StandardsIdentity }
+  return { info: { ...body, available: Array.isArray(body.available) ? body.available : [] } as StandardsIdentity }
 }
 
 const checkerStatus = (info: StandardsIdentity) => info.state === 'verified' ? 'Verified locally' : 'Checker unavailable'
 const bundleSource = (info: StandardsIdentity) => info.pin.release ? 'Project pin' : 'Build default'
 
-export default function StandardsVersion({ info }: { info?: StandardsIdentity | null }) {
-  if (!info) return <span className="status-standard" data-testid="standards-version">
-    {info === null ? 'Standards unavailable' : 'Standards…'}
-  </span>
-  const label = bundleLabel(info.bundle) || info.release.specification || 'Standards'
-  const sysml = info.bundle.editions?.find(item => item.name === 'SysML')
-  const status = `${label} · ${info.bundle.release} · ${checkerStatus(info)} · ${bundleSource(info)}`
-  return <span className="status-standard" data-testid="standards-version" aria-label={status}
-    title={status}>
-    {sysml ? `SysML ${sysml.version} · ` : 'Standards · '}{info.bundle.release}
-    {info.bundle.status === 'preview' && <span className="badge badge-info">Preview</span>}
-    {info.state !== 'verified' && <TriangleAlert className="status-warning" size={13} aria-hidden="true" />}
-  </span>
+function bundleFreshness(info: StandardsIdentity, updates?: ReleaseUpdates) {
+  const { bundle, available } = info
+  const published = Date.parse(bundle.publishedAt)
+  // Preview and published bundles belong to separate release channels.
+  const configured = available.filter(item => item.status === bundle.status)
+  const newer = configured.filter(item => item.release !== bundle.release && Date.parse(item.publishedAt) > published)
+    .sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt))[0]
+  const upstream = updates?.disabled ? undefined : bundle.status === 'preview' ? updates?.preview : updates?.published
+  const details = [
+    newer ? `Newer configured bundle ${newer.release}` : '',
+    upstream ? `Latest upstream ${bundle.status === 'preview' ? 'preview' : 'published'} bundle ${upstream.release}` : '',
+  ]
+  if (info.state !== 'verified') return { label: 'Unavailable', tone: 'danger', details }
+  if (newer) return { label: 'Older', tone: 'warning', details }
+  if (upstream && Number.isFinite(Date.parse(upstream.publishedAt)) &&
+      bundle.status && configured.some(item => item.release === bundle.release) &&
+      configured.every(item => Number.isFinite(Date.parse(item.publishedAt))) && Number.isFinite(published)) {
+    return { label: 'Latest supported', tone: 'success', details }
+  }
+  return { label: 'Unknown', tone: 'muted', details: [...details, 'Release freshness unknown'] }
 }
 
-export function ProjectStandards({ projectId, sourceBusy, onIdentity, onSwitch }: {
+export default function StandardsVersion({ info, updates, onOpen }: {
+  info?: StandardsIdentity | null
+  updates?: ReleaseUpdates
+  onOpen?: (trigger: HTMLButtonElement) => void
+}) {
+  const status = info ? bundleFreshness(info, updates) : info === null
+    ? { label: 'Unavailable', tone: 'danger', details: ['Checker unavailable'] }
+    : { label: 'Checking…', tone: 'muted', details: [] }
+  const label = info ? bundleLabel(info.bundle) || info.release.specification || 'Standards' : 'Standards'
+  const release = info ? `${label} · ${info.bundle.release}` : label
+  const details = [release, status.label, ...(info ? [checkerStatus(info), bundleSource(info), info.error] : []),
+    ...status.details, onOpen && 'Open Project Settings'].filter(Boolean).join(' · ')
+  return <button type="button" className="status-standard build-status-summary" data-testid="standards-version"
+    aria-label={details} title={details} onClick={event => onOpen?.(event.currentTarget)} disabled={!onOpen}
+    aria-controls={onOpen ? 'project-settings-panel' : undefined}>
+    <BookOpen size={13} aria-hidden="true" />
+    <span className="status-standard-label">{release}</span>
+    {info?.bundle.status === 'preview' && <span className="badge badge-info">Preview</span>}
+    <span className={`badge badge-${status.tone}`}>{status.label}</span>
+  </button>
+}
+
+export function ProjectStandards({ projectId, sourceBusy, onIdentity, onUpdates, onSwitch }: {
   projectId?: string
   sourceBusy?: boolean
-  onIdentity?: (info: StandardsIdentity | null) => void
+  onIdentity?: (info: StandardsIdentity | null | undefined) => void
+  onUpdates?: (updates: ReleaseUpdates | undefined) => void
   onSwitch?: () => void
 }) {
   const [info, setInfo] = useState<StandardsIdentity | null>()
@@ -64,6 +94,13 @@ export function ProjectStandards({ projectId, sourceBusy, onIdentity, onSwitch }
   const path = projectId ? `/api/projects/${encodeURIComponent(projectId)}/standards` : '/api/standards'
 
   useEffect(() => {
+    setInfo(undefined)
+    setError('')
+    setCandidate(undefined)
+    setSwitchMessage('')
+    setSwitchError('')
+    setIssues([])
+    setSwitching(false)
     const refresh = async () => {
       if (mutation.current) return
       identityLoad.current?.abort()
@@ -85,6 +122,7 @@ export function ProjectStandards({ projectId, sourceBusy, onIdentity, onSwitch }
       window.removeEventListener('focus', refresh)
       identityLoad.current?.abort()
       mutation.current?.abort()
+      mutation.current = undefined
     }
   }, [path])
 
@@ -98,7 +136,8 @@ export function ProjectStandards({ projectId, sourceBusy, onIdentity, onSwitch }
     const interval = window.setInterval(refresh, 30 * 60 * 1000)
     return () => { load.abort(); window.clearInterval(interval) }
   }, [])
-  useEffect(() => { if (info !== undefined) onIdentity?.(info) }, [info, onIdentity])
+  useEffect(() => { onIdentity?.(info) }, [info, onIdentity])
+  useEffect(() => { onUpdates?.(updates) }, [updates, onUpdates])
 
   async function apply() {
     if (!info || candidate === undefined || sourceBusy || mutation.current) return
@@ -114,6 +153,7 @@ export function ProjectStandards({ projectId, sourceBusy, onIdentity, onSwitch }
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ release: candidate }), signal: request.signal,
       })
+      if (request.signal.aborted) return
       if (result.info) {
         setInfo(result.info)
         setCandidate(undefined)
@@ -130,7 +170,7 @@ export function ProjectStandards({ projectId, sourceBusy, onIdentity, onSwitch }
         setSwitchError(String(err instanceof Error ? err.message : err))
       }
     } finally {
-      mutation.current = undefined
+      if (mutation.current === request) mutation.current = undefined
       if (!request.signal.aborted) setSwitching(false)
     }
   }
