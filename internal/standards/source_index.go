@@ -65,6 +65,14 @@ const SourceIndexBatchSize = 8
 // IndexSources builds editor indexes in one native session. Large responses may
 // return a prefix of names so callers can request the remaining files separately.
 func (r *Runner) IndexSources(ctx context.Context, files map[string]string, names []string) (map[string]SourceIndex, error) {
+	return r.indexSources(ctx, files, names, false)
+}
+
+func (r *Runner) IndexSourcesInBackground(ctx context.Context, files map[string]string, names []string) (map[string]SourceIndex, error) {
+	return r.indexSources(ctx, files, names, true)
+}
+
+func (r *Runner) indexSources(ctx context.Context, files map[string]string, names []string, background bool) (map[string]SourceIndex, error) {
 	if err := ValidateSnapshot(files); err != nil {
 		return nil, err
 	}
@@ -76,7 +84,7 @@ func (r *Runner) IndexSources(ctx context.Context, files map[string]string, name
 			return nil, fmt.Errorf("source file is outside the indexed snapshot")
 		}
 	}
-	data, err := r.runPilot(ctx, map[string]any{"files": files, "sourceIndexes": names})
+	data, err := r.runPilotWithPriority(ctx, map[string]any{"files": files, "sourceIndexes": names}, background)
 	if err != nil {
 		return nil, err
 	}
@@ -98,6 +106,14 @@ func (r *Runner) IndexSources(ctx context.Context, files map[string]string, name
 }
 
 func (r *Runner) IndexSource(ctx context.Context, files map[string]string, name string) (SourceIndex, error) {
+	return r.indexSource(ctx, files, name, false)
+}
+
+func (r *Runner) IndexSourceInBackground(ctx context.Context, files map[string]string, name string) (SourceIndex, error) {
+	return r.indexSource(ctx, files, name, true)
+}
+
+func (r *Runner) indexSource(ctx context.Context, files map[string]string, name string, background bool) (SourceIndex, error) {
 	var index SourceIndex
 	if err := ValidateSnapshot(files); err != nil {
 		return index, err
@@ -105,7 +121,7 @@ func (r *Runner) IndexSource(ctx context.Context, files map[string]string, name 
 	if _, found := files[name]; !found {
 		return index, fmt.Errorf("source file is outside the indexed snapshot")
 	}
-	data, err := r.runPilot(ctx, map[string]any{"files": files, "sourceIndex": name})
+	data, err := r.runPilotWithPriority(ctx, map[string]any{"files": files, "sourceIndex": name}, background)
 	if err != nil {
 		return index, err
 	}

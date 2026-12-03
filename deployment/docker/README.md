@@ -140,7 +140,8 @@ volumes:
 
 From the repository root, `SYSML_CHANNEL=locked CONTAINER_ENGINE=podman bash deployment/docker/build.sh -t localhost/skyview:local`
 builds the same image recipe with the recorded toolchain. Use a disposable workspace to test a development build.
-Run `bash deployment/docker/verify-rootless.sh` with `curl` and `jq` for the startup, upgrade and
-mount smoke test. Pass the original and replacement image references to test a specific upgrade.
+Run `bash deployment/docker/verify-rootless.sh` with `curl` and `jq` to test upgrades,
+mounted folder access, in-place editing and catalog persistence. Pass the original and replacement
+image references to test a specific upgrade.
 See the [Go development guide](../go/) for source builds and [maintainer releases](../../docs/maintainer-releases.md)
 for publishing.

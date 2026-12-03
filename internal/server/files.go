@@ -44,13 +44,18 @@ func (s *Server) ensureWorkspace() error {
 	if err := os.MkdirAll(s.workspace, 0o755); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(s.workspace, ".skyview", "history"), 0o755); err != nil {
+	root, err := s.projectDirectory().Open()
+	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(s.workspace, ".skyview", "layouts"), 0o755); err != nil {
+	defer root.Close()
+	if err := root.MkdirAll(".skyview/history", 0o755); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(s.workspace)
+	if err := root.MkdirAll(".skyview/layouts", 0o755); err != nil {
+		return err
+	}
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
 	}
@@ -62,12 +67,15 @@ func (s *Server) ensureWorkspace() error {
 		}
 	}
 	if !hasModel && len(sampleModel) > 0 {
-		name := "example-model.sysml"
-		if _, err := os.Stat(filepath.Join(s.workspace, name)); errors.Is(err, os.ErrNotExist) {
-			if err := os.WriteFile(filepath.Join(s.workspace, name), sampleModel, 0o644); err != nil {
-				return err
-			}
+		file, err := root.OpenFile("example-model.sysml", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, os.ErrExist) {
+			return nil
 		}
+		if err != nil {
+			return err
+		}
+		_, writeErr := file.Write(sampleModel)
+		return errors.Join(writeErr, file.Close())
 	}
 	return nil
 }
@@ -158,7 +166,7 @@ func (s *Server) writeFile(name, content string) error {
 	if err := s.projectDirectory().WriteFile(name, []byte(content), 0o644, 0o755); err != nil {
 		return err
 	}
-	s.wakeSourceIndex()
+	s.invalidateSourceIndex()
 	return nil
 }
 

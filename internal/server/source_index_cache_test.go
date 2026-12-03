@@ -16,6 +16,67 @@ import (
 	"github.com/Rexus/SkyView/internal/standards"
 )
 
+func TestProjectIndexRetryQueuesOneBackgroundPass(t *testing.T) {
+	s := newServer(t.TempDir(), nil)
+	s.indexWake = make(chan struct{}, 1)
+	s.setIndexProgress("unavailable", 1, 3)
+	handler := s.Handler()
+	projectCall(t, handler, http.MethodPost, "/api/projects/workspace/source-index/retry", nil, http.StatusAccepted)
+	select {
+	case <-s.indexWake:
+	default:
+		t.Fatal("retry did not wake the background worker")
+	}
+	projectCall(t, handler, http.MethodPost, "/api/projects/workspace/source-index/retry", nil, http.StatusAccepted)
+	select {
+	case <-s.indexWake:
+		t.Fatal("the queued retry was duplicated")
+	default:
+	}
+	w := projectCall(t, handler, http.MethodGet, "/api/projects/workspace/files", nil, http.StatusOK)
+	var response struct {
+		SourceIndex projectIndexProgress `json:"sourceIndex"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil ||
+		response.SourceIndex != (projectIndexProgress{State: "queued", Total: 3}) {
+		t.Fatalf("unexpected project indexing status: %s (%v)", w.Body, err)
+	}
+}
+
+func TestEmptyProjectDoesNotReportIndexingError(t *testing.T) {
+	s := newServer(t.TempDir(), nil)
+	preparation, pending := s.prepareSourceIndex(t.Context(), sourceIndexPreparation{})
+	if pending || !preparation.ready || preparation.key.project != s {
+		t.Fatal("empty project did not complete its background pass")
+	}
+	if progress := s.indexProgress.Load(); progress == nil ||
+		*progress != (projectIndexProgress{State: "ready"}) {
+		t.Fatalf("unexpected empty project state: %+v", progress)
+	}
+}
+
+func TestProjectIndexCancelsObsoleteSnapshot(t *testing.T) {
+	s := newServer(t.TempDir(), nil)
+	before := sourceIndexKey{snapshot: sourceIndexSnapshot(map[string]string{"Main.sysml": "package Before;"})}
+	after := sourceIndexKey{snapshot: sourceIndexSnapshot(map[string]string{"Main.sysml": "package After;"})}
+	stale, cancelStale := context.WithCancel(t.Context())
+	defer cancelStale()
+	current, cancelCurrent := context.WithCancel(t.Context())
+	defer cancelCurrent()
+	s.indexJobs = map[sourceIndexKey]*projectSourceIndexJob{
+		before: {cancel: cancelStale},
+		after:  {cancel: cancelCurrent},
+	}
+	s.cancelObsoleteSourceIndexes(after)
+	if !errors.Is(stale.Err(), context.Canceled) || current.Err() != nil || len(s.indexJobs) != 1 {
+		t.Fatal("the active snapshot did not survive obsolete job cancellation")
+	}
+	s.invalidateSourceIndex()
+	if !errors.Is(current.Err(), context.Canceled) || len(s.indexJobs) != 0 {
+		t.Fatal("a committed edit left an obsolete job running")
+	}
+}
+
 func TestFileListReportsExternalSourceRevision(t *testing.T) {
 	root := t.TempDir()
 	s := newServer(root, standards.NewRunner(t.TempDir(), "java"))
@@ -27,7 +88,7 @@ func TestFileListReportsExternalSourceRevision(t *testing.T) {
 	}
 	observed := func() string {
 		t.Helper()
-		s.prepareSourceIndex(t.Context(), sourceIndexKey{})
+		s.prepareSourceIndex(t.Context(), sourceIndexPreparation{})
 		resp := httptest.NewRecorder()
 		s.handleListFiles(resp, httptest.NewRequest(http.MethodGet, "/api/files", nil))
 		var listing struct {

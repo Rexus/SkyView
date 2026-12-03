@@ -52,13 +52,25 @@ export async function listFiles(signal?: AbortSignal): Promise<FileInfo[]> {
   return (await listProjectFiles(signal)).files
 }
 
-type ProjectFiles = { files: FileInfo[]; defaultView?: { file: string; id: string }; sourceRevision?: string }
+export type ProjectIndexProgress = {
+  state: 'queued' | 'stale' | 'preparing' | 'ready' | 'unavailable'
+  completed: number
+  total: number
+}
+type ProjectFiles = {
+  files: FileInfo[]
+  defaultView?: { file: string; id: string }
+  sourceRevision?: string
+  sourceIndex?: ProjectIndexProgress
+}
 
 export async function listProjectFiles(signal?: AbortSignal): Promise<ProjectFiles> {
   if (!PROJECT_ID) return { files: [] }
-  const { files, defaultView, sourceRevision } = await request<ProjectFiles>('/files', { signal, cache: 'no-store' })
-  return { files: files ?? [], defaultView, sourceRevision }
+  const project = await request<ProjectFiles>('/files', { signal, cache: 'no-store' })
+  return { ...project, files: project.files ?? [] }
 }
+
+export const retryProjectSourceIndex = () => request<void>('/source-index/retry', { method: 'POST' })
 
 export type ProjectEntry = { name: string; kind: 'directory' | 'model' | 'file'; skyview?: boolean }
 

@@ -5,9 +5,9 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 
+	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/standards"
 )
 
@@ -49,7 +49,13 @@ func (s *Server) nativeSnapshotLocked(name string, draft *string) (map[string]st
 		}
 	} else {
 		files = map[string]string{}
-		entries, err := os.ReadDir(s.workspace)
+		root, err := s.projectDirectory().Open()
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		directory := projects.Directory{Root: root, Child: "."}
+		entries, err := fs.ReadDir(root.FS(), ".")
 		if err != nil {
 			return nil, err
 		}
@@ -60,14 +66,7 @@ func (s *Server) nativeSnapshotLocked(name string, draft *string) (map[string]st
 			if entry.Type()&os.ModeSymlink != 0 {
 				return nil, fmt.Errorf("source symlinks are not supported")
 			}
-			info, err := entry.Info()
-			if err != nil {
-				return nil, err
-			}
-			if !info.Mode().IsRegular() || info.Size() > 16<<20 {
-				return nil, fmt.Errorf("model exceeds size limit")
-			}
-			data, err := os.ReadFile(filepath.Join(s.workspace, entry.Name()))
+			data, err := directory.ReadFile(entry.Name(), maxFileSize)
 			if err != nil {
 				return nil, err
 			}

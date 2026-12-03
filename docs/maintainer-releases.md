@@ -96,6 +96,36 @@ badge when the active bundle matches that lock. The workflow attests the archive
 image digest using GitHub's signing identity, verifies the image attestation, and links the
 digest from the release notes.
 
+Official native builds use the `toolchain` version in `go.mod`. Update the Go builder in
+[the Dockerfile](../deployment/docker/Dockerfile) in the same change. The image build checks that
+the installed compiler matches that pin. Scan the candidate image by digest and record the
+disposition of high or critical findings as part of the release security review.
+
+The required build runs `govulncheck ./...` with the Go toolchain pin and
+`npm audit --audit-level=high` against the frontend lockfile. A failed scan or an
+unavailable advisory service fails the check. Reproduce locally for details and
+record security findings through the private reporting route.
+
+The same build checks the reachable commit history with redacted Gitleaks output.
+Pull requests to main scan the locked-bundle container. Publishing scans the signed
+candidate's exact image digest before creating the release or promoting the tag.
+Reproduce the container check with `bash deployment/security/scan-container.sh image IMAGE /absolute/report.json`,
+or use `archive` and an absolute Docker archive path. The scanner binary is
+checksum-pinned. A high or critical result or an incomplete scan blocks publication.
+
+For a passive check of anonymous and authenticated HTTP responses, run
+`bash deployment/security/verify-web.sh bin/skyview /absolute/report-directory` on Linux
+with rootless Podman. It starts an isolated loopback server and generates a temporary test
+account. Keep the reports private. Verify TLS separately at the HTTPS ingress for hosted deployments.
+
+1. Record the signed candidate commit, image digest, standards lock and scanner versions in
+   the private qualification report.
+2. Record the reachability, remediation and verification for each high or critical result.
+   Keep false-positive evidence and its maintainer approval with the report. Record unresolved
+   lower-severity findings with their follow-up issue or private report.
+3. Rerun the affected checks on the signed candidate after each remediation and have the
+   maintainer approve that exact candidate before marking security qualification complete.
+
 ### Qualify Java scanning
 
 Keep GitHub's default CodeQL setup active during qualification. The supplemental

@@ -56,9 +56,10 @@ All file routes above and shared-view routes below also exist under
 | --- | --- | --- |
 | GET | `/api/projects` | Workspaces and projects, including the read-only Examples workspace. Built-in entries include `readOnly: true`. `localFolders` indicates configured standalone roots. |
 | GET | `/api/local-folders` | `{roots}` without a query. With `root` and optional `path`, returns the selected approved `{path, folders}`. |
+| POST | `/api/projects/{project}/source-index/retry` | Requests another background pass after a project indexing error. Returns 202. |
 | POST | `/api/projects/local` | JSON `{root, path, name?, workspace?}` opens the original folder and persists a catalog registration. Returns 200 for a folder already registered. |
 | GET | `/api/projects/{project}/git-status` | For a standalone local project, `{status}` with branch, upstream and change counts or `null` for ordinary folders. |
-| GET | `/api/projects/{project}/files` | Model files and an optional `defaultView: {file, id}` for opening a bundled example |
+| GET | `/api/projects/{project}/files` | Model files, optional `defaultView: {file, id}` for bundled examples and optional background `sourceIndex: {state, completed, total}`. |
 | GET | `/api/projects/{project}/tree` | `{entries: [{name, kind, skyview?}]}` with actual project-relative paths and kinds `directory`, `model`, and `file`. `skyview: true` marks the manifest, palette and view sidecars, including legacy names. The UI can reveal dot-prefixed paths and these sidecars in place. |
 | GET | `/api/projects/{project}/artifact?path={path}` | Read a UTF-8 project file. Add `download=1` for an attachment. |
 | POST | `/api/workspaces` | JSON `{name}` creates a named workspace |

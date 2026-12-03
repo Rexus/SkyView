@@ -459,6 +459,21 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.match(notice().textContent, /Indexing references/)
     await act(async () => resolveIndex(importIndex))
     assert.ok(host.querySelector('.cm-source-import'), 'the override leaves indexing running')
+
+    let projectIndexRetries = 0
+    const renderProjectIndex = projectIndex => act(async () => root.render(createElement(SourceView, {
+      ...props, projectIndex, key: 'project-index/Example.sysml',
+      onRetryProjectIndex: async () => { projectIndexRetries++ },
+    })))
+    await renderProjectIndex({ state: 'preparing', completed: 2, total: 4 })
+    assert.match(notice().textContent, /2 of 4 model files prepared/)
+    await renderProjectIndex({ state: 'unavailable', completed: 2, total: 4 })
+    assert.match(notice().textContent, /Project indexing unavailable/)
+    await act(async () => notice().querySelector('button').click())
+    assert.equal(projectIndexRetries, 1)
+    await renderProjectIndex({ state: 'ready', completed: 4, total: 4 })
+    assert.equal(notice(), null)
+
     const saved = 'package Example {\n  part removed;\n  part kept;\n  part changed;\n  part alsoKept;\n}'
     await act(async () => root.render(createElement(SourceView, {
       ...props, key: 'changes/Example.sysml', linkedElement: null, file: { ...props.file, content: saved },

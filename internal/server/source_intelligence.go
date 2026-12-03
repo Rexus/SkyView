@@ -42,7 +42,7 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 	if saved && !strings.ContainsRune(files[name], '\r') {
 		normalizeEditorSources(files)
 		key := sourceIndexKey{project: s, runner: runner, file: name, snapshot: sourceIndexSnapshot(files)}
-		payload, err := s.savedProjectSource(r.Context(), key, files, nil)
+		payload, err := s.savedProjectSource(r.Context(), key, files, nil, false)
 		respondSourceIndex(w, r.Context(), key, payload, err, true)
 		return
 	}
@@ -96,9 +96,9 @@ func respondSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceIn
 }
 
 func writeSourceIndexError(w http.ResponseWriter, err error) {
-	if errors.Is(err, standards.ErrBusy) {
+	if errors.Is(err, standards.ErrBusy) || errors.Is(err, context.Canceled) {
 		w.Header().Set("Retry-After", "1")
-		writeError(w, http.StatusTooManyRequests, err.Error(), nil)
+		writeError(w, http.StatusTooManyRequests, "The project index is being updated. Try again shortly.", nil)
 		return
 	}
 	writeError(w, http.StatusServiceUnavailable, err.Error(), nil)

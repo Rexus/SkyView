@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -14,7 +15,12 @@ import (
 // Git status uses a private metadata directory so it cannot load checkout-owned
 // configuration when it checks worktree contents.
 func prepareGitStatus(ctx context.Context, git string, metadata *os.Root, snapshot string) ([]string, error) {
-	copy := gitMetadataCopy{ctx: ctx, source: metadata, destination: snapshot, bytesLeft: 32 << 20, filesLeft: 8192}
+	destination, err := os.OpenRoot(snapshot)
+	if err != nil {
+		return nil, fmt.Errorf("Git status could not open temporary storage")
+	}
+	defer destination.Close()
+	copy := gitMetadataCopy{ctx: ctx, source: metadata, destination: destination, bytesLeft: 32 << 20, filesLeft: 8192}
 	if err := copy.file("config", "config.input", true); err != nil {
 		return nil, err
 	}
@@ -25,7 +31,7 @@ func prepareGitStatus(ctx context.Context, git string, metadata *os.Root, snapsh
 	if err := copy.file("HEAD", "HEAD", false); err != nil {
 		return nil, err
 	}
-	if err := os.Mkdir(filepath.Join(snapshot, "refs"), 0o700); err != nil {
+	if err := destination.Mkdir("refs", 0o700); err != nil {
 		return nil, fmt.Errorf("Git status could not prepare temporary storage")
 	}
 	for _, name := range []string{"index", "packed-refs", "shallow", "info/exclude", "info/attributes"} {
@@ -112,7 +118,7 @@ func safeGitStatusSetting(key string) bool {
 type gitMetadataCopy struct {
 	ctx         context.Context
 	source      *os.Root
-	destination string
+	destination *os.Root
 	bytesLeft   int64
 	filesLeft   int
 }
@@ -140,11 +146,10 @@ func (copy *gitMetadataCopy) file(name, target string, optional bool) error {
 	if err != nil || !os.SameFile(info, opened) {
 		return fmt.Errorf("Git metadata changed while reading it")
 	}
-	destination := filepath.Join(copy.destination, target)
-	if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
+	if err := copy.destination.MkdirAll(path.Dir(target), 0o700); err != nil {
 		return fmt.Errorf("Git status could not prepare temporary storage")
 	}
-	output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	output, err := copy.destination.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("Git status could not prepare temporary storage")
 	}
@@ -157,7 +162,7 @@ func (copy *gitMetadataCopy) file(name, target string, optional bool) error {
 	}
 	// Git uses the index timestamp to detect worktree edits within the same tick.
 	if name == "index" {
-		if err := os.Chtimes(destination, info.ModTime(), info.ModTime()); err != nil {
+		if err := copy.destination.Chtimes(target, info.ModTime(), info.ModTime()); err != nil {
 			return fmt.Errorf("Git status could not preserve the index timestamp")
 		}
 	}

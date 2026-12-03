@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -24,6 +25,7 @@ const MaxSourceBytes = 32 << 20
 const MaxFiles = 1000
 
 var ErrBusy = errors.New("native checker is busy; retry shortly")
+var ErrEmptySnapshot = fmt.Errorf("project must contain 1–%d source files", MaxFiles)
 
 type Diagnostic struct {
 	File     string `json:"file"`
@@ -50,11 +52,12 @@ type Result struct {
 	Error              string       `json:"error,omitempty"`
 }
 type Runner struct {
-	Home, Java    string
-	StrictLibrary bool
-	Timeout       time.Duration
-	active        chan struct{}
-	release       Release
+	Home, Java       string
+	StrictLibrary    bool
+	Timeout          time.Duration
+	active           chan struct{}
+	interactiveUntil atomic.Int64
+	release          Release
 }
 
 func NewRunner(home, java string) *Runner {
@@ -73,7 +76,10 @@ func NewRunner(home, java string) *Runner {
 	return &Runner{Home: home, Java: java, Timeout: 120 * time.Second, active: make(chan struct{}, 1), release: Pinned()}
 }
 func ValidateSnapshot(files map[string]string) error {
-	if len(files) == 0 || len(files) > MaxFiles {
+	if len(files) == 0 {
+		return ErrEmptySnapshot
+	}
+	if len(files) > MaxFiles {
 		return fmt.Errorf("project must contain 1–%d source files", MaxFiles)
 	}
 	total := 0
@@ -187,12 +193,31 @@ func (r *Runner) check(ctx context.Context, files map[string]string, activeFile 
 }
 
 func (r *Runner) runPilot(ctx context.Context, request map[string]any) ([]byte, error) {
+	return r.runPilotWithPriority(ctx, request, false)
+}
+
+func (r *Runner) acquirePilot(background bool, now time.Time) bool {
+	if background && now.UnixNano() < r.interactiveUntil.Load() {
+		return false
+	}
 	select {
 	case r.active <- struct{}{}:
-		defer func() { <-r.active }()
+		return true
 	default:
+		if !background {
+			// A foreground caller receiving Retry-After needs a chance to take the
+			// next slot after the running background batch finishes.
+			r.interactiveUntil.Store(now.Add(2500 * time.Millisecond).UnixNano())
+		}
+		return false
+	}
+}
+
+func (r *Runner) runPilotWithPriority(ctx context.Context, request map[string]any, background bool) ([]byte, error) {
+	if !r.acquirePilot(background, time.Now()) {
 		return nil, ErrBusy
 	}
+	defer func() { <-r.active }()
 	if err := verifyRelease(r.Home, r.release); err != nil {
 		return nil, err
 	}
@@ -215,7 +240,9 @@ func (r *Runner) runPilot(ctx context.Context, request map[string]any) ([]byte, 
 	if e != nil {
 		return nil, e
 	}
-	cmd := exec.CommandContext(ctx, r.Java, "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", filepath.Join(home, "kernel.jar"), source, filepath.Join(home, "sysml.library"))
+	// The bridge accepts JSON and model text. The checker has no need to read Java object streams.
+	cmd := exec.CommandContext(ctx, r.Java, "-Xmx1g", "-Dfile.encoding=UTF-8", "-Djdk.serialFilter=!*",
+		"-cp", filepath.Join(home, "kernel.jar"), source, filepath.Join(home, "sysml.library"))
 	cmd.Dir = temp
 	cmd.Stdin = bytes.NewReader(input)
 	stdout := &limitedBuffer{limit: 8 << 20}

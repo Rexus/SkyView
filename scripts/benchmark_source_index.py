@@ -42,16 +42,18 @@ def request(base, path, method="GET", body=None, headers=None, timeout=130):
 
 
 @contextmanager
-def serve(binary, project, workspace):
+def serve(binary, project, workspace, secondary=None):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{probe.getsockname()[1]}"
     base = f"http://{address}"
+    command = [str(binary), "-addr", address, "-workspace", str(workspace), "-mode", "single-user",
+               "-base-path=", "-project", f"benchmark={project}"]
+    if secondary is not None:
+        command.extend(("-project", f"inactive={secondary}"))
     with tempfile.TemporaryFile(mode="w+b") as log:
         with subprocess.Popen(
-            [str(binary), "-addr", address, "-workspace", str(workspace), "-mode", "single-user",
-             "-base-path=", "-project", f"benchmark={project}"],
-            stdout=log, stderr=subprocess.STDOUT,
+            command, stdout=log, stderr=subprocess.STDOUT,
         ) as process:
             try:
                 deadline = time.monotonic() + 20
@@ -112,7 +114,91 @@ def measure(base, rows, scenario, name, content, expected_symbol=None):
 
 
 def cache_records(project):
-    return {path.name: path.stat().st_mtime_ns for path in (project / ".skyview/cache/source-index").glob("*.json")}
+    directory = project / ".skyview/cache/source-index"
+    return {path.name: path.stat().st_mtime_ns
+            for pattern in ("*.json", "*.json.gz") for path in directory.glob(pattern)}
+
+
+def wait_for_background(project, previous, count, started=None):
+    if started is None:
+        started = time.monotonic()
+    while time.monotonic() - started < 120:
+        if len(cache_records(project).keys() - previous.keys()) >= count:
+            return round((time.monotonic() - started) * 1000, 3)
+        time.sleep(0.05)
+    raise RuntimeError("The server did not prepare the changed snapshot in the background")
+
+
+def verify_external_changes(base, rows, project, active, source, count):
+    definition = project / "IndexBenchmarkExternal.sysml"
+    renamed = definition.with_name("IndexBenchmarkRenamed.sysml")
+    qualified = "IndexBenchmarkExternal::ExternalModel"
+    dependent = source + (
+        "\npackage IndexBenchmarkDependencies { "
+        "private import IndexBenchmarkExternal::*; part subject : ExternalModel; }\n"
+    )
+    previous = cache_records(project)
+    definition.write_text("package IndexBenchmarkExternal { part def ExternalModel; }\n", encoding="utf-8")
+    (project / active).write_text(dependent, encoding="utf-8")
+    rows["background_external_create"] = {"ms": wait_for_background(project, previous, count + 1)}
+    payload = measure(base, rows, "open_after_external_create", active, dependent)
+    assert_external_reference(payload, active, qualified, definition.name)
+
+    previous = cache_records(project)
+    definition.rename(renamed)
+    rows["background_external_rename"] = {"ms": wait_for_background(project, previous, count + 1)}
+    payload = measure(base, rows, "open_after_external_rename", active, dependent)
+    assert_external_reference(payload, active, qualified, renamed.name)
+
+    previous = cache_records(project)
+    renamed.unlink()
+    rows["background_external_delete"] = {"ms": wait_for_background(project, previous, count)}
+    payload = measure(base, rows, "open_after_external_delete", active, dependent)
+    if any(symbol.get("qualifiedName") == qualified for symbol in json.loads(payload)["symbols"]):
+        raise RuntimeError("Deleting the definition left a stale reference in the index")
+
+
+def assert_external_reference(payload, active, qualified, file):
+    index = json.loads(payload)
+    target = next((symbol for symbol in index["symbols"] if symbol.get("qualifiedName") == qualified), None)
+    if not target or (target.get("location") or {}).get("file") != file or not any(
+        site["file"] == active and site["symbol"] == target["id"] and not site["declaration"]
+        for site in index["sites"]
+    ):
+        raise RuntimeError(f"The dependent reference did not resolve to {file}")
+
+
+def verify_large_project(binary):
+    with tempfile.TemporaryDirectory(prefix="skyview-index-large-") as directory:
+        root = Path(directory).resolve()
+        project, secondary, workspace = (root / name for name in ("project", "inactive", "workspace"))
+        for folder in (project, secondary, workspace):
+            folder.mkdir()
+        sources = {f"Part{i:02}.sysml": f"package Part{i:02} {{ part def Example; }}\n" for i in range(40)}
+        for name, body in sources.items():
+            (project / name).write_text(body, encoding="utf-8")
+        (secondary / "Independent.sysml").write_text("package Independent;\n", encoding="utf-8")
+        rows = {}
+        started = time.monotonic()
+        with serve(binary, project, workspace, secondary) as base:
+            rows["inactive_ready_ms"] = wait_for_background(secondary, {}, 1, started)
+            rows["background_ready_ms"] = wait_for_background(project, {}, len(sources), started)
+            records = cache_records(project)
+            name, content = next(reversed(sources.items()))
+            measure(base, rows, "open_last_file", name, content)
+            measure(base, rows, "open_first_file", next(iter(sources)), next(iter(sources.values())))
+            if cache_records(project) != records:
+                raise RuntimeError("Opening prewarmed files rebuilt the large-project index")
+        started = time.monotonic()
+        with serve(binary, project, workspace, secondary) as base:
+            measure(base, rows, "restart_last_file", name, content)
+            rows["warm_start_and_open_ms"] = round((time.monotonic() - started) * 1000, 3)
+            if cache_records(project) != records:
+                raise RuntimeError("Warm startup rebuilt the large-project index")
+        rows["files"] = len(sources)
+        rows["cache_bytes"] = sum((project / ".skyview/cache/source-index" / record).stat().st_size
+                                  for record in records)
+        return rows
 
 
 def benchmark(binary, fixture, verify_background):
@@ -164,16 +250,15 @@ def benchmark(binary, fixture, verify_background):
             # an index endpoint should be needed to prepare the project.
             fresh = root / "background-project"
             shutil.copytree(bundled / "models", fresh / "models", ignore=shutil.ignore_patterns(".*", "*.json"))
-            started = time.perf_counter_ns()
+            started = time.monotonic()
             with serve(binary, fresh, workspace) as base:
-                deadline = time.monotonic() + 120
-                while len(cache_records(fresh)) < len(inventory):
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError("The server did not prepare the project without a source-index request")
-                    time.sleep(0.05)
-                rows["background_ready"] = {"ms": round((time.perf_counter_ns() - started) / 1_000_000, 3)}
+                rows["background_ready"] = {"ms": wait_for_background(fresh, {}, len(inventory), started)}
+                records = cache_records(fresh)
                 if measure(base, rows, "first_open_after_background", active, source) != cold:
                     raise RuntimeError("The background index differed from the first-open index")
+                if cache_records(fresh) != records:
+                    raise RuntimeError("Opening the prepared file rewrote the persisted index")
+                verify_external_changes(base, rows, fresh, active, source, len(inventory))
         return {"files": inventory, "samples": rows,
                 "build": {key: build.get(key) for key in ("version", "revision", "sourceState", "official")},
                 "standards": {key: identity[key] for key in ("bundle", "lockSHA256", "adapterSHA256")}}
@@ -205,7 +290,10 @@ def main():
     parser.add_argument("binary", type=Path, help="built SkyView executable or released native binary")
     parser.add_argument("--fixture", choices=tuple(FIXTURES), action="append", help="repeat to select multiple fixtures (default: both)")
     parser.add_argument("--samples", type=int, default=3, help="fresh workspaces per fixture")
-    parser.add_argument("--verify-background", action="store_true", help="also measure startup preparation before opening files")
+    parser.add_argument("--verify-background", action="store_true",
+                        help="also measure background indexing at startup and after external file changes")
+    parser.add_argument("--verify-large-project", action="store_true",
+                        help="also verify a 40-file project and an inactive second project")
     parser.add_argument("--output", type=Path, default=Path("bin/source-index-benchmark.json"))
     args = parser.parse_args()
     binary = args.binary.resolve()
@@ -228,6 +316,9 @@ def main():
                 print(f"{fixture}: sample {attempt + 1}/{args.samples}", flush=True)
                 runs.append(benchmark(binary, fixture, args.verify_background))
             report["fixtures"][fixture]["summary"] = summarize(runs)
+        if args.verify_large_project:
+            print("40-file project and inactive project", flush=True)
+            report["largeProject"] = verify_large_project(binary)
         report["status"] = "passed"
     except (Exception, KeyboardInterrupt) as error:
         report.update(status="failed", error=str(error) or type(error).__name__)

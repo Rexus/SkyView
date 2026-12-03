@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-previous=${1:-ghcr.io/rexus/skyview:v0.4.0}
-updated=${2:-ghcr.io/rexus/skyview:v0.5.0}
+previous=${1:-ghcr.io/rexus/skyview:v0.5.0}
+updated=${2:-ghcr.io/rexus/skyview:v0.8.0}
 [[ $(podman info --format '{{.Host.Security.Rootless}}') == true ]] || {
   echo 'Run this test as a rootless Podman user.' >&2
   exit 1
@@ -19,12 +19,16 @@ cleanup() {
 trap cleanup EXIT
 
 wait_ready() {
-  local host
-  host=$(podman port "$name" 8080/tcp)
-  [[ $host == 127.0.0.1:* ]]
-  base="http://$host"
+  local network=${1:-published} host
   for _ in {1..30}; do
-    if curl -fsS --max-time 2 "$base/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null; then
+    if [[ $network == host ]]; then
+      host=$(podman logs "$name" 2>/dev/null | sed -n 's/^  listening on http:\/\///p')
+    else
+      host=$(podman port "$name" 8080/tcp)
+    fi
+    if [[ $host =~ ^127\.0\.0\.1:[0-9]+$ ]] &&
+      curl -fsS --max-time 2 "http://$host/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null; then
+      base="http://$host"
       return
     fi
     sleep 1
@@ -87,4 +91,45 @@ podman volume create "$volume-restored" >/dev/null
 podman volume import "$volume-restored" "$scratch/workspace.tar"
 run "$volume-restored" "$updated"
 check_state
-printf 'Passed rootless startup, restart, image upgrade, host project editing and volume recovery.\n'
+podman rm -f "$name" >/dev/null
+
+mkdir -p "$scratch/approved/Cart" "$scratch/read-only/Frozen"
+printf 'package Picker;' > "$scratch/approved/Cart/Picker.sysml"
+printf 'package Frozen;' > "$scratch/read-only/Frozen/Frozen.sysml"
+ln -s /data "$scratch/approved/outside"
+
+run_picker() {
+  podman run -d --name "$name" --network host --userns=keep-id:uid=65532,gid=65532 --user 65532:65532 \
+    -v "$volume-restored:/data:U" -v "$scratch/approved:/projects:Z" \
+    -v "$scratch/read-only:/reference:Z,ro" "$updated" \
+    -addr 127.0.0.1:0 -project-root models=/projects -project-root reference=/reference >/dev/null
+  wait_ready host
+  check_mode
+}
+
+run_picker
+curl -fsS "$base/api/local-folders" | jq -e '.roots == ["models", "reference"]' >/dev/null
+curl -fsS "$base/api/local-folders?root=models" | jq -e '.folders == ["Cart"]' >/dev/null
+[[ $(curl -sS -o /dev/null -w '%{http_code}' "$base/api/local-folders?root=models&path=/data") == 400 ]]
+[[ $(curl -sS -o /dev/null -w '%{http_code}' "$base/api/local-folders?root=models&path=outside") == 404 ]]
+id=$(curl -fsS "$base/api/projects/local" --json '{"root":"models","path":"/projects/Cart"}' | jq -er '.id')
+frozen=$(curl -fsS "$base/api/projects/local" --json '{"root":"reference","path":"Frozen"}' | jq -er '.id')
+curl -fsS -X PUT --json '{"content":"package Picker { part saved; }"}' \
+  "$base/api/projects/$id/files/Picker.sysml" >/dev/null
+[[ $(cat "$scratch/approved/Cart/Picker.sysml") == 'package Picker { part saved; }' ]]
+[[ $(stat -c '%u' "$scratch/approved/Cart/Picker.sysml") == "$(id -u)" ]]
+curl -fsS "$base/api/projects/$frozen/files/Frozen.sysml" | jq -e '.content == "package Frozen;"' >/dev/null
+if curl -fsS -X PUT --json '{"content":"package Updated;"}' \
+  "$base/api/projects/$frozen/files/Frozen.sysml" >/dev/null 2>&1; then
+  echo 'The read-only mount accepted an edit.' >&2
+  exit 1
+fi
+[[ $(cat "$scratch/read-only/Frozen/Frozen.sysml") == 'package Frozen;' ]]
+
+podman rm -f "$name" >/dev/null
+run_picker
+check_state
+curl -fsS "$base/api/projects/$id/files/Picker.sysml" | jq -e '.content == "package Picker { part saved; }"' >/dev/null
+curl -fsS "$base/api/projects/$id/files/Picker.sysml/history" | jq -e '.revisions | length > 0' >/dev/null
+[[ ! -e "$scratch/approved/Cart/.skyview/history" ]]
+printf 'Passed rootless upgrade, volume recovery, approved folder access, in-place editing and catalog persistence.\n'

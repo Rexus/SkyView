@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,10 +18,11 @@ import (
 
 const (
 	sourceIndexDirectory   = ".skyview/cache/source-index"
-	sourceIndexDiskVersion = "1" // Bump when the on-disk format or index encoding changes.
-	sourceIndexDiskEntries = 32
+	sourceIndexDiskVersion = "2"
+	sourceIndexDiskEntries = 2 * standards.MaxFiles
 	sourceIndexDiskBytes   = 64 << 20
 	sourceIndexRecordBytes = sourceIndexCacheBytes + 1024
+	sourceIndexPackedBytes = sourceIndexRecordBytes + (64 << 10)
 )
 
 type savedSourceIndex struct {
@@ -41,7 +45,7 @@ func (key sourceIndexKey) persistedPath() string {
 	}
 	inputs := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%x", sourceIndexDiskVersion,
 		key.runner.LockSHA256(), standards.BuildIdentity().AdapterSHA256, key.file, key.snapshot)
-	name := fmt.Sprintf("%x.json", sha256.Sum256([]byte(inputs)))
+	name := fmt.Sprintf("%x.json.gz", sha256.Sum256([]byte(inputs)))
 	directory := sourceIndexDirectory
 	if key.project.example != nil {
 		directory += "/examples/" + key.project.exampleID
@@ -56,9 +60,20 @@ func (s *Server) readSavedSourceIndex(path string) []byte {
 	if path == "" {
 		return nil
 	}
-	data, err := s.readWorkspaceFile(path, sourceIndexRecordBytes)
+	data, err := s.readWorkspaceFile(path, sourceIndexPackedBytes)
+	if err != nil {
+		return nil
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	defer reader.Close()
+	reader.Multistream(false)
+	data, err = io.ReadAll(io.LimitReader(reader, sourceIndexRecordBytes+1))
 	var record savedSourceIndex
-	if err != nil || json.Unmarshal(data, &record) != nil || record.Key != filepath.Base(path) ||
+	if err != nil || len(data) > sourceIndexRecordBytes || json.Unmarshal(data, &record) != nil ||
+		record.Key != filepath.Base(path) ||
 		len(record.Index) == 0 || len(record.Index) > sourceIndexCacheBytes ||
 		record.Checksum != fmt.Sprintf("%x", sha256.Sum256(record.Index)) {
 		return nil
@@ -80,8 +95,20 @@ func (s *Server) storeSavedSourceIndex(path string, payload []byte) {
 	name := filepath.Base(path)
 	record := savedSourceIndex{Key: name, Checksum: fmt.Sprintf("%x", sha256.Sum256(payload)), Index: payload}
 	data, err := json.Marshal(record)
+	if err != nil || len(data) > sourceIndexRecordBytes {
+		return
+	}
+	var packed bytes.Buffer
+	writer, err := gzip.NewWriterLevel(&packed, gzip.BestSpeed)
+	if err != nil {
+		return
+	}
+	_, writeErr := writer.Write(data)
+	if err := writer.Close(); err != nil || writeErr != nil || packed.Len() > sourceIndexPackedBytes {
+		return
+	}
 	key, pathErr := s.workspaceName(path)
-	if err == nil && pathErr == nil && s.workspaceDirectory(key).WriteFile(key, data, 0o600, 0o700) == nil {
+	if pathErr == nil && s.workspaceDirectory(key).WriteFile(key, packed.Bytes(), 0o600, 0o700) == nil {
 		root, openErr := s.openWorkspaceDirectory(dir)
 		if openErr == nil {
 			defer root.Close()
@@ -97,7 +124,7 @@ func trimSavedSourceIndexes(dir *os.Root, keep string) {
 	}
 	var indexes []fs.FileInfo
 	for _, entry := range entries {
-		hash, recognized := strings.CutSuffix(entry.Name(), ".json")
+		hash, recognized := strings.CutSuffix(strings.TrimSuffix(entry.Name(), ".gz"), ".json")
 		if !recognized || len(hash) != sha256.Size*2 || strings.Trim(hash, "0123456789abcdef") != "" {
 			continue
 		}

@@ -58,6 +58,7 @@ import {
   previewSourceRename,
   readReferenceSource,
   restoreRevision,
+  retryProjectSourceIndex,
   suggestElementName,
   saveFile,
   validateFile,
@@ -68,6 +69,7 @@ import type {
   NewConnection,
   NewElement,
   NewSatisfy,
+  ProjectIndexProgress,
 } from './api'
 import type { Diagnostic, FileInfo, FileResponse, SysmlElement, Tab, Toast } from './types'
 import type { SavedDiagnosticFocus } from './sourceDiagnostics'
@@ -177,6 +179,7 @@ export default function App() {
   const [referenceSelection, setReferenceSelection] = useState<ReferenceSelection>()
   const [files, setFiles] = useState<FileInfo[]>([])
   const [projectSourceRevision, setProjectSourceRevision] = useState<string>()
+  const [projectIndex, setProjectIndex] = useState<ProjectIndexProgress>()
   const [file, setFile] = useState<FileResponse | null>(null)
   const [sourceDiskChange, setSourceDiskChange] = useState<{ file: FileResponse; kind: 'changed' | 'missing' }>()
   const diskChange = sourceDiskChange && sourceDiskChange.file === file ? sourceDiskChange.kind : undefined
@@ -501,9 +504,10 @@ export default function App() {
   const refreshFiles = useCallback(async (signal?: AbortSignal) => {
     const request = ++fileListRequest.current
     try {
-      const { files: next, sourceRevision } = await listProjectFiles(signal)
+      const { files: next, sourceRevision, sourceIndex } = await listProjectFiles(signal)
       if (signal?.aborted || request !== fileListRequest.current) return
       setProjectSourceRevision(sourceRevision)
+      setProjectIndex(sourceIndex)
       setFiles(current => current.length === next.length && current.every((item, index) => {
         const other = next[index]
         return item.name === other.name && item.size === other.size && item.modified === other.modified
@@ -521,7 +525,16 @@ export default function App() {
       /* the workspace may be briefly unavailable */
     }
   }, [])
-  useDirectoryRefresh(refreshFiles, !!PROJECT_ID && !EXAMPLE_PROJECT)
+  useDirectoryRefresh(refreshFiles, !!PROJECT_ID && (!EXAMPLE_PROJECT || showsSource(tab)))
+
+  const retryIndex = async () => {
+    try {
+      await retryProjectSourceIndex()
+      await refreshFiles()
+    } catch (error) {
+      pushToast('error', error instanceof Error ? error.message : String(error))
+    }
+  }
 
   const reloadOpenSource = async () => {
     const opened = currentFile.current
@@ -615,10 +628,11 @@ export default function App() {
     let cancelled = false
     ;(async () => {
       try {
-        const { files: fs, defaultView, sourceRevision } = await listProjectFiles()
+        const { files: fs, defaultView, sourceRevision, sourceIndex } = await listProjectFiles()
         if (cancelled) return
         setFiles(fs)
         setProjectSourceRevision(sourceRevision)
+        setProjectIndex(sourceIndex)
         const modelNames = new Set(fs.map(item => item.name))
         setModelTabs(tabs => ({
           kept: tabs.kept.filter(item => modelNames.has(item.file)),
@@ -1689,6 +1703,8 @@ export default function App() {
                       onPreviewRename={EXAMPLE_PROJECT ? undefined : (line, column, name, signal) => previewSourceRename(file.name, file.revision, line, column, name, signal)}
                       onApplyRename={handleSourceRename}
                       sourceIndexVersion={`${file.revision}:${standards?.lockSHA256 ?? ''}:${projectSourceRevision ?? ''}`}
+                      projectIndex={projectIndex}
+                      onRetryProjectIndex={retryIndex}
                       onOpenSource={requestSourceLocation}
                       referenceSelection={referenceSelection}
                       onReferenceSelection={setReferenceSelection}

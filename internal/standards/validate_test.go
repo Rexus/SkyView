@@ -46,6 +46,26 @@ func TestUnavailableNeverPasses(t *testing.T) {
 		t.Fatal("concurrent checker was not bounded")
 	}
 }
+func TestInteractiveWorkGetsNextNativeSlot(t *testing.T) {
+	r := NewRunner(t.TempDir(), "java")
+	now := time.Now()
+	if !r.acquirePilot(true, now) || r.acquirePilot(false, now) {
+		t.Fatal("the native checker should run at most one job")
+	}
+	<-r.active
+	if r.acquirePilot(true, now.Add(time.Second)) {
+		t.Fatal("background indexing took a slot reserved for interactive work")
+	}
+	if !r.acquirePilot(false, now.Add(time.Second)) {
+		t.Fatal("the interactive retry could not acquire the free slot")
+	}
+	<-r.active
+	if !r.acquirePilot(true, now.Add(3*time.Second)) {
+		t.Fatal("an expired interactive reservation blocked background indexing")
+	}
+	<-r.active
+}
+
 func TestRunnerFindsJavaHomeWithoutOverridingAnExplicitExecutable(t *testing.T) {
 	javaHome := t.TempDir()
 	t.Setenv("JAVA_HOME", javaHome)

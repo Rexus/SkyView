@@ -18,7 +18,7 @@ import { useSourceIndex } from '../useSourceIndex'
 import SourceReferences, { type ReferenceSelection } from './SourceReferences'
 import SourceRename from './SourceRename'
 import { CalculationDialog, modelCalculationNames } from './AnalysisDialogs'
-import type { CalculationResponse } from '../api'
+import type { CalculationResponse, ProjectIndexProgress } from '../api'
 import SourceSymbolMenu from './SourceSymbolMenu'
 import ActionMenu from './ActionMenu'
 import EditHistory from './EditHistory'
@@ -66,6 +66,8 @@ interface Props {
   onPreviewRename?: (line: number, column: number, name: string, signal: AbortSignal) => Promise<SourceRenamePreview>
   onApplyRename?: (token: string, line: number, column: number) => Promise<void>
   sourceIndexVersion?: string
+  projectIndex?: ProjectIndexProgress
+  onRetryProjectIndex?: () => Promise<void>
   onOpenSource?: (location: SourceLocation) => void
   referenceSelection?: ReferenceSelection
   onReferenceSelection?: (selection?: ReferenceSelection) => void
@@ -166,6 +168,8 @@ export default function SourceView({
   onPreviewRename,
   onApplyRename,
   sourceIndexVersion,
+  projectIndex,
+  onRetryProjectIndex,
   onOpenSource,
   referenceSelection,
   onReferenceSelection,
@@ -242,6 +246,9 @@ export default function SourceView({
   const indexUnavailable = !!onIndexSource && indexStatus === 'unavailable'
   const preparingEditor = Boolean(waitForReferences && !editorOpened && (indexLoading || indexUnavailable))
   const showIndexNotice = indexUnavailable || (indexLoading && (waitForReferences || indexNoticeVisible))
+  const projectIndexFailed = projectIndex?.state === 'unavailable'
+  const projectIndexPending = projectIndex?.state === 'preparing' || projectIndex?.state === 'queued' ||
+    projectIndex?.state === 'stale'
   useEffect(() => {
     if (!indexLoading) {
       setIndexNoticeVisible(false)
@@ -544,15 +551,23 @@ export default function SourceView({
           title={dirty ? 'Revert your unsaved changes before reloading' : undefined}>Reload file</button>}
       </div>}
 
-      {showIndexNotice && <div className="source-index-notice" data-unavailable={indexUnavailable || undefined}>
+      {(showIndexNotice || projectIndexPending || projectIndexFailed) &&
+      <div className="source-index-notice" data-unavailable={indexUnavailable || projectIndexFailed || undefined}>
         <div role="status">
-          {indexUnavailable ? <TriangleAlert size={15} aria-hidden="true" /> : <Loader2 size={15} className="spin" aria-hidden="true" />}
-          <strong>{indexUnavailable ? 'Reference index unavailable'
-            : referencesPending ? 'Checking project standards…' : 'Indexing references…'}</strong>
+          {indexUnavailable || projectIndexFailed ? <TriangleAlert size={15} aria-hidden="true" />
+            : <Loader2 size={15} className="spin" aria-hidden="true" />}
+          <strong>{projectIndexFailed ? 'Project indexing unavailable'
+            : indexUnavailable ? 'Reference index unavailable'
+            : referencesPending ? 'Checking project standards…'
+            : showIndexNotice ? 'Indexing references…' : 'Preparing project indexes…'}</strong>
           {indexUnavailable && indexError && <span>{indexError}</span>}
+          {projectIndexPending && projectIndex.total > 0 &&
+            <span>{projectIndex.completed} of {projectIndex.total} model files prepared</span>}
         </div>
-        {(indexUnavailable || preparingEditor) && <div className="source-index-actions">
-          {indexUnavailable && <button type="button" className="btn btn-xs" onClick={retryReferences}>Retry</button>}
+        {(projectIndexFailed || indexUnavailable || preparingEditor) && <div className="source-index-actions">
+          {projectIndexFailed && onRetryProjectIndex
+            ? <button type="button" className="btn btn-xs" onClick={() => void onRetryProjectIndex()}>Retry project indexing</button>
+            : indexUnavailable && <button type="button" className="btn btn-xs" onClick={retryReferences}>Retry</button>}
           {preparingEditor && <button type="button" className="btn btn-xs" onClick={() => setEditorOpened(true)}>Open Code now</button>}
         </div>}
       </div>}

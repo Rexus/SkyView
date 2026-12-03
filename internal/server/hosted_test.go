@@ -68,17 +68,28 @@ func TestHostedModeSeparatesAccountWorkspaces(t *testing.T) {
 	if anonymous.Header().Get("WWW-Authenticate") == "" {
 		t.Fatal("browser did not receive an authentication challenge")
 	}
+	if anonymous.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		!strings.Contains(anonymous.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") ||
+		anonymous.Header().Get("Strict-Transport-Security") == "" {
+		t.Fatal("hosted authentication response is missing browser security headers")
+	}
 	call("GET", "/api/projects", "root", "wrong", "", "", http.StatusUnauthorized)
 	call("GET", "/api/projects", "root", testUserPassword, "", "", http.StatusUnauthorized)
 	call("GET", "/api/projects", "root", strings.Repeat("x", 257), "", "", http.StatusUnauthorized)
 	call("GET", "/api/projects", "unknown", testRootPassword, "", "", http.StatusUnauthorized)
 	call("GET", "/api/files/legacy.sysml/download", "", "", "", "", http.StatusUnauthorized)
-	call("GET", "/", "root", testRootPassword, "", "", http.StatusOK)
+	workbench := call("GET", "/", "root", testRootPassword, "", "", http.StatusOK)
+	if workbench.Header().Get("Referrer-Policy") != "no-referrer" || workbench.Header().Get("X-Frame-Options") != "DENY" {
+		t.Fatal("authenticated workbench is missing browser security headers")
+	}
 	rootFile := call("GET", "/api/files/legacy.sysml/download", "root", testRootPassword, "", "", http.StatusOK)
 	if rootFile.Body.String() != legacy || rootFile.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("root did not retain its workspace with private responses")
 	}
 	call("GET", "/api/projects/workspace/files/legacy.sysml/download", "alice", testUserPassword, "", "", http.StatusNotFound)
+	call("GET", "/api/local-folders", "alice", testUserPassword, "", "", http.StatusNotFound)
+	call("POST", "/api/projects/local", "alice", testUserPassword, testPublicURL,
+		"{\"root\":\"models\",\"path\":\".\"}", http.StatusNotFound)
 
 	example := "{\"name\":\"Alice's project\",\"example\":\"inspection-drone\"}"
 	call("POST", "/api/projects", "alice", testUserPassword, "https://other.example.com", example, http.StatusForbidden)

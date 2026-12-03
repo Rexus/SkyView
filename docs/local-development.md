@@ -54,6 +54,19 @@ keeps an in-progress saved-file index available when you return. Saved project i
 page refreshes and app restarts. SkyView rebuilds an index when the source snapshot, standards
 bundle or index format changes. Unsaved drafts are indexed in memory.
 
+The server prepares saved `.sysml` and `.kerml` indexes in the background when a project is
+registered or saved, and periodically reconciles external changes. Other project files appear
+in the project tree. Hidden directories, `node_modules` and `bin` are excluded from semantic scans.
+Saved indexes are keyed to the whole model snapshot so that a change in one file invalidates
+references in its dependants. The background pass prepares every supported model file within
+the native project limits. Compressed cache records share a 64 MiB disk budget per project.
+Opening an uncached file requests its index on demand. Code shows the project's progress during a background
+pass. If it reports **Project indexing unavailable**, resolve the problem and choose
+**Retry project indexing** to request another pass.
+The background worker rotates through projects one batch at a time and cancels work
+superseded by a saved edit or new source snapshot. Interactive work waiting for the
+native checker gets the next available slot.
+
 Under **Projects → Standard libraries**, browse or search the pinned release outside the project
 file tree. You can open KerML Kernel libraries, SysML Systems and Domain libraries, and their
 release-supplied project metadata. **Project actions → Project settings** links to the OMG specifications
@@ -156,7 +169,10 @@ request from submission through the full response. Use `--fixture inspection-dro
 run or `--output bin/source-index-before.json` to retain a separate report for comparison.
 On builds with background indexing, add `--verify-background` to check a second fresh startup without
 opening a source file. The report includes the time to prepare all fixture files and the first-open
-latency once their indexes are ready. If the checker is busy, the timer includes the retry wait.
+latency once their indexes are ready. It also checks that references are updated after an external
+file is created, renamed or deleted. If the checker is busy, the timer includes the retry wait.
+Add `--verify-large-project` to check a 40-file background pass, a second inactive project,
+warm restart, and compressed cache size.
 
 | Scenario | What it measures |
 | --- | --- |
@@ -168,6 +184,7 @@ latency once their indexes are ready. If the checker is busy, the timer includes
 | `saved_edit` | Indexing a saved change and verifying that it gets its own cache entry |
 | `background_ready` | With `--verify-background`, time from server launch to all fixture indexes being persisted before any file opens |
 | `first_open_after_background` | With `--verify-background`, first request after startup preparation finishes |
+| `background_external_create`, `background_external_rename`, `background_external_delete` | With `--verify-background`, time until the affected snapshot is indexed before opening Code |
 
 `bin/source-index-benchmark.json` records per-request timings, index sizes and completeness flags,
 fixture hashes, build and checker identity, and host details. Compare medians and the observed ranges

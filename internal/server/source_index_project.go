@@ -13,11 +13,23 @@ import (
 
 type projectSourceIndexJob struct {
 	done     chan struct{}
+	cancel   context.CancelFunc
 	payloads map[string][]byte
 	err      error
 }
 
 var editorLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+func (s *Server) cancelObsoleteSourceIndexes(current sourceIndexKey) {
+	s.indexJobsMu.Lock()
+	defer s.indexJobsMu.Unlock()
+	for key, job := range s.indexJobs {
+		if key.snapshot != current.snapshot || key.runner != current.runner {
+			job.cancel()
+			delete(s.indexJobs, key)
+		}
+	}
+}
 
 func normalizeEditorSources(files map[string]string) {
 	for name, source := range files {
@@ -55,7 +67,7 @@ func (c *sourceIndexCache) publishSaved(key sourceIndexKey, payload []byte) []by
 
 // Interactive and background callers share work for each snapshot and batch.
 // The job lifetime follows the server because switching files cancels the HTTP request.
-func (s *Server) savedProjectSource(ctx context.Context, key sourceIndexKey, files map[string]string, names []string) ([]byte, error) {
+func (s *Server) savedProjectSource(ctx context.Context, key sourceIndexKey, files map[string]string, names []string, background bool) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -73,7 +85,7 @@ func (s *Server) savedProjectSource(ctx context.Context, key sourceIndexKey, fil
 	batch := names[start:min(start+standards.SourceIndexBatchSize, len(names))]
 	batchKey := key
 	batchKey.file = batch[0]
-	job, err := s.sourceIndexBatch(ctx, batchKey, files, batch)
+	job, err := s.sourceIndexBatch(ctx, batchKey, files, batch, background)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +94,11 @@ func (s *Server) savedProjectSource(ctx context.Context, key sourceIndexKey, fil
 	}
 	// An oversized batch can omit a file. Keep the existing single-file limit.
 	return editorIndexes.buildSaved(ctx, key, func(ctx context.Context) ([]byte, error) {
-		index, err := key.runner.IndexSource(ctx, files, key.file)
+		load := key.runner.IndexSource
+		if background {
+			load = key.runner.IndexSourceInBackground
+		}
+		index, err := load(ctx, files, key.file)
 		if err != nil {
 			return nil, err
 		}
@@ -90,20 +106,21 @@ func (s *Server) savedProjectSource(ctx context.Context, key sourceIndexKey, fil
 	})
 }
 
-func (s *Server) sourceIndexBatch(ctx context.Context, key sourceIndexKey, files map[string]string, names []string) (*projectSourceIndexJob, error) {
+func (s *Server) sourceIndexBatch(ctx context.Context, key sourceIndexKey, files map[string]string, names []string, background bool) (*projectSourceIndexJob, error) {
 	s.indexJobsMu.Lock()
 	job := s.indexJobs[key]
 	if job == nil {
 		if s.indexJobs == nil {
 			s.indexJobs = make(map[sourceIndexKey]*projectSourceIndexJob)
 		}
-		job = &projectSourceIndexJob{done: make(chan struct{})}
-		s.indexJobs[key] = job
 		lifetime := s.indexContext
 		if lifetime == nil {
 			lifetime = context.WithoutCancel(ctx)
 		}
-		go s.finishSourceIndexBatch(lifetime, key, job, files, names)
+		lifetime, cancel := context.WithCancel(lifetime)
+		job = &projectSourceIndexJob{done: make(chan struct{}), cancel: cancel}
+		s.indexJobs[key] = job
+		go s.finishSourceIndexBatch(lifetime, key, job, files, names, background)
 	}
 	s.indexJobsMu.Unlock()
 	select {
@@ -114,11 +131,14 @@ func (s *Server) sourceIndexBatch(ctx context.Context, key sourceIndexKey, files
 	}
 }
 
-func (s *Server) finishSourceIndexBatch(ctx context.Context, batchKey sourceIndexKey, job *projectSourceIndexJob, files map[string]string, names []string) {
+func (s *Server) finishSourceIndexBatch(ctx context.Context, batchKey sourceIndexKey, job *projectSourceIndexJob, files map[string]string, names []string, background bool) {
 	defer func() {
+		job.cancel()
 		s.indexJobsMu.Lock()
 		defer s.indexJobsMu.Unlock()
-		delete(s.indexJobs, batchKey)
+		if s.indexJobs[batchKey] == job {
+			delete(s.indexJobs, batchKey)
+		}
 		close(job.done)
 	}()
 	job.payloads = make(map[string][]byte, len(names))
@@ -136,8 +156,11 @@ func (s *Server) finishSourceIndexBatch(ctx context.Context, batchKey sourceInde
 		job.err = ctx.Err()
 		return
 	}
-	// Process files in the same order even when restoring only part of a batch.
-	indexes, err := key.runner.IndexSources(ctx, files, names)
+	load := key.runner.IndexSources
+	if background {
+		load = key.runner.IndexSourcesInBackground
+	}
+	indexes, err := load(ctx, files, missing)
 	if err != nil {
 		job.err = err
 		return

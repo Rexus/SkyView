@@ -51,6 +51,8 @@ type Server struct {
 	indexContext     context.Context
 	indexWake        chan struct{}
 	indexSource      atomic.Pointer[string]
+	indexProgress    atomic.Pointer[projectIndexProgress]
+	indexGeneration  atomic.Uint64
 	indexJobsMu      sync.Mutex
 	indexJobs        map[sourceIndexKey]*projectSourceIndexJob
 	renamePreview    *sourceRename
@@ -129,6 +131,7 @@ func (s *Server) handler(allowCORS bool, mode, account string) http.Handler {
 func (s *Server) withMiddleware(next http.Handler, allowCORS bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		setBrowserSecurityHeaders(w.Header())
 		if allowCORS {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
@@ -149,6 +152,14 @@ func (s *Server) withMiddleware(next http.Handler, allowCORS bool) http.Handler 
 		}()
 		next.ServeHTTP(w, r)
 	})
+}
+
+func setBrowserSecurityHeaders(header http.Header) {
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("X-Frame-Options", "DENY")
+	header.Set("Referrer-Policy", "no-referrer")
+	header.Set("Content-Security-Policy", "default-src 'self'; base-uri 'self'; form-action 'self'; "+
+		"frame-ancestors 'none'; object-src 'none'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'")
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

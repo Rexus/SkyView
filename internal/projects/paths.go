@@ -81,13 +81,13 @@ func (d Directory) OpenRegularFile(name string) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
-	info, err = file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 		file.Close()
 		if err != nil {
 			return nil, err
 		}
-		return nil, fmt.Errorf("not a regular project file")
+		return nil, fmt.Errorf("project file changed while opening it")
 	}
 	return file, nil
 }
