@@ -1,5 +1,7 @@
 """Exercise signed PR version commits and release tags against a disposable remote."""
 
+from datetime import datetime, timedelta, timezone
+import json
 import os
 from pathlib import Path
 import shutil
@@ -7,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from version import next_version, release_intent
+from version import beta_ready, next_version, promotion_target, release_intent
 
 
 class VersionRules(unittest.TestCase):
@@ -19,7 +21,7 @@ class VersionRules(unittest.TestCase):
             ("bug/zoom", "", "v0.2.1"),
             ("codex/fix/zoom", "", "v0.2.1"),
             ("hotfix/zoom", "", "v0.2.1"),
-            ("v1.0", "", "v1.0.0"),
+            ("v1.0", "", "v1.0.0-beta.1"),
             ("codex/release/v1.0.0-beta.1", "", "v1.0.0-beta.1"),
             ("codex/v0.3-workbench", "feat(ui): workbench updates", "v0.3.0"),
             ("docs/contributing", "docs: update guide", None),
@@ -35,6 +37,44 @@ class VersionRules(unittest.TestCase):
         for target in ["v1.0.0", "v0.9.9", "v1.0.0-rc.1", "v1.1.0-beta.01", "v01.0.0"]:
             with self.subTest(target=target), self.assertRaises(ValueError):
                 next_version("v1.0.0", target)
+
+    def test_feature_beta_stable_and_patch_sequence(self):
+        version = "v1.0.0"
+        for branch, expected in [
+            ("feat/diagram", "v1.1.0-beta.1"),
+            ("fix/diagram-fit", "v1.1.0-beta.2"),
+            ("feat/diagram-tabs", "v1.1.0-beta.3"),
+            ("docs/guide", "v1.1.0-beta.3"),
+            ("release/promote/v1.1.0", "v1.1.0"),
+            ("fix/zoom", "v1.1.1"),
+            ("fix/layout", "v1.1.2"),
+        ]:
+            with self.subTest(branch=branch):
+                version = next_version(version, release_intent(branch, ""))
+                self.assertEqual(version, expected)
+        with self.assertRaises(ValueError):
+            next_version("v1.0.0", "promote/v1.1.0")
+        with self.assertRaises(ValueError):
+            next_version("v1.1.0-beta.2", "promote/v1.2.0")
+
+    def test_exact_major_starts_a_beta_and_beta_numbers_keep_advancing(self):
+        self.assertEqual(next_version("v0.9.3", release_intent("v1.0", "")), "v1.0.0-beta.1")
+        self.assertEqual(next_version("v1.5.2", release_intent("release/v2.0.0", "")), "v2.0.0-beta.1")
+        self.assertEqual(next_version("v2.0.0-beta.9", "patch"), "v2.0.0-beta.10")
+        self.assertEqual(next_version("v2.0.0-beta.10", "v2.0.0"), "v2.0.0-beta.11")
+        self.assertEqual(next_version("v2.0.0-beta.11", "promote/v2.0.0"), "v2.0.0")
+        self.assertEqual(next_version("v2.0.9", "patch"), "v2.0.10")
+
+    def test_promotion_waits_for_the_latest_beta(self):
+        now = datetime(2026, 12, 12, 12, tzinfo=timezone.utc)
+        self.assertEqual(beta_ready("v1.1.0-beta.1", "2026-12-09T12:00:00Z", 72, 168, now), "v1.1.0")
+        self.assertEqual(beta_ready("v1.1.0-beta.2", "2026-12-12T11:00:00Z", 72, 168, now), "")
+        self.assertEqual(beta_ready("v1.0.0-beta.1", "2026-12-09T12:00:00Z", 72, 168, now), "")
+        self.assertEqual(beta_ready("v1.0.0-beta.1", "2026-12-05T12:00:00Z", 72, 168, now), "v1.0.0")
+        for version in ("v0.9.0", "v0.9.0-beta.1", "v1.0.0-rc.1", "v1.1.0"):
+            self.assertEqual(promotion_target(version), "")
+        with self.assertRaises(ValueError):
+            beta_ready("v1.1.0-beta.1", "2026-12-09T12:00:00Z", 0, 168, now)
 
 
 class SignedRelease(unittest.TestCase):
@@ -74,7 +114,7 @@ class SignedRelease(unittest.TestCase):
             git("init", "--initial-branch=main")
             scripts = work / "deployment/release"
             scripts.mkdir(parents=True)
-            for script in ("version-ref.sh", "version.py"):
+            for script in ("promote-beta.sh", "version-ref.sh", "version.py"):
                 shutil.copyfile(Path(__file__).parent / script, scripts / script)
             (work / ".version").write_text("v0.2.0\n", encoding="ascii")
             git("add", ".")
@@ -128,6 +168,94 @@ class SignedRelease(unittest.TestCase):
             self.assertEqual(remote_ref("refs/tags/v0.3.0^{commit}"), merged)
             self.assertEqual(remote_ref("main"), merged)
             git("verify-tag", "v0.3.0")
+
+            def push_beta(version):
+                (work / ".version").write_text(f"{version}\n", encoding="ascii")
+                git("commit", "-am", f"Test {version}")
+                git("push", "origin", "main")
+                return remote_ref("main")
+
+            first_beta = push_beta("v1.1.0-beta.1")
+            promotion = "promote/v1.1.0"
+            branch_ref = "refs/heads/release/" + promotion
+            version_ref("tag", first_beta, "v1.1.0-beta.1")
+
+            commands = tmp / "commands"
+            commands.mkdir()
+            fake_gh = commands / "gh"
+            fake_gh.write_text(
+                "#!/bin/sh\n"
+                "case \"$1 $2 $3\" in\n"
+                "  'api --paginate '*) printf '%s\\n' \"$TEST_PUBLISHED\" ;;\n"
+                "  'api --method GET') cat \"$TEST_PULL\" ;;\n"
+                "  'api --method POST') printf '%s\\n' \"$@\" >> \"$TEST_REQUESTS\" ;;\n"
+                "  'api --method PUT') printf '%s\\n' \"$@\" >> \"$TEST_REQUESTS\"; echo '{\"merged\":true}' ;;\n"
+                "  'pr view '*) printf '%s\\n' \"$TEST_MERGE_STATE\" ;;\n"
+                "  *) exit 1 ;;\n"
+                "esac\n",
+                encoding="ascii",
+            )
+            fake_gh.chmod(0o755)
+            output, summary, pull, requests = (tmp / name for name in ("output", "summary", "pull", "requests"))
+            pull.touch()
+            env.update({
+                "PATH": str(commands) + os.pathsep + env["PATH"],
+                "GITHUB_REPOSITORY": "Rexus/SkyView",
+                "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+                "BETA_WINDOW_HOURS": "72", "MAJOR_BETA_WINDOW_HOURS": "168",
+                "BETA": "v1.1.0-beta.1", "TARGET": "v1.1.0", "REVISION": first_beta,
+                "APP_SLUG": "skyview-release", "TEST_PULL": str(pull), "TEST_REQUESTS": str(requests),
+                "TEST_PUBLISHED": datetime.now(timezone.utc).isoformat(),
+            })
+            run("bash", "deployment/release/promote-beta.sh", "plan")
+            self.assertFalse(output.exists(), "a fresh beta must wait before promotion")
+            env["TEST_PUBLISHED"] = (datetime.now(timezone.utc) - timedelta(days=4)).isoformat()
+            env["BETA_PROMOTION_PAUSED"] = "true"
+            run("bash", "deployment/release/promote-beta.sh", "plan")
+            self.assertFalse(output.exists(), "a paused beta must wait before promotion")
+            env["BETA_PROMOTION_PAUSED"] = "false"
+            run("bash", "deployment/release/promote-beta.sh", "plan")
+            self.assertIn(f"target=v1.1.0\nrevision={first_beta}\n", output.read_text(encoding="ascii"))
+            run("bash", "deployment/release/promote-beta.sh", "apply")
+            self.assertIn("POST\nrepos/Rexus/SkyView/pulls\n", requests.read_text(encoding="ascii"))
+
+            first_tip = version_ref("promote", first_beta, promotion).stdout.strip()
+            self.assertEqual(remote_ref(branch_ref), first_tip)
+            self.assertEqual(remote_ref("main"), first_beta)
+            self.assertEqual(git("diff", "--name-only", first_beta, first_tip), ".version")
+            git("verify-commit", first_tip)
+            self.assertEqual(version_ref("promote", first_beta, promotion).stdout.strip(), first_tip)
+
+            second_beta = push_beta("v1.1.0-beta.2")
+            self.assertNotEqual(version_ref("promote", first_beta, promotion, check=False).returncode, 0)
+            next_tip = version_ref("promote", second_beta, promotion).stdout.strip()
+            self.assertEqual(remote_ref(branch_ref), next_tip)
+            self.assertEqual(remote_ref("main"), second_beta)
+            self.assertEqual(git("rev-parse", f"{next_tip}^1"), second_beta)
+            self.assertEqual(git("rev-parse", f"{next_tip}^2"), first_tip)
+            self.assertEqual(git("diff", "--name-only", second_beta, next_tip), ".version")
+            self.assertEqual(git("show", f"{next_tip}:.version"), "v1.1.0")
+            git("verify-commit", next_tip)
+            env.update({"BETA": "v1.1.0-beta.2", "REVISION": second_beta, "TEST_MERGE_STATE": "BLOCKED"})
+            pull.write_text(json.dumps({
+                "number": 3, "user": {"login": "skyview-release[bot]"}, "draft": False,
+                "head": {"repo": {"full_name": "Rexus/SkyView"}, "ref": "release/" + promotion, "sha": next_tip},
+            }), encoding="ascii")
+            requests.unlink()
+            run("bash", "deployment/release/promote-beta.sh", "apply")
+            self.assertFalse(requests.exists(), "a promotion with blocked checks must wait")
+            env["TEST_MERGE_STATE"] = "CLEAN"
+            run("bash", "deployment/release/promote-beta.sh", "apply")
+            self.assertIn(f"PUT\nrepos/Rexus/SkyView/pulls/3/merge\n-f\nmerge_method=squash\n-f\nsha={next_tip}\n",
+                          requests.read_text(encoding="ascii"))
+
+            git("merge", "--squash", next_tip)
+            git("commit", "-m", "chore(release): promote v1.1.0 (#3)")
+            stable_revision = git("rev-parse", "HEAD")
+            git("push", "origin", "main")
+            version_ref("tag", stable_revision, promotion)
+            self.assertEqual(remote_ref("refs/tags/v1.1.0^{commit}"), stable_revision)
+            git("verify-tag", "v1.1.0")
         finally:
             run("gpgconf", "--kill", "gpg-agent")
 

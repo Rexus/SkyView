@@ -51,12 +51,15 @@ Use short branch names such as `feat/diagram-tabs`, `fix/zoom` or `docs/setup`. 
 still recognizes existing branch names with a `codex/` prefix. **Check and build** runs on pushes to
 `feat/*`, `fix/*`, `docs/*` and `release/*`, and on pull requests regardless of the branch name.
 
-| Branch example | Result from `v0.2.0` |
-| --- | --- |
-| `feat/split-view` | Minor release `v0.3.0` |
-| `fix/diagram-fit`, `bug/diagram-fit`, `bugfix/diagram-fit` or `hotfix/diagram-fit` | Patch release `v0.2.1` |
-| `v1.0` or `release/v1.0.0` | Exact release `v1.0.0` |
-| `release/v1.0.0-beta.1` | Exact prerelease `v1.0.0-beta.1` |
+| Version on `main` | Branch example | Version after merge |
+| --- | --- | --- |
+| `v0.7.0` | `feat/split-view` | `v0.8.0` |
+| `v0.7.0` | `fix/diagram-fit`, `bug/diagram-fit`, `bugfix/diagram-fit` or `hotfix/diagram-fit` | `v0.7.1` |
+| `v0.9.0` | `v1.0` or `release/v1.0.0` | `v1.0.0-beta.1` |
+| `v1.0.0` | `feat/diagram-tabs` | `v1.1.0-beta.1` |
+| `v1.1.0-beta.9` | `fix/diagram-fit` or `feat/diagram-tabs` | `v1.1.0-beta.10` |
+| `v1.1.0-beta.10` | Release App branch `release/promote/v1.1.0` | `v1.1.0` |
+| `v1.1.0` | `fix/diagram-fit` | `v1.1.1` |
 
 With other branch names, a PR title starting with `feat:` or `fix:` selects a minor
 or patch release. Other PRs keep the version from `main`. Exact releases must advance it.
@@ -64,6 +67,33 @@ For branches in `Rexus/SkyView`, the version job reads `.version` from `main` an
 the calculated version to the PR branch. For a fork, include the calculated `.version` in
 your PR yourself. The required CI check verifies the proposed version against the base revision.
 For a dependency fix that should ship as a patch release, use a `fix:` pull request title.
+
+Each tagged commit below is a squash commit on `main`. Topic branches contain the proposed changes,
+and the promotion branch contains the signed version update.
+
+```mermaid
+gitGraph
+    commit id: "Previous release" tag: "v0.9.0"
+    branch v1.0
+    commit id: "Major release PR"
+    checkout main
+    commit id: "Squash major release" tag: "v1.0.0-beta.1"
+    branch beta-fix
+    commit id: "Fix reported in beta"
+    checkout main
+    commit id: "Squash beta fix" tag: "v1.0.0-beta.2"
+    branch promotion
+    commit id: "Signed version update"
+    checkout main
+    commit id: "Squash after test window and checks" tag: "v1.0.0"
+    branch stable-fix
+    commit id: "Fix reported in stable"
+    checkout main
+    commit id: "Squash stable fix" tag: "v1.0.1"
+```
+
+See [the beta workflow](docs/maintainer-releases.md#promote-a-beta) for the major and minor test
+windows and the promotion PR.
 
 After a squash merge, GitHub Actions can sign a tag on the merged commit. Maintainers can also
 push a signed tag manually. The tag starts the release checks and publication. See the

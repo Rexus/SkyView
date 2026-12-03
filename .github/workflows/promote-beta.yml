@@ -1,0 +1,70 @@
+name: Promote SkyView beta
+
+on:
+  schedule:
+    - cron: '17,47 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skyview-beta-promotion
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    if: github.repository == 'Rexus/SkyView' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      beta: ${{ steps.plan.outputs.beta }}
+      target: ${{ steps.plan.outputs.target }}
+      revision: ${{ steps.plan.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the published beta and its test window
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BETA_WINDOW_HOURS: ${{ vars.SKYVIEW_BETA_WINDOW_HOURS || '72' }}
+          MAJOR_BETA_WINDOW_HOURS: ${{ vars.SKYVIEW_MAJOR_BETA_WINDOW_HOURS || '168' }}
+          BETA_PROMOTION_PAUSED: ${{ vars.SKYVIEW_BETA_PROMOTION_PAUSED }}
+        run: bash deployment/release/promote-beta.sh plan
+
+  promote:
+    needs: plan
+    if: needs.plan.outputs.target != ''
+    runs-on: ubuntu-latest
+    environment: release-versioning
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        id: release-app
+        with:
+          client-id: ${{ vars.SKYVIEW_RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.SKYVIEW_RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Prepare or squash-merge the version-only PR
+        env:
+          GH_TOKEN: ${{ steps.release-app.outputs.token }}
+          APP_TOKEN: ${{ steps.release-app.outputs.token }}
+          APP_SLUG: ${{ steps.release-app.outputs.app-slug }}
+          SIGNING_KEY: ${{ secrets.SKYVIEW_RELEASE_GPG_KEY }}
+          SIGNING_EMAIL: ${{ vars.SKYVIEW_RELEASE_SIGNING_EMAIL }}
+          BETA: ${{ needs.plan.outputs.beta }}
+          TARGET: ${{ needs.plan.outputs.target }}
+          REVISION: ${{ needs.plan.outputs.revision }}
+        run: |
+          source deployment/release/signing.sh
+          bash deployment/release/promote-beta.sh apply

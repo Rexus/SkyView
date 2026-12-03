@@ -157,10 +157,6 @@ jobs:
           printf 'Container image: %s@%s\n\n' "$IMAGE" "$IMAGE_DIGEST" > "$notes"
           gh api --method POST "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
             -f tag_name="$RELEASE_TAG" --jq .body >> "$notes"
-          flags=()
-          current=$(gh api "repos/$GITHUB_REPOSITORY/contents/.version?ref=main" --jq .content | base64 -d)
-          if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
-          if [[ "$RELEASE_TAG" != "$current" || "$RELEASE_TAG" == *-* ]]; then flags+=(--latest=false); fi
           if [[ "$HAS_DRAFT" == true ]]; then
             gh release edit "$RELEASE_TAG" --notes-file "$notes"
           else
@@ -168,4 +164,16 @@ jobs:
           fi
           gh release upload "$RELEASE_TAG" bin/release/*.tar.gz bin/release/*.zip \
             bin/release/SHA256SUMS bin/release/build-info.json bin/release/sysml-validation.json --clobber
-          gh release edit "$RELEASE_TAG" --draft=false "${flags[@]}"
+          release_id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
+            ".[] | select(.tag_name == \"$RELEASE_TAG\" and .draft) | .id")
+          [[ "$release_id" =~ ^[1-9][0-9]*$ ]]
+          prerelease=false
+          # Use GitHub's version-aware selection so a stable release can become latest
+          # while main is already on the next beta, and older backfills stay historical.
+          latest=legacy
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            prerelease=true
+            latest=false
+          fi
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$release_id" \
+            -F draft=false -F "prerelease=$prerelease" -f "make_latest=$latest" --jq .html_url

@@ -12,6 +12,16 @@ SysML v2 models. Use this guide to find the owning component and the checks for 
 - Update the affected documentation alongside the change. Put setup and release instructions in
   the [deployment guides](deployment/README.md) and [maintainer guide](docs/maintainer-releases.md).
 
+## Issue lifecycle
+
+- Set the GitHub issue status to **In progress** when implementation starts.
+- Set **In review** when the fix is committed and ready for review. Link the issue to its PR
+  when available. A linked draft PR stays **In progress**.
+- Use `Fixes #123` in the PR description when the change meets the issue's acceptance criteria.
+  Use `Refs #123` for partial work so the wider issue stays open.
+- After the verified fix merges into `main`, check that GitHub shows the issue as **Done**.
+  Close it as completed if the merge missed the closing link.
+
 ## Model and standards
 
 - Native `.sysml` and `.kerml` files own model meaning. Saved views own element selection,
