@@ -27,7 +27,7 @@ var releaseJSON []byte
 //go:embed SkyViewValidator.java
 var bridge []byte
 
-//go:embed licenses/*.html
+//go:embed licenses/*.html licenses/*.txt
 var licenseFiles embed.FS
 
 type Release struct {
@@ -135,6 +135,10 @@ func Verify(home string) error {
 	return verifyRelease(home, Pinned())
 }
 func verifyRelease(home string, r Release) error {
+	return verifyReleaseKernel(home, r, pilotRuntimeHash(r))
+}
+
+func verifyReleaseKernel(home string, r Release, kernelHash string) error {
 	data, e := os.ReadFile(filepath.Join(home, "release.json"))
 	if errors.Is(e, os.ErrNotExist) {
 		return fmt.Errorf("SysML standards bundle %s is missing from %s. Run skyview standards-setup on the SkyView host", r.Version, home)
@@ -146,7 +150,7 @@ func verifyRelease(home string, r Release) error {
 	if json.Unmarshal(data, &installed) != nil || releaseIdentity(installed) != releaseIdentity(r) {
 		return fmt.Errorf("installed SysML release does not match this SkyView build; run standards-setup for the compiled release")
 	}
-	if e := checkHash(filepath.Join(home, "kernel.jar"), r.JarSHA256); e != nil {
+	if e := checkHash(filepath.Join(home, "kernel.jar"), kernelHash); e != nil {
 		return fmt.Errorf("official validator unavailable: %w (run skyview standards-setup)", e)
 	}
 	got, e := treeHash(filepath.Join(home, "sysml.library"))
@@ -165,15 +169,26 @@ func Install(ctx context.Context, home, cache string, log io.Writer) error {
 }
 
 func InstallRelease(ctx context.Context, r Release, home, cache string, log io.Writer) error {
+	cache = filepath.Join(cache, r.Version)
 	if _, e := os.Stat(home); e == nil {
 		if err := verifyRelease(home, r); err != nil {
-			return err
+			// Upgrade an intact original installation in place. A damaged or
+			// differently pinned installation still requires an explicit repair.
+			if pilotRuntimeHash(r) == r.JarSHA256 || verifyReleaseKernel(home, r, r.JarSHA256) != nil {
+				return err
+			}
+			if err := preparePilotRuntime(ctx, r, filepath.Join(home, "kernel.jar"), cache, log); err != nil {
+				return err
+			}
+			if err := verifyRelease(home, r); err != nil {
+				return err
+			}
+			fmt.Fprintf(log, "Upgraded the verified SysML %s runtime in %s\n", r.Version, home)
 		}
-		return installNotices(home)
+		return installReleaseNotices(home, r)
 	} else if !os.IsNotExist(e) {
 		return e
 	}
-	cache = filepath.Join(cache, r.Version)
 	if e := os.MkdirAll(cache, 0755); e != nil {
 		return e
 	}
@@ -197,13 +212,15 @@ func InstallRelease(ctx context.Context, r Release, home, cache string, log io.W
 		return e
 	}
 	defer os.RemoveAll(stage)
-	// Preserve the upstream JAR unchanged, including its bundled license/notice metadata.
 	if e = extractSelected(filepath.Join(cache, "kernel.zip"), stage, func(n string) string {
 		if strings.HasSuffix(n, "/"+r.KernelEntry) {
 			return "kernel.jar"
 		}
 		return ""
 	}); e != nil {
+		return e
+	}
+	if e = preparePilotRuntime(ctx, r, filepath.Join(stage, "kernel.jar"), cache, log); e != nil {
 		return e
 	}
 	prefix := "SysML-v2-Release-" + r.ReleaseCommit + "/"
@@ -232,18 +249,30 @@ func InstallRelease(ctx context.Context, r Release, home, cache string, log io.W
 	if e = verifyRelease(stage, r); e != nil {
 		return e
 	}
-	notice := "Official unmodified SysML pilot and release libraries: Eclipse Public License 2.0.\nSource: https://github.com/Systems-Modeling/SysML-v2-Pilot-Implementation/tree/" + r.PilotCommit + "\nLibrary source: https://github.com/Systems-Modeling/SysML-v2-Release/tree/" + r.ReleaseCommit + "\nKeep the JAR's bundled third-party licenses and the release license with redistribution.\nBundled PlantUML 1.2022.7 uses EPL-1.0; source: https://github.com/plantuml/plantuml/tree/v1.2022.7\nSkyView's original adapter remains MIT licensed.\n"
-	if e = os.WriteFile(filepath.Join(stage, "licenses", "NOTICE.txt"), []byte(notice), 0644); e != nil {
-		return e
-	}
-	if e = installNotices(stage); e != nil {
+	if e = installReleaseNotices(stage, r); e != nil {
 		return e
 	}
 	if e = os.Rename(stage, home); e != nil {
 		return e
 	}
-	fmt.Fprintf(log, "Verified official SysML release %s in %s\n", r.Version, home)
+	fmt.Fprintf(log, "Verified SysML release %s and its runtime in %s\n", r.Version, home)
 	return nil
+}
+
+func installReleaseNotices(home string, r Release) error {
+	notice := "Official SysML pilot and release libraries: Eclipse Public License 2.0.\nSource: https://github.com/Systems-Modeling/SysML-v2-Pilot-Implementation/tree/" + r.PilotCommit + "\nLibrary source: https://github.com/Systems-Modeling/SysML-v2-Release/tree/" + r.ReleaseCommit + "\nKeep the JAR's bundled third-party licenses and the release license with redistribution.\nBundled PlantUML 1.2022.7 uses EPL-1.0; source: https://github.com/plantuml/plantuml/tree/v1.2022.7\nSkyView's original adapter remains MIT licensed.\n"
+	if pilotRuntimeHash(r) != r.JarSHA256 {
+		notice += "\nSkyView assembles this runtime from the checksum-verified official pilot with updated Apache-2.0 dependencies.\n" +
+			"Dependency and assembly information: https://github.com/Rexus/SkyView/blob/main/THIRD_PARTY_NOTICES.md#official-sysml-validation-toolchain\n"
+	}
+	if err := installNotices(home); err != nil {
+		return err
+	}
+	path := filepath.Join(home, "licenses", "NOTICE.txt")
+	if existing, err := os.ReadFile(path); err == nil && string(existing) == notice {
+		return nil
+	}
+	return os.WriteFile(path, []byte(notice), 0644)
 }
 func download(ctx context.Context, url, dest string) error {
 	req, e := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

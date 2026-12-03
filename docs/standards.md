@@ -32,7 +32,13 @@ kernel **0.59.0**. It is the newest release whose notes explicitly identify the 
 newer upstream releases currently contain preliminary 2.1/1.1 material. A published baseline identifies
 the intended language version, not proof that the implementation enforces every normative rule. [4–5]
 
-The runtime verifies the installed manifest, JAR and complete library tree against its embedded lock.
+The installer verifies the original kernel and library archives against the embedded release lock.
+For 2026-04, it then replaces bundled Gson, OkHttp and their affected runtime dependencies with
+checksum-pinned publisher artifacts. It verifies the assembled JAR against the
+[runtime checksum](../internal/standards/pilot_runtime.go). The upstream checker classes, published
+language baseline and standard-library sources stay intact.
+
+The checker verifies the installed manifest, runtime JAR and complete library tree before use.
 A mismatch is unavailable, never a passing check. Results identify the exact model snapshot, lock and
 SkyView adapter hashes. In the **Projects** sidebar, open **Project actions → Project settings** to
 see each language edition, its specification link, the bundle's publication date and its source revision.
@@ -79,6 +85,8 @@ the native dependencies; use the build script for a complete local bundle.
 rebuild afterward to embed it. Update failures stop the build rather than silently choosing a fallback.
 Use `locked` when intentionally offline. First setup still needs either network access or the verified
 cached archives; native checks themselves are offline after installation.
+Running `skyview standards-setup` against an existing, verified 2026-04 installation upgrades its
+runtime JAR in place. Setup uses the cache for the pinned replacement dependencies when available.
 
 Docker/Podman use the same channels:
 

@@ -13,7 +13,8 @@ if [[ $# != 3 ]]; then
   exit 2
 fi
 codeql=$(realpath -e -- "$1")
-kernel=$(realpath -e -- "$2/kernel.jar")
+pilot=$(realpath -e -- "$2")
+kernel=$(realpath -e -- "$pilot/kernel.jar")
 mkdir -p -- "$3"
 output=$(realpath -e -- "$3")
 cd "$(dirname "$0")/../.."
@@ -23,7 +24,8 @@ umask 077
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-kernel_sha=$(jq -er .jarSHA256 internal/standards/release.json)
+identity=$(go run ./cmd/skyview standards-info -toolchain "$pilot")
+kernel_sha=$(jq -er '.runtimeSHA256 | select(test("^[0-9a-f]{64}$"))' <<< "$identity")
 printf '%s  %s\n' "$kernel_sha" "$kernel" | sha256sum --check
 git ls-files -z -- '*.java' > "$work/sources"
 mapfile -d '' -t sources < "$work/sources"

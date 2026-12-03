@@ -112,6 +112,9 @@ candidate's exact image digest before creating the release or promoting the tag.
 Reproduce the container check with `bash deployment/security/scan-container.sh image IMAGE /absolute/report.json`,
 or use `archive` and an absolute Docker archive path. The scanner binary is
 checksum-pinned. A high or critical result or an incomplete scan blocks publication.
+The installed 2026-04 runtime replaces the affected bundled Java dependencies after
+verifying the publisher's kernel. The [runtime package and checksum pins](../internal/standards/pilot_runtime.go)
+identify the assembled JAR scanned by this gate.
 
 For a passive check of anonymous and authenticated HTTP responses, run
 `bash deployment/security/verify-web.sh bin/skyview /absolute/report-directory` on Linux
@@ -144,7 +147,8 @@ executable and directory containing the verified `kernel.jar`:
 bash deployment/security/qualify-java.sh /path/to/codeql /path/to/pilot bin/security/java
 ```
 
-`qualification.json` contains aggregate results and per-file coverage. Keep the detailed
+`qualification.json` contains aggregate results and per-file coverage. The Java qualification
+verifies the installed bundle and records the checksum of the JAR used to compile. Keep the detailed
 `java.sarif` in the local report directory and handle findings through the private reporting route.
 The supplemental workflow publishes only the aggregate report. Assess equivalent coverage across
 Go, JavaScript/TypeScript, Python and GitHub Actions before any switch to advanced CodeQL setup.

@@ -22,6 +22,8 @@ package StandardsValidation {
     }
     part def OfficialChecker {
         doc /* Run the pinned pilot with official release libraries in an isolated Java process.
+            Verify the publisher's checker before assembling its runtime with pinned dependency updates.
+            Verify the runtime checksum before checking models.
             Parse and index all project files before validating. No model behavior execution.
             Time out, cancel and bound concurrent processes; failures never become a clean result.
             Prepare saved-file indexes in the background for registered projects. The official pilot
