@@ -100,7 +100,9 @@ jobs:
         env:
           CONTAINER_ENGINE: docker
         run: |
-          if ! bash deployment/security/verify-web.sh bin/skyview "$RUNNER_TEMP/skyview-web-audit" >"$RUNNER_TEMP/skyview-web-audit.log" 2>&1; then
+          log="$RUNNER_TEMP/skyview-web-audit.log"
+          if ! bash deployment/security/verify-web.sh bin/skyview "$RUNNER_TEMP/skyview-web-audit" >"$log" 2>&1; then
+            grep -m 1 -E '^SkyView HTTPS check stopped during [a-zA-Z ]+\.$' "$log" || true
             echo '::error::The passive web scan did not pass. Reproduce it locally for details.'
             exit 1
           fi
