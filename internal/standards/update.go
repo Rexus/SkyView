@@ -234,6 +234,7 @@ func RefreshLock(ctx context.Context, channel, lock, cache string, out io.Writer
 		return err
 	}
 	defer z.Close()
+	remaining := int64(256 << 20)
 	for _, f := range z.File {
 		n := strings.TrimPrefix(f.Name, prefix)
 		if strings.HasPrefix(n, "sysml/src/examples/") && strings.HasSuffix(n, ".sysml") {
@@ -242,10 +243,14 @@ func RefreshLock(ctx context.Context, channel, lock, cache string, out io.Writer
 				return e
 			}
 			h := sha256.New()
-			_, e = io.Copy(h, reader)
+			size, e := io.Copy(h, io.LimitReader(reader, remaining+1))
 			reader.Close()
 			if e != nil {
 				return e
+			}
+			remaining -= size
+			if remaining < 0 {
+				return fmt.Errorf("official release examples exceed the uncompressed size limit")
 			}
 			r.Corpus[n] = fmt.Sprintf("%x", h.Sum(nil))
 		}

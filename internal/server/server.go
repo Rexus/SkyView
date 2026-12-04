@@ -84,13 +84,14 @@ func newServer(workspace string, native *standards.Runner) *Server {
 
 // Handler returns the application's HTTP handler.
 func (s *Server) Handler() http.Handler {
+	app := s.handler("single-user", "local")
 	if len(s.localRoots) != 0 {
-		return localOnly(s.handler(false, "single-user", "local"))
+		return localOnly(app)
 	}
-	return s.handler(true, "single-user", "local")
+	return protectStandaloneBrowser(app)
 }
 
-func (s *Server) handler(allowCORS bool, mode, account string) http.Handler {
+func (s *Server) handler(mode, account string) http.Handler {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/health", s.handleHealth)
@@ -131,29 +132,20 @@ func (s *Server) handler(allowCORS bool, mode, account string) http.Handler {
 		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(html))
 	})
 
-	return s.withMiddleware(mux, allowCORS)
+	return s.withMiddleware(mux)
 }
 
-func (s *Server) withMiddleware(next http.Handler, allowCORS bool) http.Handler {
+func (s *Server) withMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		setBrowserSecurityHeaders(w.Header())
-		if allowCORS {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-			if r.Method == http.MethodOptions {
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-		}
 		defer func() {
 			if rec := recover(); rec != nil {
 				log.Printf("panic: %v", rec)
 				writeError(w, http.StatusInternalServerError, "internal server error", nil)
 			}
 			if !strings.HasPrefix(r.URL.Path, "/api/health") {
-				log.Printf("%s %s (%s)", r.Method, r.URL.Path, time.Since(start).Round(time.Millisecond))
+				log.Printf("%s %q (%s)", r.Method, r.URL.Path, time.Since(start).Round(time.Millisecond))
 			}
 		}()
 		next.ServeHTTP(w, r)

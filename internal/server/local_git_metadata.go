@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -14,29 +15,28 @@ import (
 
 // Git status uses a private metadata directory so it cannot load checkout-owned
 // configuration when it checks worktree contents.
-func prepareGitStatus(ctx context.Context, git string, metadata *os.Root, snapshot string) ([]string, error) {
+func prepareGitStatus(ctx context.Context, git string, metadata *os.Root, snapshot string) error {
 	destination, err := os.OpenRoot(snapshot)
 	if err != nil {
-		return nil, fmt.Errorf("Git status could not open temporary storage")
+		return fmt.Errorf("Git status could not open temporary storage")
 	}
 	defer destination.Close()
 	copy := gitMetadataCopy{ctx: ctx, source: metadata, destination: destination, bytesLeft: 32 << 20, filesLeft: 8192}
 	if err := copy.file("config", "config.input", true); err != nil {
-		return nil, err
+		return err
 	}
-	settings, err := gitStatusSettings(ctx, git, snapshot)
-	if err != nil {
-		return nil, err
+	if err := writeGitStatusConfig(ctx, git, snapshot); err != nil {
+		return err
 	}
 	if err := copy.file("HEAD", "HEAD", false); err != nil {
-		return nil, err
+		return err
 	}
 	if err := destination.Mkdir("refs", 0o700); err != nil {
-		return nil, fmt.Errorf("Git status could not prepare temporary storage")
+		return fmt.Errorf("Git status could not prepare temporary storage")
 	}
 	for _, name := range []string{"index", "packed-refs", "shallow", "info/exclude", "info/attributes"} {
 		if err := copy.file(name, name, true); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	for _, tree := range []string{"refs", "reftable"} {
@@ -47,32 +47,31 @@ func prepareGitStatus(ctx context.Context, git string, metadata *os.Root, snapsh
 			return copy.file(name, name, false)
 		})
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("Git status could not snapshot %s: %w", tree, err)
+			return fmt.Errorf("Git status could not snapshot %s: %w", tree, err)
 		}
 	}
 	sharedIndexes, err := fs.Glob(metadata.FS(), "sharedindex.*")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, name := range sharedIndexes {
 		if err := copy.file(name, name, true); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return settings, nil
+	return nil
 }
 
-func gitStatusSettings(ctx context.Context, git, snapshot string) ([]string, error) {
-	settings := []string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.DevNull,
-		"-c", "core.attributesFile=" + os.DevNull, "-c", "core.excludesFile=" + os.DevNull}
+func writeGitStatusConfig(ctx context.Context, git, snapshot string) error {
 	if _, err := os.Stat(filepath.Join(snapshot, "config.input")); errors.Is(err, os.ErrNotExist) {
-		return settings, nil
+		return nil
 	}
 	// Use Git's parser on a single bounded copy of the input. The private config
 	// contains only the options needed to open the index, object format and refs.
-	data, err := boundedGitRead(ctx, git, snapshot, nil, "config", "--no-includes", "--file", "config.input", "--null", "--list")
+	cmd := exec.CommandContext(ctx, git, "config", "--no-includes", "--file", "config.input", "--null", "--list")
+	data, err := boundedGitRead(cmd, snapshot, nil)
 	if err != nil {
-		return nil, fmt.Errorf("Git could not read the checkout settings")
+		return fmt.Errorf("Git could not read the checkout settings")
 	}
 	var config strings.Builder
 	escape := strings.NewReplacer("\\", "\\\\", "\"", "\\\"", "\n", "\\n", "\t", "\\t", "\b", "\\b")
@@ -81,7 +80,7 @@ func gitStatusSettings(ctx context.Context, git, snapshot string) ([]string, err
 		switch {
 		case strings.HasPrefix(key, "filter."), key == "include.path", strings.HasPrefix(key, "includeif."),
 			key == "extensions.worktreeconfig":
-			return nil, fmt.Errorf("This checkout uses Git filters, included settings or worktree settings. Run git status in its terminal.")
+			return fmt.Errorf("This checkout uses Git filters, included settings or worktree settings. Run git status in its terminal.")
 		case strings.ContainsAny(key, "\r\n"):
 			continue
 		case safeGitStatusSetting(key):
@@ -99,9 +98,9 @@ func gitStatusSettings(ctx context.Context, git, snapshot string) ([]string, err
 		}
 	}
 	if err := os.WriteFile(filepath.Join(snapshot, "config"), []byte(config.String()), 0o600); err != nil {
-		return nil, fmt.Errorf("Git status could not write its temporary settings")
+		return fmt.Errorf("Git status could not write its temporary settings")
 	}
-	return settings, nil
+	return nil
 }
 
 func safeGitStatusSetting(key string) bool {

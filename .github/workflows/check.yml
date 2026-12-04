@@ -68,6 +68,17 @@ jobs:
             echo '::error::The Go vulnerability check did not pass. Reproduce it locally for details.'
             exit 1
           fi
+      - name: Check Go source for high-severity security findings
+        env:
+          GOBIN: ${{ runner.temp }}/skyview-security
+        run: |
+          report="$RUNNER_TEMP/skyview-gosec.json"
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+          if ! "$GOBIN/gosec" -severity high -fmt json -out "$report" ./... >"$RUNNER_TEMP/skyview-gosec.log" 2>&1 ||
+            ! jq -e '(.GolangErrors | length == 0) and (.Stats.files > 0) and (.Issues | length == 0)' "$report" >/dev/null; then
+            echo '::error::The Go source security scan did not pass. Reproduce it locally for details.'
+            exit 1
+          fi
       - name: Check reachable commit history for secrets
         env:
           GOBIN: ${{ runner.temp }}/skyview-security
@@ -84,6 +95,15 @@ jobs:
       - run: go test -timeout 90s . ./cmd/... ./internal/... ./examples/...
       - run: go vet . ./cmd/... ./internal/... ./examples/...
       - run: go build -o bin/skyview ./cmd/skyview
+      - name: Check anonymous and authenticated HTTPS responses
+        if: (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main') || inputs.revision
+        env:
+          CONTAINER_ENGINE: docker
+        run: |
+          if ! bash deployment/security/verify-web.sh bin/skyview "$RUNNER_TEMP/skyview-web-audit" >"$RUNNER_TEMP/skyview-web-audit.log" 2>&1; then
+            echo '::error::The passive web scan did not pass. Reproduce it locally for details.'
+            exit 1
+          fi
       - name: Check the proposed release container
         if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && !inputs.revision
         env:

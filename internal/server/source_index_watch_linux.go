@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -16,14 +17,17 @@ import (
 const sourceWatchMask = syscall.IN_CLOSE_WRITE | syscall.IN_CREATE | syscall.IN_DELETE |
 	syscall.IN_MOVED_FROM | syscall.IN_MOVED_TO | syscall.IN_DELETE_SELF | syscall.IN_MOVE_SELF
 
-const sourceWatchProjectLimit = 512
+const (
+	sourceWatchProjectLimit = 512
+	sourceWatchBufferSize   = 32 << 10
+)
 
 type sourceWatch struct {
 	ctx      context.Context
 	fd       int
 	file     *os.File
 	mu       sync.Mutex
-	projects map[*Server]map[int]bool
+	projects map[*Server]map[uint32]bool
 	timers   map[*Server]*time.Timer
 	semantic map[*Server]bool
 }
@@ -34,7 +38,7 @@ func newSourceIndexWatcher(ctx context.Context) sourceIndexWatcher {
 		return nil
 	}
 	w := &sourceWatch{ctx: ctx, fd: fd, file: os.NewFile(uintptr(fd), "skyview-project-notifications"),
-		projects: make(map[*Server]map[int]bool), timers: make(map[*Server]*time.Timer), semantic: make(map[*Server]bool)}
+		projects: make(map[*Server]map[uint32]bool), timers: make(map[*Server]*time.Timer), semantic: make(map[*Server]bool)}
 	go w.readEvents()
 	context.AfterFunc(ctx, w.close)
 	return w
@@ -66,7 +70,7 @@ func (w *sourceWatch) sync(project *Server, directories []string) {
 	}
 	previous := w.projects[project]
 	directories = directories[:min(len(directories), sourceWatchProjectLimit)]
-	next := make(map[int]bool, len(directories))
+	next := make(map[uint32]bool, len(directories))
 	for _, name := range directories {
 		root, err := project.projectDirectory().OpenDirectory(name)
 		if err != nil {
@@ -80,8 +84,8 @@ func (w *sourceWatch) sync(project *Server, directories []string) {
 		// Attach to the confined directory handle even if its path is replaced.
 		watch, err := syscall.InotifyAddWatch(w.fd, "/proc/self/fd/"+strconv.FormatUint(uint64(file.Fd()), 10), sourceWatchMask|syscall.IN_ONLYDIR)
 		file.Close()
-		if err == nil {
-			next[watch] = true
+		if err == nil && watch >= 0 && watch <= math.MaxInt32 {
+			next[uint32(watch)] = true
 		}
 	}
 	if len(next) == 0 {
@@ -97,12 +101,12 @@ func (w *sourceWatch) sync(project *Server, directories []string) {
 	project.indexWatchActive.Store(len(next) > 0)
 	for watch := range previous {
 		if !next[watch] && !w.watched(watch) {
-			_, _ = syscall.InotifyRmWatch(w.fd, uint32(watch))
+			_, _ = syscall.InotifyRmWatch(w.fd, watch)
 		}
 	}
 }
 
-func (w *sourceWatch) watched(watch int) bool {
+func (w *sourceWatch) watched(watch uint32) bool {
 	for _, watches := range w.projects {
 		if watches[watch] {
 			return true
@@ -113,20 +117,21 @@ func (w *sourceWatch) watched(watch int) bool {
 
 func (w *sourceWatch) readEvents() {
 	defer w.close()
-	buffer := make([]byte, 32<<10)
+	buffer := make([]byte, sourceWatchBufferSize)
 	for w.ctx.Err() == nil {
 		n, err := w.file.Read(buffer)
 		if err != nil {
 			return // Periodic reconciliation continues if notifications stop.
 		}
 		for data := buffer[:n]; len(data) >= syscall.SizeofInotifyEvent; {
-			watch := int(int32(binary.NativeEndian.Uint32(data[0:4])))
+			watch := binary.NativeEndian.Uint32(data[0:4])
 			mask := binary.NativeEndian.Uint32(data[4:8])
-			length := int(binary.NativeEndian.Uint32(data[12:16]))
-			if length > len(data)-syscall.SizeofInotifyEvent {
+			length := binary.NativeEndian.Uint32(data[12:16])
+			if length > sourceWatchBufferSize-syscall.SizeofInotifyEvent ||
+				int(length) > len(data)-syscall.SizeofInotifyEvent {
 				break
 			}
-			end := syscall.SizeofInotifyEvent + length
+			end := syscall.SizeofInotifyEvent + int(length)
 			name := string(bytes.TrimRight(data[syscall.SizeofInotifyEvent:end], "\x00"))
 			w.notify(watch, mask, name)
 			data = data[end:]
@@ -134,7 +139,7 @@ func (w *sourceWatch) readEvents() {
 	}
 }
 
-func (w *sourceWatch) notify(watch int, mask uint32, name string) {
+func (w *sourceWatch) notify(watch uint32, mask uint32, name string) {
 	overflow := mask&syscall.IN_Q_OVERFLOW != 0
 	directory := mask&syscall.IN_ISDIR != 0 || name == ""
 	ext := filepath.Ext(name)

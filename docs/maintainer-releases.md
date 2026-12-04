@@ -106,6 +106,11 @@ The required build runs `govulncheck ./...` with the Go toolchain pin and
 unavailable advisory service fails the check. Reproduce locally for details and
 record security findings through the private reporting route.
 
+The build also runs the pinned GoSec scanner. Reproduce the high-severity gate
+with `gosec -severity high ./...`. Run `gosec ./...` during release
+qualification to review medium and low findings. Keep scanner reports in the
+private qualification record.
+
 The same build checks the reachable commit history with redacted Gitleaks output.
 Pull requests to main scan the locked-bundle container. Publishing scans the signed
 candidate's exact image digest before creating the release or promoting the tag.
@@ -116,10 +121,12 @@ The installed 2026-04 runtime replaces the affected bundled Java dependencies af
 verifying the publisher's kernel. The [runtime package and checksum pins](../internal/standards/pilot_runtime.go)
 identify the assembled JAR scanned by this gate.
 
-For a passive check of anonymous and authenticated HTTP responses, run
+The PR and release checks run the pinned ZAP passive scan against anonymous and authenticated
+HTTPS responses. To reproduce it, run
 `bash deployment/security/verify-web.sh bin/skyview /absolute/report-directory` on Linux
-with rootless Podman. It starts an isolated loopback server and generates a temporary test
-account. Keep the reports private. Verify TLS separately at the HTTPS ingress for hosted deployments.
+with Node.js, OpenSSL, jq and Podman (or set `CONTAINER_ENGINE=docker`). The script uses an
+isolated loopback server, a disposable test account and a temporary certificate. Keep the reports
+private. Operators verify their deployed ingress certificate and HTTPS configuration separately.
 
 1. Record the signed candidate commit, image digest, standards lock and scanner versions in
    the private qualification report.
@@ -134,7 +141,8 @@ account. Keep the reports private. Verify TLS separately at the HTTPS ingress fo
 Keep GitHub's default CodeQL setup active during qualification. The supplemental
 [Java workflow](../.github/workflows/java-codeql.yml) traces JDK 21 compiling the tracked Java
 sources against the checksum-pinned SysML pilot. It runs on Java and toolchain changes, and can
-also run on demand for the exact release candidate. Its report requires at least 85% resolved call
+also run on demand for the exact release candidate. Publishing requires the traced scan on the
+signed release commit. Its report requires at least 85% resolved call
 targets and known expression types across SkyView's Java sources, coverage for every tracked Java
 file, and zero high or critical results from the standard Java CodeQL suite. Download the
 `java-codeql-qualification` artifact for the commit being qualified.

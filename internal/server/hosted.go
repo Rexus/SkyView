@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 
@@ -82,22 +83,24 @@ func newHosted(ctx context.Context, workspace, accountsFile, publicURL string) (
 	if err != nil {
 		return nil, fmt.Errorf("standards bundles: %w", err)
 	}
+	catalog, err := openOperatorWorkspace(workspace)
+	if err != nil {
+		return nil, fmt.Errorf("open hosted workspace: %w", err)
+	}
+	defer catalog.Close()
 	apps := make([]*Server, 0, len(accounts))
 	for _, name := range slices.Sorted(maps.Keys(accounts)) {
 		account := accounts[name]
+		if err := seedHostedWorkspace(catalog, name); err != nil {
+			return nil, fmt.Errorf("initialize workspace for %q: %w", name, err)
+		}
 		root := workspace
 		if name != "root" {
-			root, err = projects.Resolve(workspace, ".skyview/users/"+name)
-			if err != nil {
-				return nil, fmt.Errorf("account workspace %q: %w", name, err)
-			}
+			root = filepath.Join(workspace, ".skyview", "users", name)
 		}
 		app := newServer(root, native)
 		app.standardProfiles = profiles
-		if err := app.ensureWorkspace(); err != nil {
-			return nil, fmt.Errorf("initialize workspace for %q: %w", name, err)
-		}
-		account.handler = app.handler(false, "multi-user", name)
+		account.handler = app.handler("multi-user", name)
 		accounts[name] = account
 		apps = append(apps, app)
 	}
@@ -105,4 +108,23 @@ func newHosted(ctx context.Context, workspace, accountsFile, publicURL string) (
 		startSourceIndexing(ctx, apps)
 	}
 	return newHostedAccess(accounts, publicURL), nil
+}
+
+func seedHostedWorkspace(catalog *os.Root, name string) error {
+	if name == "root" {
+		return seedWorkspace(catalog)
+	}
+	parent := catalog
+	for _, directory := range []string{".skyview", "users", name} {
+		if err := parent.Mkdir(directory, 0o700); err != nil && !os.IsExist(err) {
+			return err
+		}
+		child, err := (projects.Directory{Root: parent, Child: directory}).Open()
+		if err != nil {
+			return err
+		}
+		defer child.Close()
+		parent = child
+	}
+	return seedWorkspace(parent)
 }

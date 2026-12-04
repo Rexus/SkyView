@@ -41,14 +41,37 @@ func (s *Server) workspaceDirectory(name string) projects.Directory {
 // ensureWorkspace creates the workspace and seeds the sample model if it is
 // empty.
 func (s *Server) ensureWorkspace() error {
-	if err := os.MkdirAll(s.workspace, 0o755); err != nil {
-		return err
-	}
-	root, err := s.projectDirectory().Open()
+	root, err := openOperatorWorkspace(s.workspace)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
+	return seedWorkspace(root)
+}
+
+func openOperatorWorkspace(path string) (*os.Root, error) {
+	root, err := os.OpenRoot(path)
+	if !os.IsNotExist(err) || path == "" {
+		return root, err
+	}
+	path = filepath.Clean(path)
+	parentPath := filepath.Dir(path)
+	if parentPath == path {
+		return root, err
+	}
+	parent, err := openOperatorWorkspace(parentPath)
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	name := filepath.Base(path)
+	if err := parent.Mkdir(name, 0o755); err != nil && !os.IsExist(err) {
+		return nil, err
+	}
+	return (projects.Directory{Root: parent, Child: name}).Open()
+}
+
+func seedWorkspace(root *os.Root) error {
 	if err := root.MkdirAll(".skyview/history", 0o755); err != nil {
 		return err
 	}

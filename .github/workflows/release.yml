@@ -40,8 +40,14 @@ jobs:
     with:
       revision: ${{ needs.verify.outputs.revision }}
 
+  java:
+    needs: verify
+    uses: ./.github/workflows/java-codeql.yml
+    with:
+      revision: ${{ needs.verify.outputs.revision }}
+
   publish:
-    needs: [verify, checks]
+    needs: [verify, checks, java]
     runs-on: ubuntu-latest
     permissions:
       actions: read
