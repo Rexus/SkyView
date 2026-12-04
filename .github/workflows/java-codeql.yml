@@ -1,0 +1,70 @@
+name: Qualify Java CodeQL coverage
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '**/*.java'
+      - 'internal/standards/**'
+      - 'internal/cli/standards.go'
+      - 'deployment/security/**'
+      - '.github/workflows/java-codeql.yml'
+  push:
+    branches: [main]
+    paths:
+      - '**/*.java'
+      - 'internal/standards/**'
+      - 'internal/cli/standards.go'
+      - 'deployment/security/**'
+      - '.github/workflows/java-codeql.yml'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      revision:
+        type: string
+        required: true
+        description: Signed release commit to qualify
+
+permissions:
+  contents: read
+
+jobs:
+  java:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install the pinned native pilot
+        run: go run ./cmd/skyview standards-setup -toolchain "$RUNNER_TEMP/skyview-pilot"
+      - name: Install the pinned CodeQL Java bundle
+        env:
+          CODEQL_VERSION: '2.27.6'
+          CODEQL_SHA256: '8682d0809eb607a4f08bd2038bde129463908bb8465dda9ae3f790b45b84e599'
+        run: |
+          archive="$RUNNER_TEMP/codeql-java.tar.zst"
+          curl --proto '=https' --proto-redir '=https' --retry 3 -fsSLo "$archive" \
+            "https://github.com/github/codeql-action/releases/download/codeql-bundle-v${CODEQL_VERSION}/codeql-bundle-java-linux64.tar.zst"
+          printf '%s  %s\n' "$CODEQL_SHA256" "$archive" | sha256sum --check
+          tar --zstd -xf "$archive" -C "$RUNNER_TEMP"
+      - name: Check traced Java coverage and security findings
+        run: |
+          bash deployment/security/qualify-java.sh "$RUNNER_TEMP/codeql/codeql" \
+            "$RUNNER_TEMP/skyview-pilot" "$RUNNER_TEMP/java-qualification"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: java-codeql-qualification
+          path: ${{ runner.temp }}/java-qualification/qualification.json
+          if-no-files-found: ignore
+          retention-days: 7

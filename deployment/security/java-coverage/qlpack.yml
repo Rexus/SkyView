@@ -1,0 +1,4 @@
+name: skyview/java-coverage
+version: 0.0.0
+dependencies:
+  codeql/java-all: 9.3.6

@@ -41,16 +41,44 @@ func (s *Server) workspaceDirectory(name string) projects.Directory {
 // ensureWorkspace creates the workspace and seeds the sample model if it is
 // empty.
 func (s *Server) ensureWorkspace() error {
-	if err := os.MkdirAll(s.workspace, 0o755); err != nil {
+	root, err := openOperatorWorkspace(s.workspace)
+	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(s.workspace, ".skyview", "history"), 0o755); err != nil {
+	defer root.Close()
+	return seedWorkspace(root)
+}
+
+func openOperatorWorkspace(path string) (*os.Root, error) {
+	root, err := os.OpenRoot(path)
+	if !os.IsNotExist(err) || path == "" {
+		return root, err
+	}
+	path = filepath.Clean(path)
+	parentPath := filepath.Dir(path)
+	if parentPath == path {
+		return root, err
+	}
+	parent, err := openOperatorWorkspace(parentPath)
+	if err != nil {
+		return nil, err
+	}
+	defer parent.Close()
+	name := filepath.Base(path)
+	if err := parent.Mkdir(name, 0o755); err != nil && !os.IsExist(err) {
+		return nil, err
+	}
+	return (projects.Directory{Root: parent, Child: name}).Open()
+}
+
+func seedWorkspace(root *os.Root) error {
+	if err := root.MkdirAll(".skyview/history", 0o755); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(s.workspace, ".skyview", "layouts"), 0o755); err != nil {
+	if err := root.MkdirAll(".skyview/layouts", 0o755); err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(s.workspace)
+	entries, err := fs.ReadDir(root.FS(), ".")
 	if err != nil {
 		return err
 	}
@@ -62,12 +90,15 @@ func (s *Server) ensureWorkspace() error {
 		}
 	}
 	if !hasModel && len(sampleModel) > 0 {
-		name := "example-model.sysml"
-		if _, err := os.Stat(filepath.Join(s.workspace, name)); errors.Is(err, os.ErrNotExist) {
-			if err := os.WriteFile(filepath.Join(s.workspace, name), sampleModel, 0o644); err != nil {
-				return err
-			}
+		file, err := root.OpenFile("example-model.sysml", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, os.ErrExist) {
+			return nil
 		}
+		if err != nil {
+			return err
+		}
+		_, writeErr := file.Write(sampleModel)
+		return errors.Join(writeErr, file.Close())
 	}
 	return nil
 }
@@ -158,7 +189,7 @@ func (s *Server) writeFile(name, content string) error {
 	if err := s.projectDirectory().WriteFile(name, []byte(content), 0o644, 0o755); err != nil {
 		return err
 	}
-	s.wakeSourceIndex()
+	s.invalidateSourceIndex()
 	return nil
 }
 

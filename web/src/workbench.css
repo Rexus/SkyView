@@ -435,6 +435,18 @@ button.diagnostic-location:hover { background: var(--accent-soft); }
 .reference-suggestions [role="option"][aria-selected="true"] { background: var(--accent-soft); }
 .reference-suggestions [role="option"] > * { overflow-wrap: anywhere; }
 .reference-suggestions .mono { color: var(--text-muted); }
+.grid-reference-popup {
+  position: fixed;
+  z-index: 40;
+  overflow: auto;
+  color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+}
+.grid-reference-popup .reference-suggestions { border: 0; }
+.grid-reference-popup > .form-hint { display: block; padding: 6px 8px; }
 .inspector-delete { color: var(--danger); }
 .inspector-delete:hover { background: var(--danger-soft); color: var(--danger); }
 .inspector-footer .inspector-delete::after {

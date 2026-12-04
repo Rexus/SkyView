@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.revision || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - name: Check the proposed version against main
         if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && !inputs.revision
@@ -51,6 +52,42 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
         working-directory: web
+      - name: Check frontend dependencies
+        working-directory: web
+        run: |
+          if ! npm audit --audit-level=high >"$RUNNER_TEMP/skyview-npm-audit.log" 2>&1; then
+            echo '::error::The frontend dependency audit did not pass. Reproduce it locally for details.'
+            exit 1
+          fi
+      - name: Check Go dependencies and standard library
+        env:
+          GOBIN: ${{ runner.temp }}/skyview-security
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          if ! "$GOBIN/govulncheck" ./... >"$RUNNER_TEMP/skyview-govulncheck.log" 2>&1; then
+            echo '::error::The Go vulnerability check did not pass. Reproduce it locally for details.'
+            exit 1
+          fi
+      - name: Check Go source for high-severity security findings
+        env:
+          GOBIN: ${{ runner.temp }}/skyview-security
+        run: |
+          report="$RUNNER_TEMP/skyview-gosec.json"
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
+          if ! "$GOBIN/gosec" -severity high -fmt json -out "$report" ./... >"$RUNNER_TEMP/skyview-gosec.log" 2>&1 ||
+            ! jq -e '(.GolangErrors | length == 0) and (.Stats.files > 0) and (.Issues | length == 0)' "$report" >/dev/null; then
+            echo '::error::The Go source security scan did not pass. Reproduce it locally for details.'
+            exit 1
+          fi
+      - name: Check reachable commit history for secrets
+        env:
+          GOBIN: ${{ runner.temp }}/skyview-security
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.30.1
+          if ! "$GOBIN/gitleaks" git --redact=100 --no-banner --log-opts=HEAD . >"$RUNNER_TEMP/skyview-gitleaks.log" 2>&1; then
+            echo '::error::The secret scan did not pass. Reproduce it locally with redaction enabled.'
+            exit 1
+          fi
       - run: npm test
         working-directory: web
       - run: npm run build
@@ -58,6 +95,25 @@ jobs:
       - run: go test -timeout 90s . ./cmd/... ./internal/... ./examples/...
       - run: go vet . ./cmd/... ./internal/... ./examples/...
       - run: go build -o bin/skyview ./cmd/skyview
+      - name: Check anonymous and authenticated HTTPS responses
+        if: (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main') || inputs.revision
+        env:
+          CONTAINER_ENGINE: docker
+        run: |
+          log="$RUNNER_TEMP/skyview-web-audit.log"
+          if ! bash deployment/security/verify-web.sh bin/skyview "$RUNNER_TEMP/skyview-web-audit" >"$log" 2>&1; then
+            grep -m 1 -E '^SkyView HTTPS check stopped during [a-zA-Z ]+\.$' "$log" || true
+            echo '::error::The passive web scan did not pass. Reproduce it locally for details.'
+            exit 1
+          fi
+      - name: Check the proposed release container
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && !inputs.revision
+        env:
+          SYSML_CHANNEL: locked
+          SYSML_REFRESH: '0'
+        run: |
+          bash deployment/docker/build.sh --platform linux/amd64 -t skyview:pr-check
+          bash deployment/security/scan-container.sh image skyview:pr-check "$RUNNER_TEMP/skyview-container-audit.json"
       - name: Test release automation when present in this revision
         run: |
           if [[ -f deployment/release/test_release.py ]]; then

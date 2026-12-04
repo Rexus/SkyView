@@ -6,6 +6,7 @@ import java.util.*;
 import java.util.regex.Pattern;
 import com.google.gson.*;
 import org.eclipse.emf.ecore.resource.Resource;
+import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.common.util.URI;
 import org.eclipse.xtext.CrossReference;
 import org.eclipse.xtext.nodemodel.INode;
@@ -68,18 +69,30 @@ public class SkyViewValidator {
             resources.put(entry.getKey(), resource);
             sources.put(entry.getKey(), source);
         }
+        if (request.has("sourceDelta")) {
+            var delta = new SkyViewSourceDelta(library, resources, request.getAsJsonObject("sourceDelta"));
+            var json = new Gson().toJson(delta.build());
+            output.println(json.getBytes(StandardCharsets.UTF_8).length < 8 * 1024 * 1024 ? json : "{\"limited\":true}");
+            return;
+        }
         if (request.has("sourceIndexes")) {
             var gson = new Gson();
-            var result = new JsonObject();
-            int remaining = 8 * 1024 * 1024 - 4096;
-            for (var entry : request.getAsJsonArray("sourceIndexes")) {
+            var shared = new SkyViewSourceIndex(library, resources, false);
+            var names = request.getAsJsonArray("sourceIndexes");
+            var common = gson.toJsonTree(shared.common(names.get(0).getAsString()));
+            int remaining = 8 * 1024 * 1024 - 4096 - gson.toJson(common).getBytes(StandardCharsets.UTF_8).length;
+            var indexedFiles = new JsonObject();
+            for (var entry : names) {
                 String name = entry.getAsString();
-                var index = new SkyViewSourceIndex(library, resources, false).build(name);
-                var json = gson.toJsonTree(index);
+                if (remaining <= 0) break;
+                var json = gson.toJsonTree(shared.fileIndex(name));
                 remaining -= gson.toJson(json).getBytes(StandardCharsets.UTF_8).length + name.length() * 6 + 4;
                 if (remaining < 0) break;
-                result.add(name, json);
+                indexedFiles.add(name, json);
             }
+            var result = new JsonObject();
+            if (indexedFiles.size() > 0) result.add("common", common);
+            result.add("files", indexedFiles);
             output.println(gson.toJson(result));
             return;
         }
@@ -269,29 +282,79 @@ class SkyViewSourceIndex {
     record Site(String file, int from, int to, int line, int column, int symbol, boolean isImport, boolean declaration, boolean alias) {}
     record Scope(int from, int to, int owner, List<Integer> symbols) {}
     record Index(List<Symbol> symbols, List<Site> sites, List<Scope> scopes, boolean truncated, boolean referencesIncomplete) {}
+    record FileIndex(List<Symbol> symbols, List<Scope> scopes, boolean truncated) {}
     record NameToken(String text, int start, int end) {}
     private static final Pattern qualifiedTokens = Pattern.compile(
         "(?s)(\\s+|/\\*.*?\\*/|//[^\\r\\n]*)|(::)|('(?:[^'\\\\]|\\\\.)*'|[\\p{L}_][\\p{L}\\p{N}_]*)|.");
 
     private final Path library;
     private final Map<String, Resource> resources;
-    private final Map<Resource, String> projectNames = new IdentityHashMap<>();
+    private final Map<Resource, String> projectNames;
     private final Map<Element, Integer> identities = new IdentityHashMap<>();
     private final List<Symbol> symbols = new ArrayList<>();
-    private final List<Site> sites = new ArrayList<>();
+    private final List<Site> sites;
     private final List<Scope> scopes = new ArrayList<>();
+    private List<String> symbolKeys;
+    private Set<String> dependencies;
+    private Set<String> lookups;
+    private boolean prepared;
     private boolean truncated;
     private boolean referencesIncomplete;
 
     SkyViewSourceIndex(Path library, Map<String, Resource> resources, boolean libraryDocument) {
         this.library = library;
         this.resources = resources;
+        this.projectNames = new IdentityHashMap<>();
+        this.sites = new ArrayList<>();
         if (!libraryDocument) resources.forEach((name, resource) -> projectNames.put(resource, name));
     }
 
+    private SkyViewSourceIndex(SkyViewSourceIndex shared) {
+        this.library = shared.library;
+        this.resources = shared.resources;
+        this.projectNames = shared.projectNames;
+        this.sites = shared.sites;
+        this.identities.putAll(shared.identities);
+        this.symbols.addAll(shared.symbols);
+        this.truncated = shared.truncated;
+        this.referencesIncomplete = shared.referencesIncomplete;
+    }
+
     Index build(String activeFile) {
+        ensurePrepared(activeFile);
+        var projection = new SkyViewSourceIndex(this);
+        projection.addScopes(resources.get(activeFile));
+        return new Index(projection.symbols, sites, projection.scopes,
+            projection.truncated || projection.referencesIncomplete, projection.referencesIncomplete);
+    }
+
+    Index common(String activeFile) {
+        ensurePrepared(activeFile);
+        return new Index(symbols, sites, List.of(), truncated || referencesIncomplete, referencesIncomplete);
+    }
+
+    FileIndex fileIndex(String activeFile) {
+        var projection = new SkyViewSourceIndex(this);
+        projection.addScopes(resources.get(activeFile));
+        return new FileIndex(projection.symbols.subList(symbols.size(), projection.symbols.size()), projection.scopes,
+            projection.truncated || projection.referencesIncomplete);
+    }
+
+    private void ensurePrepared(String activeFile) {
+        if (!prepared) {
+            prepare(resources.get(activeFile));
+            prepared = true;
+        }
+    }
+
+    private void prepare(Resource active) {
+        collectFiles(resources);
+        collectLibrary(active);
+    }
+
+    private void collectFiles(Map<String, Resource> selected) {
         var helper = new EObjectAtOffsetHelper();
-        for (var entry : resources.entrySet()) {
+        for (var entry : selected.entrySet()) {
             var resource = (XtextResource) entry.getValue();
             if (resource.getParseResult() == null) continue;
             var root = resource.getParseResult().getRootNode();
@@ -300,13 +363,13 @@ class SkyViewSourceIndex {
                 if (sites.size() >= 20000) { referencesIncomplete = true; break; }
                 var owner = NodeModelUtils.findActualSemanticObjectFor(node);
                 var resolved = helper.getCrossReferencedElement(node);
+                if (resolved instanceof Element element) rememberDependency(element);
                 boolean alias = resolved instanceof Membership member && !(member instanceof OwningMembership);
                 if (resolved instanceof Membership member && !member.eIsProxy()) resolved = member.getMemberElement();
                 addReference(entry.getKey(), root, node, resolved instanceof Element element ? element : null, owner instanceof Import, alias);
             }
         }
-        for (var entry : resources.entrySet()) {
-            var active = entry.getKey().equals(activeFile);
+        for (var entry : selected.entrySet()) {
             var contents = new ArrayList<org.eclipse.emf.ecore.EObject>();
             entry.getValue().getAllContents().forEachRemaining(contents::add);
             contents.forEach(object -> {
@@ -320,19 +383,12 @@ class SkyViewSourceIndex {
                         sites.add(new Site(entry.getKey(), name.getOffset(), name.getEndOffset(), at.getLine(), at.getColumn(), id, false, true, false));
                     }
                 }
-                if (active && element instanceof Namespace namespace && scopes.size() < 2500) {
-                    var node = NodeModelUtils.getNode(namespace);
-                    if (node != null) {
-                        var candidates = new LinkedHashSet<Integer>();
-                        // Resolving a member can change the pilot's derived EMF lists.
-                        for (var member : List.copyOf(namespace.getOwnedMembership())) addCandidate(candidates, member);
-                        for (var member : List.copyOf(namespace.getImportedMembership())) addCandidate(candidates, member);
-                        scopes.add(new Scope(node.getOffset(), node.getEndOffset(), id, List.copyOf(candidates)));
-                    }
-                }
             });
         }
-        for (var resource : List.copyOf(resources.get(activeFile).getResourceSet().getResources())) {
+    }
+
+    private void collectLibrary(Resource active) {
+        for (var resource : List.copyOf(active.getResourceSet().getResources())) {
             if (projectNames.containsKey(resource)) continue;
             for (var object : resource.getContents()) {
                 if (object instanceof Namespace root) {
@@ -342,7 +398,43 @@ class SkyViewSourceIndex {
                 }
             }
         }
-        return new Index(symbols, sites, scopes, truncated || referencesIncomplete, referencesIncomplete);
+    }
+
+    SkyViewSourceDelta.Shard shard(String name, Set<String> exports) {
+        symbolKeys = new ArrayList<>();
+        dependencies = new LinkedHashSet<>();
+        lookups = new LinkedHashSet<>();
+        var active = resources.get(name);
+        if (exports == null) {
+            collectLibrary(active);
+        } else {
+            collectFiles(Map.of(name, active));
+            addScopes(active);
+        }
+        dependencies.remove(name);
+        var summary = new SkyViewSourceDelta.Summary(exports == null ? Set.of() : exports, lookups, dependencies,
+            SkyViewSourceDelta.hasSyntaxErrors(active) || truncated || referencesIncomplete);
+        return new SkyViewSourceDelta.Shard(new Index(symbols, sites, scopes, truncated || referencesIncomplete,
+            referencesIncomplete), symbolKeys, summary);
+    }
+
+    private void addScopes(Resource active) {
+        var contents = new ArrayList<org.eclipse.emf.ecore.EObject>();
+        active.getAllContents().forEachRemaining(contents::add);
+        for (var object : contents) {
+            if (scopes.size() >= 2500) {
+                truncated = true;
+                break;
+            }
+            if (!(object instanceof Namespace namespace) || namespace.eIsProxy()) continue;
+            var node = NodeModelUtils.getNode(namespace);
+            if (node == null) continue;
+            var candidates = new LinkedHashSet<Integer>();
+            // Resolving a member can change the pilot's derived EMF lists.
+            for (var member : List.copyOf(namespace.getOwnedMembership())) addCandidate(candidates, member);
+            for (var member : List.copyOf(namespace.getImportedMembership())) addCandidate(candidates, member);
+            scopes.add(new Scope(node.getOffset(), node.getEndOffset(), symbol(namespace), List.copyOf(candidates)));
+        }
     }
 
     private void addReference(String file, INode root, INode node, Element target, boolean imported, boolean alias) {
@@ -350,6 +442,12 @@ class SkyViewSourceIndex {
         // Record each spelled segment at its own range, using native ownership for qualifiers.
         var tokens = new ArrayList<NameToken>();
         var text = node.getText();
+        if (lookups != null) {
+            var observed = qualifiedTokens.matcher(text);
+            while (observed.find()) {
+                if (observed.group(3) != null) lookups.add(SkyViewSourceDelta.nameKey(observed.group(3)));
+            }
+        }
         var matcher = qualifiedTokens.matcher(text);
         boolean expectsName = true;
         while (matcher.find()) {
@@ -391,6 +489,7 @@ class SkyViewSourceIndex {
     }
 
     private void addCandidate(Set<Integer> candidates, Membership member) {
+        rememberDependency(member);
         if (candidates.size() >= 250) { truncated = true; return; }
         var element = member.getMemberElement();
         int id = element == null ? 0 : symbol(element);
@@ -399,6 +498,7 @@ class SkyViewSourceIndex {
 
     private int symbol(Element element) {
         if (element.eIsProxy()) return 0;
+        rememberDependency(element);
         var known = identities.get(element);
         if (known != null) return known;
         var name = element.effectiveName();
@@ -411,10 +511,31 @@ class SkyViewSourceIndex {
         int id = symbols.size() + 1;
         var escaped = element.escapedName();
         var types = element instanceof Feature feature ? feature.getType().stream()
+            .peek(this::rememberDependency)
             .map(type -> type.getQualifiedName()).filter(Objects::nonNull).limit(8).toList() : List.<String>of();
         symbols.add(new Symbol(id, escaped == null ? name : escaped, qualified, element.eClass().getName(), documentation.strip(), location(element), types));
+        if (symbolKeys != null) symbolKeys.add(symbolKey(element));
         identities.put(element, id);
         return id;
+    }
+
+    private void rememberDependency(Element element) {
+        if (dependencies == null || element.eIsProxy()) return;
+        String file = projectNames.get(element.eResource());
+        if (file != null) dependencies.add(file);
+    }
+
+    private String symbolKey(Element element) {
+        var resource = element.eResource();
+        if (resource == null) return "";
+        String fragment = EcoreUtil.getURI(element).fragment();
+        if (fragment == null || fragment.isEmpty() || fragment.equals("/-1")) return "";
+        String file = projectNames.get(resource);
+        if (file != null) return "project:" + file + "#" + fragment;
+        String path = resource.getURI().toFileString();
+        if (path == null) return "";
+        var source = Path.of(path).toAbsolutePath().normalize();
+        return source.startsWith(library) ? "library:" + library.relativize(source) + "#" + fragment : "";
     }
 
     private INode nameNode(Element element) {
@@ -439,5 +560,117 @@ class SkyViewSourceIndex {
         var path = Path.of(file).toAbsolutePath().normalize();
         if (!path.startsWith(library) || !(file.endsWith(".kerml") || file.endsWith(".sysml"))) return null;
         return new Location(library.relativize(path).toString().replace(File.separatorChar, '/'), true, position.getLine(), position.getColumn());
+    }
+}
+
+// Select changed resources and their readers using native resolution and the
+// names consulted by the previous source projection, including unresolved lookups.
+class SkyViewSourceDelta {
+    record Summary(Set<String> exports, Set<String> lookups, Set<String> dependencies, boolean uncertain) {}
+    record Shard(SkyViewSourceIndex.Index index, List<String> keys, Summary summary) {}
+    record Delta(Map<String, Shard> files, Shard library) {}
+
+    private final Path library;
+    private final Map<String, Resource> resources;
+    private final JsonObject request;
+
+    SkyViewSourceDelta(Path library, Map<String, Resource> resources, JsonObject request) {
+        this.library = library;
+        this.resources = resources;
+        this.request = request;
+    }
+
+    Delta build() {
+        var old = request.getAsJsonObject("previous");
+        var changed = new LinkedHashSet<String>();
+        var exports = new HashMap<String, Set<String>>();
+        boolean uncertain = false;
+        for (var entry : request.getAsJsonArray("changed")) {
+            String name = entry.getAsString();
+            changed.add(name);
+            if (old.has(name)) {
+                var previous = old.getAsJsonObject(name);
+                uncertain |= previous.get("uncertain").getAsBoolean();
+            }
+            var resource = resources.get(name);
+            if (resource != null) {
+                var roots = exportedRoots(resource);
+                exports.put(name, roots);
+                uncertain |= hasSyntaxErrors(resource);
+            }
+        }
+        for (var name : resources.keySet()) {
+            if (uncertain || !old.has(name)) changed.add(name);
+        }
+        var reverse = new HashMap<String, List<String>>();
+        var lookups = new HashMap<String, List<String>>();
+        for (var entry : old.entrySet()) {
+            var summary = entry.getValue().getAsJsonObject();
+            for (var dep : summary.getAsJsonArray("dependencies")) {
+                reverse.computeIfAbsent(dep.getAsString(), unused -> new ArrayList<>()).add(entry.getKey());
+            }
+            for (var name : summary.getAsJsonArray("lookups")) {
+                lookups.computeIfAbsent(name.getAsString(), unused -> new ArrayList<>()).add(entry.getKey());
+            }
+        }
+        var remaining = new ArrayDeque<>(changed);
+        while (!remaining.isEmpty()) {
+            String name = remaining.removeFirst();
+            for (var reader : reverse.getOrDefault(name, List.of())) {
+                if (changed.add(reader)) remaining.addLast(reader);
+            }
+            // Namespace changes can satisfy unresolved lookups, shadow a library,
+            // or change what an affected namespace re-exports to another file.
+            var roots = new HashSet<String>();
+            if (old.has(name)) old.getAsJsonObject(name).getAsJsonArray("exports").forEach(value -> roots.add(value.getAsString()));
+            var resource = resources.get(name);
+            if (resource != null) roots.addAll(exports.computeIfAbsent(name, unused -> exportedRoots(resource)));
+            for (var root : roots) {
+                for (var reader : lookups.getOrDefault(root, List.of())) {
+                    if (changed.add(reader)) remaining.addLast(reader);
+                }
+            }
+        }
+        var updated = new LinkedHashMap<String, Shard>();
+        for (var name : resources.keySet()) {
+            if (changed.contains(name)) {
+                var roots = exports.computeIfAbsent(name, path -> exportedRoots(resources.get(path)));
+                updated.put(name, new SkyViewSourceIndex(library, resources, false).shard(name, roots));
+            }
+        }
+        Shard roots = null;
+        if (request.get("library").getAsBoolean()) {
+            roots = new SkyViewSourceIndex(library, resources, false).shard(resources.keySet().iterator().next(), null);
+        }
+        return new Delta(updated, roots);
+    }
+
+    static boolean hasSyntaxErrors(Resource resource) {
+        var parsed = ((XtextResource) resource).getParseResult();
+        return parsed == null || parsed.hasSyntaxErrors();
+    }
+
+    static String nameKey(String name) {
+        if (name.length() >= 2 && name.startsWith("'") && name.endsWith("'")) {
+            return name.substring(1, name.length() - 1).replaceAll("\\\\(.)", "$1");
+        }
+        return name;
+    }
+
+    private static Set<String> exportedRoots(Resource resource) {
+        var result = new LinkedHashSet<String>();
+        for (var object : resource.getContents()) {
+            if (object instanceof Namespace root) {
+                for (var member : root.getOwnedMembership()) {
+                    String name = member.getMemberName();
+                    if (name != null) result.add(nameKey(name));
+                    String shortName = member.getMemberShortName();
+                    if (shortName != null) result.add(nameKey(shortName));
+                    var element = member.getMemberElement();
+                    if (element != null && !element.eIsProxy() && element.escapedName() != null) result.add(nameKey(element.escapedName()));
+                }
+            }
+        }
+        return result;
     }
 }

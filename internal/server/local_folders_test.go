@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -16,6 +17,12 @@ import (
 
 func TestLocalFolderInPlaceAndPersistentRegistration(t *testing.T) {
 	workspace, approved, sibling := t.TempDir(), t.TempDir(), t.TempDir()
+	switch runtime.GOOS {
+	case "windows":
+		t.Setenv("USERPROFILE", approved)
+	default:
+		t.Setenv("HOME", approved)
+	}
 	const file = "models/Main.sysml"
 	const original = "package Main { part cart; }"
 	if err := projects.WriteFile(approved, "Cart/"+file, []byte(original), 0o644, 0o755); err != nil {
@@ -23,7 +30,7 @@ func TestLocalFolderInPlaceAndPersistentRegistration(t *testing.T) {
 	}
 	start := func() http.Handler {
 		s := New(workspace)
-		if err := s.ConfigureProjectRoot("engineering", approved); err != nil {
+		if err := s.ConfigureProjectRoot("engineering", "~"); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { s.localRoots["engineering"].Root.Close(); s.localStateRoot.Close() })
@@ -64,6 +71,7 @@ func TestLocalFolderInPlaceAndPersistentRegistration(t *testing.T) {
 		}
 	}
 	call(a, "POST", "/api/projects/local", localFolderRecord{Root: "engineering", Path: "Cart"}, 201)
+	call(a, "POST", "/api/projects/local", localFolderRecord{Root: "engineering", Path: "~/Cart"}, 200)
 	registration := call(a, "POST", "/api/projects/local", localFolderRecord{Root: "engineering", Path: filepath.Join(approved, "Cart")}, 200)
 	var info projects.Info
 	if err := json.Unmarshal(registration.Body.Bytes(), &info); err != nil || info.Name != "Cart" {

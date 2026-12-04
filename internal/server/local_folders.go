@@ -312,6 +312,9 @@ func (s *Server) updateLocalFolder(w http.ResponseWriter, id string, record loca
 	}
 	if remove {
 		delete(s.localProjects, id)
+		if project := s.projectServers[id]; project != nil {
+			project.invalidateSourceIndex()
+		}
 		delete(s.projectServers, id)
 		s.wakeSourceIndex()
 		writeJSON(w, 200, map[string]bool{"ok": true})
@@ -328,14 +331,18 @@ func localRequest(r *http.Request) bool {
 	if err != nil || !net.ParseIP(peer).IsLoopback() {
 		return false
 	}
-	host := r.Host
+	return loopbackHost(r.Host) && sameOriginBrowserRequest(r)
+}
+
+func loopbackHost(host string) bool {
 	if withoutPort, _, err := net.SplitHostPort(host); err == nil {
 		host = withoutPort
 	}
 	host = strings.Trim(host, "[]")
-	if !strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback() {
-		return false
-	}
+	return strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()
+}
+
+func sameOriginBrowserRequest(r *http.Request) bool {
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
 		return false
 	}
@@ -344,6 +351,22 @@ func localRequest(r *http.Request) bool {
 		return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host == r.Host
 	}
 	return true
+}
+
+// Standalone resolves its public name to loopback even when a container listens
+// on all interfaces inside its private network.
+func protectStandaloneBrowser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Context().Value(http.LocalAddrContextKey) != nil && !loopbackHost(r.Host) {
+			writeError(w, 403, "Open this standalone SkyView instance from its local address", nil)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") && !sameOriginBrowserRequest(r) {
+			writeError(w, 403, "cross-origin request", nil)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func localOnly(next http.Handler) http.Handler {

@@ -8,9 +8,11 @@ Update these notices when the locked dependencies change. Keep this file with di
 
 ## Official SysML validation toolchain
 
-The default container and optional native-check setup include the unchanged official
-SysML v2 Pilot Implementation selected in the release lock (currently 2026-04, kernel 0.59.0),
-plus the matching release libraries. Build outputs contain the exact selected manifest and upstream notices.
+The default container and optional native-check setup use the official SysML v2 Pilot
+Implementation selected in the release lock (currently 2026-04, kernel 0.59.0)
+and the matching release libraries. SkyView verifies the publisher's kernel before
+assembling the 2026-04 runtime with updated dependencies. The assembly preserves the
+pilot implementation and upstream notices.
 The pilot and libraries use EPL-2.0, independently of SkyView's MIT license. The delivered JAR also
 contains PlantUML 1.2022.7 in its EPL-1.0 edition (checked with the bundled `-license` command), plus
 other upstream dependencies. SkyView does not invoke its diagram renderer. The JAR retains
@@ -22,6 +24,18 @@ separate process.
 - [Pilot source and license](https://github.com/Systems-Modeling/SysML-v2-Pilot-Implementation/tree/20897e3122f2c2f8b29389745f0caaaeb7c6e21a)
 - [Release libraries and license](https://github.com/Systems-Modeling/SysML-v2-Release/tree/9baca5908ca28b53da085de69336fde48420ea8f)
 - [Exact release lock and artifact hashes](internal/standards/release.json)
+- [Deterministic runtime assembly and pinned package hashes](internal/standards/pilot_runtime.go)
+
+The 2026-04 assembly replaces bundled Gson, OkHttp, the OkHttp logging interceptor
+and Okio. The replacements use Apache-2.0. Their unmodified package classes come
+from Maven Central. Distribution includes the Apache-2.0 license in the toolchain.
+
+| Runtime package | Publisher source |
+| --- | --- |
+| Gson 2.13.2 | [Google Gson](https://github.com/google/gson/tree/gson-parent-2.13.2) |
+| OkHttp and logging-interceptor 4.12.0 | [Square OkHttp](https://github.com/square/okhttp/tree/parent-4.12.0) |
+| Okio JVM 3.6.0 | [Square Okio](https://github.com/square/okio/tree/parent-3.6.0) |
+| Kotlin standard library 1.9.10 | [JetBrains Kotlin](https://github.com/JetBrains/kotlin/tree/v1.9.10) |
 
 ## @babel/runtime 7.29.15
 

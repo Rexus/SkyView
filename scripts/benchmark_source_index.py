@@ -4,6 +4,7 @@
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
+import gzip
 import hashlib
 import json
 import os
@@ -19,6 +20,11 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import ProxyHandler, Request, build_opener
+
+try:
+    import resource
+except ImportError:
+    resource = None
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,16 +48,18 @@ def request(base, path, method="GET", body=None, headers=None, timeout=130):
 
 
 @contextmanager
-def serve(binary, project, workspace):
+def serve(binary, project, workspace, secondary=None):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{probe.getsockname()[1]}"
     base = f"http://{address}"
+    command = [str(binary), "-addr", address, "-workspace", str(workspace), "-mode", "single-user",
+               "-base-path=", "-project", f"benchmark={project}"]
+    if secondary is not None:
+        command.extend(("-project", f"inactive={secondary}"))
     with tempfile.TemporaryFile(mode="w+b") as log:
         with subprocess.Popen(
-            [str(binary), "-addr", address, "-workspace", str(workspace), "-mode", "single-user",
-             "-base-path=", "-project", f"benchmark={project}"],
-            stdout=log, stderr=subprocess.STDOUT,
+            command, stdout=log, stderr=subprocess.STDOUT,
         ) as process:
             try:
                 deadline = time.monotonic() + 20
@@ -112,7 +120,172 @@ def measure(base, rows, scenario, name, content, expected_symbol=None):
 
 
 def cache_records(project):
-    return {path.name: path.stat().st_mtime_ns for path in (project / ".skyview/cache/source-index").glob("*.json")}
+    directory = project / ".skyview/cache/source-index"
+    return {path.name: path.stat().st_mtime_ns
+            for pattern in ("*.json", "*.json.gz") for path in directory.glob(pattern)}
+
+
+def index_manifest(project):
+    path = project / ".skyview/cache/source-index/incremental.json.gz"
+    if not path.is_file():
+        return None
+    with gzip.open(path, "rt", encoding="utf-8") as source:
+        return json.load(source)["index"]
+
+
+def wait_for_background(project, previous, count, started=None):
+    if started is None:
+        started = time.monotonic()
+    while time.monotonic() - started < 120:
+        current = cache_records(project)
+        manifest = index_manifest(project)
+        if manifest is not None:
+            if current.get("incremental.json.gz") != previous.get("incremental.json.gz") and len(manifest["files"]) == count:
+                return round((time.monotonic() - started) * 1000, 3)
+        elif len(current.keys() - previous.keys()) >= count:
+            return round((time.monotonic() - started) * 1000, 3)
+        time.sleep(0.05)
+    raise RuntimeError("The server did not prepare the changed snapshot in the background")
+
+
+def index_status(base, project_url=PROJECT):
+    return json.loads(request(base, project_url + "/files")).get("sourceIndex", {})
+
+
+def wait_for_index_status(base, complete, project_url=PROJECT, timeout=120):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = index_status(base, project_url)
+        if status.get("state") == "ready" and status.get("completed") == complete:
+            return status
+        time.sleep(0.1)
+    raise RuntimeError(f"Background status did not become ready for {project_url}")
+
+
+def verify_external_changes(base, rows, project, active, source, count):
+    definition = project / "IndexBenchmarkExternal.sysml"
+    renamed = definition.with_name("IndexBenchmarkRenamed.sysml")
+    qualified = "IndexBenchmarkExternal::ExternalModel"
+    dependent = source + (
+        "\npackage IndexBenchmarkDependencies { "
+        "private import IndexBenchmarkExternal::*; part subject : ExternalModel; }\n"
+    )
+    previous = cache_records(project)
+    definition.write_text("package IndexBenchmarkExternal { part def ExternalModel; }\n", encoding="utf-8")
+    (project / active).write_text(dependent, encoding="utf-8")
+    rows["background_external_create"] = {"ms": wait_for_background(project, previous, count + 1)}
+    payload = measure(base, rows, "open_after_external_create", active, dependent)
+    assert_external_reference(payload, active, qualified, definition.name)
+
+    previous = cache_records(project)
+    definition.rename(renamed)
+    rows["background_external_rename"] = {"ms": wait_for_background(project, previous, count + 1)}
+    payload = measure(base, rows, "open_after_external_rename", active, dependent)
+    assert_external_reference(payload, active, qualified, renamed.name)
+
+    previous = cache_records(project)
+    renamed.unlink()
+    rows["background_external_delete"] = {"ms": wait_for_background(project, previous, count)}
+    payload = measure(base, rows, "open_after_external_delete", active, dependent)
+    if any(symbol.get("qualifiedName") == qualified for symbol in json.loads(payload)["symbols"]):
+        raise RuntimeError("Deleting the definition left a stale reference in the index")
+
+
+def assert_external_reference(payload, active, qualified, file):
+    index = json.loads(payload)
+    target = next((symbol for symbol in index["symbols"] if symbol.get("qualifiedName") == qualified), None)
+    if not target or (target.get("location") or {}).get("file") != file or not any(
+        site["file"] == active and site["symbol"] == target["id"] and not site["declaration"]
+        for site in index["sites"]
+    ):
+        raise RuntimeError(f"The dependent reference did not resolve to {file}")
+
+
+def verify_large_project(binary):
+    with tempfile.TemporaryDirectory(prefix="skyview-index-large-") as directory:
+        root = Path(directory).resolve()
+        project, secondary, workspace = (root / name for name in ("project", "inactive", "workspace"))
+        for folder in (project, secondary, workspace):
+            folder.mkdir()
+        sources = {f"Part{i:02}.sysml": f"package Part{i:02} {{ part def Example; }}\n" for i in range(40)}
+        for name, body in sources.items():
+            (project / name).write_text(body, encoding="utf-8")
+        (secondary / "Independent.sysml").write_text("package Independent;\n", encoding="utf-8")
+        (project / "README.md").write_text("Supporting project documentation.\n", encoding="utf-8")
+        (project / ".env").write_text("DUMMY_TEST_VALUE=excluded\n", encoding="utf-8")
+        rows = {}
+        usage_before = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
+        started = time.monotonic()
+        with serve(binary, project, workspace, secondary) as base:
+            rows["inactive_ready_ms"] = wait_for_background(secondary, {}, 1, started)
+            rows["background_ready_ms"] = wait_for_background(project, {}, len(sources), started)
+            ready = wait_for_index_status(base, len(sources))
+            rows["cold_native_runs"] = ready["nativeRuns"]
+            rows["cold_indexed_files"] = ready["indexedFiles"]
+            inventory = json.loads(request(base, PROJECT + "/source-index/inventory"))
+            paths = {entry["name"]: entry["kind"] for entry in inventory["files"]}
+            if inventory["state"] != "ready" or paths.get("README.md") != "supporting" or ".env" in paths:
+                raise RuntimeError("The background project inventory has the wrong scope")
+            records = cache_records(project)
+            name, content = next(reversed(sources.items()))
+            document = json.loads(request(base, file_path(name)))
+            request(base, file_path(name) + "/diagram/nodes", headers={"If-Match": document["revision"]})
+            measure(base, rows, "open_last_file", name, content)
+            measure(base, rows, "open_first_file", next(iter(sources)), next(iter(sources.values())))
+            if cache_records(project) != records or index_status(base)["nativeRuns"] != ready["nativeRuns"]:
+                raise RuntimeError("Opening prewarmed files rebuilt the large-project index")
+            rows["navigation_native_runs"] = 0
+            measure(base, rows, "draft_edit", name, content.replace("Example", "DraftExample"), "DraftExample")
+            draft = index_status(base)
+            rows["draft_indexed_files"] = draft["indexedFiles"] - ready["indexedFiles"]
+            if rows["draft_indexed_files"] != 1 or cache_records(project) != records:
+                raise RuntimeError("Draft indexing rebuilt an unrelated file or changed the saved cache")
+            created = json.loads(request(base, "/api/projects", "POST", {"name": "Background index test"}))
+            created_at = time.monotonic()
+            wait_for_index_status(base, 1, f"/api/projects/{created['id']}")
+            rows["new_project_ready_ms"] = round((time.monotonic() - created_at) * 1000, 3)
+        started = time.monotonic()
+        with serve(binary, project, workspace, secondary) as base:
+            ready = wait_for_index_status(base, len(sources))
+            rows["warm_native_runs"] = ready["nativeRuns"]
+            rows["warm_indexed_files"] = ready["indexedFiles"]
+            measure(base, rows, "restart_last_file", name, content)
+            rows["warm_start_and_open_ms"] = round((time.monotonic() - started) * 1000, 3)
+            if cache_records(project) != records or ready["nativeRuns"] != 0:
+                raise RuntimeError("Warm startup rebuilt the large-project index")
+            manifest = index_manifest(project)
+            cache = project / ".skyview/cache/source-index"
+            record = cache / (manifest["files"][name]["chunk"] + ".chunk.gz")
+            record.write_bytes(b"corrupt disposable benchmark cache")
+            recheck_at = time.monotonic()
+            request(base, PROJECT + "/source-index/retry", "POST")
+            recovered = wait_for_index_status(base, len(sources))
+            if recovered["nativeRuns"] == 0 or record.read_bytes() == b"corrupt disposable benchmark cache":
+                raise RuntimeError("Manual recheck did not repair the cache")
+            rows["cache_recovery_ms"] = round((time.monotonic() - recheck_at) * 1000, 3)
+            rows["cache_recovery_indexed_files"] = recovered["indexedFiles"] - ready["indexedFiles"]
+            if rows["cache_recovery_indexed_files"] != 1:
+                raise RuntimeError("Index repair regenerated an unrelated file")
+
+            replacement = project / ".editor-replacement"
+            replacement.write_text(content.replace("Example", "Revised"), encoding="utf-8")
+            repaired_records = cache_records(project)
+            edited_at = time.monotonic()
+            replacement.replace(project / name)
+            rows["incremental_edit_ms"] = wait_for_background(project, repaired_records, len(sources), edited_at)
+            edited = wait_for_index_status(base, len(sources))
+            rows["incremental_indexed_files"] = edited["indexedFiles"] - recovered["indexedFiles"]
+            rows["edit_watch_events"] = edited["watchEvents"] - recovered["watchEvents"]
+            if rows["incremental_indexed_files"] != 1:
+                raise RuntimeError("An independent edit regenerated an unrelated file")
+        rows["files"] = len(sources)
+        cache = project / ".skyview/cache/source-index"
+        rows["cache_bytes"] = sum(path.stat().st_size for path in cache.glob("*.gz"))
+        if usage_before and resource:
+            usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+            rows["child_cpu_seconds"] = round(usage.ru_utime + usage.ru_stime - usage_before.ru_utime - usage_before.ru_stime, 3)
+            rows["child_peak_rss_kib"] = usage.ru_maxrss // 1024 if sys.platform == "darwin" else usage.ru_maxrss
+        return rows
 
 
 def benchmark(binary, fixture, verify_background):
@@ -143,7 +316,9 @@ def benchmark(binary, fixture, verify_background):
                 if measure(base, rows, "return_to_file", active, source) != cold:
                     raise RuntimeError("Returning to the original file changed its index")
             records = cache_records(project)
-            if len(records) < (2 if alternate else 1):
+            manifest = index_manifest(project)
+            cached_files = len(manifest["files"]) if manifest else len(records)
+            if cached_files < (2 if alternate else 1):
                 raise RuntimeError("Expected a persisted index for each saved file that was opened")
             draft = source + "\npackage IndexBenchmarkDraft { part def DraftMarker; }\n"
             measure(base, rows, "draft_edit", active, draft, "DraftMarker")
@@ -156,7 +331,7 @@ def benchmark(binary, fixture, verify_background):
             edited = source + "\npackage IndexBenchmarkSaved { part def SavedMarker; }\n"
             request(base, file_path(active), "PUT", {"content": edited}, {"If-Match": saved["revision"]})
             measure(base, rows, "saved_edit", active, edited, "SavedMarker")
-            if len(cache_records(project)) <= len(records):
+            if cache_records(project) == records:
                 raise RuntimeError("The saved edit did not create an index for its new snapshot")
         if verify_background:
             # Start without persisted records and wait for every model index before
@@ -164,16 +339,15 @@ def benchmark(binary, fixture, verify_background):
             # an index endpoint should be needed to prepare the project.
             fresh = root / "background-project"
             shutil.copytree(bundled / "models", fresh / "models", ignore=shutil.ignore_patterns(".*", "*.json"))
-            started = time.perf_counter_ns()
+            started = time.monotonic()
             with serve(binary, fresh, workspace) as base:
-                deadline = time.monotonic() + 120
-                while len(cache_records(fresh)) < len(inventory):
-                    if time.monotonic() >= deadline:
-                        raise RuntimeError("The server did not prepare the project without a source-index request")
-                    time.sleep(0.05)
-                rows["background_ready"] = {"ms": round((time.perf_counter_ns() - started) / 1_000_000, 3)}
+                rows["background_ready"] = {"ms": wait_for_background(fresh, {}, len(inventory), started)}
+                records = cache_records(fresh)
                 if measure(base, rows, "first_open_after_background", active, source) != cold:
                     raise RuntimeError("The background index differed from the first-open index")
+                if cache_records(fresh) != records:
+                    raise RuntimeError("Opening the prepared file rewrote the persisted index")
+                verify_external_changes(base, rows, fresh, active, source, len(inventory))
         return {"files": inventory, "samples": rows,
                 "build": {key: build.get(key) for key in ("version", "revision", "sourceState", "official")},
                 "standards": {key: identity[key] for key in ("bundle", "lockSHA256", "adapterSHA256")}}
@@ -205,7 +379,10 @@ def main():
     parser.add_argument("binary", type=Path, help="built SkyView executable or released native binary")
     parser.add_argument("--fixture", choices=tuple(FIXTURES), action="append", help="repeat to select multiple fixtures (default: both)")
     parser.add_argument("--samples", type=int, default=3, help="fresh workspaces per fixture")
-    parser.add_argument("--verify-background", action="store_true", help="also measure startup preparation before opening files")
+    parser.add_argument("--verify-background", action="store_true",
+                        help="also measure background indexing at startup and after external file changes")
+    parser.add_argument("--verify-large-project", action="store_true",
+                        help="also verify a 40-file project and an inactive second project")
     parser.add_argument("--output", type=Path, default=Path("bin/source-index-benchmark.json"))
     args = parser.parse_args()
     binary = args.binary.resolve()
@@ -228,6 +405,9 @@ def main():
                 print(f"{fixture}: sample {attempt + 1}/{args.samples}", flush=True)
                 runs.append(benchmark(binary, fixture, args.verify_background))
             report["fixtures"][fixture]["summary"] = summarize(runs)
+        if args.verify_large_project:
+            print("40-file project and inactive project", flush=True)
+            report["largeProject"] = verify_large_project(binary)
         report["status"] = "passed"
     except (Exception, KeyboardInterrupt) as error:
         report.update(status="failed", error=str(error) or type(error).__name__)

@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -24,6 +25,7 @@ const MaxSourceBytes = 32 << 20
 const MaxFiles = 1000
 
 var ErrBusy = errors.New("native checker is busy; retry shortly")
+var ErrEmptySnapshot = fmt.Errorf("project must contain 1–%d source files", MaxFiles)
 
 type Diagnostic struct {
 	File     string `json:"file"`
@@ -54,8 +56,22 @@ type Runner struct {
 	StrictLibrary bool
 	Timeout       time.Duration
 	active        chan struct{}
+	schedule      *pilotSchedule
 	release       Release
 }
+
+type pilotSchedule struct {
+	mu               sync.Mutex
+	interactiveUntil time.Time
+	backgroundSince  time.Time
+	lastBackground   time.Time
+}
+
+const (
+	interactiveReservation = 2500 * time.Millisecond
+	backgroundMaxWait      = 10 * time.Second
+	backgroundRetryWindow  = 5 * time.Second
+)
 
 func NewRunner(home, java string) *Runner {
 	if java == "" {
@@ -70,10 +86,13 @@ func NewRunner(home, java string) *Runner {
 			}
 		}
 	}
-	return &Runner{Home: home, Java: java, Timeout: 120 * time.Second, active: make(chan struct{}, 1), release: Pinned()}
+	return &Runner{Home: home, Java: java, Timeout: 120 * time.Second, active: make(chan struct{}, 1), schedule: &pilotSchedule{}, release: Pinned()}
 }
 func ValidateSnapshot(files map[string]string) error {
-	if len(files) == 0 || len(files) > MaxFiles {
+	if len(files) == 0 {
+		return ErrEmptySnapshot
+	}
+	if len(files) > MaxFiles {
 		return fmt.Errorf("project must contain 1–%d source files", MaxFiles)
 	}
 	total := 0
@@ -187,12 +206,47 @@ func (r *Runner) check(ctx context.Context, files map[string]string, activeFile 
 }
 
 func (r *Runner) runPilot(ctx context.Context, request map[string]any) ([]byte, error) {
+	return r.runPilotWithPriority(ctx, request, false)
+}
+
+func (r *Runner) acquirePilot(background bool, now time.Time) bool {
+	schedule := r.schedule
+	schedule.mu.Lock()
+	defer schedule.mu.Unlock()
+	if now.Sub(schedule.lastBackground) > backgroundRetryWindow {
+		schedule.backgroundSince = time.Time{}
+	}
+	if background {
+		if schedule.backgroundSince.IsZero() {
+			schedule.backgroundSince = now
+		}
+		schedule.lastBackground = now
+	}
+	backgroundDue := !schedule.backgroundSince.IsZero() && now.Sub(schedule.backgroundSince) >= backgroundMaxWait
+	if (background && !backgroundDue && now.Before(schedule.interactiveUntil)) || (!background && backgroundDue) {
+		return false
+	}
 	select {
 	case r.active <- struct{}{}:
-		defer func() { <-r.active }()
+		if background {
+			schedule.backgroundSince = time.Time{}
+		}
+		return true
 	default:
+		if !background {
+			// A foreground caller receiving Retry-After needs a chance to take the
+			// next slot after the running background batch finishes.
+			schedule.interactiveUntil = now.Add(interactiveReservation)
+		}
+		return false
+	}
+}
+
+func (r *Runner) runPilotWithPriority(ctx context.Context, request map[string]any, background bool) ([]byte, error) {
+	if !r.acquirePilot(background, time.Now()) {
 		return nil, ErrBusy
 	}
+	defer func() { <-r.active }()
 	if err := verifyRelease(r.Home, r.release); err != nil {
 		return nil, err
 	}
@@ -215,7 +269,9 @@ func (r *Runner) runPilot(ctx context.Context, request map[string]any) ([]byte, 
 	if e != nil {
 		return nil, e
 	}
-	cmd := exec.CommandContext(ctx, r.Java, "-Xmx1g", "-Dfile.encoding=UTF-8", "-cp", filepath.Join(home, "kernel.jar"), source, filepath.Join(home, "sysml.library"))
+	// The bridge accepts JSON and model text. The checker has no need to read Java object streams.
+	cmd := exec.CommandContext(ctx, r.Java, "-Xmx1g", "-Dfile.encoding=UTF-8", "-Djdk.serialFilter=!*",
+		"-cp", filepath.Join(home, "kernel.jar"), source, filepath.Join(home, "sysml.library"))
 	cmd.Dir = temp
 	cmd.Stdin = bytes.NewReader(input)
 	stdout := &limitedBuffer{limit: 8 << 20}

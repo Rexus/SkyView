@@ -116,10 +116,7 @@ func emitReport(path string, value any, out io.Writer) error {
 	}
 	b = append(b, '\n')
 	if path != "" {
-		if e = os.MkdirAll(filepath.Dir(path), 0755); e != nil {
-			return e
-		}
-		if e = os.WriteFile(path, b, 0644); e != nil {
+		if e = writeOperatorOutput(path, b, 0o600, true); e != nil {
 			return e
 		}
 	}

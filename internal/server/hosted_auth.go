@@ -79,7 +79,12 @@ func (h *hostedAccess) verify(ctx context.Context, password string, verifier hos
 }
 
 func (h *hostedAccess) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	setBrowserSecurityHeaders(w.Header())
+	w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
+	w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+	w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 	if r.URL.Path == "/api/health" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "service": "skyview"})
 		return

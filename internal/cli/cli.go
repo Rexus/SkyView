@@ -156,7 +156,7 @@ func run(args []string, out, errOut io.Writer) error {
 			if sameFile(*dest, *in) || sameFile(*dest, *config) || (*palettePath != "" && sameFile(*dest, *palettePath)) {
 				return fmt.Errorf("output must not replace its inputs")
 			}
-			if err = os.WriteFile(*dest, svg, 0o644); err != nil {
+			if err = writeOperatorOutput(*dest, svg, 0o644, false); err != nil {
 				return err
 			}
 			fmt.Fprintln(out, *dest)

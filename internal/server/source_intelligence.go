@@ -20,11 +20,13 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
+	generation := s.indexGeneration.Load()
 	files, err := s.nativeSnapshot(name, nil)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
+	savedSnapshot := sourceIndexSnapshot(files)
 	saved := true
 	if req.Content != nil && *req.Content != files[name] {
 		saved = *req.Content == editorLineEndings.Replace(files[name])
@@ -42,17 +44,62 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 	if saved && !strings.ContainsRune(files[name], '\r') {
 		normalizeEditorSources(files)
 		key := sourceIndexKey{project: s, runner: runner, file: name, snapshot: sourceIndexSnapshot(files)}
-		payload, err := s.savedProjectSource(r.Context(), key, files, nil)
+		payload, err := s.savedProjectSource(r.Context(), key, files, nil, false)
+		if err == nil && generation != s.indexGeneration.Load() {
+			err = errSourceIndexChanged
+		}
 		respondSourceIndex(w, r.Context(), key, payload, err, true)
 		return
 	}
+	if !saved {
+		draft := files[name]
+		normalizeEditorSources(files)
+		files[name] = draft
+	}
 	key := sourceIndexKey{project: s, runner: runner, file: name, snapshot: sourceIndexSnapshot(files)}
-	writeSourceIndex(w, r.Context(), key, saved, func(ctx context.Context) (standards.SourceIndex, error) {
-		return runner.IndexSource(ctx, files, name)
+	payload, err, verify := loadSourceIndex(r.Context(), key, saved, func(ctx context.Context) (standards.SourceIndex, error) {
+		index, err := s.indexEditorDraft(ctx, key, files, saved)
+		if err == nil {
+			err = s.checkSourceIndexSnapshot(ctx, savedSnapshot, false)
+		}
+		if err == nil {
+			if current, problem := s.projectRunner(); problem != nil || current != runner {
+				err = errSourceIndexChanged
+			}
+		}
+		return index, err
 	})
+	if err == nil && generation != s.indexGeneration.Load() {
+		err = errSourceIndexChanged
+	}
+	respondSourceIndex(w, r.Context(), key, payload, err, verify)
+}
+
+func (s *Server) indexEditorDraft(ctx context.Context, key sourceIndexKey, files map[string]string, saved bool) (standards.SourceIndex, error) {
+	if !saved {
+		if prior := previousSourceGraph(key); prior != nil {
+			graph, err := s.updateSourceGraph(ctx, key, files, prior, false)
+			if err == nil {
+				return graph.editorIndex(key.file)
+			}
+			if !errors.Is(err, standards.ErrSourceDeltaLimit) {
+				return standards.SourceIndex{}, err
+			}
+		}
+	}
+	index, err := key.runner.IndexSource(ctx, files, key.file)
+	if !errors.Is(err, standards.ErrBusy) {
+		s.indexRuns.Add(1)
+	}
+	return index, err
 }
 
 func writeSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceIndexKey, saved bool, load func(context.Context) (standards.SourceIndex, error)) {
+	payload, err, verify := loadSourceIndex(ctx, key, saved, load)
+	respondSourceIndex(w, ctx, key, payload, err, verify)
+}
+
+func loadSourceIndex(ctx context.Context, key sourceIndexKey, saved bool, load func(context.Context) (standards.SourceIndex, error)) ([]byte, error, bool) {
 	encode := func(ctx context.Context) ([]byte, error) {
 		index, err := load(ctx)
 		if err != nil {
@@ -73,7 +120,7 @@ func writeSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceInde
 	} else {
 		verify = true
 	}
-	respondSourceIndex(w, ctx, key, payload, err, verify)
+	return payload, err, verify
 }
 
 func respondSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceIndexKey, payload []byte, err error, verify bool) {
@@ -96,9 +143,9 @@ func respondSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceIn
 }
 
 func writeSourceIndexError(w http.ResponseWriter, err error) {
-	if errors.Is(err, standards.ErrBusy) {
+	if errors.Is(err, standards.ErrBusy) || errors.Is(err, context.Canceled) || errors.Is(err, errSourceIndexChanged) {
 		w.Header().Set("Retry-After", "1")
-		writeError(w, http.StatusTooManyRequests, err.Error(), nil)
+		writeError(w, http.StatusTooManyRequests, "The project index is being updated. Try again shortly.", nil)
 		return
 	}
 	writeError(w, http.StatusServiceUnavailable, err.Error(), nil)

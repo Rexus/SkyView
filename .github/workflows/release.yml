@@ -40,8 +40,14 @@ jobs:
     with:
       revision: ${{ needs.verify.outputs.revision }}
 
+  java:
+    needs: verify
+    uses: ./.github/workflows/java-codeql.yml
+    with:
+      revision: ${{ needs.verify.outputs.revision }}
+
   publish:
-    needs: [verify, checks]
+    needs: [verify, checks, java]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -126,6 +132,13 @@ jobs:
             jq -e --arg tag "$RELEASE_TAG" --arg revision "$(git rev-parse HEAD)" \
               --arg lock "$SKYVIEW_VALIDATION_LOCK_SHA256" \
               '.official and .tag == $tag and .revision == $revision and .validationLockSHA256 == $lock' >/dev/null
+      - name: Check the exact release image before publishing
+        if: steps.state.outputs.skip != 'true'
+        env:
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          bash deployment/security/scan-container.sh image "$IMAGE@$IMAGE_DIGEST" "$RUNNER_TEMP/skyview-container-audit.json"
       - name: Build release archives
         if: steps.state.outputs.skip != 'true'
         env:

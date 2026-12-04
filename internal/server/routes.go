@@ -15,6 +15,8 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		{"GET", "/standards/library", (*Server).handleReadLibrarySource},
 		{"GET", "/standards/library-index", (*Server).handleLibrarySourceIndex},
 		{"GET", "/files", (*Server).handleListFiles},
+		{"GET", "/source-index/inventory", (*Server).handleSourceIndexInventory},
+		{"POST", "/source-index/retry", (*Server).handleRetrySourceIndex},
 		{"POST", "/files", (*Server).handleCreateFile},
 		{"GET", "/files/{name}", (*Server).handleGetFile},
 		{"PUT", "/files/{name}", (*Server).handleSaveFile},

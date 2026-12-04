@@ -7,10 +7,13 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build -- --outDir dist
 
-FROM docker.io/library/golang:1.25-alpine AS build
+FROM docker.io/library/golang:1.27.4-alpine AS build
 RUN apk add --no-cache git ca-certificates
 WORKDIR /src
 COPY go.mod ./
+RUN expected=$(awk '$1 == "toolchain" { print $2 }' go.mod | tr -d '\r'); \
+    actual=$(GOTOOLCHAIN=local go env GOVERSION); \
+    if [ "$actual" != "$expected" ]; then printf 'Expected Go toolchain %s, got %s\n' "$expected" "$actual" >&2; exit 1; fi
 COPY . .
 COPY --from=web /web/dist ./internal/server/dist
 ARG SYSML_CHANNEL=published

@@ -46,6 +46,49 @@ func TestUnavailableNeverPasses(t *testing.T) {
 		t.Fatal("concurrent checker was not bounded")
 	}
 }
+func TestInteractiveWorkGetsNextNativeSlot(t *testing.T) {
+	r := NewRunner(t.TempDir(), "java")
+	now := time.Now()
+	if !r.acquirePilot(true, now) || r.acquirePilot(false, now) {
+		t.Fatal("the native checker should run at most one job")
+	}
+	<-r.active
+	if r.acquirePilot(true, now.Add(time.Second)) {
+		t.Fatal("background indexing took a slot reserved for interactive work")
+	}
+	if !r.acquirePilot(false, now.Add(time.Second)) {
+		t.Fatal("the interactive retry could not acquire the free slot")
+	}
+	<-r.active
+	if !r.acquirePilot(true, now.Add(3*time.Second)) {
+		t.Fatal("an expired interactive reservation blocked background indexing")
+	}
+	<-r.active
+}
+
+func TestContinuousInteractiveRequestsLeaveASlotForBackgroundIndexing(t *testing.T) {
+	runner := NewRunner(t.TempDir(), "java")
+	otherBundle := *runner
+	started := time.Now()
+	runner.active <- struct{}{}
+	for i := 0; i < 10; i++ {
+		now := started.Add(time.Duration(i) * time.Second)
+		if runner.acquirePilot(false, now) || otherBundle.acquirePilot(true, now) {
+			t.Fatal("an occupied checker slot admitted another job")
+		}
+	}
+	<-runner.active
+	due := started.Add(backgroundMaxWait)
+	if runner.acquirePilot(false, due) || !otherBundle.acquirePilot(true, due) {
+		t.Fatal("continuous foreground requests starved background work on another bundle")
+	}
+	<-runner.active
+	if !runner.acquirePilot(false, due) {
+		t.Fatal("the background reservation did not clear after one job")
+	}
+	<-runner.active
+}
+
 func TestRunnerFindsJavaHomeWithoutOverridingAnExplicitExecutable(t *testing.T) {
 	javaHome := t.TempDir()
 	t.Setenv("JAVA_HOME", javaHome)

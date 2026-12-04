@@ -9,7 +9,9 @@ import {
   Trash2,
 } from 'lucide-react'
 import ToolbarButton from './ToolbarButton'
+import TypeReferenceField, { type TypeSource } from './TypeReferenceField'
 import type { ElementPatch } from '../api'
+import { typeText as sourceTypeText } from '../modelTypes'
 import type { SysmlElement, SysmlModel } from '../types'
 import {
   cx,
@@ -28,6 +30,8 @@ interface Props {
   historyControls?: ReactNode
   propertiesControl?: ReactNode
   model: SysmlModel
+  source?: TypeSource
+  standardsVersion?: string
   selectedId: string | null
   onSelect: (id: string) => void
   onPatch: (id: string, patch: ElementPatch) => Promise<boolean | void>
@@ -81,6 +85,8 @@ function matchesFilter(el: SysmlElement, filter: string): boolean {
 export default function GridEditor(props: Props) {
   const {
     model,
+    source,
+    standardsVersion,
     selectedId,
     onSelect,
     readOnly,
@@ -165,6 +171,8 @@ export default function GridEditor(props: Props) {
                   key={el.id}
                   el={el}
                   model={model}
+                  source={source}
+                  standardsVersion={standardsVersion}
                   selected={el.id === selectedId}
                   onSelect={onSelect}
                   readOnly={readOnly}
@@ -184,6 +192,8 @@ export default function GridEditor(props: Props) {
 function GridRow({
   el,
   model,
+  source,
+  standardsVersion,
   selected,
   readOnly,
   onSelect,
@@ -193,6 +203,8 @@ function GridRow({
 }: {
   el: SysmlElement
   model: SysmlModel
+  source?: TypeSource
+  standardsVersion?: string
   selected: boolean
   readOnly?: boolean
   onSelect: (id: string) => void
@@ -256,6 +268,7 @@ function GridRow({
             value={typeText}
             className="cell-mono"
             placeholder="(no type)"
+            typeReference={{ model, element: el, source, standardsVersion }}
             onCommit={(v) => onPatch(el.id, { id: el.id, type: v })}
           />
         ) : (
@@ -321,39 +334,49 @@ function EditableCell({
   className,
   placeholder,
   multiline,
+  typeReference,
   onCommit,
 }: {
   value: string
   className?: string
   placeholder?: string
   multiline?: boolean
+  typeReference?: Pick<React.ComponentProps<typeof TypeReferenceField>, 'model' | 'element' | 'source' | 'standardsVersion'>
   onCommit: (value: string) => Promise<boolean | void>
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(value)
   const [busy, setBusy] = useState(false)
-  const cancelled = useRef(false)
+  const finished = useRef(false)
+  const startValue = useRef(value)
 
   useEffect(() => {
     if (!editing) setDraft(value)
   }, [value, editing])
 
   const begin = () => {
-    cancelled.current = false
-    setDraft(value)
+    if (busy) return
+    finished.current = false
+    startValue.current = typeReference
+      ? sourceTypeText(typeReference.element, typeReference.source?.content)
+      : value
+    setDraft(startValue.current)
     setEditing(true)
   }
 
-  const commit = async () => {
-    if (cancelled.current) {
-      setEditing(false)
-      return
-    }
+  const cancel = () => {
+    finished.current = true
     setEditing(false)
-    if (draft === value) return
+  }
+
+  const commit = async (next = draft) => {
+    if (finished.current) return
+    finished.current = true
+    setEditing(false)
+    if (next === startValue.current) return
     setBusy(true)
     try {
-      await onCommit(draft)
+      await onCommit(next)
     } finally {
       setBusy(false)
     }
@@ -363,6 +386,15 @@ function EditableCell({
     return (
       <span
         className={cx('cell-text', className)}
+        role={typeReference ? 'button' : undefined}
+        tabIndex={typeReference ? 0 : undefined}
+        aria-label={typeReference ? `Edit type for ${displayName(typeReference.element)}` : undefined}
+        onKeyDown={typeReference ? event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            begin()
+          }
+        } : undefined}
         onClick={(e) => {
           e.stopPropagation()
           begin()
@@ -375,6 +407,11 @@ function EditableCell({
     )
   }
 
+  if (typeReference) {
+    return <TypeReferenceField {...typeReference} value={draft} disabled={busy} onChange={setDraft}
+      inline={{ onCommit: next => void commit(next), onCancel: cancel }} />
+  }
+
   const common = {
     autoFocus: true,
     value: draft,
@@ -382,8 +419,7 @@ function EditableCell({
     onClick: (e: React.MouseEvent) => e.stopPropagation(),
     onKeyDown: (e: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       if (e.key === 'Escape') {
-        cancelled.current = true
-        ;(e.target as HTMLElement).blur()
+        cancel()
         return
       }
       if (e.key === 'Enter' && (!multiline || e.metaKey || e.ctrlKey)) {

@@ -54,6 +54,18 @@ type sourceIndexCache struct {
 const sourceIndexCacheBytes = 8 << 20
 const sourceIndexCacheEntries = 8
 
+func (c *sourceIndexCache) forgetProject(project *Server) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.recent = slices.DeleteFunc(c.recent, func(entry cachedSourceIndex) bool {
+		if entry.key.project != project {
+			return false
+		}
+		c.bytes -= len(entry.payload)
+		return true
+	})
+}
+
 func (c *sourceIndexCache) lookup(key sourceIndexKey) []byte {
 	c.mu.Lock()
 	defer c.mu.Unlock()

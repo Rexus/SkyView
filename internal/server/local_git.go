@@ -84,8 +84,7 @@ func readLocalGitStatus(ctx context.Context, directory projects.Directory) (loca
 		return localGitStatus{}, fmt.Errorf("Git status could not create temporary storage")
 	}
 	defer os.RemoveAll(snapshot)
-	settings, err := prepareGitStatus(ctx, git, metadata, snapshot)
-	if err != nil {
+	if err := prepareGitStatus(ctx, git, metadata, snapshot); err != nil {
 		return localGitStatus{}, err
 	}
 
@@ -93,18 +92,23 @@ func readLocalGitStatus(ctx context.Context, directory projects.Directory) (loca
 	if err != nil || !objects.IsDir() {
 		return localGitStatus{}, fmt.Errorf("Git objects could not be opened")
 	}
-	settings = append(settings, "--git-dir="+snapshot, "--work-tree="+directory.Path,
+	// Keep checkout paths out of the argv. Git receives a fixed status command
+	// and takes these three paths from the isolated environment.
+	cmd := exec.CommandContext(ctx, git, "--no-optional-locks", "-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath="+os.DevNull, "-c", "core.attributesFile="+os.DevNull, "-c", "core.excludesFile="+os.DevNull,
 		"status", "--porcelain=v2", "--branch", "--ahead-behind", "--no-renames", "--ignore-submodules=all", "-z")
-	env := []string{"GIT_OBJECT_DIRECTORY=" + filepath.Join(directory.Path, ".git", "objects")}
-	data, err := boundedGitRead(ctx, git, snapshot, env, settings...)
+	data, err := boundedGitRead(cmd, snapshot, []string{
+		"GIT_DIR=" + snapshot,
+		"GIT_WORK_TREE=" + directory.Path,
+		"GIT_OBJECT_DIRECTORY=" + filepath.Join(directory.Path, ".git", "objects"),
+	})
 	if err != nil {
 		return localGitStatus{}, fmt.Errorf("Git could not read this checkout. Run git status in its terminal for details.")
 	}
 	return parseLocalGitStatus(string(data)), nil
 }
 
-func boundedGitRead(ctx context.Context, git, directory string, env []string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, git, args...)
+func boundedGitRead(cmd *exec.Cmd, directory string, env []string) ([]byte, error) {
 	cmd.Dir = directory
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(strings.ToUpper(entry), "GIT_") {
