@@ -18,6 +18,7 @@ export function GlyphNode({ data, selected, annotation = false }: { data: Partia
  const glyph = data.glyph
  if (!glyph) return <div className="native-node-loading" role="status">Loading element…</div>
  const element = data.element
+ const handleId = element?.id ?? glyph.elementId
  const locked = data.ownLock || data.inheritedLock
  const lockHint = data.inheritedLock
   ? (data.ownLock ? 'Remove this lock. The containing group stays locked.' : 'Lock this box independently of its containing group.')
@@ -31,7 +32,7 @@ export function GlyphNode({ data, selected, annotation = false }: { data: Partia
    <Handle type="source" position={Position.Left} id={portHandle(port.id, 'source', 'left')} isConnectable={false} className="generic-handle" style={{top:port.y}} />
    <Handle type="target" position={Position.Right} id={portHandle(port.id, 'target', 'right')} isConnectable={false} className="generic-handle" style={{top:port.y}} />
   </span>)}
-  {!annotation && element && genericHandles(element.id).map(({ id, type, side }) =>
+  {!annotation && handleId && genericHandles(handleId).map(({ id, type, side }) =>
    <Handle key={id} id={id} type={type} position={side as Position} isConnectable={false} className="generic-handle" />,
   )}
   {data.onToggleLock && <button type="button" className="node-layout-lock nodrag nopan"

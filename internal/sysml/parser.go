@@ -31,7 +31,9 @@ type parser struct {
 	pendingDocDecl Span
 	previous       map[string]endpoint
 	imports        []scopedImport
-	names          map[string]*Element
+	rootMembers    map[string][]*Element
+	documents      map[string]*parser
+	linkedElements map[*Element]bool
 }
 
 // Parse parses a SysML v2 textual file. It is intentionally tolerant so that
@@ -45,10 +47,11 @@ func Parse(src string) *Model {
 
 func parseSyntax(src string, ids map[string]int) *parser {
 	p := &parser{
-		src:      src,
-		toks:     Lex(src),
-		idCounts: ids,
-		previous: map[string]endpoint{},
+		src:            src,
+		toks:           Lex(src),
+		idCounts:       ids,
+		previous:       map[string]endpoint{},
+		linkedElements: map[*Element]bool{},
 		model: &Model{
 			RootID:      "root",
 			RootName:    "root",
@@ -312,6 +315,10 @@ func (p *parser) parseDeclaration(parentID string) {
 	switch keyword {
 	case "first", "then":
 		p.parseOrdering(parentID, startTok)
+		return
+	case "succession":
+		p.next()
+		p.parseSuccession(parentID, startTok)
 		return
 	case "message":
 		p.next()
@@ -600,7 +607,7 @@ func (p *parser) readPath() (string, Span) {
 	var b strings.Builder
 	b.WriteString(p.next().Text)
 	end := p.toks[p.pos-1].End
-	for p.cur().Text == "::" || p.cur().Text == "." {
+	for p.cur().Kind == TokPunct && (p.cur().Text == "::" || p.cur().Text == ".") {
 		b.WriteString(p.next().Text)
 		if p.cur().Kind != TokIdent {
 			p.diag(SeverityError, "Expected a name after path separator", p.cur(), "")
@@ -819,33 +826,38 @@ func qnameOf(parent *Element, name string) string {
 	return parent.QName + "::" + name
 }
 
-// Resolve every document's types before resolving chained feature endpoints.
-func (p *parser) resolveTypes() {
-	m := p.model
-	// Redefinitions retain their own usage identity and inherit feature types.
-	for _, e := range m.Elements {
-		if e.Redefines != "" {
-			if target := p.resolveRef(m.ByID[e.ParentID], e.Redefines); target != nil {
-				e.RedefinedID = target.ID
-			}
+// Resolve types before projecting relationships. Link a declaration's bases on
+// demand when a qualified name traverses it, regardless of source order.
+func (p *parser) linkElementTypes(e *Element) {
+	if p.linkedElements[e] {
+		return
+	}
+	p.linkedElements[e] = true
+	if declaring := p.documents[e.File]; declaring != nil {
+		p = declaring
+	}
+	if e.Type != "" {
+		e.TypeID = p.resolveType(e, strings.TrimPrefix(e.Type, "~"), e.Spans.Type)
+	}
+	if e.Specializes != "" {
+		e.SpecializesID = p.resolveType(e, e.Specializes, e.Spans.Specializes)
+	}
+	if e.Redefines != "" {
+		scope := p.model.ByID[e.ParentID]
+		if target := p.resolvePath(scope, p.pathTokens(e.RedefinitionSpan, e.Redefines), true, e, true).element; target != nil {
+			e.RedefinedID = target.ID
 		}
 	}
-	// Resolve declared types first (connections/satisfies need TypeID).
-	for _, e := range m.Elements {
-		if e.Kind == "root" {
-			continue
+}
+
+func (p *parser) resolveTypes() {
+	for _, e := range p.model.Elements {
+		p.linkElementTypes(e)
+		if e.Type != "" && e.TypeID == "" {
+			p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved type '%s'", e.Type), e.Spans.Type, e.ID)
 		}
-		if e.Type != "" {
-			e.TypeID = p.resolveType(e, strings.TrimPrefix(e.Type, "~"))
-			if e.TypeID == "" {
-				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved type '%s'", e.Type), e.Spans.Type, e.ID)
-			}
-		}
-		if e.Specializes != "" {
-			e.SpecializesID = p.resolveType(e, e.Specializes)
-			if e.SpecializesID == "" {
-				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved specialisation '%s'", e.Specializes), e.Spans.Specializes, e.ID)
-			}
+		if e.Specializes != "" && e.SpecializesID == "" {
+			p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved specialisation '%s'", e.Specializes), e.Spans.Specializes, e.ID)
 		}
 	}
 }
@@ -857,8 +869,8 @@ func (p *parser) semantic() {
 		switch e.Kind {
 		case "connection", "flow":
 			scope := m.ByID[e.ParentID]
-			src, srcTop := p.resolveFeature(scope, e.Source)
-			dst, dstTop := p.resolveFeature(scope, e.Target)
+			src, srcTop := p.resolveFeature(scope, e.Source, e.SourceSpan)
+			dst, dstTop := p.resolveFeature(scope, e.Target, e.TargetSpan)
 			if src == nil {
 				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved connection source '%s'", e.Source), e.SourceSpan, e.ID)
 			} else {
@@ -882,22 +894,12 @@ func (p *parser) semantic() {
 			// SysML connections may terminate at parts as well as ports.
 		case "dependency":
 			scope := m.ByID[e.ParentID]
-			if src := p.resolveRef(scope, e.Source); src != nil {
-				e.SourceID = src.ID
-			}
-			if dst := p.resolveRef(scope, e.Target); dst != nil {
-				e.TargetID = dst.ID
-			}
-			if e.SourceID == "" {
-				p.diagRange(SeverityWarning, "Unresolved dependency source '"+e.Source+"'", e.SourceSpan, e.ID)
-			}
-			if e.TargetID == "" {
-				p.diagRange(SeverityWarning, "Unresolved dependency target '"+e.Target+"'", e.TargetSpan, e.ID)
-			}
+			e.SourceID, e.SourceNodeID = p.dependencyEndpoint(e, scope, e.Source, e.SourceSpan, "source")
+			e.TargetID, e.TargetNodeID = p.dependencyEndpoint(e, scope, e.Target, e.TargetSpan, "target")
 		case "satisfy":
 			scope := m.ByID[e.ParentID]
-			req, _ := p.resolveFeature(scope, e.Requirement)
-			sat, _ := p.resolveFeature(scope, e.Satisfier)
+			req, _ := p.resolveFeature(scope, e.Requirement, e.RequirementSpan)
+			sat, _ := p.resolveFeature(scope, e.Satisfier, e.SatisfierSpan)
 			if req == nil {
 				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved requirement '%s'", e.Requirement), e.RequirementSpan, e.ID)
 			} else {
@@ -947,49 +949,6 @@ func (p *parser) semantic() {
 		}
 		return m.Diagnostics[i].Column < m.Diagnostics[j].Column
 	})
-}
-
-func (p *parser) findChild(parent *Element, name string) *Element {
-	if parent == nil {
-		return nil
-	}
-	for _, id := range parent.Children {
-		if child := p.model.ByID[id]; child != nil && child.Name == name {
-			return child
-		}
-	}
-	return nil
-}
-
-// findInType looks for a feature on the usage's type definition, then on any
-// specialisation chain (e.g. HAL inherits api from VoiceAssistant).
-func (p *parser) findInType(cur *Element, name string) *Element {
-	if cur == nil {
-		return nil
-	}
-	seen := map[string]bool{}
-	var walk func(*Element) *Element
-	walk = func(e *Element) *Element {
-		if e == nil || seen[e.ID] {
-			return nil
-		}
-		seen[e.ID] = true
-		for _, ref := range []string{e.TypeID, e.SpecializesID, e.RedefinedID} {
-			if ref == "" {
-				continue
-			}
-			if typ := p.model.ByID[ref]; typ != nil {
-				if child := p.findChild(typ, name); child != nil {
-					return child
-				}
-				if child := walk(typ); child != nil {
-					return child
-				}
-			}
-		}
-		return nil
-	}
-	return walk(cur)
 }
 
 func lineCol(src string, offset int) (int, int) {

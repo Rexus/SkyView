@@ -9,6 +9,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { verifyArchitectureJourney } from './architecture-check.mjs'
 import { verifyHelpJourney } from './help-check.mjs'
+import { verifyFirstModelDiagram } from './model-diagram-check.mjs'
+import { verifyActionFlowJourney } from './action-flow-check.mjs'
 import { verifyCapturedSource, verifyReloadedSource } from './source-highlight-check.mjs'
 
 const [binary, directory] = process.argv.slice(2)
@@ -100,6 +102,14 @@ try {
     help.on('pageerror', error => errors.push(error.message))
     await verifyHelpJourney(help, base, build.version)
     assert.deepEqual(errors, [], 'expected no browser errors during the Help checks')
+    const modelDiagram = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+    modelDiagram.on('pageerror', error => errors.push(error.message))
+    await verifyFirstModelDiagram(modelDiagram, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during first-open Model diagram checks')
+    const actionFlow = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+    actionFlow.on('pageerror', error => errors.push(error.message))
+    await verifyActionFlowJourney(actionFlow, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during Action flow checks')
     await mkdir(output, { recursive: true })
     await writeFile(join(output, 'skyview-workbench.jpg'), screenshot)
     await writeFile(join(output, 'provenance.json'), JSON.stringify({

@@ -135,3 +135,7 @@ whole-SVG surface is removed. SVG is an export of the effective view, not an alt
 
 `sharedLayout.ts` and `sharedRouting.ts` arrange bounded selections from the inside out. The
 [presentation guide](../docs/shared-presentation.md) maps controls, format and checks.
+The [linear Action flow projection](../internal/views/action_flow.go) derives its sequence
+from native successions. The [browser journey](../web/scripts/action-flow-check.mjs) and
+[renderer tests](../internal/views/action_flow_test.go) cover source navigation, saved
+geometry and export for SP-05.

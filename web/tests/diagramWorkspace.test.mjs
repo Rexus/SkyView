@@ -614,7 +614,8 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
       rootNote: { id: 'rootNote', targetId: 'root', text: 'Overall note', x: 290, y: 50 },
     } })
     await act(async () => projectView('Other.sysml').click()); await pause()
-    assert.equal(modelScope(), 'root', 'another file has an independent default scope')
+    assert.equal(modelScope(), 'pkg', 'another file opens its own package regardless of the previous scope')
+    await setModelControl('Model scope', 'root')
     await setModelControl('Diagram projection', 'containment')
     await pause()
     const entireModel = host.querySelector('.diagram-pane')

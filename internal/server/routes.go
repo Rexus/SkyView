@@ -36,6 +36,7 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		{"POST", "/files/{name}/connection", (*Server).handleAddConnection},
 		{"POST", "/files/{name}/satisfy", (*Server).handleAddSatisfy},
 		{"GET", "/files/{name}/diagram/nodes", (*Server).handleDiagramNodes},
+		{"GET", "/files/{name}/diagram/action-flow", (*Server).handleActionFlow},
 		{"GET", "/files/{name}/layout", (*Server).handleGetLayout},
 		{"PUT", "/files/{name}/layout", (*Server).handlePutLayout},
 		{"PATCH", "/files/{name}/layout", (*Server).handlePatchLayoutArrangement},

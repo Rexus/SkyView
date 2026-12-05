@@ -132,6 +132,11 @@ Layout settings can apply to the whole view or a selected container. Save a layo
 the diagram toolbar and save Code edits through the Code toolbar. Yellow dots mark
 unsaved edits. A layout save changes view placement without changing SysML declarations.
 
+Choose **Action flow** in the diagram picker and select an action scope. Select a step or
+succession, then choose **Diagram actions → Show in Code** to open its declaration.
+Choose **Create saved view** to arrange or lock the boxes, then **Save views** to keep the
+layout. **Diagram actions → Download SVG** exports either the preview or saved view.
+
 ## Configure a project
 
 Open **Project actions → Project settings** to inspect the project's standards bundle.

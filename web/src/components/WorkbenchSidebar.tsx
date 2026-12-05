@@ -97,8 +97,8 @@ export default function WorkbenchSidebar({
               <button type="button" aria-pressed={partsOnly} onClick={() => setPartsOnly(value => !value)}>
                 {partsOnly ? 'Show all elements' : 'Show parts and items'}
               </button>
-              <button disabled={!actions || !selected || !canPlaceElement(selected) || diagramElementIds?.has(selected.id)}
-                onClick={() => selected && actions?.addElement(selected.id)}><Box size={14} /> Place selected in view</button>
+              <button disabled={!actions?.addElement || !selected || !canPlaceElement(selected) || diagramElementIds?.has(selected.id)}
+                onClick={() => selected && actions?.addElement?.(selected.id)}><Box size={14} /> Place selected in view</button>
             </ActionMenu>
           </>} />
         {openElements && file && <Relationships model={file.model} onSelect={onSelect} />}

@@ -31,7 +31,7 @@ export function useSavedDiagram(scene: DiagramScene | null, view: SharedView | u
     return {id:sceneNodeId(n),type:n.annotation?'boundary':'sysml',parentId:parent?sceneNodeId(parent):undefined,
      position:positions.get(sceneNodeId(n)) ?? relativePosition(n,scene),width:n.width,height:n.height,style:{width:n.width,height:n.height},
      selected:picked.includes(n.key) || (!!visible && visible === n.elementId),draggable:!busy&&!inherited&&!box?.layout?.positionLocked,deletable:false,
-     data:{element,glyph:n,ports:[],attributes:[],doc:'',diagnostics:0,viewKey:n.key,settingsLabel: box && 'label' in box ? box.label : element?.name || n.key,
+     data:{element,glyph:n,ports:[],attributes:[],doc:'',diagnostics:0,viewKey:n.key,settingsLabel: box && 'label' in box ? box.label : element?.name || n.label || n.key,
       layoutTarget: layoutTarget === n.key, ownLock, inheritedLock: inherited, onToggleLock: box ? onToggleLock : undefined}}
    })
   })

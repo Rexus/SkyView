@@ -42,6 +42,10 @@ For a changed Git revision, use a new workspace name with `-name`, or explicitly
 the existing workspace source through the app. Imports with explicit empty content stay empty;
 only creation without a `content` property inserts the starter model.
 
+For qualified dependency endpoints such as `left::leaf` and `right::leaf`, the projection resolves
+the inherited member declaration and retains the usage on each end. Diagrams and SVG exports can
+therefore show a dependency between two usages of the same type.
+
 Exported graphical/source edits are proposals: compare them against the original import, reconcile
 them into the owning Git files, run native validation and project checks, then publish a new revision.
 SkyView does not split a combined model back into its original repository files or reconcile edits.

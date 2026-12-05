@@ -197,8 +197,8 @@ func (x *expressionParser) primary() string {
 			return "Unknown"
 		}
 		path, span := x.path()
-		x.p.referencePath(x.scope, span)
-		ref, _ := x.p.resolveFeature(x.scope, path)
+		x.p.referencePath(x.scope, span, nil, false)
+		ref, _ := x.p.resolveFeature(x.scope, path, span)
 		if ref == nil {
 			x.p.diagAt(SeverityWarning, "Unresolved expression reference "+strconv.Quote(path), span.Start, x.e.ID)
 			return "Unknown"
@@ -238,7 +238,10 @@ func expressionType(id string) string {
 	if kind, ok := quantityTypes[path]; ok {
 		return kind
 	}
-	name := tailName(path)
+	name := path
+	if last := strings.LastIndex(path, "::"); last >= 0 {
+		name = path[last+2:]
+	}
 	switch name {
 	case "Boolean", "String":
 		return name

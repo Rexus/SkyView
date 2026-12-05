@@ -25,6 +25,7 @@ type ScenePort struct {
 }
 type SceneNode struct {
 	Key        string      `json:"key"`
+	Label      string      `json:"label,omitempty"`
 	ElementID  string      `json:"elementId,omitempty"`
 	Parent     string      `json:"parent,omitempty"`
 	Annotation bool        `json:"annotation,omitempty"`
@@ -80,9 +81,9 @@ func buildModelScene(source string, v View, m *sysml.Model, routing *time.Durati
 		scene.Nodes = append(scene.Nodes, SceneNode{Key: b.ID, Parent: b.Parent, Annotation: true, X: b.X, Y: b.Y, Width: b.Width, Height: b.Height, SVG: standaloneGlyph(resources, groups["boundary:"+b.ID], b.X, b.Y, b.Width, b.Height), Ports: []ScenePort{}})
 	}
 	for _, n := range v.Nodes {
-		e, _ := m.Select(n.Element)
+		e, _ := v.resolveNode(m, n.Element)
 		ports := savedNativeNode(m, e, v, n).Ports
-		scene.Nodes = append(scene.Nodes, SceneNode{Key: n.Element, ElementID: e.ID, Parent: n.Parent, X: n.X, Y: n.Y, Width: n.Width, Height: n.Height, SVG: standaloneGlyph(resources, groups["model:"+n.Element], n.X, n.Y, n.Width, n.Height), Ports: ports})
+		scene.Nodes = append(scene.Nodes, SceneNode{Key: n.Element, Label: e.Name, ElementID: e.ID, Parent: n.Parent, X: n.X, Y: n.Y, Width: n.Width, Height: n.Height, SVG: standaloneGlyph(resources, groups["model:"+n.Element], n.X, n.Y, n.Width, n.Height), Ports: ports})
 	}
 	for i := range scene.Edges {
 		scene.Edges[i].SVG = groups["relation:"+scene.Edges[i].Key]
