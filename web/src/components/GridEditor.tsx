@@ -225,7 +225,7 @@ function GridRow({
     el.kind === 'requirement' && !el.isDef && el.typeId ? el.typeId : el.id
 
   let typeText = el.type ?? ''
-  if (['connection', 'dependency', 'message', 'succession'].includes(el.kind)) typeText = `${el.source ?? '?'} → ${el.target ?? '?'}`
+  if (!el.isDef && ['connection', 'dependency', 'allocation', 'message', 'succession'].includes(el.kind)) typeText = `${el.source ?? '?'} → ${el.target ?? '?'}`
   if (el.kind === 'satisfy') typeText = `${el.requirement ?? '?'} by ${el.satisfier ?? '?'}`
   if (el.kind === 'verify') typeText = el.requirement ?? ''
   if (el.kind === 'first') typeText = el.target ?? ''

@@ -31,6 +31,7 @@ export interface Spans {
 
 export interface SysmlElement {
   file?: string
+  declarationId?: string
   shortName?: string
   expression?: string
   constraintRole?: string
@@ -63,6 +64,8 @@ export interface SysmlElement {
   targetId?: string
   sourceNodeId?: string
   targetNodeId?: string
+  sourceOccurrenceId?: string
+  targetOccurrenceId?: string
   requirementId?: string
   satisfierId?: string
   children?: string[]
@@ -74,6 +77,7 @@ export interface SysmlModel {
   rootName: string
   elements: SysmlElement[]
   external?: SysmlElement[]
+  occurrences?: Record<string, SysmlElement>
   imports?: string[]
   diagnostics: Diagnostic[]
 }

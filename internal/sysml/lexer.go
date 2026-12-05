@@ -172,7 +172,7 @@ func Lex(src string) []Token {
 		if i+1 < n {
 			two = src[i : i+2]
 		}
-		if i+2 < n && src[i:i+3] == ":>>" {
+		if i+2 < n && (src[i:i+3] == ":>>" || src[i:i+3] == "::>") {
 			i += 3
 		} else {
 			switch two {

@@ -43,6 +43,7 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		{"GET", "/files/{name}/history", (*Server).handleHistory},
 		{"POST", "/files/{name}/restore", (*Server).handleRestore},
 		{"GET", "/files/{name}/views", (*Server).handleViews},
+		{"GET", "/files/{name}/view-members", (*Server).handleViewMembers},
 		{"PUT", "/files/{name}/views", (*Server).handlePutViews},
 		{"GET", "/files/{name}/view-draft", (*Server).handleViewDraft},
 		{"PUT", "/files/{name}/view-draft", (*Server).handleViewDraft},

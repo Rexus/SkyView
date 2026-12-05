@@ -1830,7 +1830,7 @@ export default function App() {
         onShowInSource={() => showDeclaration(selectedElement)}
         onShowDiagnostic={showDiagnosticInSource}
         onSelect={selectRelatedElement}
-        readOnly={EXAMPLE_PROJECT}
+        readOnly={EXAMPLE_PROJECT || (!!selectedElement.file && selectedElement.file !== file.name)}
         onOpenProjectFile={PROJECT_ID !== "workspace" ? openProjectFile : undefined}
       />, propertiesMount)}
 

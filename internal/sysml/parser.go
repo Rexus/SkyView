@@ -360,7 +360,17 @@ func (p *parser) parseDeclaration(parentID string) {
 		if keyword == "connection" {
 			p.next()
 		}
-		p.parseConnection(parentID, startTok, pendingDoc, pendingSpan, pendingDecl)
+		p.parseDirectedUsage(parentID, startTok, "connection", "connect", pendingDoc, pendingSpan, pendingDecl)
+		return
+	case "allocation", "allocate":
+		if keyword == "allocation" {
+			p.next()
+			if p.isIdent("def") {
+				p.parseNamed(parentID, startTok, "allocation", direction, pendingDoc, pendingSpan, pendingDecl)
+				return
+			}
+		}
+		p.parseDirectedUsage(parentID, startTok, "allocation", "allocate", pendingDoc, pendingSpan, pendingDecl)
 		return
 	case "satisfy":
 		p.next() // satisfy
@@ -527,7 +537,7 @@ func (p *parser) parseNamed(parentID string, startTok Token, kind, direction, do
 			if typ == "" {
 				p.diag(SeverityError, "Expected a type after ':'", p.cur(), e.ID)
 			}
-		case t.Kind == TokIdent && (t.Text == "specializes" || t.Text == "specialises"):
+		case isDef && t.Text == ":>" || t.Kind == TokIdent && (t.Text == "specializes" || t.Text == "specialises"):
 			p.next()
 			typ, span := p.readPath()
 			e.Specializes = typ
@@ -539,7 +549,7 @@ func (p *parser) parseNamed(parentID string, startTok Token, kind, direction, do
 		case t.Text == ":>>" || (t.Kind == TokIdent && t.Text == "redefines"):
 			p.next()
 			e.Redefines, e.RedefinitionSpan = p.readPath()
-		case t.Kind == TokIdent && (t.Text == "subsets" || t.Text == "references" || t.Text == "crosses"):
+		case t.Text == ":>" || t.Kind == TokIdent && (t.Text == "subsets" || t.Text == "references" || t.Text == "crosses"):
 			p.next()
 			_, _ = p.readPath()
 		case t.Text == "[":
@@ -650,23 +660,32 @@ func (p *parser) readValue() (string, Span) {
 	return raw, Span{Start: start, End: end}
 }
 
-func (p *parser) parseConnection(parentID string, startTok Token, doc string, docSpan, docDecl Span) {
+func (p *parser) parseDirectedUsage(parentID string, startTok Token, kind, verb, doc string, docSpan, docDecl Span) {
 	shortName := p.shortName()
 	name := ""
 	nameSpan := Span{}
-	if p.cur().Kind == TokIdent && !p.isIdent("connect") {
+	if p.cur().Kind == TokIdent && !p.isIdent(verb) {
 		t := p.next()
 		name = t.Text
 		nameSpan = Span{Start: t.Start, End: t.End}
 	}
-	if !p.isIdent("connect") {
-		p.diag(SeverityError, "Expected 'connect' in connection", p.cur(), parentID)
+	var typ string
+	var typeSpan Span
+	if kind == "allocation" && p.accept(":") {
+		typ, typeSpan = p.readPath()
+	}
+	if !p.isIdent(verb) {
+		if kind == "allocation" {
+			p.unsupported(startTok, "only binary allocate/to usages are projected as relationships")
+		} else {
+			p.diag(SeverityError, "Expected 'connect' in connection", p.cur(), parentID)
+		}
 		p.skipDeclaration()
 		return
 	}
 	p.next()
 	if t := p.cur(); t.Kind == TokPunct && t.Text == "(" {
-		p.unsupported(startTok, "parenthesized connection ends are not projected")
+		p.unsupported(startTok, "parenthesized "+kind+" ends are not projected")
 		p.skipDeclaration()
 		return
 	}
@@ -685,7 +704,7 @@ func (p *parser) parseConnection(parentID string, startTok Token, doc string, do
 		p.next()
 	}
 	if !p.isIdent("to") {
-		p.diag(SeverityError, "Expected 'to' in connection", p.cur(), parentID)
+		p.diag(SeverityError, "Expected 'to' in "+kind, p.cur(), parentID)
 		p.skipDeclaration()
 		return
 	}
@@ -704,24 +723,33 @@ func (p *parser) parseConnection(parentID string, startTok Token, doc string, do
 		target += t.Text
 		p.next()
 	}
+	if kind == "allocation" {
+		source, sourceSpan = p.allocatedFeature(sourceSpan)
+		target, targetSpan = p.allocatedFeature(targetSpan)
+	}
 
 	e := &Element{
 		ID:         "",
 		Name:       name,
-		Kind:       "connection",
+		Kind:       kind,
 		ShortName:  shortName,
 		ParentID:   parentID,
 		Line:       startTok.Line,
 		Col:        startTok.Col,
 		Doc:        doc,
+		Type:       typ,
 		Source:     source,
 		Target:     target,
 		SourceSpan: sourceSpan,
 		TargetSpan: targetSpan,
-		Spans:      Spans{Name: nameSpan, Doc: docSpan, DocDecl: docDecl, BodyOpen: -1, BodyClose: -1},
+		Spans:      Spans{Name: nameSpan, Type: typeSpan, Doc: docSpan, DocDecl: docDecl, BodyOpen: -1, BodyClose: -1},
 	}
 	if name == "" {
-		e.Name = fmt.Sprintf("connection_%d_%d", startTok.Line, startTok.Col)
+		if kind == "allocation" {
+			e.Name = p.anonymousAllocationName(p.model.ByID[parentID], source, target)
+		} else {
+			e.Name = fmt.Sprintf("%s_%d_%d", kind, startTok.Line, startTok.Col)
+		}
 	}
 	e.QName = qnameOf(p.model.ByID[parentID], e.Name)
 	e.ID = e.QName
@@ -742,7 +770,7 @@ func (p *parser) parseConnection(parentID string, startTok Token, doc string, do
 		e.Spans.Decl = Span{Start: startTok.Start, End: p.toks[p.pos-1].End}
 	}
 	if source == "" || target == "" {
-		p.diag(SeverityError, "Connection is missing a source or target", startTok, e.ID)
+		p.diag(SeverityError, "The "+kind+" is missing a source or target", startTok, e.ID)
 	}
 }
 
@@ -829,7 +857,7 @@ func qnameOf(parent *Element, name string) string {
 // Resolve types before projecting relationships. Link a declaration's bases on
 // demand when a qualified name traverses it, regardless of source order.
 func (p *parser) linkElementTypes(e *Element) {
-	if p.linkedElements[e] {
+	if p.linkedElements == nil || p.linkedElements[e] {
 		return
 	}
 	p.linkedElements[e] = true
@@ -896,6 +924,12 @@ func (p *parser) semantic() {
 			scope := m.ByID[e.ParentID]
 			e.SourceID, e.SourceNodeID = p.dependencyEndpoint(e, scope, e.Source, e.SourceSpan, "source")
 			e.TargetID, e.TargetNodeID = p.dependencyEndpoint(e, scope, e.Target, e.TargetSpan, "target")
+		case "allocation":
+			if !e.IsDef {
+				scope := m.ByID[e.ParentID]
+				e.SourceID, e.SourceNodeID, e.SourceOccurrenceID = p.allocationEndpoint(e, scope, e.Source, e.SourceSpan, "source")
+				e.TargetID, e.TargetNodeID, e.TargetOccurrenceID = p.allocationEndpoint(e, scope, e.Target, e.TargetSpan, "target")
+			}
 		case "satisfy":
 			scope := m.ByID[e.ParentID]
 			req, _ := p.resolveFeature(scope, e.Requirement, e.RequirementSpan)

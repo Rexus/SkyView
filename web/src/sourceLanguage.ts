@@ -7,7 +7,7 @@ export const keywords = new Set([
   'package', 'part', 'port', 'attribute', 'requirement', 'connection', 'satisfy',
   'doc', 'import', 'private', 'public', 'protected', 'def', 'specializes',
   'specialises', 'connect', 'to', 'by', 'ref', 'in', 'out', 'inout', 'action',
-  'state', 'item', 'enum', 'interface', 'allocation', 'flow', 'constraint',
+  'state', 'item', 'enum', 'interface', 'allocation', 'allocate', 'flow', 'constraint',
   'calc', 'case', 'analysis', 'verification', 'view', 'rendering', 'concern',
   'metadata', 'abstract', 'readonly', 'derived', 'end', 'individual', 'snapshot',
   'timeslice', 'nonunique', 'ordered', 'constant', 'alias', 'dependency', 'comment',

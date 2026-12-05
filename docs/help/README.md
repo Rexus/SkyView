@@ -132,6 +132,17 @@ Layout settings can apply to the whole view or a selected container. Save a layo
 the diagram toolbar and save Code edits through the Code toolbar. Yellow dots mark
 unsaved edits. A layout save changes view placement without changing SysML declarations.
 
+Use **View content → Add existing element** to find elements across project files. Select a
+typed usage and choose **Browse members** to select a member in that usage's context.
+Right-click a contextual member and choose **Show in Code** to open its declaration.
+
+Use **View content → Add existing relationship** to display a native connector, including an
+allocation. If a box is missing, **Add endpoints and relationship** places the existing endpoints
+and shows their connector in one edit. Right-click a connector and choose **Omit from this view**,
+or right-click a box and choose **Remove from this view**. These edits support undo and redo
+and leave the SysML and other views intact. Move or remove contained boxes before removing their
+container. Choose **Save views** to keep the new selection.
+
 Choose **Action flow** in the diagram picker and select an action scope. Select a step or
 succession, then choose **Diagram actions → Show in Code** to open its declaration.
 Choose **Create saved view** to arrange or lock the boxes, then **Save views** to keep the

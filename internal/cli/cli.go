@@ -82,6 +82,8 @@ func run(args []string, out, errOut io.Writer) error {
 	base := f.String("url", "http://127.0.0.1:8081", "SkyView server URL")
 	check := f.Bool("check", false, "render: fail if the output differs, without writing")
 	palettePath := f.String("palette", "", "optional project palette (for example .skyview.palette.json) for offline SVG rendering")
+	projectDir := f.String("project-dir", "", "render: project root containing -in and optional -views and -palette paths")
+	validateNative := f.Bool("validate-native", false, "render: check the project with its installed, pinned native libraries before drawing")
 	if err := f.Parse(args[1:]); err != nil {
 		if err == flag.ErrHelp {
 			return nil
@@ -90,6 +92,12 @@ func run(args []string, out, errOut io.Writer) error {
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
+	}
+	if *projectDir != "" || *validateNative {
+		if cmd != "render" || *projectDir == "" {
+			return fmt.Errorf("-project-dir and -validate-native apply to project-aware render")
+		}
+		return renderProject(*projectDir, *in, *config, *view, *dest, *palettePath, *check, *validateNative, out)
 	}
 	apiBase := strings.TrimRight(*base, "/") + "/api"
 	if *project != "" {
@@ -142,25 +150,7 @@ func run(args []string, out, errOut io.Writer) error {
 			if err != nil {
 				return err
 			}
-			if *check {
-				old, err := os.ReadFile(*dest)
-				if err != nil {
-					return err
-				}
-				if !bytes.Equal(old, svg) {
-					return fmt.Errorf("SVG is stale: %s", *dest)
-				}
-				fmt.Fprintln(out, "SVG is current")
-				return nil
-			}
-			if sameFile(*dest, *in) || sameFile(*dest, *config) || (*palettePath != "" && sameFile(*dest, *palettePath)) {
-				return fmt.Errorf("output must not replace its inputs")
-			}
-			if err = writeOperatorOutput(*dest, svg, 0o644, false); err != nil {
-				return err
-			}
-			fmt.Fprintln(out, *dest)
-			return nil
+			return publishSVG(*dest, svg, *check, []string{*in, *config, *palettePath}, out)
 		}
 		// Preflight every selected view before creating any remote model.
 		if c != nil {

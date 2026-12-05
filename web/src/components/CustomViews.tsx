@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
-import { addViewConnection, addViewElement, viewKeyFor, viewReference } from '../viewSelection'
+import { Boxes } from 'lucide-react'
+import { addViewConnection, addViewElement, addViewMember, isSavedRelationship, relationshipEnds, viewKeyFor, viewReference, type ViewMember } from '../viewSelection'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
 import { API_BASE, PALETTE_PREVIEW_HEADER, type NewElement } from '../api'
 import type { FileResponse, SysmlElement } from '../types'
 import { ACTION_FLOW_PROJECTION, ACTION_FLOW_VIEW, actionFlowScopes } from '../actionFlow'
-import { diagramCreation, type DiagramAuthoring } from '../diagramAuthoring'
+import { diagramCreation, type DiagramAuthoring, type DiagramCreation, type MenuItem } from '../diagramAuthoring'
+import { includeViewRelationship, nodeRemovalReason, omitViewRelationship, removeViewElement } from '../viewContent'
 import { byId } from '../utils'
 import { boxKey, boxesOf, descendants, interiorLocked, lockedParent } from '../sharedViews'
 import type { Point, SharedView, ViewConfig } from '../sharedViews'
@@ -22,6 +24,9 @@ import DiagramToolbar from './DiagramToolbar'
 import type { Connection, Node } from '@xyflow/react'
 import RevertButton from './RevertButton'
 import SaveButton from './SaveButton'
+import ViewElementPicker from './ViewElementPicker'
+import ViewRelationshipPicker from './ViewRelationshipPicker'
+import ActionMenu from './ActionMenu'
 import { useModelViews, type ModelViews } from '../modelViews'
 import { discardLayouts, type LayoutDraft } from '../diagramTabs'
 
@@ -62,6 +67,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  const setSelected: NonNullable<Props['onSelected']> = onSelected ?? ((id: string | null) => setLocalSelection(id ?? ''))
  const standalone = useModelViews(initial ? undefined : file.name)
  const [picked, setPicked] = useState<string[]>([])
+ const [contentPicker, setContentPicker] = useState<'element' | 'relationship'>()
  const [inlineSettings, setInlineSettings] = useState(false)
  const [targetOverride, setTargetOverride] = useState<{ key: string; selection: typeof selectedId }>()
  const [error, setError] = useState('')
@@ -113,6 +119,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  }, [standalone.data])
  useEffect(() => {
   setPicked([])
+  setContentPicker(undefined)
   setTargetOverride(undefined)
   setError('')
  }, [selected])
@@ -188,8 +195,9 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  useEffect(() => {
   if (selectedId !== null || !currentScene) return
   setPicked(previous => {
-   const annotations = previous.filter(key => currentScene.nodes.some(node => node.key === key && node.annotation))
-   return annotations.length === previous.length ? previous : annotations
+   const local = previous.filter(key => key.startsWith('occurrence:') ||
+    currentScene.nodes.some(node => node.key === key && (node.annotation || node.declarationId)))
+   return local.length === previous.length ? previous : local
   })
  }, [currentScene, selectedId])
  const selectedTarget = selectedId ? currentScene?.nodes.find(node => node.elementId === selectedId)?.key : picked.at(-1)
@@ -218,12 +226,38 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   if (!active || !canAuthor || connectionPending.current || savingNow.current) return
   try {
    const next = addViewElement(active, file.model, id, position)
-   const element = file.model.elements.find(e => e.id === id)!
+   const element = byId(file.model, id)!
    if (next !== active) change(next)
    setPicked([viewKeyFor(next, file.model, element)])
    setTargetOverride(undefined)
    onSelectElement?.(id)
   } catch (error) { setError(String(error)) }
+ }
+ const placeMember = (member: ViewMember) => {
+  if (!view || !canAuthor || !previewReady) return
+  try {
+   if (!currentScene?.nodes.some(node => node.elementId === member.id)) {
+    change(addViewMember({ ...view, presentation: true }, member.key))
+    setPicked([member.key])
+    onSelectElement?.(member.declarationId ? null : member.id)
+   }
+   setContentPicker(undefined)
+  } catch (reason) { setError(String(reason)); setContentPicker(undefined) }
+ }
+ const placeRelationship = (relation: SysmlElement) => {
+  if (!view || !currentScene || !canAuthor || !previewReady) return
+  try {
+   change(includeViewRelationship(view, currentScene, file.model, relation))
+   selectDiagramElement(relation.id)
+  } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+  setContentPicker(undefined)
+ }
+ const removeContent = (key: string, relationship: boolean) => {
+  if (!view || !canAuthor || !previewReady) return
+  try {
+   change(relationship ? omitViewRelationship(view, key) : removeViewElement(view, key))
+   selectDiagramElement(null)
+  } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
  }
  const create = (declaration: NewElement, position?: DropPosition) => {
   if (!view || !previewReady || connectionPending.current || savingNow.current) return
@@ -238,8 +272,38 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
    return { before, after }
   })
  }
- const creation = canAuthor ? diagramCreation({ file, owner: subject, actions: authoring, openConnection: onOpenAddConnection,
-  create: previewReady && !saving && authoring?.create ? create : undefined }) : undefined
+ const nativeCreation = diagramCreation({ file, owner: subject, actions: authoring, openConnection: onOpenAddConnection,
+  create: previewReady && !saving && authoring?.create ? create : undefined })
+ const contentCommands = (nodeKey?: string, edgeKey?: string): MenuItem[] => {
+  if (!view) return []
+  if (edgeKey) {
+   const edge = view.edges.find(item => item.element === edgeKey)
+   if (!edge) return []
+   const locked = !canEditSavedConnector(view, edge.from, edge.to)
+   return [{ label: 'Omit from this view', disabled: locked || !previewReady, description: locked ? 'Unlock the containing group first.' : undefined,
+    run: () => removeContent(edgeKey, true) }]
+  }
+  if (nodeKey) {
+   if (!view.nodes.some(node => node.element === nodeKey)) return []
+   const description = nodeRemovalReason(view, nodeKey)
+   return [{ label: 'Remove from this view', description, disabled: !!description || !previewReady, run: () => removeContent(nodeKey, false) }]
+  }
+  return [
+   { label: 'Add existing element', disabled: !previewReady, run: () => setContentPicker('element') },
+   { label: 'Add existing relationship', disabled: !previewReady, run: () => setContentPicker('relationship') },
+  ]
+ }
+ const creation: DiagramCreation | undefined = canAuthor ? {
+  addPart: nativeCreation.addPart,
+  menu: target => {
+   const node = currentScene?.nodes.find(item => item.key === target.nodeKey)
+   const declaration = byId(file.model, node?.declarationId ?? node?.elementId) ?? target.element
+   const viewOnly = !!node?.declarationId || !!node?.annotation || !!declaration?.file && declaration.file !== file.name
+   const native = viewOnly ? declaration && onShowInSource ? [{ label: 'Show in Code', run: () => onShowInSource(declaration) }] : []
+    : nativeCreation.menu(target)
+   return [...contentCommands(target.nodeKey, target.edgeKey), ...native]
+  },
+ } : undefined
  const latestMove = moveHistory[selected]?.undo.at(-1)
  const nextMove = moveHistory[selected]?.redo.at(-1)
  const moveHistoryBusy = saving
@@ -409,8 +473,9 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   setConfig(current => replaceView(current ?? { version: 2, views: [] }, next))
   setSelected(next.id, next.title, true)
  }
- const selectedSource = actionFlow && selectedId && (currentScene?.nodes.some(node => node.elementId === selectedId) ||
-  currentScene?.edges.some(edge => edge.elementId === selectedId)) ? byId(file.model, selectedId) : undefined
+ const sourceNode = currentScene?.nodes.find(node => node.key === picked.at(-1) || node.elementId === selectedId)
+ const selectedSource = byId(file.model, sourceNode?.declarationId ?? sourceNode?.elementId ??
+  currentScene?.edges.find(edge => edge.elementId === selectedId)?.elementId)
  const createView = async () => {
   const owner = file.model.elements.find(e => e.id === scope) ?? scopes[0]
   if (!owner) return
@@ -428,7 +493,11 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   const ids = new Set(nodes.map(n => n.id))
   const next: SharedView = { id: `view-${crypto.randomUUID()}`, title: `${owner.name} | Design`, owner: '.', subject: owner.shortName || owner.qname, width: 800, height: 600, presentation: true, layout: { pattern: 'flow', gap: 54 },
    nodes: nodes.map((n, i) => ({ element: key(n.id), x: 40 + i * 240, y: 80, width: glyphs[n.id]?.width || 224, height: glyphs[n.id]?.height || 160 })),
-   edges: file.model.elements.filter(e => ['connection', 'flow', 'dependency'].includes(e.kind) && ids.has(e.sourceNodeId || e.sourceId || '') && ids.has(e.targetNodeId || e.targetId || '')).map(e => ({ element: key(e.id), from: key(e.sourceNodeId || e.sourceId!), to: key(e.targetNodeId || e.targetId!), points: [], label: [0, 0] })) }
+   edges: file.model.elements.filter(isSavedRelationship).flatMap(e => {
+    const [from, to] = relationshipEnds(e)
+    return from && to && ids.has(from) && ids.has(to)
+     ? [{ element: key(e.id), from: key(from), to: key(to), points: [], label: [0, 0] }] : []
+   }) }
   try { const laidOut = autoLayout(next); setConfig(c => ({ version: 2, views: [...(c?.views ?? []), laidOut] })); setSelected(next.id, next.title, true); setPicked([]) } catch (e) { setError(String(e)) }
  }
  const settingsPanel = !readOnly && view && (settingsHost || inlineSettings) && <SharedSettings view={view} model={file.model}
@@ -436,6 +505,9 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   onClose={settingsHost ? undefined : () => setInlineSettings(false)} onTarget={chooseSettingsTarget} />
  return <section className="shared-views">
   <DiagramToolbar navigation={navigation?.(editorConfig?.views)} historyControls={historyControls} propertiesControl={propertiesControl}
+   contentControl={view && canAuthor && <ActionMenu label="View content" iconOnly trigger={<Boxes size={16} />}>
+    {contentCommands().map(item => <button key={item.label} disabled={item.disabled} onClick={item.run}>{item.label}</button>)}
+   </ActionMenu>}
    onAutoLayout={!readOnly && view ? () => arrange() : undefined}
    autoLayoutDisabled={saving} arrangement={!readOnly && view ? { choice: view.layout ?? {}, disabled: interiorLocked(view.layout),
     onChange: choice => change({ ...view, presentation: true, layout: { ...view.layout, ...choice } }) } : undefined}
@@ -449,12 +521,17 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
     {view && !historyControls && <button disabled={!latestMove || moveHistoryBusy} onClick={() => void replayMove.current('undo')}>Undo last move</button>}
     {view && !historyControls && <button disabled={!nextMove || moveHistoryBusy} onClick={() => void replayMove.current('redo')}>Redo last move</button>}</>}
     {view && <button disabled={!svg || !previewReady} onClick={() => download(themedDiagramSVG(svg, document.documentElement.dataset.theme), selected + '.svg', 'image/svg+xml')}>Download SVG</button>}
-    {actionFlow && onShowInSource && <button disabled={!selectedSource}
+    {view && onShowInSource && <button disabled={!selectedSource}
       onClick={() => selectedSource && onShowInSource(selectedSource)}>Show in Code</button>}
     {view && <button onClick={() => download(JSON.stringify(config, null, 2) + '\n', '.' + file.name.split('/').at(-1)!.replace(/\.sysml$/, '.views.json'), 'application/json')}>Download view definitions</button>}
     {!readOnly && <button disabled={saving} onClick={() => upload.current?.click()}>Import view file</button>}
     {!automatic && view && !savedView && <button disabled={saving} onClick={discardNewView}>Discard new view</button>}
   </DiagramToolbar>
+  {canAuthor && contentPicker === 'element' && <ViewElementPicker file={file}
+   shown={new Set(currentScene?.nodes.flatMap(node => node.elementId ? [node.elementId] : []))}
+   onAdd={placeMember} onClose={() => setContentPicker(undefined)} />}
+  {canAuthor && contentPicker === 'relationship' && currentScene && <ViewRelationshipPicker model={file.model}
+   scene={currentScene} onAdd={placeRelationship} onClose={() => setContentPicker(undefined)} />}
   <input ref={upload} hidden type="file" accept=".json" onChange={async e => { const f = e.target.files?.[0]; if (!f) return; try { const c = JSON.parse(await f.text()) as ViewConfig; if (!Array.isArray(c.views) || !c.views.length) throw new Error('View file must contain selected views.'); setConfig(c); setSelected(c.views[0].id, c.views[0].title); setPicked([]); setTargetOverride(undefined) } catch (err) { setError(String(err)) }; e.target.value = '' }} />
   {automatic && <div className="shared-create">
    <label htmlFor="action-flow-scope">Action scope</label>
@@ -486,6 +563,8 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
     onNodeClick={(event, node) => pick(String(node.data.viewKey), event.shiftKey || event.ctrlKey || event.metaKey)}
     onNodeDoubleClick={(event, node) => {
      if (node.type !== 'sysml' || (event.target as Element).closest('button, .react-flow__handle')) return
+     const declaration = byId(file.model, currentScene.nodes.find(item => item.elementId === node.id)?.declarationId)
+     if (declaration && onShowInSource) { onShowInSource(declaration); return }
      onOpenElementDiagram?.(node.id)
     }}
     onEdgeClick={(_, edge) => selectDiagramElement(edge.id)}

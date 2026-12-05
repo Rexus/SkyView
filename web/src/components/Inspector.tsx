@@ -107,7 +107,7 @@ export default function Inspector({
   const typeDocumentation = byId(model, element.typeId)?.doc
   const constraints = isRequirement ? requirementConstraints(model, element) : []
   const verifications = isRequirement ? verificationCasesFor(model, element) : []
-  const hasEndpoints = ['connection', 'dependency', 'flow', 'message', 'succession', 'first'].includes(element.kind)
+  const hasEndpoints = ['connection', 'dependency', 'flow', 'allocation', 'message', 'succession', 'first'].includes(element.kind) && !element.isDef
   const issues = elementDiagnostics(model, element.id)
   const parent = byId(model, element.parentId)
   const satisfies = useMemo(

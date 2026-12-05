@@ -34,6 +34,7 @@ type View struct {
 	Height       float64          `json:"height"`
 	Nodes        []Node           `json:"nodes"`
 	Edges        []Edge           `json:"edges"`
+	OmittedEdges []Edge           `json:"omittedEdges,omitempty"`
 }
 type Node struct {
 	Detail  bool         `json:"detail,omitempty"`
@@ -138,6 +139,9 @@ func (v View) Validate(m *sysml.Model) error {
 	if !v.validCanvas() {
 		return fmt.Errorf("invalid canvas geometry")
 	}
+	if err := v.validateOmittedEdges(); err != nil {
+		return err
+	}
 	if v.Projection != "" {
 		if v.Projection != ActionFlowProjection || !v.Presentation {
 			return fmt.Errorf("invalid view projection")
@@ -200,7 +204,7 @@ func (v View) Validate(m *sysml.Model) error {
 			return fmt.Errorf("native relationship %s selected more than once", e.QName)
 		}
 		nativeEdges[e.ID] = true
-		if e.Kind != "dependency" {
+		if e.Kind != "dependency" && e.Kind != "allocation" {
 			return fmt.Errorf("edge kind %q not supported by shared-view renderer", e.Kind)
 		}
 		source, target := relationshipEndpoints(e)
@@ -225,7 +229,40 @@ func (v View) Validate(m *sysml.Model) error {
 	return nil
 }
 
+func (v View) validateOmittedEdges() error {
+	if len(v.OmittedEdges) > 500 {
+		return fmt.Errorf("too many omitted relationships")
+	}
+	shown := map[string]bool{}
+	for _, edge := range v.Edges {
+		shown[edge.Element] = true
+	}
+	for _, edge := range v.OmittedEdges {
+		if edge.Element == "" || edge.From == "" || edge.To == "" || shown[edge.Element] ||
+			len(edge.Points) > 40 || !finite(edge.Label[0]) || !finite(edge.Label[1]) || len(edge.Caption) > 200 {
+			return fmt.Errorf("invalid omitted relationship %q", edge.Element)
+		}
+		shown[edge.Element] = true
+		for _, point := range edge.Points {
+			if !finite(point[0]) || !finite(point[1]) {
+				return fmt.Errorf("invalid omitted relationship route %q", edge.Element)
+			}
+		}
+	}
+	return nil
+}
+
 func relationshipEndpoints(e *sysml.Element) (source, target string) {
+	if e.Kind == "allocation" {
+		source, target = e.SourceID, e.TargetID
+		if e.SourceOccurrenceID != "" {
+			source = e.SourceOccurrenceID
+		}
+		if e.TargetOccurrenceID != "" {
+			target = e.TargetOccurrenceID
+		}
+		return source, target
+	}
 	source, target = e.SourceID, e.TargetID
 	if e.SourceNodeID != "" {
 		source = e.SourceNodeID

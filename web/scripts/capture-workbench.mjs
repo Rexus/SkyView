@@ -11,6 +11,7 @@ import { verifyArchitectureJourney } from './architecture-check.mjs'
 import { verifyHelpJourney } from './help-check.mjs'
 import { verifyFirstModelDiagram } from './model-diagram-check.mjs'
 import { verifyActionFlowJourney } from './action-flow-check.mjs'
+import { verifySavedViewPlacement } from './saved-view-placement-check.mjs'
 import { verifyCapturedSource, verifyReloadedSource } from './source-highlight-check.mjs'
 
 const [binary, directory] = process.argv.slice(2)
@@ -110,6 +111,10 @@ try {
     actionFlow.on('pageerror', error => errors.push(error.message))
     await verifyActionFlowJourney(actionFlow, base)
     assert.deepEqual(errors, [], 'expected no browser errors during Action flow checks')
+    const placement = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+    placement.on('pageerror', error => errors.push(error.message))
+    await verifySavedViewPlacement(placement, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during multi-file saved-view checks')
     await mkdir(output, { recursive: true })
     await writeFile(join(output, 'skyview-workbench.jpg'), screenshot)
     await writeFile(join(output, 'provenance.json'), JSON.stringify({

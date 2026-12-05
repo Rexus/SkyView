@@ -17,14 +17,14 @@ export function useSavedDiagram(scene: DiagramScene | null, view: SharedView | u
   const sameScene = lastScene.current === scene
   lastScene.current = scene
   if(!scene || !view) {setNodes([]);setEdges([]);return}
-  const byKey = new Map(scene.nodes.map(n=>[n.key,n])), elements = new Map(model.elements.map(e=>[e.id,e]))
+  const byKey = new Map(scene.nodes.map(n=>[n.key,n])), elements = new Map([...model.elements, ...(model.external ?? [])].map(e=>[e.id,e]))
   const visible = visibleOwner(model, selectedId, new Set(scene.nodes.flatMap(node => node.elementId ? [node.elementId] : [])))
   const locks = draftView ?? view
   const boxes = new Map(boxesOf(locks).map(box => [boxKey(box), box]))
   setNodes(current => {
    const positions = sameScene ? new Map(current.map(node => [node.id, node.position])) : new Map()
    return parentFirst(scene.nodes).map(n => {
-    const parent = byKey.get(n.parent || ''), element = elements.get(n.elementId || '')
+    const parent = byKey.get(n.parent || ''), element = elements.get(n.declarationId || n.elementId || '')
     const box = boxes.get(n.key)
     const inherited = lockedParent(locks, n.key)
     const ownLock = interiorLocked(box?.layout)
@@ -40,7 +40,7 @@ export function useSavedDiagram(scene: DiagramScene | null, view: SharedView | u
    const relationship = elements.get(e.elementId)
    const labelPosition = e.labelPosition ?? route?.label
    return {id:e.elementId,source:sceneNodeId(from),target:sceneNodeId(to),sourceHandle:`${from.elementId}-generic-out`,targetHandle:`${to.elementId}-generic-in`,type:'relationship',zIndex:1000,label:e.label,selected: selectedId === e.elementId,
-    data:{kind:relationship?.kind,points:e.points,editPoints:e.editPoints,unrouted:e.unrouted,labelPosition,elementId:e.elementId,
+    data:{kind:relationship?.kind,points:e.points,editPoints:e.editPoints,unrouted:e.unrouted,labelPosition,elementId:e.elementId,viewKey:e.key,
      labelMoved:route?.labelMoved,labelLeader:e.labelLeader,labelBounds:e.label && labelPosition ? labelBounds(e.label, labelPosition) : undefined,
      movableAttachments: {
       source: !from.ports.some(port => port.id === relationship?.sourceId),

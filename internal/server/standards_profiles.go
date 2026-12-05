@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 
@@ -13,12 +12,9 @@ import (
 
 // This small project file follows ZIP and Git snapshot exports. The server's
 // independently provisioned locks remain the only authority for executable tools.
-const standardsFile = "skyview.standards.json"
+const standardsFile = standards.ProjectPinFile
 
-type standardsPin struct {
-	Release string `json:"release"`
-	Lock    string `json:"lockSHA256"`
-}
+type standardsPin = standards.ProjectPin
 
 type projectStandards struct {
 	standards.Identity
@@ -28,20 +24,7 @@ type projectStandards struct {
 }
 
 func (s *Server) readStandardsPin() (standardsPin, error) {
-	data, err := s.readProjectFile(standardsFile, 4096)
-	if os.IsNotExist(err) {
-		return standardsPin{}, nil
-	}
-	if err != nil {
-		return standardsPin{}, err
-	}
-	var pin standardsPin
-	if len(data) > 4096 || json.Unmarshal(data, &pin) != nil ||
-		(pin.Release == "") != (pin.Lock == "") || len(pin.Release) > 32 ||
-		(pin.Lock != "" && (len(pin.Lock) != 64 || strings.Trim(pin.Lock, "0123456789abcdef") != "")) {
-		return standardsPin{}, fmt.Errorf("Invalid project standards pin")
-	}
-	return pin, nil
+	return standards.ReadProjectPin(s.readProjectFile)
 }
 
 func (s *Server) runnerFor(release string) *standards.Runner {
@@ -119,7 +102,7 @@ func (s *Server) handleSelectStandards(w http.ResponseWriter, r *http.Request) {
 	}
 	next := standardsPin{}
 	if *request.Release != "" {
-		next = standardsPin{runner.Release().Version, runner.LockSHA256()}
+		next = standardsPin{Release: runner.Release().Version, Lock: runner.LockSHA256()}
 	}
 	if pin == next {
 		s.handleStandardsIdentity(w, r)

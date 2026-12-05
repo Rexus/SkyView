@@ -201,6 +201,7 @@ Version 1 supports flat selections. Version 2 adds nested placement and arrangem
 | `id`, `title`, `owner`, `subject` | Stable view identity, display name, owner folder and native subject selector |
 | `nodes[].element`, `edges[].element` | Unique native short name or qualified name; no duplicated semantic elements |
 | `nodes[].parent` | Native container selector or annotation ID; native nesting must agree with model ownership |
+| `omittedEdges` | View-local records of deliberately hidden relationships, including any previous route and label placement |
 | `boundaries[]` | Annotation `id`, `label`, optional `kind` (`tier`, `zone`, `network`, `group`), geometry and parent |
 | `origin`, `width`, `height` | View extent. The optional `origin` coordinate pair defaults to `[0, 0]`. |
 | `nodes[].x`, `nodes[].y` and boundary coordinates | Absolute positions, including nested members. Positions may be negative. |
@@ -213,14 +214,21 @@ Version 1 supports flat selections. Version 2 adds nested placement and arrangem
 | `edges[].from`, `to`, `points`, `label` | Verified native endpoints, orthogonal route, location of the native relationship label |
 | `edges[].labelMoved` | Keeps an explicitly moved label at its offset from the route midpoint and draws its leader in the canvas and SVG |
 
+The view-content picker writes file-qualified identities when selecting across a project.
+For example, `file:model%2FSubsystem.sysml#Subsystem::box` identifies the declaration in
+`model/Subsystem.sysml`. The picker records the usage path for an inherited occurrence, so
+two occurrences can share a declaration and still appear as separate boxes. Saved allocation
+edges bind to those exact endpoints.
+
 For example, a boundary with `"layout": {"pattern": "grid", "columns": 2, "locked": false}` arranges
 its immediate members in two columns. Nested members use their own settings. `locked: true` makes
 the group's current internal geometry authoritative until unlocked. `positionLocked: true` pins a
 box relative to its parent and freezes its interior. A pattern change takes effect when you arrange the view.
 
 A model can define up to 100 views. Each view can contain up to 200 native nodes, 100 annotations
-and 500 edges. Canvas coordinates must be finite. Supported native nodes are parts, packages and items; supported edges
-are binary dependencies, connections and projected flows. Endpoints must match the source model.
+and 500 edges. Canvas coordinates must be finite. Saved presentation views support parts, packages,
+items and requirements, with binary dependencies, connections, projected flows and allocations.
+Endpoints must match the source model.
 Port paths resolve to selected top-level usages; independent port symbols are not rendered here.
 Use-case/actor, action, sequence and verification notation remain outside this renderer's coverage.
 
@@ -264,4 +272,4 @@ belong to their owning project.
 ## References
 
 1. OMG, [SysML 2.0 Language Specification](https://www.omg.org/spec/SysML/2.0/Language/PDF),
-   §7.26.1 (views and renderings), §9.2.19.2.5 (`GraphicalRendering`).
+   §7.15 (allocations), §7.26.1 (views and renderings), §9.2.19.2.5 (`GraphicalRendering`).

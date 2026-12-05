@@ -9,6 +9,7 @@ import {
 import { layoutArrangement, type LayoutChoice } from '../flowLayout'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
 import { visibleOwner } from '../sourceNavigation'
+import { isSavedRelationship, relationshipEnds, relationshipName } from '../viewSelection'
 import { routeModelEdges } from '../modelDiagramRouting'
 import { routeMidpoint } from '../relationshipLabels'
 import { attachmentSide, clearConnector, samePoint, type RouteEdits } from '../connectorRoutes'
@@ -86,7 +87,7 @@ const LAYOUT_VERSION = 3
 const compactArrangement: LayoutChoice = { pattern: 'flow' }
 
 function isDiagramNode(el: SysmlElement): boolean {
-  return !['port', 'attribute', 'connection', 'flow', 'satisfy', 'dependency', 'message', 'succession', 'first', 'verify', 'constraint', 'entry', 'root'].includes(el.kind)
+  return !isSavedRelationship(el) && !['port', 'attribute', 'connection', 'flow', 'satisfy', 'dependency', 'message', 'succession', 'first', 'verify', 'constraint', 'entry', 'root'].includes(el.kind)
 }
 
 function defaultModelScope(model: SysmlModel): string {
@@ -152,8 +153,12 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
     for (const child of childrenOf(model, scope.id)) {
       if (isDiagramNode(child)) nodeEls.push(child)
     }
-    for (const child of childrenOf(model, scope.id)) {
-      if (['connection', 'flow', 'dependency'].includes(child.kind)) edgeEls.push(child)
+    edgeEls.push(...childrenOf(model, scope.id).filter(isSavedRelationship))
+    for (const allocation of edgeEls.filter(edge => edge.kind === 'allocation')) {
+      for (const id of relationshipEnds(allocation)) {
+        const endpoint = id && (model.occurrences?.[id] ?? byId(model, id))
+        if (endpoint && isDiagramNode(endpoint) && !nodeEls.some(node => node.id === id)) nodeEls.push(endpoint)
+      }
     }
   } else {
     if (showScope) nodeEls.push(scope)
@@ -182,8 +187,7 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
 
   if (mode === 'interconnection') {
     for (const conn of edgeEls) {
-      const source = conn.sourceNodeId || conn.sourceId
-      const target = conn.targetNodeId || conn.targetId
+      const [source, target] = relationshipEnds(conn)
       if (!source || !target || !nodeIds.has(source) || !nodeIds.has(target)) continue
       const sourcePort = byId(model, conn.sourceId)
       const targetPort = byId(model, conn.targetId)
@@ -193,8 +197,7 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
       const targetMatch = targetPort
         ? portsByNode.get(target)?.find((p) => p.id === targetPort.id)
         : undefined
-      const name = conn.kind === 'connection' && conn.spans.name.start === conn.spans.name.end
-        ? conn.shortName : conn.name
+      const name = relationshipName(conn)
       const label = [name, !sourceMatch && sourcePort?.kind === 'port' && conn.source,
         !targetMatch && targetPort?.kind === 'port' && conn.target].filter(Boolean).join(' · ')
       edges.push({
@@ -297,7 +300,7 @@ export default function DiagramView({
   const defaultProjection = useMemo(() => {
     if (!scope) return 'containment'
     const children = childrenOf(model, scope.id)
-    return children.some(item => ['connection', 'flow', 'dependency'].includes(item.kind) ||
+    return children.some(item => isSavedRelationship(item) ||
       (scope.kind === 'package' && isDiagramNode(item))) ? 'interconnection' : 'containment'
   }, [model, scope])
   const mode = projection?.scope === scopeId ? projection.mode : rememberedProjection ?? defaultProjection
@@ -811,10 +814,10 @@ export default function DiagramView({
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onClearSelection={() => onSelect(null)}
-              onNodeClick={(_, node) => onSelect(node.type === 'sysml' ? node.id : null)}
+              onNodeClick={(_, node) => onSelect(node.type === 'sysml' && !model.occurrences?.[node.id] ? node.id : null)}
               onNodeDoubleClick={(event, node) => {
                 if (node.type !== 'sysml' || (event.target as Element).closest('button, .react-flow__handle')) return
-                onOpenElementDiagram?.(node.id)
+                onOpenElementDiagram?.(model.occurrences?.[node.id]?.declarationId ?? node.id)
               }}
               onEdgeClick={(_, edge) => {
                 const data = edge.data as EdgeData | undefined

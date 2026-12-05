@@ -1,0 +1,81 @@
+import type { DiagramScene } from './diagramScene.ts'
+import { attachmentSide } from './connectorRoutes.ts'
+import { canPlaceElement } from './elementDrag.ts'
+import { canEditSavedConnector, routeEdges } from './savedDiagramRouting.ts'
+import { boxKey, boxesOf, interiorLocked, lockedParent, type SharedView, type ViewEdge } from './sharedViews.ts'
+import type { SysmlElement, SysmlModel } from './types.ts'
+import { byId } from './utils.ts'
+import { addViewMember, declarationMember, relationshipEnds } from './viewSelection.ts'
+
+export function nodeRemovalReason(view: SharedView, key: string) {
+ const node = view.nodes.find(item => item.element === key)
+ if (!node) return 'Choose a model element.'
+ if (interiorLocked(node.layout) || lockedParent(view, key)) return 'Unlock the element and its group first.'
+ if (boxesOf(view).some(box => box.parent === key)) return 'Move or remove the contained boxes first.'
+}
+
+function omit(next: SharedView, edges: ViewEdge[]) {
+ if (!edges.length) return
+ const keys = new Set(edges.map(edge => edge.element))
+ next.edges = next.edges.filter(edge => !keys.has(edge.element))
+ next.omittedEdges = [...(next.omittedEdges ?? []).filter(edge => !keys.has(edge.element)), ...edges]
+}
+
+export function removeViewElement(view: SharedView, key: string) {
+ const reason = nodeRemovalReason(view, key)
+ if (reason) throw new Error(reason)
+ const next = structuredClone(view)
+ next.presentation = true
+ next.nodes = next.nodes.filter(node => boxKey(node) !== key)
+ omit(next, next.edges.filter(edge => edge.from === key || edge.to === key))
+ return next
+}
+
+export function omitViewRelationship(view: SharedView, key: string) {
+ const next = structuredClone(view)
+ const edge = next.edges.find(item => item.element === key)
+ if (!edge || !canEditSavedConnector(next, edge.from, edge.to)) throw new Error('Unlock the group before hiding its connector.')
+ next.presentation = true
+ omit(next, [edge])
+ return next
+}
+
+export function relationshipMembers(model: SysmlModel, relation: SysmlElement) {
+ return relationshipEnds(relation).map(id => {
+  const occurrence = id && model.occurrences?.[id]
+  if (occurrence) return { ...declarationMember(occurrence), key: occurrence.id }
+  const element = byId(model, id)
+  return element && canPlaceElement(element) ? declarationMember(element) : undefined
+ })
+}
+
+export function includeViewRelationship(view: SharedView, scene: DiagramScene, model: SysmlModel, relation: SysmlElement) {
+ if (scene.edges.some(edge => edge.elementId === relation.id)) return view
+ const [source, target] = relationshipMembers(model, relation)
+ if (!source || !target) throw new Error('The native relationship has missing or unsupported endpoints.')
+ const keys = new Map(scene.nodes.map(node => [node.elementId, node.key]))
+ let next: SharedView = { ...view, presentation: true }
+ for (const member of [source, target]) {
+  if (keys.has(member.id)) continue
+  next = addViewMember(next, member.key)
+  keys.set(member.id, member.key)
+ }
+ next = structuredClone(next)
+ const from = keys.get(source.id)!, to = keys.get(target.id)!
+ if (!canEditSavedConnector(next, from, to)) throw new Error('Unlock the group before including its connector.')
+ const key = scene.omitted && Object.hasOwn(scene.omitted, relation.id) ? scene.omitted[relation.id] : declarationMember(relation).key
+ const remembered = next.omittedEdges?.find(edge => edge.element === key)
+ const edge: ViewEdge = remembered ? { ...remembered, from, to } : { element: key, from, to, points: [], label: [0, 0] }
+ if (edge.points.length && (!attachmentSide(edge.points[0], next.nodes.find(node => node.element === from)!) ||
+  !attachmentSide(edge.points.at(-1)!, next.nodes.find(node => node.element === to)!))) {
+  edge.points = []
+  delete edge.routeMoved
+ }
+ next.edges.push(edge)
+ if (next.omittedEdges) {
+  next.omittedEdges = next.omittedEdges.filter(item => item.element !== key)
+  if (!next.omittedEdges.length) delete next.omittedEdges
+ }
+ routeEdges(next, { ...next, nodes: view.nodes })
+ return next
+}

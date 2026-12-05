@@ -99,13 +99,19 @@ ownership and current rendering limits.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/files/{name}/diagram/nodes` | Native compartment glyphs keyed by model ID; source `If-Match` required |
+| GET | `/api/files/{name}/view-members?parent={selector}` | List selectable effective members of a declaration or occurrence using the current source `If-Match` |
 | POST | `/api/files/{name}/views/preview?view={view}&format=scene` | Validated native nodes, annotation frames, edges and canonical SVG for the same draft |
 | GET | `/api/files/{name}/views` | Download the exact shared-view sidecar |
 | PUT | `/api/files/{name}/views` | Validate and publish selections; `If-Match` must contain the source `revision` |
 | POST | `/api/files/{name}/views/preview?view={view}` | Validate/render a complete draft config without saving; source `If-Match` required |
 | GET | `/api/files/{name}/views/{view}` | Render the selected view as SVG, identical to the CLI |
 
-Scene nodes carry native `elementId` (absent for annotation frames), a view key, parent key,
+The member list supplies a saved-view `key`, an occurrence or declaration `id`, a display name,
+kind and the owning file. Contextual occurrences also carry `declarationId` for opening their
+native source. An ambiguous or missing parent returns 422. A source revision mismatch returns 409.
+
+Scene nodes carry their `elementId` for selection, `declarationId` for contextual occurrences,
+a view key, parent key,
 absolute geometry, native port handles and the canonical per-node SVG glyph. Edges retain native
 relationship identity/direction and their canonical drawing. `scene.svg` is the exact full export for
 that validated view. The browser attaches these objects to its common interactive canvas; it never

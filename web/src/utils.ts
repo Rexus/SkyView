@@ -308,7 +308,7 @@ export function elementDiagnostics(model: SysmlModel, elementId: string) {
 }
 
 export function isRelationship(el: SysmlElement): boolean {
-  return ['connection', 'dependency', 'satisfy', 'verify', 'message', 'succession', 'first'].includes(el.kind)
+  return (el.kind === 'allocation' && !el.isDef) || ['connection', 'dependency', 'satisfy', 'verify', 'message', 'succession', 'first'].includes(el.kind)
 }
 
 // Keep UI affordances aligned with the source editor's supported operations.

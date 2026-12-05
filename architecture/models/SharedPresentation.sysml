@@ -15,7 +15,10 @@ package SharedPresentation {
         attribute actionSourceNavigationResolves : Boolean;
     }
     part def ViewEditor {
-        doc /* Select native parts/items and relationships. Add annotation boundaries; drag groups,
+        doc /* Select native parts/items and relationships across files in the project. Inherited
+            occurrences retain their usage context and navigate to their owning declaration.
+            Remove a selection or omit a relationship in one view without modifying the model.
+            Add annotation boundaries; drag groups,
             choose per-container Flow, Horizontal, Vertical or Grid; pin boxes relative to their
             containing layout, lock interiors; preview and save. Auto layout arranges unlocked
             interiors around pinned siblings before arranging enclosing groups. Independent
@@ -27,8 +30,10 @@ package SharedPresentation {
             Model and view revision checks reject stale saves. Project bundles retain this file. */
     }
     part def Renderer {
-        doc /* One renderer serves browser previews, saved views and offline SVG exports.
-            Model references are resolved and checked; annotation frames do not create parts.
+        doc /* One renderer serves browser previews, saved views and offline SVG exports
+            from the same project snapshot. Native allocations retain their typed relationship
+            and contextual endpoints. Model references are resolved and checked.
+            Annotation frames do not create parts.
             Automatic and saved layouts use the same canvas and project language colours.
             Saved layouts define selected elements, placement and grouping. Colours belong to the project. */
     }

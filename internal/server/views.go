@@ -5,19 +5,19 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path"
-	"strings"
 	"time"
 
 	"github.com/Rexus/SkyView/internal/views"
 )
 
 func sharedViewFileName(name string) string {
-	return path.Join(path.Dir(name), "."+legacyViewFileName(path.Base(name)))
+	preferred, _ := views.SidecarNames(name)
+	return preferred
 }
 
 func legacyViewFileName(name string) string {
-	return strings.TrimSuffix(name, ".sysml") + ".views.json"
+	_, legacy := views.SidecarNames(name)
+	return legacy
 }
 
 func (s *Server) viewsPath(name string) (string, error) {

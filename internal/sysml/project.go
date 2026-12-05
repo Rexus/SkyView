@@ -29,7 +29,7 @@ func ParseProject(file, source string, files map[string]string) *Model {
 		documents[name] = parseSyntax(content, ids)
 	}
 	active := documents[file]
-	if active == nil || len(documents) == 1 {
+	if active == nil {
 		return Parse(source)
 	}
 	rootMembers := map[string][]*Element{}
@@ -73,6 +73,12 @@ func ParseProject(file, source string, files map[string]string) *Model {
 		elements["root"] = p.model.Elements[0]
 		p.semantic()
 		if name != file {
+			if len(p.model.Occurrences) > 0 {
+				if active.model.Occurrences == nil {
+					active.model.Occurrences = map[string]*Element{}
+				}
+				maps.Copy(active.model.Occurrences, p.model.Occurrences)
+			}
 			for _, ref := range p.model.References {
 				for target := elements[ref.ElementID]; target != nil && target.File == file; target = elements[target.ParentID] {
 					active.model.siblingReferences[target.ID] = true
