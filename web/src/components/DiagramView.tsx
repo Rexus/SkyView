@@ -9,6 +9,7 @@ import {
 import { layoutArrangement, type LayoutChoice } from '../flowLayout'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
 import { visibleOwner } from '../sourceNavigation'
+import { isSavedRelationship, relationshipEnds, relationshipName } from '../viewSelection'
 import { routeModelEdges } from '../modelDiagramRouting'
 import { routeMidpoint } from '../relationshipLabels'
 import { attachmentSide, clearConnector, samePoint, type RouteEdits } from '../connectorRoutes'
@@ -30,7 +31,6 @@ import {
   byId,
   childrenOf,
   cx,
-  defaultScope,
   diagnosticsFor,
   displayName,
   diagramScopes,
@@ -87,7 +87,16 @@ const LAYOUT_VERSION = 3
 const compactArrangement: LayoutChoice = { pattern: 'flow' }
 
 function isDiagramNode(el: SysmlElement): boolean {
-  return !['port', 'attribute', 'connection', 'flow', 'satisfy', 'dependency', 'message', 'succession', 'first', 'verify', 'constraint', 'entry', 'root'].includes(el.kind)
+  return !isSavedRelationship(el) && !['port', 'attribute', 'connection', 'flow', 'satisfy', 'dependency', 'message', 'succession', 'first', 'verify', 'constraint', 'entry', 'root'].includes(el.kind)
+}
+
+function defaultModelScope(model: SysmlModel): string {
+  const topLevel = childrenOf(model, model.rootId).filter(isDiagramNode)
+  const [only] = topLevel
+  if (topLevel.length === 1 && only.kind === 'package' && childrenOf(model, only.id).some(isDiagramNode)) {
+    return only.id
+  }
+  return model.rootId
 }
 
 function estimateHeight(
@@ -144,8 +153,12 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
     for (const child of childrenOf(model, scope.id)) {
       if (isDiagramNode(child)) nodeEls.push(child)
     }
-    for (const child of childrenOf(model, scope.id)) {
-      if (['connection', 'flow', 'dependency'].includes(child.kind)) edgeEls.push(child)
+    edgeEls.push(...childrenOf(model, scope.id).filter(isSavedRelationship))
+    for (const allocation of edgeEls.filter(edge => edge.kind === 'allocation')) {
+      for (const id of relationshipEnds(allocation)) {
+        const endpoint = id && (model.occurrences?.[id] ?? byId(model, id))
+        if (endpoint && isDiagramNode(endpoint) && !nodeEls.some(node => node.id === id)) nodeEls.push(endpoint)
+      }
     }
   } else {
     if (showScope) nodeEls.push(scope)
@@ -174,8 +187,7 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
 
   if (mode === 'interconnection') {
     for (const conn of edgeEls) {
-      const source = conn.sourceNodeId || conn.sourceId
-      const target = conn.targetNodeId || conn.targetId
+      const [source, target] = relationshipEnds(conn)
       if (!source || !target || !nodeIds.has(source) || !nodeIds.has(target)) continue
       const sourcePort = byId(model, conn.sourceId)
       const targetPort = byId(model, conn.targetId)
@@ -185,8 +197,7 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
       const targetMatch = targetPort
         ? portsByNode.get(target)?.find((p) => p.id === targetPort.id)
         : undefined
-      const name = conn.kind === 'connection' && conn.spans.name.start === conn.spans.name.end
-        ? conn.shortName : conn.name
+      const name = relationshipName(conn)
       const label = [name, !sourceMatch && sourcePort?.kind === 'port' && conn.source,
         !targetMatch && targetPort?.kind === 'port' && conn.target].filter(Boolean).join(' · ')
       edges.push({
@@ -254,21 +265,23 @@ export default function DiagramView({
     }, palettePreview ? 100 : 0)
     return () => { clearTimeout(timer); stop.abort() }
   }, [file.name, file.revision, paletteRevision, palettePreview])
-  const [projection, setMode] = useState<DiagramMode>()
+  const [projection, setProjection] = useState<{ scope: string; mode: DiagramMode }>()
   const [arrangementDraft, setArrangementDraft] = useState<{ scope: string; choice: LayoutChoice }>()
   const [selectedScope, setSelectedScope] = useState<string>()
   const rememberedScope = useMemo(() => {
     try { return scopeStorageKey ? localStorage.getItem(scopeStorageKey) : null }
     catch { return null }
   }, [scopeStorageKey])
-  const preferredScope = useMemo(() => defaultScope(model, 'interconnection'), [model])
+  const preferredScope = useMemo(() => defaultModelScope(model), [model])
   const scopes = useMemo(() => {
     const choices = diagramScopes(model)
+    const root = byId(model, model.rootId)
+    if (root) choices.unshift(root)
     const preferred = byId(model, preferredScope)
-    if (preferred && !choices.some(item => item.id === preferred.id)) choices.unshift(preferred)
+    if (preferred && !choices.some(item => item.id === preferred.id)) choices.push(preferred)
     for (const id of [requestedScope?.element, rememberedScope ?? undefined]) {
       const element = byId(model, id)
-      if (element && (element.kind === 'part' || element.kind === 'root') &&
+      if (element && (element.kind === 'part' || element.kind === 'package') &&
         !choices.some(item => item.id === element.id)) choices.push(element)
     }
     return choices
@@ -277,17 +290,31 @@ export default function DiagramView({
     id => scopes.some(item => item.id === id),
   ) ?? preferredScope
   const scope = useMemo(() => byId(model, scopeId), [model, scopeId])
-  const mode = projection ?? (model.elements.some(item => item.parentId === scopeId &&
-    ['connection', 'flow', 'dependency'].includes(item.kind)) ? 'interconnection' : 'containment')
-  const chooseScope = (id: string) => {
-    setSelectedScope(id)
-    setMode(mode)
-  }
+  const projectionKey = scopeStorageKey && `${scopeStorageKey}:projection:${scopeId}`
+  const rememberedProjection = useMemo(() => {
+    try {
+      const saved = projectionKey && localStorage.getItem(projectionKey)
+      return saved === 'interconnection' || saved === 'containment' ? saved : undefined
+    } catch { return undefined }
+  }, [projectionKey])
+  const defaultProjection = useMemo(() => {
+    if (!scope) return 'containment'
+    const children = childrenOf(model, scope.id)
+    return children.some(item => isSavedRelationship(item) ||
+      (scope.kind === 'package' && isDiagramNode(item))) ? 'interconnection' : 'containment'
+  }, [model, scope])
+  const mode = projection?.scope === scopeId ? projection.mode : rememberedProjection ?? defaultProjection
+  const setMode = (mode: DiagramMode) => setProjection({ scope: scopeId, mode })
   useEffect(() => {
-    if (!scopeStorageKey || !scopeId) return
+    if (!scopeStorageKey || !scopeId || (scopeId !== selectedScope && scopeId !== requestedScope?.element)) return
     try { localStorage.setItem(scopeStorageKey, scopeId) }
     catch { /* Browsing remains available when storage is blocked. */ }
-  }, [scopeStorageKey, scopeId])
+  }, [scopeStorageKey, scopeId, selectedScope, requestedScope])
+  useEffect(() => {
+    if (!projectionKey || projection?.scope !== scopeId) return
+    try { localStorage.setItem(projectionKey, projection.mode) }
+    catch { /* Projection still works when storage is blocked. */ }
+  }, [projectionKey, scopeId, projection])
   const [layout, setLayout] = useState<LayoutFile>({})
   const [layoutLoaded, setLayoutLoaded] = useState(false)
   const [fitRevision, setFitRevision] = useState(0)
@@ -693,7 +720,10 @@ export default function DiagramView({
       onPlacementHistoryChange(file.name, JSON.stringify([file.name, owner.id, mode]), current => ({ ...current, positions: placed }))
       persistLayout(placed, owner.id)
     }
-    if (owner.id !== scope?.id) chooseScope(owner.id)
+    if (owner.id !== scope?.id) {
+      setSelectedScope(owner.id)
+      setProjection({ scope: owner.id, mode })
+    }
     onSelect(id)
   }
 
@@ -714,7 +744,8 @@ export default function DiagramView({
         onPlacementHistoryChange(file.name, scopeKey, current => ({ ...current, positions: placed, redo: [] }))
         persistLayout(placed)
       } else if (declaration.parent !== scopeId) {
-        chooseScope(declaration.parent)
+        setSelectedScope(declaration.parent)
+        setProjection({ scope: declaration.parent, mode })
       }
       return undefined
     })
@@ -747,7 +778,7 @@ export default function DiagramView({
         arrangement={readOnly ? undefined : { choice: arrangement, onChange: choice => setArrangementDraft({ scope: scopeId, choice }) }}
         autoLayoutDisabled={!layoutLoaded} scopeControls={<>
         <select className="select input-sm diagram-scope" aria-label="Model scope" value={scopeId} title={scope.qname}
-          onChange={e => chooseScope(e.target.value)}>
+          onChange={e => setSelectedScope(e.target.value)}>
           {scopes.map(item => <option key={item.id} value={item.id}>{item.kind === 'root' ? 'Entire model' : item.qname}</option>)}
         </select>
         <select className="select input-sm diagram-projection" aria-label="Diagram projection" value={mode}
@@ -783,10 +814,10 @@ export default function DiagramView({
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onClearSelection={() => onSelect(null)}
-              onNodeClick={(_, node) => onSelect(node.type === 'sysml' ? node.id : null)}
+              onNodeClick={(_, node) => onSelect(node.type === 'sysml' && !model.occurrences?.[node.id] ? node.id : null)}
               onNodeDoubleClick={(event, node) => {
                 if (node.type !== 'sysml' || (event.target as Element).closest('button, .react-flow__handle')) return
-                onOpenElementDiagram?.(node.id)
+                onOpenElementDiagram?.(model.occurrences?.[node.id]?.declarationId ?? node.id)
               }}
               onEdgeClick={(_, edge) => {
                 const data = edge.data as EdgeData | undefined

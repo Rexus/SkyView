@@ -62,10 +62,10 @@ export default function RelationshipEdge(props: EdgeProps) {
   return (
     <g className="diagram-relationship" data-selected={props.selected || undefined} data-kind={geometry.kind} style={markers}>
       <defs>
-        {geometry.kind === 'flow' && <marker id={`${marker}-flow`} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        {(geometry.kind === 'flow' || geometry.kind === 'succession') && <marker id={`${marker}-flow`} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
           <path className="relationship-arrow" d="M0 0 L8 4 L0 8 Z" />
         </marker>}
-        {geometry.kind === 'dependency' && <marker id={`${marker}-dependency`} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        {(geometry.kind === 'dependency' || geometry.kind === 'allocation') && <marker id={`${marker}-dependency`} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
           <path className="relationship-open-arrow" d="M1 1 L7 4 L1 7" />
         </marker>}
         {geometry.kind === 'containment' && <marker id={`${marker}-ownership`} markerWidth="9" markerHeight="9" refX="1" refY="4.5" orient="auto">

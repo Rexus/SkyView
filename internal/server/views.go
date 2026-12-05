@@ -5,19 +5,19 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path"
-	"strings"
 	"time"
 
 	"github.com/Rexus/SkyView/internal/views"
 )
 
 func sharedViewFileName(name string) string {
-	return path.Join(path.Dir(name), "."+legacyViewFileName(path.Base(name)))
+	preferred, _ := views.SidecarNames(name)
+	return preferred
 }
 
 func legacyViewFileName(name string) string {
-	return strings.TrimSuffix(name, ".sysml") + ".views.json"
+	_, legacy := views.SidecarNames(name)
+	return legacy
 }
 
 func (s *Server) viewsPath(name string) (string, error) {
@@ -51,6 +51,28 @@ func (s *Server) handleViews(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(b)
 }
+func (s *Server) handleActionFlow(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name := r.PathValue("name")
+	source, err := s.readFile(name)
+	if err != nil {
+		writeError(w, 404, "model file not found", nil)
+		return
+	}
+	if r.Header.Get("If-Match") != revisionOf(source) {
+		writeError(w, 409, "model changed; reload before opening Action flow", nil)
+		return
+	}
+	view, err := views.NewActionFlow(s.projectModel(name, source), r.URL.Query().Get("scope"))
+	if err != nil {
+		writeError(w, 422, err.Error(), nil)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, 200, view)
+}
+
 func (s *Server) handlePutViews(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	b, err := io.ReadAll(io.LimitReader(r.Body, maxLayoutSize+1))

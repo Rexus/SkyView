@@ -173,15 +173,16 @@ Diagnostics include unresolved references, malformed supported expressions and d
 
 Known boundaries include:
 
-- In the rendering parser, imports resolve within the parsed source, including combined model bundles. External files and
-  standard libraries are not loaded automatically for rendering. Native checking loads the pinned official
+- The workbench resolves supported references across a project's SysML files. Offline rendering uses
+  the supplied source file, including combined model bundles. Native checking loads the pinned official
   libraries and all project sources separately. The renderer recognizes a finite subset of library names:
   scalar types and selected SI mechanical quantities. The exact catalogue is in
   [quantities.go](internal/sysml/quantities.go); unit conversion and dimensional analysis are not implemented.
 - Some constructs, including native `view`, `rendering`, `concern`, `alias` and `metadata`, remain
   unprojected; their source is preserved and the projection gaps are reported.
-- Sequence, activity and state diagrams, constraint evaluation and verification execution are not
-  implemented. The grid and inspector expose the supported behavior relationships and expressions.
+- [Linear Action flow](docs/shared-presentation.md#linear-action-flow) supports saved layouts and SVG
+  for explicitly modeled sequences. Sequence and state views, advanced activity constructs,
+  constraint evaluation, and verification execution remain open. The grid and inspector expose supported expressions.
 - Successful parsing or display does not establish full language validity or semantic correctness.
 - Satisfaction links express model relationships; their presence does not establish that a
   requirement has passed verification.

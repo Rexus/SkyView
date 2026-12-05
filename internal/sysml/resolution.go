@@ -4,6 +4,7 @@ import "strings"
 
 type scopedImport struct {
 	parent, path string
+	tokens       []Token
 	wildcard     bool
 }
 
@@ -12,79 +13,189 @@ func (p *parser) recordImport(parent string, toks []Token) {
 	for i < len(toks) && toks[i].Text != "import" {
 		i++
 	}
+	if i == len(toks) {
+		return
+	}
+	toks = toks[i+1:]
 	var b strings.Builder
-	for i++; i < len(toks); i++ {
-		b.WriteString(toks[i].Text)
+	for _, t := range toks {
+		b.WriteString(t.Text)
 	}
 	path := b.String()
-	wildcard := strings.HasSuffix(path, "::*")
+	wildcard := len(toks) > 2 && toks[len(toks)-1].Kind == TokPunct && toks[len(toks)-1].Text == "*" &&
+		toks[len(toks)-2].Text == "::"
 	if wildcard {
 		path = strings.TrimSuffix(path, "::*")
+		toks = toks[:len(toks)-2]
 	}
-	p.imports = append(p.imports, scopedImport{parent, path, wildcard})
+	p.imports = append(p.imports, scopedImport{parent, path, toks, wildcard})
 }
 
-// Resolve in lexical scope, then explicitly imported namespaces. Never guess
-// from a matching suffix elsewhere in the model: it can link unrelated systems.
-func (p *parser) resolveRef(scope *Element, path string) *Element {
-	if path == "" {
-		return nil
-	}
-	for owner := scope; owner != nil; owner = p.model.ByID[owner.ParentID] {
-		if e := p.uniqueQName(qnameOf(owner, path)); e != nil {
-			return e
-		}
-		var found *Element
-		for _, imp := range p.imports {
-			if imp.parent != owner.ID {
-				continue
-			}
-			candidate := ""
-			if imp.wildcard {
-				candidate = imp.path + "::" + path
-			} else if tailName(imp.path) == strings.Split(path, "::")[0] {
-				candidate = strings.TrimSuffix(imp.path, tailName(imp.path)) + path
-			}
-			if candidate == "" {
-				continue
-			}
-			// Import paths may themselves be relative to their lexical owner.
-			for base := owner; base != nil; base = p.model.ByID[base.ParentID] {
-				if e := p.uniqueQName(qnameOf(base, candidate)); e != nil {
-					if found != nil && found.ID != e.ID {
-						return nil
-					}
-					found = e
-					break
-				}
-			}
-		}
-		if found != nil {
-			return found
-		}
-	}
-	return nil
+type memberMatch struct {
+	element   *Element
+	ambiguous bool
 }
 
-func tailName(path string) string {
-	parts := strings.Split(path, "::")
-	return parts[len(parts)-1]
+func (m memberMatch) found() bool {
+	return m.element != nil || m.ambiguous
 }
 
-func (p *parser) uniqueQName(path string) *Element {
-	if p.names != nil && path != "" {
-		return p.names[path]
+func (m memberMatch) merge(next memberMatch) memberMatch {
+	if m.ambiguous || next.ambiguous || m.element != nil && next.element != nil && m.element != next.element {
+		return memberMatch{ambiguous: true}
 	}
-	var found *Element
-	for _, e := range p.model.Elements {
-		if e.QName == path {
-			if found != nil {
-				return nil
+	if next.element != nil {
+		return next
+	}
+	return m
+}
+
+func (p *parser) directMember(owner *Element, name string, omit *Element) memberMatch {
+	if owner.Kind == "root" && p.rootMembers != nil {
+		var found memberMatch
+		for _, child := range p.rootMembers[name] {
+			if child != omit {
+				found = found.merge(memberMatch{element: child})
 			}
-			found = e
+		}
+		return found
+	}
+	var found memberMatch
+	for _, id := range owner.Children {
+		child := p.model.ByID[id]
+		if child == nil || child == omit {
+			continue
+		}
+		if child.Name == name || child.Name == "" && child.Redefines != "" && p.redefinedName(child) == name {
+			found = found.merge(memberMatch{element: child})
 		}
 	}
 	return found
+}
+
+func (p *parser) redefinedName(e *Element) string {
+	seen := map[*Element]bool{}
+	for e != nil && !seen[e] {
+		if e.Name != "" {
+			return e.Name
+		}
+		seen[e] = true
+		p.linkElementTypes(e)
+		e = p.model.ByID[e.RedefinedID]
+	}
+	return ""
+}
+
+func (p *parser) member(owner *Element, name string, omit *Element, visited map[*Element]bool) memberMatch {
+	if owner == nil || visited[owner] {
+		return memberMatch{}
+	}
+	visited[owner] = true
+	if direct := p.directMember(owner, name, omit); direct.found() {
+		return direct
+	}
+	p.linkElementTypes(owner)
+	var found memberMatch
+	for _, id := range []string{owner.TypeID, owner.SpecializesID, owner.RedefinedID} {
+		if id != "" {
+			found = found.merge(p.member(p.model.ByID[id], name, omit, visited))
+			if found.ambiguous {
+				break
+			}
+		}
+	}
+	return found
+}
+
+func (p *parser) lexicalMember(owner *Element, name string, omit *Element, followImports bool) memberMatch {
+	for ; owner != nil; owner = p.model.ByID[owner.ParentID] {
+		if owner.Kind == "root" {
+			owner = p.model.Elements[0]
+		}
+		if match := p.member(owner, name, omit, map[*Element]bool{}); match.found() {
+			return match
+		}
+		if !followImports {
+			continue
+		}
+		var found memberMatch
+		for _, imp := range p.imports {
+			if imp.parent != owner.ID || len(imp.tokens) == 0 ||
+				!imp.wildcard && imp.tokens[len(imp.tokens)-1].Text != name {
+				continue
+			}
+			// Import names are scoped where they are declared. Avoid recursively
+			// reapplying imports while resolving the namespace named by an import.
+			imported := p.resolvePath(owner, imp.tokens, true, omit, false)
+			if imported.ambiguous {
+				return memberMatch{ambiguous: true}
+			}
+			if imported.element == nil {
+				continue
+			}
+			match := memberMatch{element: imported.element}
+			if imp.wildcard {
+				match = p.member(imported.element, name, omit, map[*Element]bool{})
+			}
+			found = found.merge(match)
+		}
+		if found.found() {
+			return found
+		}
+	}
+	return memberMatch{}
+}
+
+type pathMatch struct {
+	memberMatch
+	anchor  *Element
+	context *Element
+	bound   bool
+}
+
+// The first segment establishes the lexical binding. Subsequent segments can
+// traverse that member's declarations and bases only, even when lookup fails.
+func (p *parser) resolvePath(scope *Element, tokens []Token, qualifiedOnly bool, omit *Element, followImports bool) pathMatch {
+	if len(tokens) == 0 || len(tokens)%2 == 0 || tokens[0].Kind != TokIdent {
+		return pathMatch{}
+	}
+	for i := 1; i < len(tokens); i += 2 {
+		sep := tokens[i]
+		if sep.Kind != TokPunct || sep.Text != "::" && (qualifiedOnly || sep.Text != ".") || tokens[i+1].Kind != TokIdent {
+			return pathMatch{}
+		}
+	}
+	result := pathMatch{memberMatch: p.lexicalMember(scope, tokens[0].Text, omit, followImports)}
+	result.bound = result.found()
+	var dotted bool
+	for i := 1; i < len(tokens) && result.element != nil; i += 2 {
+		parent := result.element
+		if !dotted && tokens[i].Text == "." {
+			result.anchor = parent
+			dotted = true
+		}
+		result.memberMatch = p.member(parent, tokens[i+1].Text, omit, map[*Element]bool{})
+		if result.context == nil && result.element != nil && result.element.ParentID != parent.ID {
+			result.context = parent
+		}
+	}
+	if result.anchor == nil {
+		result.anchor = result.element
+	}
+	return result
+}
+
+func (p *parser) pathTokens(span Span, fallback string) []Token {
+	raw := fallback
+	if span.End > span.Start {
+		raw = p.src[span.Start:span.End]
+	}
+	tokens := Lex(raw)
+	tokens = tokens[:len(tokens)-1]
+	if len(tokens) > 0 && tokens[0].Kind == TokPunct && tokens[0].Text == "~" {
+		tokens = tokens[1:]
+	}
+	return tokens
 }
 
 // The lightweight projection recognizes a finite library subset. Full library
@@ -97,9 +208,13 @@ func libraryType(path string) bool {
 	return ok
 }
 
-func (p *parser) resolveType(e *Element, path string) string {
-	if ref := p.resolveRef(p.model.ByID[e.ParentID], path); ref != nil {
-		return ref.ID
+func (p *parser) resolveType(e *Element, path string, span Span) string {
+	match := p.resolvePath(p.model.ByID[e.ParentID], p.pathTokens(span, path), true, e, true)
+	if match.element != nil {
+		return match.element.ID
+	}
+	if match.bound {
+		return ""
 	}
 	if libraryType(path) || scalarTypes[path] {
 		return "builtin:" + path
@@ -112,7 +227,7 @@ func (p *parser) resolveType(e *Element, path string) string {
 			candidate := imp.path
 			if imp.wildcard {
 				candidate += "::" + path
-			} else if tailName(candidate) != path {
+			} else if len(imp.tokens) == 0 || imp.tokens[len(imp.tokens)-1].Text != path {
 				continue
 			}
 			if libraryType(candidate) {
@@ -123,58 +238,59 @@ func (p *parser) resolveType(e *Element, path string) string {
 	return ""
 }
 
-// Only the first path segment may use lexical lookup. Every subsequent member
-// must belong to that feature or its type, not to an unrelated outer namespace.
-func (p *parser) resolveFeature(scope *Element, path string) (*Element, *Element) {
-	parts := strings.Split(path, ".")
-	if len(parts) == 0 || scope == nil {
-		return nil, nil
+func (p *parser) resolveFeature(scope *Element, path string, span Span) (*Element, *Element) {
+	match := p.resolvePath(scope, p.pathTokens(span, path), false, nil, true)
+	if match.anchor == match.element && match.context != nil {
+		return match.element, match.context
 	}
-	cur := p.resolveRef(scope, parts[0])
-	if cur == nil {
-		cur = p.findInType(scope, parts[0])
-	}
-	top := cur
-	for _, name := range parts[1:] {
-		if cur == nil {
-			return nil, top
+	return match.element, match.anchor
+}
+
+func (p *parser) dependencyEndpoint(e, scope *Element, path string, span Span, role string) (string, string) {
+	match := p.resolvePath(scope, p.pathTokens(span, path), true, nil, true)
+	if match.element == nil {
+		problem := "Unresolved"
+		if match.ambiguous {
+			problem = "Ambiguous"
 		}
-		next := p.findChild(cur, name)
-		if next == nil {
-			next = p.findInType(cur, name)
-		}
-		cur = next
+		p.diagRange(SeverityWarning, problem+" dependency "+role+" '"+path+"'", span, e.ID)
+		return "", ""
 	}
-	return cur, top
+	if match.context == nil {
+		return match.element.ID, ""
+	}
+	// Retain the native declaration ID for references. Draw the relationship
+	// on the usage through which the inherited member was qualified.
+	for node := match.context; node != nil && node != scope && node.Kind != "root"; node = p.model.ByID[node.ParentID] {
+		if node.ParentID == scope.ID {
+			return match.element.ID, node.ID
+		}
+	}
+	return match.element.ID, match.context.ID
 }
 
 func (p *parser) collectReferences() {
 	for _, e := range p.model.Elements {
 		scope := p.model.ByID[e.ParentID]
-		for _, span := range []Span{e.RedefinitionSpan, e.Spans.Type, e.Spans.Specializes, e.SourceSpan, e.TargetSpan, e.RequirementSpan, e.SatisfierSpan} {
-			p.referencePath(scope, span)
+		for _, span := range []Span{e.RedefinitionSpan, e.Spans.Type, e.Spans.Specializes} {
+			p.referencePath(scope, span, e, true)
+		}
+		for _, span := range []Span{e.SourceSpan, e.TargetSpan, e.RequirementSpan, e.SatisfierSpan} {
+			p.referencePath(scope, span, nil, e.Kind == "dependency")
 		}
 	}
 }
 
-func (p *parser) referencePath(scope *Element, span Span) {
+func (p *parser) referencePath(scope *Element, span Span, omit *Element, qualifiedOnly bool) {
 	if span.End <= span.Start {
 		return
 	}
-	tokens := Lex(p.src[span.Start:span.End])
-	path := ""
-	for _, t := range tokens {
-		if t.Kind == TokEOF {
-			break
-		}
-		if t.Kind == TokPunct && t.Text == "~" && path == "" {
-			continue
-		}
-		path += t.Text
+	tokens := p.pathTokens(span, "")
+	for i, t := range tokens {
 		if t.Kind != TokIdent {
 			continue
 		}
-		if ref, _ := p.resolveFeature(scope, path); ref != nil {
+		if ref := p.resolvePath(scope, tokens[:i+1], qualifiedOnly, omit, true).element; ref != nil {
 			p.model.References = append(p.model.References, Reference{Span{span.Start + t.Start, span.Start + t.End}, ref.ID})
 		}
 	}

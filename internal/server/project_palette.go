@@ -2,9 +2,7 @@ package server
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
-	"os"
 
 	"github.com/Rexus/SkyView/internal/views"
 )
@@ -22,18 +20,14 @@ func (s *Server) diagramPreviewPalette(r *http.Request) (views.Palette, error) {
 
 // The caller holds the project write lock so palette reads match a whole saved version.
 func (s *Server) readPalette() (views.Palette, string, error) {
-	data, err := s.readProjectFile(views.PaletteName, views.PaletteSize)
-	if errors.Is(err, os.ErrNotExist) {
-		data, err = s.readProjectFile(views.LegacyPaletteName, views.PaletteSize)
-	}
-	if errors.Is(err, os.ErrNotExist) {
-		return views.DefaultPalette(), "default", nil
-	}
+	palette, data, err := views.ReadProjectPalette(s.readProjectFile)
 	if err != nil {
 		return views.Palette{}, "", err
 	}
-	palette, err := views.ParsePalette(data)
-	return palette, revisionOf(string(data)), err
+	if data == nil {
+		return palette, "default", nil
+	}
+	return palette, revisionOf(string(data)), nil
 }
 
 func writePalette(w http.ResponseWriter, palette views.Palette, revision string) {

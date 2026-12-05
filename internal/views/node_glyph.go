@@ -24,35 +24,29 @@ func DetailedNodesWithPalette(source string, palette Palette) map[string]SceneNo
 func ModelNodes(m *sysml.Model, palette Palette) map[string]SceneNode {
 	result := map[string]SceneNode{}
 	for _, e := range m.Elements {
-		if strings.Contains("|root|port|attribute|connection|flow|satisfy|dependency|message|succession|first|verify|constraint|entry|", "|"+e.Kind+"|") {
+		if strings.Contains("|root|port|attribute|connection|flow|satisfy|dependency|message|succession|first|verify|constraint|entry|", "|"+e.Kind+"|") || e.Kind == "allocation" && !e.IsDef {
 			continue
 		}
 		result[e.ID] = nativeNode(m, e, palette, 224, 0, 0)
 	}
-	return result
-}
-func nativeMembers(m *sysml.Model, e *sysml.Element, kind string) []*sysml.Element {
-	out := []*sysml.Element{}
-	names := map[string]bool{}
-	seen := map[string]bool{}
-	for e != nil && !seen[e.ID] {
-		seen[e.ID] = true
-		for _, child := range m.Children(e.ID) {
-			if child.Kind == kind && !names[child.Name] {
-				out = append(out, child)
-				names[child.Name] = true
+	for _, relation := range m.Elements {
+		if relation.Kind != "allocation" || relation.IsDef {
+			continue
+		}
+		for _, id := range []string{relation.SourceID, relation.TargetID, relation.SourceOccurrenceID, relation.TargetOccurrenceID} {
+			if _, drawn := result[id]; drawn {
+				continue
+			}
+			e := m.Occurrences[id]
+			if e == nil {
+				e = m.Element(id)
+			}
+			if e != nil {
+				result[id] = nativeNode(m, e, palette, 224, 0, 0)
 			}
 		}
-		next := m.Element(e.TypeID)
-		if next == nil {
-			next = m.Element(e.SpecializesID)
-		}
-		if next == nil {
-			next = m.Element(e.RedefinedID)
-		}
-		e = next
 	}
-	return out
+	return result
 }
 func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height, textHeight float64) SceneNode {
 	top := 12.0
@@ -106,7 +100,7 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 		text(": "+e.Type, 11, 2)
 	}
 	identityBottom := y + 1
-	attrs, members := nativeMembers(m, e, "attribute"), nativeMembers(m, e, "port")
+	attrs, members := m.EffectiveMembers(e, "attribute"), m.EffectiveMembers(e, "port")
 	if len(attrs) > 0 && section("attributes") {
 		for i, attr := range attrs {
 			if i == 4 {
@@ -181,6 +175,17 @@ func drawNativeCard(drawing *strings.Builder, width, height, headerBottom float6
 // Saved containment reserves the space below the first child for the child.
 // This keeps parent text out of imported compact layouts without scaling it.
 func savedNativeNode(m *sysml.Model, element *sysml.Element, view View, node Node) SceneNode {
+	if element.Kind == "action-start" || element.Kind == "action-done" {
+		x, y := node.Width/2, node.Height/2
+		radius := min(x, y) - 2
+		var glyph strings.Builder
+		if element.Kind == "action-done" {
+			fmt.Fprintf(&glyph, `<circle cx="%g" cy="%g" r="%g" fill="none" stroke="%s" stroke-width="2"/>`, x, y, max(1, radius), diagramInk)
+			radius *= 0.62
+		}
+		fmt.Fprintf(&glyph, `<circle cx="%g" cy="%g" r="%g" fill="%s"/>`, x, y, max(1, radius), diagramInk)
+		return SceneNode{ElementID: element.ID, Width: node.Width, Height: node.Height, SVG: glyph.String(), Ports: []ScenePort{}}
+	}
 	textHeight := node.Height
 	for _, child := range view.Nodes {
 		if child.Parent == node.Element {

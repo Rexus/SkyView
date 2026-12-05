@@ -81,23 +81,3 @@ func (p *parser) parseDependency(parent string, start Token) {
 	e.ID = e.QName
 	p.add(e)
 }
-
-// Select requires an unambiguous native short name or full qualified name.
-func (m *Model) Select(key string) (*Element, error) {
-	if key == "" {
-		return nil, fmt.Errorf("empty model identity")
-	}
-	var found *Element
-	for _, e := range m.Elements {
-		if e.ShortName == key || e.QName == key {
-			if found != nil && found.ID != e.ID {
-				return nil, fmt.Errorf("ambiguous model identity %q", key)
-			}
-			found = e
-		}
-	}
-	if found == nil {
-		return nil, fmt.Errorf("model identity %q not found", key)
-	}
-	return found, nil
-}

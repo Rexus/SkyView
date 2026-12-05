@@ -1,4 +1,4 @@
-import type { DiagramMode, SysmlElement, SysmlModel } from './types'
+import type { SysmlElement, SysmlModel } from './types'
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ')
@@ -218,15 +218,6 @@ export function diagramScopes(model: SysmlModel): SysmlElement[] {
     .sort((a, b) => a.qname.localeCompare(b.qname))
 }
 
-export function defaultScope(model: SysmlModel, mode: DiagramMode): string {
-  const withConn = connectionScope(model)
-  if (withConn) return withConn.id
-  const root = model.elements.find((e) => e.kind === 'root')
-  if (root) return root.id
-  const candidate = model.elements.find((e) => e.kind === 'package' || e.kind === 'part')
-  return candidate?.id ?? ''
-}
-
 export function docFor(model: SysmlModel, el: SysmlElement): string {
   if (el.docResolved) return el.docResolved
   if (el.doc) return el.doc
@@ -317,7 +308,7 @@ export function elementDiagnostics(model: SysmlModel, elementId: string) {
 }
 
 export function isRelationship(el: SysmlElement): boolean {
-  return ['connection', 'dependency', 'satisfy', 'verify', 'message', 'succession', 'first'].includes(el.kind)
+  return (el.kind === 'allocation' && !el.isDef) || ['connection', 'dependency', 'satisfy', 'verify', 'message', 'succession', 'first'].includes(el.kind)
 }
 
 // Keep UI affordances aligned with the source editor's supported operations.

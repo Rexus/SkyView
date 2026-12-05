@@ -9,7 +9,7 @@ type endpoint struct {
 
 func isRelationship(e *Element) bool {
 	switch e.Kind {
-	case "flow", "connection", "dependency", "satisfy", "verify", "message", "succession", "first":
+	case "flow", "connection", "allocation", "dependency", "satisfy", "verify", "message", "succession", "first":
 		return true
 	}
 	return false
@@ -121,6 +121,32 @@ func (p *parser) parseVerify(parent string, start Token) {
 	p.finishBehavior(e)
 }
 
+func (p *parser) parseSuccession(parent string, start Token) {
+	short := p.shortName()
+	var name string
+	var nameSpan Span
+	if p.cur().Kind == TokIdent && !p.isIdent("first") && !p.isIdent("flow") {
+		t := p.next()
+		name, nameSpan = t.Text, Span{t.Start, t.End}
+	}
+	if !p.isIdent("first") {
+		p.unsupported(start, "only explicit first/then successions are projected")
+		p.skipDeclaration()
+		return
+	}
+	p.next()
+	e := p.behaviorElement(parent, start, "succession", name, nameSpan)
+	e.ShortName = short
+	e.Source, e.SourceSpan = p.requiredPath(e)
+	if !p.expectWord("then", e) {
+		p.skipDeclaration()
+		e.Spans.Decl.End = p.toks[p.pos-1].End
+		return
+	}
+	e.Target, e.TargetSpan = p.requiredPath(e)
+	p.finishBehavior(e)
+}
+
 // A leading first establishes the succession source; then may reference an
 // existing occurrence or introduce the next occurrence in the same scope.
 func (p *parser) parseOrdering(parent string, start Token) {
@@ -196,7 +222,7 @@ func (p *parser) resolveBehavior() {
 				}
 			}
 		case "verify":
-			if req, _ := p.resolveFeature(scope, e.Requirement); req != nil && req.Kind == "requirement" {
+			if req, _ := p.resolveFeature(scope, e.Requirement, e.RequirementSpan); req != nil && req.Kind == "requirement" {
 				e.RequirementID = req.ID
 			} else {
 				p.diagAt(SeverityWarning, "Unresolved verification requirement '"+e.Requirement+"'", e.RequirementSpan.Start, e.ID)
@@ -211,7 +237,7 @@ func (p *parser) resolveBehavior() {
 			if e.Kind != "return" || scope == nil || scope.Kind != "calc" {
 				p.checkExpression(e, e.Spans.Value)
 			}
-			if ref, _ := p.resolveFeature(scope, e.Value); ref != nil {
+			if ref, _ := p.resolveFeature(scope, e.Value, e.Spans.Value); ref != nil {
 				e.ValueID = ref.ID
 			}
 		}
@@ -220,7 +246,8 @@ func (p *parser) resolveBehavior() {
 
 func (p *parser) behaviorEndpoint(scope, owner *Element, path string, span Span) (string, string) {
 	if owner.Kind != "message" && scope != nil {
-		if scope.Kind == "action" && (path == "start" || path == "done") {
+		builtin := span.End <= span.Start || p.src[span.Start:span.End] == path
+		if scope.Kind == "action" && builtin && (path == "start" || path == "done") {
 			return "builtin:" + scope.ID + "::" + path, ""
 		}
 		if scope.Kind == "state" && path == "entry" {
@@ -231,7 +258,7 @@ func (p *parser) behaviorEndpoint(scope, owner *Element, path string, span Span)
 			}
 		}
 	}
-	e, top := p.resolveFeature(scope, path)
+	e, top := p.resolveFeature(scope, path, span)
 	if e == nil {
 		p.diagAt(SeverityWarning, "Unresolved "+owner.Kind+" endpoint '"+path+"'", span.Start, owner.ID)
 		return "", ""

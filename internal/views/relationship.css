@@ -7,7 +7,11 @@
   stroke-dasharray: 6 4;
   marker-end: var(--dependency-end);
 }
-.diagram-relationship[data-kind="flow"] .relationship-line {
+.diagram-relationship[data-kind="allocation"] .relationship-line {
+  marker-end: var(--dependency-end);
+}
+.diagram-relationship[data-kind="flow"] .relationship-line,
+.diagram-relationship[data-kind="succession"] .relationship-line {
   marker-end: var(--flow-end);
 }
 .diagram-relationship[data-kind="containment"] .relationship-line {

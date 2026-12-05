@@ -61,7 +61,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			if n.Parent != parent {
 				continue
 			}
-			e, _ := m.Select(n.Element)
+			e, _ := v.resolveNode(m, n.Element)
 			fmt.Fprintf(&b, "<g data-model=\"%s\" data-parent=\"%s\"><title>%s</title>\n", html.EscapeString(n.Element), html.EscapeString(n.Parent), html.EscapeString(e.QName))
 			glyph := savedNativeNode(m, e, v, n)
 			glyph.X, glyph.Y = n.X, n.Y
@@ -82,6 +82,12 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		label := e.Name
 		if e.Kind == "connection" && e.Spans.Name.Start == e.Spans.Name.End {
 			label = e.ShortName
+		}
+		if e.Kind == "allocation" {
+			if e.Spans.Name.Start == e.Spans.Name.End {
+				label = e.ShortName
+			}
+			label = strings.TrimSpace("«allocate» " + label)
 		}
 		if e.Kind == "connection" || e.Kind == "flow" {
 			clear := func(a, b [2]float64) bool {

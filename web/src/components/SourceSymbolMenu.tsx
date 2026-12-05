@@ -64,7 +64,8 @@ export function ContextMenu({ target, label, onDismiss, restoreFocus }: {
   return createPortal(<div ref={ref} className="diagram-tab-menu source-symbol-menu" role="menu"
     aria-label={label} onKeyDown={keyDown}>
     {target.items.map(item => <button type="button" role="menuitem" tabIndex={-1} key={item.label}
-      aria-keyshortcuts={item.shortcut} disabled={item.disabled} onClick={() => { close(); item.run() }}>
+      aria-keyshortcuts={item.shortcut} aria-description={item.description} title={item.description}
+      disabled={item.disabled} onClick={() => { close(); item.run() }}>
       <span>{item.label}</span>{item.shortcut && <span className="mono" aria-hidden="true">{item.shortcut}</span>}
     </button>)}
   </div>, document.body)

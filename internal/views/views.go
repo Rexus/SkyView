@@ -20,6 +20,7 @@ type Config struct {
 }
 type View struct {
 	Presentation bool             `json:"presentation,omitempty"`
+	Projection   string           `json:"projection,omitempty"`
 	Boundaries   []Boundary       `json:"boundaries,omitempty"`
 	Layout       *Arrangement     `json:"layout,omitempty"`
 	Styles       map[string]Style `json:"-"`
@@ -33,6 +34,7 @@ type View struct {
 	Height       float64          `json:"height"`
 	Nodes        []Node           `json:"nodes"`
 	Edges        []Edge           `json:"edges"`
+	OmittedEdges []Edge           `json:"omittedEdges,omitempty"`
 }
 type Node struct {
 	Detail  bool         `json:"detail,omitempty"`
@@ -77,6 +79,9 @@ func Parse(data []byte) (*Config, error) {
 	for index := range c.Views {
 		c.Views[index].Styles = c.Styles
 		v := c.Views[index]
+		if v.Projection != "" && (v.Projection != ActionFlowProjection || !v.Presentation) {
+			return nil, fmt.Errorf("invalid projection for view %s", v.ID)
+		}
 		if !v.Presentation && v.hasPresentationSettings() {
 			return nil, fmt.Errorf("view %s must enable presentation for boundary/layout/style settings", v.ID)
 		}
@@ -134,6 +139,17 @@ func (v View) Validate(m *sysml.Model) error {
 	if !v.validCanvas() {
 		return fmt.Errorf("invalid canvas geometry")
 	}
+	if err := v.validateOmittedEdges(); err != nil {
+		return err
+	}
+	if v.Projection != "" {
+		if v.Projection != ActionFlowProjection || !v.Presentation {
+			return fmt.Errorf("invalid view projection")
+		}
+		if err := v.validateActionFlow(m); err != nil {
+			return err
+		}
+	}
 	if v.Presentation {
 		return v.validatePresentation(m)
 	}
@@ -188,10 +204,11 @@ func (v View) Validate(m *sysml.Model) error {
 			return fmt.Errorf("native relationship %s selected more than once", e.QName)
 		}
 		nativeEdges[e.ID] = true
-		if e.Kind != "dependency" {
+		if e.Kind != "dependency" && e.Kind != "allocation" {
 			return fmt.Errorf("edge kind %q not supported by shared-view renderer", e.Kind)
 		}
-		if from == nil || to == nil || e.SourceID != from.ID || e.TargetID != to.ID {
+		source, target := relationshipEndpoints(e)
+		if from == nil || to == nil || source != from.ID || target != to.ID {
 			return fmt.Errorf("edge %s endpoints differ from the native model", edge.Element)
 		}
 		if len(edge.Points) < 2 || len(edge.Points) > 20 || !within(edge.Label, v) {
@@ -210,4 +227,48 @@ func (v View) Validate(m *sysml.Model) error {
 		}
 	}
 	return nil
+}
+
+func (v View) validateOmittedEdges() error {
+	if len(v.OmittedEdges) > 500 {
+		return fmt.Errorf("too many omitted relationships")
+	}
+	shown := map[string]bool{}
+	for _, edge := range v.Edges {
+		shown[edge.Element] = true
+	}
+	for _, edge := range v.OmittedEdges {
+		if edge.Element == "" || edge.From == "" || edge.To == "" || shown[edge.Element] ||
+			len(edge.Points) > 40 || !finite(edge.Label[0]) || !finite(edge.Label[1]) || len(edge.Caption) > 200 {
+			return fmt.Errorf("invalid omitted relationship %q", edge.Element)
+		}
+		shown[edge.Element] = true
+		for _, point := range edge.Points {
+			if !finite(point[0]) || !finite(point[1]) {
+				return fmt.Errorf("invalid omitted relationship route %q", edge.Element)
+			}
+		}
+	}
+	return nil
+}
+
+func relationshipEndpoints(e *sysml.Element) (source, target string) {
+	if e.Kind == "allocation" {
+		source, target = e.SourceID, e.TargetID
+		if e.SourceOccurrenceID != "" {
+			source = e.SourceOccurrenceID
+		}
+		if e.TargetOccurrenceID != "" {
+			target = e.TargetOccurrenceID
+		}
+		return source, target
+	}
+	source, target = e.SourceID, e.TargetID
+	if e.SourceNodeID != "" {
+		source = e.SourceNodeID
+	}
+	if e.TargetNodeID != "" {
+		target = e.TargetNodeID
+	}
+	return source, target
 }

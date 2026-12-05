@@ -3,25 +3,60 @@ import type { SharedView } from './sharedViews.ts'
 import { boxesOf, lockedAncestor, expandCanvas } from './sharedViews.ts'
 import { routeEdges } from './savedDiagramRouting.ts'
 import { canPlaceElement, type DropPosition } from './elementDrag.ts'
+import { byId } from './utils.ts'
+
+export interface ViewMember {
+ id: string
+ key: string
+ name: string
+ kind: string
+ file?: string
+ declarationId?: string
+}
+
+export function isSavedRelationship(element: SysmlElement) {
+ return !element.isDef && ['connection', 'flow', 'dependency', 'allocation'].includes(element.kind)
+}
+
+export function relationshipEnds(element: SysmlElement) {
+ return element.kind === 'allocation' ?
+  [element.sourceOccurrenceId ?? element.sourceId, element.targetOccurrenceId ?? element.targetId] as const :
+  [element.sourceNodeId || element.sourceId, element.targetNodeId || element.targetId] as const
+}
+
+export function relationshipName(element: SysmlElement) {
+ const unnamed = element.spans.name.start === element.spans.name.end
+ const name = unnamed && ['allocation', 'connection'].includes(element.kind) ? element.shortName ?? '' : element.name
+ return element.kind === 'allocation' ? ('«allocate» ' + name).trim() : name
+}
+
+export function declarationMember(element: SysmlElement): ViewMember {
+ const key = element.file ? 'file:' + encodeURIComponent(element.file) + '#' + element.qname : element.qname
+ return { id: element.id, key, name: element.qname, file: element.file, kind: element.kind }
+}
 
 export function viewReference(model: SysmlModel, element: SysmlElement) {
  const short = element.shortName
- return short && !model.elements.some(other => other.id !== element.id &&
+ return short && ![...model.elements, ...(model.external ?? [])].some(other => other.id !== element.id &&
   (other.shortName === short || other.qname === short)) ? short : element.qname
 }
 
 export function viewKeyFor(view: SharedView, model: SysmlModel, element: SysmlElement) {
  const key = viewReference(model, element)
- return view.nodes.find(node => node.element === key || node.element === element.qname)?.element ?? key
+ const qualified = declarationMember(element).key
+ return view.nodes.find(node => node.element === key || node.element === element.qname || node.element === qualified)?.element ?? key
 }
 
 /** Select an existing native element and preserve the placement of other boxes. */
 export function addViewElement(view: SharedView, model: SysmlModel, id: string, drop?: DropPosition): SharedView {
- const element = model.elements.find(item => item.id === id)
+ const element = byId(model, id)
  if (!element || !canPlaceElement(element)) throw new Error('Choose a part, item, package or requirement.')
  const key = viewKeyFor(view, model, element)
- if (view.nodes.some(node => node.element === key)) return view
+ return addViewMember(view, key, drop)
+}
 
+export function addViewMember(view: SharedView, key: string, drop?: DropPosition): SharedView {
+ if (view.nodes.some(node => node.element === key)) return view
  const width = 220, height = 110, margin = 24
  const boxes = boxesOf(view).filter(box => !box.parent)
  const right = Math.max(0, ...boxes.map(box => box.x + box.width))

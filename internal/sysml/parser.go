@@ -31,7 +31,9 @@ type parser struct {
 	pendingDocDecl Span
 	previous       map[string]endpoint
 	imports        []scopedImport
-	names          map[string]*Element
+	rootMembers    map[string][]*Element
+	documents      map[string]*parser
+	linkedElements map[*Element]bool
 }
 
 // Parse parses a SysML v2 textual file. It is intentionally tolerant so that
@@ -45,10 +47,11 @@ func Parse(src string) *Model {
 
 func parseSyntax(src string, ids map[string]int) *parser {
 	p := &parser{
-		src:      src,
-		toks:     Lex(src),
-		idCounts: ids,
-		previous: map[string]endpoint{},
+		src:            src,
+		toks:           Lex(src),
+		idCounts:       ids,
+		previous:       map[string]endpoint{},
+		linkedElements: map[*Element]bool{},
 		model: &Model{
 			RootID:      "root",
 			RootName:    "root",
@@ -313,6 +316,10 @@ func (p *parser) parseDeclaration(parentID string) {
 	case "first", "then":
 		p.parseOrdering(parentID, startTok)
 		return
+	case "succession":
+		p.next()
+		p.parseSuccession(parentID, startTok)
+		return
 	case "message":
 		p.next()
 		p.parseMessage(parentID, startTok)
@@ -353,7 +360,17 @@ func (p *parser) parseDeclaration(parentID string) {
 		if keyword == "connection" {
 			p.next()
 		}
-		p.parseConnection(parentID, startTok, pendingDoc, pendingSpan, pendingDecl)
+		p.parseDirectedUsage(parentID, startTok, "connection", "connect", pendingDoc, pendingSpan, pendingDecl)
+		return
+	case "allocation", "allocate":
+		if keyword == "allocation" {
+			p.next()
+			if p.isIdent("def") {
+				p.parseNamed(parentID, startTok, "allocation", direction, pendingDoc, pendingSpan, pendingDecl)
+				return
+			}
+		}
+		p.parseDirectedUsage(parentID, startTok, "allocation", "allocate", pendingDoc, pendingSpan, pendingDecl)
 		return
 	case "satisfy":
 		p.next() // satisfy
@@ -520,7 +537,7 @@ func (p *parser) parseNamed(parentID string, startTok Token, kind, direction, do
 			if typ == "" {
 				p.diag(SeverityError, "Expected a type after ':'", p.cur(), e.ID)
 			}
-		case t.Kind == TokIdent && (t.Text == "specializes" || t.Text == "specialises"):
+		case isDef && t.Text == ":>" || t.Kind == TokIdent && (t.Text == "specializes" || t.Text == "specialises"):
 			p.next()
 			typ, span := p.readPath()
 			e.Specializes = typ
@@ -532,7 +549,7 @@ func (p *parser) parseNamed(parentID string, startTok Token, kind, direction, do
 		case t.Text == ":>>" || (t.Kind == TokIdent && t.Text == "redefines"):
 			p.next()
 			e.Redefines, e.RedefinitionSpan = p.readPath()
-		case t.Kind == TokIdent && (t.Text == "subsets" || t.Text == "references" || t.Text == "crosses"):
+		case t.Text == ":>" || t.Kind == TokIdent && (t.Text == "subsets" || t.Text == "references" || t.Text == "crosses"):
 			p.next()
 			_, _ = p.readPath()
 		case t.Text == "[":
@@ -600,7 +617,7 @@ func (p *parser) readPath() (string, Span) {
 	var b strings.Builder
 	b.WriteString(p.next().Text)
 	end := p.toks[p.pos-1].End
-	for p.cur().Text == "::" || p.cur().Text == "." {
+	for p.cur().Kind == TokPunct && (p.cur().Text == "::" || p.cur().Text == ".") {
 		b.WriteString(p.next().Text)
 		if p.cur().Kind != TokIdent {
 			p.diag(SeverityError, "Expected a name after path separator", p.cur(), "")
@@ -643,23 +660,32 @@ func (p *parser) readValue() (string, Span) {
 	return raw, Span{Start: start, End: end}
 }
 
-func (p *parser) parseConnection(parentID string, startTok Token, doc string, docSpan, docDecl Span) {
+func (p *parser) parseDirectedUsage(parentID string, startTok Token, kind, verb, doc string, docSpan, docDecl Span) {
 	shortName := p.shortName()
 	name := ""
 	nameSpan := Span{}
-	if p.cur().Kind == TokIdent && !p.isIdent("connect") {
+	if p.cur().Kind == TokIdent && !p.isIdent(verb) {
 		t := p.next()
 		name = t.Text
 		nameSpan = Span{Start: t.Start, End: t.End}
 	}
-	if !p.isIdent("connect") {
-		p.diag(SeverityError, "Expected 'connect' in connection", p.cur(), parentID)
+	var typ string
+	var typeSpan Span
+	if kind == "allocation" && p.accept(":") {
+		typ, typeSpan = p.readPath()
+	}
+	if !p.isIdent(verb) {
+		if kind == "allocation" {
+			p.unsupported(startTok, "only binary allocate/to usages are projected as relationships")
+		} else {
+			p.diag(SeverityError, "Expected 'connect' in connection", p.cur(), parentID)
+		}
 		p.skipDeclaration()
 		return
 	}
 	p.next()
 	if t := p.cur(); t.Kind == TokPunct && t.Text == "(" {
-		p.unsupported(startTok, "parenthesized connection ends are not projected")
+		p.unsupported(startTok, "parenthesized "+kind+" ends are not projected")
 		p.skipDeclaration()
 		return
 	}
@@ -678,7 +704,7 @@ func (p *parser) parseConnection(parentID string, startTok Token, doc string, do
 		p.next()
 	}
 	if !p.isIdent("to") {
-		p.diag(SeverityError, "Expected 'to' in connection", p.cur(), parentID)
+		p.diag(SeverityError, "Expected 'to' in "+kind, p.cur(), parentID)
 		p.skipDeclaration()
 		return
 	}
@@ -697,24 +723,33 @@ func (p *parser) parseConnection(parentID string, startTok Token, doc string, do
 		target += t.Text
 		p.next()
 	}
+	if kind == "allocation" {
+		source, sourceSpan = p.allocatedFeature(sourceSpan)
+		target, targetSpan = p.allocatedFeature(targetSpan)
+	}
 
 	e := &Element{
 		ID:         "",
 		Name:       name,
-		Kind:       "connection",
+		Kind:       kind,
 		ShortName:  shortName,
 		ParentID:   parentID,
 		Line:       startTok.Line,
 		Col:        startTok.Col,
 		Doc:        doc,
+		Type:       typ,
 		Source:     source,
 		Target:     target,
 		SourceSpan: sourceSpan,
 		TargetSpan: targetSpan,
-		Spans:      Spans{Name: nameSpan, Doc: docSpan, DocDecl: docDecl, BodyOpen: -1, BodyClose: -1},
+		Spans:      Spans{Name: nameSpan, Type: typeSpan, Doc: docSpan, DocDecl: docDecl, BodyOpen: -1, BodyClose: -1},
 	}
 	if name == "" {
-		e.Name = fmt.Sprintf("connection_%d_%d", startTok.Line, startTok.Col)
+		if kind == "allocation" {
+			e.Name = p.anonymousAllocationName(p.model.ByID[parentID], source, target)
+		} else {
+			e.Name = fmt.Sprintf("%s_%d_%d", kind, startTok.Line, startTok.Col)
+		}
 	}
 	e.QName = qnameOf(p.model.ByID[parentID], e.Name)
 	e.ID = e.QName
@@ -735,7 +770,7 @@ func (p *parser) parseConnection(parentID string, startTok Token, doc string, do
 		e.Spans.Decl = Span{Start: startTok.Start, End: p.toks[p.pos-1].End}
 	}
 	if source == "" || target == "" {
-		p.diag(SeverityError, "Connection is missing a source or target", startTok, e.ID)
+		p.diag(SeverityError, "The "+kind+" is missing a source or target", startTok, e.ID)
 	}
 }
 
@@ -819,33 +854,38 @@ func qnameOf(parent *Element, name string) string {
 	return parent.QName + "::" + name
 }
 
-// Resolve every document's types before resolving chained feature endpoints.
-func (p *parser) resolveTypes() {
-	m := p.model
-	// Redefinitions retain their own usage identity and inherit feature types.
-	for _, e := range m.Elements {
-		if e.Redefines != "" {
-			if target := p.resolveRef(m.ByID[e.ParentID], e.Redefines); target != nil {
-				e.RedefinedID = target.ID
-			}
+// Resolve types before projecting relationships. Link a declaration's bases on
+// demand when a qualified name traverses it, regardless of source order.
+func (p *parser) linkElementTypes(e *Element) {
+	if p.linkedElements == nil || p.linkedElements[e] {
+		return
+	}
+	p.linkedElements[e] = true
+	if declaring := p.documents[e.File]; declaring != nil {
+		p = declaring
+	}
+	if e.Type != "" {
+		e.TypeID = p.resolveType(e, strings.TrimPrefix(e.Type, "~"), e.Spans.Type)
+	}
+	if e.Specializes != "" {
+		e.SpecializesID = p.resolveType(e, e.Specializes, e.Spans.Specializes)
+	}
+	if e.Redefines != "" {
+		scope := p.model.ByID[e.ParentID]
+		if target := p.resolvePath(scope, p.pathTokens(e.RedefinitionSpan, e.Redefines), true, e, true).element; target != nil {
+			e.RedefinedID = target.ID
 		}
 	}
-	// Resolve declared types first (connections/satisfies need TypeID).
-	for _, e := range m.Elements {
-		if e.Kind == "root" {
-			continue
+}
+
+func (p *parser) resolveTypes() {
+	for _, e := range p.model.Elements {
+		p.linkElementTypes(e)
+		if e.Type != "" && e.TypeID == "" {
+			p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved type '%s'", e.Type), e.Spans.Type, e.ID)
 		}
-		if e.Type != "" {
-			e.TypeID = p.resolveType(e, strings.TrimPrefix(e.Type, "~"))
-			if e.TypeID == "" {
-				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved type '%s'", e.Type), e.Spans.Type, e.ID)
-			}
-		}
-		if e.Specializes != "" {
-			e.SpecializesID = p.resolveType(e, e.Specializes)
-			if e.SpecializesID == "" {
-				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved specialisation '%s'", e.Specializes), e.Spans.Specializes, e.ID)
-			}
+		if e.Specializes != "" && e.SpecializesID == "" {
+			p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved specialisation '%s'", e.Specializes), e.Spans.Specializes, e.ID)
 		}
 	}
 }
@@ -857,8 +897,8 @@ func (p *parser) semantic() {
 		switch e.Kind {
 		case "connection", "flow":
 			scope := m.ByID[e.ParentID]
-			src, srcTop := p.resolveFeature(scope, e.Source)
-			dst, dstTop := p.resolveFeature(scope, e.Target)
+			src, srcTop := p.resolveFeature(scope, e.Source, e.SourceSpan)
+			dst, dstTop := p.resolveFeature(scope, e.Target, e.TargetSpan)
 			if src == nil {
 				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved connection source '%s'", e.Source), e.SourceSpan, e.ID)
 			} else {
@@ -882,22 +922,18 @@ func (p *parser) semantic() {
 			// SysML connections may terminate at parts as well as ports.
 		case "dependency":
 			scope := m.ByID[e.ParentID]
-			if src := p.resolveRef(scope, e.Source); src != nil {
-				e.SourceID = src.ID
-			}
-			if dst := p.resolveRef(scope, e.Target); dst != nil {
-				e.TargetID = dst.ID
-			}
-			if e.SourceID == "" {
-				p.diagRange(SeverityWarning, "Unresolved dependency source '"+e.Source+"'", e.SourceSpan, e.ID)
-			}
-			if e.TargetID == "" {
-				p.diagRange(SeverityWarning, "Unresolved dependency target '"+e.Target+"'", e.TargetSpan, e.ID)
+			e.SourceID, e.SourceNodeID = p.dependencyEndpoint(e, scope, e.Source, e.SourceSpan, "source")
+			e.TargetID, e.TargetNodeID = p.dependencyEndpoint(e, scope, e.Target, e.TargetSpan, "target")
+		case "allocation":
+			if !e.IsDef {
+				scope := m.ByID[e.ParentID]
+				e.SourceID, e.SourceNodeID, e.SourceOccurrenceID = p.allocationEndpoint(e, scope, e.Source, e.SourceSpan, "source")
+				e.TargetID, e.TargetNodeID, e.TargetOccurrenceID = p.allocationEndpoint(e, scope, e.Target, e.TargetSpan, "target")
 			}
 		case "satisfy":
 			scope := m.ByID[e.ParentID]
-			req, _ := p.resolveFeature(scope, e.Requirement)
-			sat, _ := p.resolveFeature(scope, e.Satisfier)
+			req, _ := p.resolveFeature(scope, e.Requirement, e.RequirementSpan)
+			sat, _ := p.resolveFeature(scope, e.Satisfier, e.SatisfierSpan)
 			if req == nil {
 				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved requirement '%s'", e.Requirement), e.RequirementSpan, e.ID)
 			} else {
@@ -947,49 +983,6 @@ func (p *parser) semantic() {
 		}
 		return m.Diagnostics[i].Column < m.Diagnostics[j].Column
 	})
-}
-
-func (p *parser) findChild(parent *Element, name string) *Element {
-	if parent == nil {
-		return nil
-	}
-	for _, id := range parent.Children {
-		if child := p.model.ByID[id]; child != nil && child.Name == name {
-			return child
-		}
-	}
-	return nil
-}
-
-// findInType looks for a feature on the usage's type definition, then on any
-// specialisation chain (e.g. HAL inherits api from VoiceAssistant).
-func (p *parser) findInType(cur *Element, name string) *Element {
-	if cur == nil {
-		return nil
-	}
-	seen := map[string]bool{}
-	var walk func(*Element) *Element
-	walk = func(e *Element) *Element {
-		if e == nil || seen[e.ID] {
-			return nil
-		}
-		seen[e.ID] = true
-		for _, ref := range []string{e.TypeID, e.SpecializesID, e.RedefinedID} {
-			if ref == "" {
-				continue
-			}
-			if typ := p.model.ByID[ref]; typ != nil {
-				if child := p.findChild(typ, name); child != nil {
-					return child
-				}
-				if child := walk(typ); child != nil {
-					return child
-				}
-			}
-		}
-		return nil
-	}
-	return walk(cur)
 }
 
 func lineCol(src string, offset int) (int, int) {

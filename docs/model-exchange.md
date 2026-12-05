@@ -42,6 +42,10 @@ For a changed Git revision, use a new workspace name with `-name`, or explicitly
 the existing workspace source through the app. Imports with explicit empty content stay empty;
 only creation without a `content` property inserts the starter model.
 
+For qualified dependency endpoints such as `left::leaf` and `right::leaf`, the projection resolves
+the inherited member declaration and retains the usage on each end. Diagrams and SVG exports can
+therefore show a dependency between two usages of the same type.
+
 Exported graphical/source edits are proposals: compare them against the original import, reconcile
 them into the owning Git files, run native validation and project checks, then publish a new revision.
 SkyView does not split a combined model back into its original repository files or reconcile edits.
@@ -88,9 +92,20 @@ New sidecars are stored as `.Model.views.json`, beside `Model.sysml`. Existing `
 sidecars continue to be read and edited at their original paths. Commit both inputs
 in their owning repository; copy or import both on another machine. In SkyView open **Diagram** and pick a saved diagram from **Diagram view**.
 The selected view is shareable at `/?file=Model.sysml&view=system-overall`. The recipient needs that
-same model and sidecar in their server workspace. **Download SVG** uses the same bytes as CLI render
-when both use the same project palette. Pass `-palette /path/to/.skyview.palette.json` to render
-with the colours saved under **Settings → Language colours**.
+same model and sidecar in their server workspace. For multi-file views, give the CLI the project
+root and the slash-separated path to the source file within it.
+
+```sh
+./bin/skyview render -project-dir /path/to/project -in model/System.sysml \
+  -view system-overall -out /path/to/SystemOverall.svg
+```
+
+Project render finds the source-adjacent sidecar and project palette and uses the same project
+projection and SVG renderer as the workbench. Optional `-views` and `-palette` overrides are
+relative to the project root. Add `-validate-native` to check the snapshot with the installed
+standard libraries before rendering. Projects with an explicit standards pin always perform
+this check and require a matching locally installed bundle. Rendering uses local files.
+For single-file rendering, you can still pass a separate palette path with `-palette`.
 Use [boundary controls and shared presentation](shared-presentation.md) to edit saved layouts,
 colours and local arrangement settings. **Diagram → Model diagram** retains its existing automatic layout behavior.
 
@@ -122,9 +137,9 @@ integration is exercised there without copying its semantic source into this rep
 
 ## Current boundaries
 
-- Source exchange accepts UTF-8 files up to 16 MiB; assemble cross-file imports with the project's
-  native build first. SkyView does not load the complete SysML standard library or resolve an arbitrary
-  multi-file project itself.
+- Single-file exchange accepts UTF-8 files up to 16 MiB. Use a project ZIP to exchange multiple
+  model files and their sidecars. Project rendering resolves the documented SkyView projection.
+  Use the native check for full standard-library resolution and model diagnostics.
 - Version 1 retains flat part/package boxes and dependencies. Version 2 adds selected native nesting,
   items, projected flows/connections, styles and tier/zone annotation boxes. See
   [supported fields and notation](shared-presentation.md#portable-format).

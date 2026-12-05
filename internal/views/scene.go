@@ -12,10 +12,11 @@ import (
 // Scene is the interactive decomposition of the canonical drawing. Geometry is
 // view-owned; ElementID and port identities come from the single native projector.
 type Scene struct {
-	SVG       string      `json:"svg"`
-	Resources string      `json:"resources"`
-	Nodes     []SceneNode `json:"nodes"`
-	Edges     []SceneEdge `json:"edges"`
+	SVG       string            `json:"svg"`
+	Resources string            `json:"resources"`
+	Nodes     []SceneNode       `json:"nodes"`
+	Edges     []SceneEdge       `json:"edges"`
+	Omitted   map[string]string `json:"omitted,omitempty"`
 }
 type ScenePort struct {
 	ID   string  `json:"id"`
@@ -24,16 +25,18 @@ type ScenePort struct {
 	Y    float64 `json:"y"`
 }
 type SceneNode struct {
-	Key        string      `json:"key"`
-	ElementID  string      `json:"elementId,omitempty"`
-	Parent     string      `json:"parent,omitempty"`
-	Annotation bool        `json:"annotation,omitempty"`
-	X          float64     `json:"x"`
-	Y          float64     `json:"y"`
-	Width      float64     `json:"width"`
-	Height     float64     `json:"height"`
-	SVG        string      `json:"svg"`
-	Ports      []ScenePort `json:"ports"`
+	Key           string      `json:"key"`
+	Label         string      `json:"label,omitempty"`
+	ElementID     string      `json:"elementId,omitempty"`
+	DeclarationID string      `json:"declarationId,omitempty"`
+	Parent        string      `json:"parent,omitempty"`
+	Annotation    bool        `json:"annotation,omitempty"`
+	X             float64     `json:"x"`
+	Y             float64     `json:"y"`
+	Width         float64     `json:"width"`
+	Height        float64     `json:"height"`
+	SVG           string      `json:"svg"`
+	Ports         []ScenePort `json:"ports"`
 }
 type SceneEdge struct {
 	Key           string         `json:"key"`
@@ -80,12 +83,20 @@ func buildModelScene(source string, v View, m *sysml.Model, routing *time.Durati
 		scene.Nodes = append(scene.Nodes, SceneNode{Key: b.ID, Parent: b.Parent, Annotation: true, X: b.X, Y: b.Y, Width: b.Width, Height: b.Height, SVG: standaloneGlyph(resources, groups["boundary:"+b.ID], b.X, b.Y, b.Width, b.Height), Ports: []ScenePort{}})
 	}
 	for _, n := range v.Nodes {
-		e, _ := m.Select(n.Element)
+		e, _ := v.resolveNode(m, n.Element)
 		ports := savedNativeNode(m, e, v, n).Ports
-		scene.Nodes = append(scene.Nodes, SceneNode{Key: n.Element, ElementID: e.ID, Parent: n.Parent, X: n.X, Y: n.Y, Width: n.Width, Height: n.Height, SVG: standaloneGlyph(resources, groups["model:"+n.Element], n.X, n.Y, n.Width, n.Height), Ports: ports})
+		scene.Nodes = append(scene.Nodes, SceneNode{Key: n.Element, Label: e.Name, ElementID: e.ID, DeclarationID: e.DeclarationID, Parent: n.Parent, X: n.X, Y: n.Y, Width: n.Width, Height: n.Height, SVG: standaloneGlyph(resources, groups["model:"+n.Element], n.X, n.Y, n.Width, n.Height), Ports: ports})
 	}
 	for i := range scene.Edges {
 		scene.Edges[i].SVG = groups["relation:"+scene.Edges[i].Key]
+	}
+	if len(v.OmittedEdges) > 0 {
+		scene.Omitted = map[string]string{}
+		for _, edge := range v.OmittedEdges {
+			if relation, err := m.Select(edge.Element); err == nil {
+				scene.Omitted[relation.ID] = edge.Element
+			}
+		}
 	}
 	return scene, nil
 }

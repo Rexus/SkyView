@@ -56,16 +56,37 @@ identify invalid nesting, overlaps, missing identities or detached routes. A fai
 replace the saved file. Saving detects changed source and changed existing view revisions.
 
 The **Diagram view** picker begins with **Model diagram** for the automatic layout and lists saved
-diagrams beneath it. In **Model diagram**, choose an arrangement from the arrow beside **Auto layout**,
-then click the wand to arrange and fit the current scope. SkyView remembers the
+diagrams beneath it. On first open, a file whose only top-level element is a populated package shows
+that package’s contents. Choose **Entire model** for the top-level overview, which is the default
+when a file has several top-level elements. In **Model diagram**, choose an arrangement from the arrow
+beside **Auto layout**, then click the wand to arrange and fit the current scope. SkyView remembers the
 applied arrangement for that scope in its model layout metadata and reuses it across projections,
-view switches, and project reopening. Your browser remembers the last open scope for each model in
-each project. Links and tabs for a specific scope open that scope. A link with `?view=` opens the
-named saved diagram directly.
+view switches, and project reopening. Your browser remembers your scope selection for each model and
+your projection choice for each scope. Links and tabs for a specific scope open that scope. A link with
+`?view=` opens the named saved diagram directly.
 Dragging a box records a placement step for that model scope and projection. Use **Undo** or
 **Redo** in the diagram toolbar to move the affected boxes back or forward in Diagram or Split.
 Placement history lasts for the workbench session and changes are saved as model layout metadata.
 The canvas, titled frame, native elements and shared keyword colours apply to both.
+
+### Linear Action flow
+
+Choose **Action flow** in the diagram picker and select an action definition or usage
+with a single sequence of named actions. A directed edge comes from a modeled succession.
+SkyView shows Start or Done when a succession references that endpoint. The supported
+forms include named `succession ... first ... then ...;` and ordered declarations such as
+`first start; then action inspect; then done;`.
+
+Select an action or succession and choose **Diagram actions → Show in Code** to reach
+its declaration. **Create saved view** opens an editable layout with the existing placement
+locks, undo, redo, and save controls. The SVG export uses the same identities and geometry.
+When edited source changes the sequence or its identities, reopen **Action flow** to inspect
+the current model and create a fresh saved layout.
+
+The view reports ambiguous or missing endpoints, disconnected actions, branches, cycles,
+and unsupported control constructs. Graphical edits apply to presentation. Action and
+succession authoring, parallel behavior, guarded transitions, nested flows, and simulation
+are outside this scope.
 
 ## Diagram workspace
 
@@ -180,6 +201,7 @@ Version 1 supports flat selections. Version 2 adds nested placement and arrangem
 | `id`, `title`, `owner`, `subject` | Stable view identity, display name, owner folder and native subject selector |
 | `nodes[].element`, `edges[].element` | Unique native short name or qualified name; no duplicated semantic elements |
 | `nodes[].parent` | Native container selector or annotation ID; native nesting must agree with model ownership |
+| `omittedEdges` | View-local records of deliberately hidden relationships, including any previous route and label placement |
 | `boundaries[]` | Annotation `id`, `label`, optional `kind` (`tier`, `zone`, `network`, `group`), geometry and parent |
 | `origin`, `width`, `height` | View extent. The optional `origin` coordinate pair defaults to `[0, 0]`. |
 | `nodes[].x`, `nodes[].y` and boundary coordinates | Absolute positions, including nested members. Positions may be negative. |
@@ -192,14 +214,21 @@ Version 1 supports flat selections. Version 2 adds nested placement and arrangem
 | `edges[].from`, `to`, `points`, `label` | Verified native endpoints, orthogonal route, location of the native relationship label |
 | `edges[].labelMoved` | Keeps an explicitly moved label at its offset from the route midpoint and draws its leader in the canvas and SVG |
 
+The view-content picker writes file-qualified identities when selecting across a project.
+For example, `file:model%2FSubsystem.sysml#Subsystem::box` identifies the declaration in
+`model/Subsystem.sysml`. The picker records the usage path for an inherited occurrence, so
+two occurrences can share a declaration and still appear as separate boxes. Saved allocation
+edges bind to those exact endpoints.
+
 For example, a boundary with `"layout": {"pattern": "grid", "columns": 2, "locked": false}` arranges
 its immediate members in two columns. Nested members use their own settings. `locked: true` makes
 the group's current internal geometry authoritative until unlocked. `positionLocked: true` pins a
 box relative to its parent and freezes its interior. A pattern change takes effect when you arrange the view.
 
 A model can define up to 100 views. Each view can contain up to 200 native nodes, 100 annotations
-and 500 edges. Canvas coordinates must be finite. Supported native nodes are parts, packages and items; supported edges
-are binary dependencies, connections and projected flows. Endpoints must match the source model.
+and 500 edges. Canvas coordinates must be finite. Saved presentation views support parts, packages,
+items and requirements, with binary dependencies, connections, projected flows and allocations.
+Endpoints must match the source model.
 Port paths resolve to selected top-level usages; independent port symbols are not rendered here.
 Use-case/actor, action, sequence and verification notation remain outside this renderer's coverage.
 
@@ -243,4 +272,4 @@ belong to their owning project.
 ## References
 
 1. OMG, [SysML 2.0 Language Specification](https://www.omg.org/spec/SysML/2.0/Language/PDF),
-   §7.26.1 (views and renderings), §9.2.19.2.5 (`GraphicalRendering`).
+   §7.15 (allocations), §7.26.1 (views and renderings), §9.2.19.2.5 (`GraphicalRendering`).

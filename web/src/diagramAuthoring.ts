@@ -15,8 +15,8 @@ export type DiagramAuthoring = {
   showInCode: (element: SysmlElement) => void
 }
 
-export type MenuItem = { label: string; shortcut?: string; disabled?: boolean; run: () => void }
-export type DiagramMenuTarget = { element?: SysmlElement; point: DropPosition }
+export type MenuItem = { label: string; shortcut?: string; disabled?: boolean; description?: string; run: () => void }
+export type DiagramMenuTarget = { element?: SysmlElement; nodeKey?: string; edgeKey?: string; point: DropPosition }
 export type DiagramCreation = {
   menu: (target: DiagramMenuTarget) => MenuItem[]
   addPart?: (point: DropPosition) => void

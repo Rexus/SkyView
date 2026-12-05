@@ -40,55 +40,61 @@ type Spans struct {
 
 // Element is one SysML element (package, definition, usage, connection, ...).
 type Element struct {
-	File             string `json:"file,omitempty"`
+	File string `json:"file,omitempty"`
+	// DeclarationID is set only on a view-local reference to an inherited occurrence.
+	DeclarationID    string `json:"declarationId,omitempty"`
+	viewAncestors    []string
 	Redefines        string `json:"redefines,omitempty"`
 	RedefinitionSpan Span   `json:"-"`
 	RedefinedID      string `json:"redefinedId,omitempty"`
 	// Expressions remain native source; references are resolved without evaluating them.
-	Expression      string   `json:"expression,omitempty"`
-	ConstraintRole  string   `json:"constraintRole,omitempty"`
-	ValueID         string   `json:"valueId,omitempty"`
-	Implicit        bool     `json:"implicit,omitempty"`
-	Negated         bool     `json:"negated,omitempty"`
-	ShortName       string   `json:"shortName,omitempty"`
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	Kind            string   `json:"kind"`
-	IsDef           bool     `json:"isDef"`
-	Type            string   `json:"type,omitempty"`
-	Specializes     string   `json:"specializes,omitempty"`
-	Doc             string   `json:"doc,omitempty"`
-	DocResolved     string   `json:"docResolved,omitempty"`
-	ParentID        string   `json:"parentId"`
-	QName           string   `json:"qname"`
-	Line            int      `json:"line"`
-	Col             int      `json:"col"`
-	Value           string   `json:"value,omitempty"`
-	Multiplicity    string   `json:"multiplicity,omitempty"`
-	Direction       string   `json:"direction,omitempty"`
-	Source          string   `json:"source,omitempty"`
-	Target          string   `json:"target,omitempty"`
-	Requirement     string   `json:"requirement,omitempty"`
-	Satisfier       string   `json:"satisfier,omitempty"`
-	SourceSpan      Span     `json:"-"`
-	TargetSpan      Span     `json:"-"`
-	RequirementSpan Span     `json:"-"`
-	SatisfierSpan   Span     `json:"-"`
-	TypeID          string   `json:"typeId,omitempty"`
-	SpecializesID   string   `json:"specializesId,omitempty"`
-	SourceID        string   `json:"sourceId,omitempty"`
-	TargetID        string   `json:"targetId,omitempty"`
-	SourceNodeID    string   `json:"sourceNodeId,omitempty"`
-	TargetNodeID    string   `json:"targetNodeId,omitempty"`
-	RequirementID   string   `json:"requirementId,omitempty"`
-	SatisfierID     string   `json:"satisfierId,omitempty"`
-	Children        []string `json:"children,omitempty"`
-	Spans           Spans    `json:"spans"`
+	Expression         string   `json:"expression,omitempty"`
+	ConstraintRole     string   `json:"constraintRole,omitempty"`
+	ValueID            string   `json:"valueId,omitempty"`
+	Implicit           bool     `json:"implicit,omitempty"`
+	Negated            bool     `json:"negated,omitempty"`
+	ShortName          string   `json:"shortName,omitempty"`
+	ID                 string   `json:"id"`
+	Name               string   `json:"name"`
+	Kind               string   `json:"kind"`
+	IsDef              bool     `json:"isDef"`
+	Type               string   `json:"type,omitempty"`
+	Specializes        string   `json:"specializes,omitempty"`
+	Doc                string   `json:"doc,omitempty"`
+	DocResolved        string   `json:"docResolved,omitempty"`
+	ParentID           string   `json:"parentId"`
+	QName              string   `json:"qname"`
+	Line               int      `json:"line"`
+	Col                int      `json:"col"`
+	Value              string   `json:"value,omitempty"`
+	Multiplicity       string   `json:"multiplicity,omitempty"`
+	Direction          string   `json:"direction,omitempty"`
+	Source             string   `json:"source,omitempty"`
+	Target             string   `json:"target,omitempty"`
+	Requirement        string   `json:"requirement,omitempty"`
+	Satisfier          string   `json:"satisfier,omitempty"`
+	SourceSpan         Span     `json:"-"`
+	TargetSpan         Span     `json:"-"`
+	RequirementSpan    Span     `json:"-"`
+	SatisfierSpan      Span     `json:"-"`
+	TypeID             string   `json:"typeId,omitempty"`
+	SpecializesID      string   `json:"specializesId,omitempty"`
+	SourceID           string   `json:"sourceId,omitempty"`
+	TargetID           string   `json:"targetId,omitempty"`
+	SourceNodeID       string   `json:"sourceNodeId,omitempty"`
+	TargetNodeID       string   `json:"targetNodeId,omitempty"`
+	SourceOccurrenceID string   `json:"sourceOccurrenceId,omitempty"`
+	TargetOccurrenceID string   `json:"targetOccurrenceId,omitempty"`
+	RequirementID      string   `json:"requirementId,omitempty"`
+	SatisfierID        string   `json:"satisfierId,omitempty"`
+	Children           []string `json:"children,omitempty"`
+	Spans              Spans    `json:"spans"`
 }
 
 // Model is a parsed SysML v2 file plus semantic annotations.
 type Model struct {
-	External          []*Element `json:"external,omitempty"`
+	External          []*Element          `json:"external,omitempty"`
+	Occurrences       map[string]*Element `json:"occurrences,omitempty"`
 	file              string
 	files             map[string]string
 	siblingReferences map[string]bool

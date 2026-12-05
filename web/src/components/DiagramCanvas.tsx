@@ -195,12 +195,16 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
     if (!creation || !flow || hand) return false
     const nodeId = target.closest('.react-flow__node')?.getAttribute('data-id')
     const edgeId = target.closest('.react-flow__edge, .connector-label-editable')?.getAttribute('data-id')
-    const relation = edgeId ? flow.getEdge(edgeId)?.data?.elementId : undefined
-    const element = nodeId ? (flow.getNode(nodeId)?.data as Partial<SysmlNodeData> | undefined)?.element
+    const edge = edgeId ? flow.getEdge(edgeId) : undefined
+    const node = nodeId ? flow.getNode(nodeId)?.data as Partial<SysmlNodeData> | undefined : undefined
+    const relation = edge?.data?.elementId
+    const element = nodeId ? node?.element
       : typeof relation === 'string' ? nativeElement?.(relation) : undefined
-    if ((nodeId || edgeId) && !element) return false
+    const nodeKey = typeof node?.viewKey === 'string' ? node.viewKey : undefined
+    const edgeKey = typeof edge?.data?.viewKey === 'string' ? edge.data.viewKey : undefined
+    if ((nodeId || edgeId) && !element && !nodeKey && !edgeKey) return false
     const point = flow.screenToFlowPosition({ x, y }, { snapToGrid: false })
-    const items = creation.menu({ element, point })
+    const items = creation.menu({ element, nodeKey, edgeKey, point })
     if (!items.length) return false
     setMenu({ x, y, items, focus: anchor })
     return true
