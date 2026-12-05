@@ -176,7 +176,7 @@ func (x *expressionParser) primary() string {
 			}
 			kind, ok := quantityUnits[unit.String()]
 			if !ok {
-				x.unsupported("Unresolved or unsupported unit '" + unit.String() + "'")
+				x.unsupported("Unresolved or unsupported unit " + strconv.Quote(unit.String()))
 				return "Unknown"
 			}
 			return kind
@@ -200,7 +200,7 @@ func (x *expressionParser) primary() string {
 		x.p.referencePath(x.scope, span)
 		ref, _ := x.p.resolveFeature(x.scope, path)
 		if ref == nil {
-			x.p.diagAt(SeverityWarning, "Unresolved expression reference '"+path+"'", span.Start, x.e.ID)
+			x.p.diagAt(SeverityWarning, "Unresolved expression reference "+strconv.Quote(path), span.Start, x.e.ID)
 			return "Unknown"
 		}
 		return expressionType(ref.TypeID)
