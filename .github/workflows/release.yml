@@ -36,6 +36,9 @@ jobs:
 
   checks:
     needs: verify
+    permissions:
+      contents: read
+      attestations: read
     uses: ./.github/workflows/check.yml
     with:
       revision: ${{ needs.verify.outputs.revision }}
