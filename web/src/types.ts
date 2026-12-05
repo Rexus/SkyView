@@ -19,14 +19,27 @@ export interface Span {
 export interface Spans {
   decl: Span
   name: Span
+  shortName?: Span
   type: Span
   specializes: Span
   expression: Span
   value: Span
+  multiplicity?: Span
+  ordered?: Span
+  nonunique?: Span
   doc: Span
   docDecl: Span
   bodyOpen: number
   bodyClose: number
+}
+
+export interface DocumentationAnnotation {
+  name?: string
+  shortName?: string
+  locale?: string
+  text: string
+  comment: Span
+  declaration: Span
 }
 
 export interface SysmlElement {
@@ -47,12 +60,15 @@ export interface SysmlElement {
   redefines?: string
   doc?: string
   docResolved?: string
+  documentation?: DocumentationAnnotation[]
   parentId: string
   qname: string
   line: number
   col: number
   value?: string
   multiplicity?: string
+  ordered?: boolean
+  nonunique?: boolean
   direction?: string
   source?: string
   target?: string

@@ -89,7 +89,13 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			}
 			label = strings.TrimSpace("«allocate» " + label)
 		}
-		if e.Kind == "connection" || e.Kind == "flow" {
+		if e.Kind == "binding" {
+			if label == "" {
+				label = e.ShortName
+			}
+			label = strings.TrimSpace("«bind» " + label)
+		}
+		if e.Kind == "binding" || e.Kind == "connection" || e.Kind == "flow" {
 			clear := func(a, b [2]float64) bool {
 				return !edge.RouteMoved && portCorridorClear(v.Nodes, parents, edge.From, edge.To, a, b)
 			}

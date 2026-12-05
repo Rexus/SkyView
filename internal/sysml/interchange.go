@@ -15,19 +15,24 @@ func (p *parser) unsupported(t Token, reason string) {
 }
 
 func (p *parser) shortName() string {
+	name, _ := p.readShortName()
+	return name
+}
+
+func (p *parser) readShortName() (string, Span) {
 	if !p.accept("<") {
-		return ""
+		return "", Span{}
 	}
 	t := p.cur()
 	if t.Kind != TokIdent {
 		p.diag(SeverityError, "Expected a short name after '<'", t, "")
-		return ""
+		return "", Span{}
 	}
 	p.next()
 	if !p.accept(">") {
 		p.diag(SeverityError, "Expected '>' after short name", p.cur(), "")
 	}
-	return t.Text
+	return t.Text, Span{Start: t.Start, End: t.End}
 }
 
 func (p *parser) parseDependency(parent string, start Token) {
@@ -47,7 +52,7 @@ func (p *parser) parseDependency(parent string, start Token) {
 	readUntil := func(stop string) (string, Span) {
 		result := ""
 		span := Span{p.cur().Start, p.cur().Start}
-		for p.cur().Kind != TokEOF && (p.cur().Quoted || (p.cur().Text != stop && p.cur().Text != ";" && p.cur().Text != "}")) {
+		for p.cur().Kind != TokEOF && (p.cur().Quoted || (p.cur().Text != stop && p.cur().Text != ";" && p.cur().Text != "{" && p.cur().Text != "}")) {
 			t := p.next()
 			span.End = t.End
 			if !t.Quoted && t.Text == "," {
@@ -64,10 +69,6 @@ func (p *parser) parseDependency(parent string, start Token) {
 		return
 	}
 	target, targetSpan := readUntil(";")
-	end := p.cur().End
-	if !p.accept(";") {
-		p.diag(SeverityError, "Expected ';' after dependency", p.cur(), parent)
-	}
 	if name == "" {
 		name = short
 	}
@@ -76,8 +77,9 @@ func (p *parser) parseDependency(parent string, start Token) {
 	}
 	e := &Element{Name: name, ShortName: short, Kind: "dependency", ParentID: parent, Source: source, Target: target, Line: start.Line, Col: start.Col,
 		SourceSpan: sourceSpan, TargetSpan: targetSpan,
-		Spans: Spans{Decl: Span{start.Start, end}, Name: nameSpan, BodyOpen: -1, BodyClose: -1}}
+		Spans: Spans{Decl: Span{Start: start.Start}, Name: nameSpan, BodyOpen: -1, BodyClose: -1}}
 	e.QName = qnameOf(p.model.ByID[parent], name)
 	e.ID = e.QName
 	p.add(e)
+	p.finishBehavior(e)
 }

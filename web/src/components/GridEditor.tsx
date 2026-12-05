@@ -20,6 +20,7 @@ import {
   displayName,
   kindColor,
   kindLabel,
+  multiplicityLabel,
   score,
   shortKind,
   editCapabilities,
@@ -221,11 +222,14 @@ function GridRow({
   const canValue = !readOnly && capabilities.value
   const canDoc = !readOnly && capabilities.doc
   const docValue = el.docResolved || el.doc || ''
-  const docTarget =
-    el.kind === 'requirement' && !el.isDef && el.typeId ? el.typeId : el.id
+  const docSpan = el.spans.docDecl
+  const hasOwnDocumentation = Boolean(el.documentation?.length || el.doc || (docSpan && docSpan.start < docSpan.end))
+  const docTarget = !hasOwnDocumentation && el.kind === 'requirement' && !el.isDef && el.typeId ? el.typeId : el.id
 
   let typeText = el.type ?? ''
   if (!el.isDef && ['connection', 'dependency', 'allocation', 'message', 'succession'].includes(el.kind)) typeText = `${el.source ?? '?'} → ${el.target ?? '?'}`
+  if (el.kind === 'binding') typeText = `${el.source ?? '?'} = ${el.target ?? '?'}`
+  const multiplicity = multiplicityLabel(el)
   if (el.kind === 'satisfy') typeText = `${el.requirement ?? '?'} by ${el.satisfier ?? '?'}`
   if (el.kind === 'verify') typeText = el.requirement ?? ''
   if (el.kind === 'first') typeText = el.target ?? ''
@@ -274,6 +278,7 @@ function GridRow({
         ) : (
           <span className="cell-mono">{typeText || '—'}</span>
         )}
+        {multiplicity && <div className="cell-mono">{multiplicity}</div>}
       </td>
       <td>
         {canValue ? (
@@ -285,7 +290,7 @@ function GridRow({
           />
         ) : (
           <span className="cell-mono" style={{ color: 'var(--text-dim)' }}>
-            {el.expression || (el.multiplicity ? `[${el.multiplicity}]` : '—')}
+            {el.expression || '—'}
           </span>
         )}
       </td>

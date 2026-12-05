@@ -24,7 +24,7 @@ func DetailedNodesWithPalette(source string, palette Palette) map[string]SceneNo
 func ModelNodes(m *sysml.Model, palette Palette) map[string]SceneNode {
 	result := map[string]SceneNode{}
 	for _, e := range m.Elements {
-		if strings.Contains("|root|port|attribute|connection|flow|satisfy|dependency|message|succession|first|verify|constraint|entry|", "|"+e.Kind+"|") || e.Kind == "allocation" && !e.IsDef {
+		if strings.Contains("|root|port|attribute|binding|connection|flow|satisfy|dependency|message|succession|first|verify|constraint|entry|", "|"+e.Kind+"|") || e.Kind == "allocation" && !e.IsDef {
 			continue
 		}
 		result[e.ID] = nativeNode(m, e, palette, 224, 0, 0)
@@ -96,8 +96,11 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 	}
 	text("«"+keyword+"»", 10, 1)
 	text(e.Name, 13, 2)
-	if e.Type != "" {
-		text(": "+e.Type, 11, 2)
+	if declaration := typeWithMultiplicity(e); declaration != "" {
+		if e.Type != "" {
+			declaration = ": " + declaration
+		}
+		text(declaration, 11, 2)
 	}
 	identityBottom := y + 1
 	attrs, members := m.EffectiveMembers(e, "attribute"), m.EffectiveMembers(e, "port")
@@ -107,14 +110,15 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 				text(fmt.Sprintf("+%d more", len(attrs)-i), 10, 1)
 				break
 			}
-			value := attr.Name
-			if attr.Type != "" {
-				value += " : " + attr.Type
-			}
+			value := memberDeclaration(attr)
 			if attr.Value != "" {
 				value += " = " + attr.Value
 			}
-			if !text(value, 10, 1) {
+			lines := 1
+			if attr.Multiplicity != "" || attr.Ordered || attr.Nonunique {
+				lines = 3
+			}
+			if !text(value, 10, lines) {
 				break
 			}
 		}
@@ -122,7 +126,7 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 	portCompartment := len(members) > 0 && section("ports")
 	for i, member := range members {
 		anchor := y + 7
-		if !portCompartment || !text(member.Name+" : "+member.Type, 10, 1) {
+		if !portCompartment || !text(memberDeclaration(member), 10, 1) {
 			anchor = 5 + (height-10)*float64(i+1)/float64(len(members)+1)
 		}
 		ports = append(ports, ScenePort{ID: member.ID, Name: member.Name, Type: member.Type, Y: anchor})
@@ -155,6 +159,28 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 	drawing.WriteString(body.String())
 	drawing.WriteString("</svg>")
 	return SceneNode{Key: e.QName, ElementID: e.ID, Width: width, Height: height, SVG: drawing.String(), Ports: ports}
+}
+
+func typeWithMultiplicity(e *sysml.Element) string {
+	value := e.Type
+	if e.Multiplicity != "" {
+		value += "[" + e.Multiplicity + "]"
+	}
+	if e.Ordered {
+		value += " ordered"
+	}
+	if e.Nonunique {
+		value += " nonunique"
+	}
+	return strings.TrimSpace(value)
+}
+
+func memberDeclaration(e *sysml.Element) string {
+	declaration := typeWithMultiplicity(e)
+	if e.Type != "" {
+		return e.Name + " : " + declaration
+	}
+	return strings.TrimSpace(e.Name + " " + declaration)
 }
 
 func drawNativeCard(drawing *strings.Builder, width, height, headerBottom float64, style Style) {

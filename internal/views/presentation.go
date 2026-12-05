@@ -222,7 +222,7 @@ func (v View) validatePresentation(m *sysml.Model) error {
 			return fmt.Errorf("relationship endpoints must be selected native elements")
 		}
 		switch e.Kind {
-		case "dependency", "connection", "flow", "allocation":
+		case "dependency", "binding", "connection", "flow", "allocation":
 		case "succession":
 			if v.Projection != ActionFlowProjection {
 				return fmt.Errorf("successions require an Action flow view")

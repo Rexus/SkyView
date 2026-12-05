@@ -26,16 +26,30 @@ type Span struct {
 
 // Spans records the source ranges needed for structured editing.
 type Spans struct {
-	Decl        Span `json:"decl"`
-	Name        Span `json:"name"`
-	Type        Span `json:"type"`
-	Specializes Span `json:"specializes"`
-	Expression  Span `json:"expression"`
-	Value       Span `json:"value"`
-	Doc         Span `json:"doc"`
-	DocDecl     Span `json:"docDecl"`
-	BodyOpen    int  `json:"bodyOpen"`
-	BodyClose   int  `json:"bodyClose"`
+	Decl         Span `json:"decl"`
+	Name         Span `json:"name"`
+	ShortName    Span `json:"shortName"`
+	Type         Span `json:"type"`
+	Specializes  Span `json:"specializes"`
+	Multiplicity Span `json:"multiplicity"`
+	Ordered      Span `json:"ordered"`
+	Nonunique    Span `json:"nonunique"`
+	Expression   Span `json:"expression"`
+	Value        Span `json:"value"`
+	Doc          Span `json:"doc"`
+	DocDecl      Span `json:"docDecl"`
+	BodyOpen     int  `json:"bodyOpen"`
+	BodyClose    int  `json:"bodyClose"`
+}
+
+// DocumentationAnnotation is an owned native doc annotation in source order.
+type DocumentationAnnotation struct {
+	Name        string `json:"name,omitempty"`
+	ShortName   string `json:"shortName,omitempty"`
+	Locale      string `json:"locale,omitempty"`
+	Text        string `json:"text"`
+	Comment     Span   `json:"comment"`
+	Declaration Span   `json:"declaration"`
 }
 
 // Element is one SysML element (package, definition, usage, connection, ...).
@@ -68,6 +82,8 @@ type Element struct {
 	Col                int      `json:"col"`
 	Value              string   `json:"value,omitempty"`
 	Multiplicity       string   `json:"multiplicity,omitempty"`
+	Ordered            bool     `json:"ordered,omitempty"`
+	Nonunique          bool     `json:"nonunique,omitempty"`
 	Direction          string   `json:"direction,omitempty"`
 	Source             string   `json:"source,omitempty"`
 	Target             string   `json:"target,omitempty"`
@@ -89,6 +105,8 @@ type Element struct {
 	SatisfierID        string   `json:"satisfierId,omitempty"`
 	Children           []string `json:"children,omitempty"`
 	Spans              Spans    `json:"spans"`
+
+	Documentation []DocumentationAnnotation `json:"documentation,omitempty"`
 }
 
 // Model is a parsed SysML v2 file plus semantic annotations.

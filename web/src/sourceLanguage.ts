@@ -11,7 +11,7 @@ export const keywords = new Set([
   'calc', 'case', 'analysis', 'verification', 'view', 'rendering', 'concern',
   'metadata', 'abstract', 'readonly', 'derived', 'end', 'individual', 'snapshot',
   'timeslice', 'nonunique', 'ordered', 'constant', 'alias', 'dependency', 'comment',
-  'accept', 'all', 'assert', 'assign', 'assume', 'binding', 'default', 'else', 'exhibit',
+  'accept', 'all', 'assert', 'assign', 'assume', 'bind', 'binding', 'default', 'else', 'exhibit',
   'first', 'fork', 'from', 'if', 'include', 'join', 'merge', 'message', 'objective',
   'occurrence', 'perform', 'redefines', 'require', 'return', 'send', 'subsets',
   'subject', 'then', 'transition', 'until', 'variant', 'variation', 'verify', 'while',

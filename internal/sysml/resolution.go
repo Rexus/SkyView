@@ -272,6 +272,7 @@ func (p *parser) dependencyEndpoint(e, scope *Element, path string, span Span, r
 func (p *parser) collectReferences() {
 	for _, e := range p.model.Elements {
 		scope := p.model.ByID[e.ParentID]
+		p.referenceMultiplicityBounds(scope, e)
 		for _, span := range []Span{e.RedefinitionSpan, e.Spans.Type, e.Spans.Specializes} {
 			p.referencePath(scope, span, e, true)
 		}
@@ -285,13 +286,16 @@ func (p *parser) referencePath(scope *Element, span Span, omit *Element, qualifi
 	if span.End <= span.Start {
 		return
 	}
-	tokens := p.pathTokens(span, "")
+	p.referenceTokens(scope, p.pathTokens(span, ""), span.Start, omit, qualifiedOnly)
+}
+
+func (p *parser) referenceTokens(scope *Element, tokens []Token, offset int, omit *Element, qualifiedOnly bool) {
 	for i, t := range tokens {
 		if t.Kind != TokIdent {
 			continue
 		}
 		if ref := p.resolvePath(scope, tokens[:i+1], qualifiedOnly, omit, true).element; ref != nil {
-			p.model.References = append(p.model.References, Reference{Span{span.Start + t.Start, span.Start + t.End}, ref.ID})
+			p.model.References = append(p.model.References, Reference{Span{offset + t.Start, offset + t.End}, ref.ID})
 		}
 	}
 }

@@ -26,9 +26,6 @@ type parser struct {
 	pos            int
 	model          *Model
 	idCounts       map[string]int
-	pendingDoc     string
-	pendingDocSpan Span
-	pendingDocDecl Span
 	previous       map[string]endpoint
 	imports        []scopedImport
 	rootMembers    map[string][]*Element
@@ -163,10 +160,6 @@ func (p *parser) parseMembers(parentID string, expectBrace bool) {
 			p.next()
 			continue
 		}
-		if t.Kind == TokIdent && t.Text == "doc" {
-			p.parseDoc(parentID)
-			continue
-		}
 		if t.Kind == TokIdent && (t.Text == "import" || t.Text == "private" || t.Text == "public" || t.Text == "protected") {
 			// Imports may be preceded by visibility modifiers.
 			if t.Text == "import" || p.peek(1).Text == "import" {
@@ -189,24 +182,28 @@ func (p *parser) parseMembers(parentID string, expectBrace bool) {
 	}
 }
 
-func (p *parser) parseDoc(parentID string) {
-	docTok := p.next() // doc
-	p.shortName()
+func (p *parser) parseDoc(parentID string, start Token) {
+	doc := p.next()
+	annotation := DocumentationAnnotation{ShortName: p.shortName()}
 	next := p.peek(1)
 	nextIsLocale := next.Kind == TokIdent && !next.Quoted && next.Text == "locale"
 	// Look ahead so a missing documentation body does not consume the next declaration.
 	if p.cur().Kind == TokIdent && !p.isIdent("locale") &&
 		(isComment(next) || nextIsLocale || next.Kind == TokEOF ||
+			p.cur().Line == doc.Line && next.Line > doc.Line ||
 			next.Kind == TokPunct && (next.Text == "}" || next.Text == ";")) {
-		p.next()
+		annotation.Name = p.next().Text
 	}
 	if p.isIdent("locale") {
-		p.next()
+		locale := p.next()
 		if p.cur().Kind != TokString {
 			p.diag(SeverityError, "Expected a quoted locale in documentation", p.cur(), parentID)
+			if p.cur().Kind == TokIdent && p.cur().Line == locale.Line && p.peek(1).Line > locale.Line {
+				p.next()
+			}
 			return
 		}
-		p.next()
+		annotation.Locale = strings.Trim(p.next().Text, `"`)
 	}
 	t := p.cur()
 	if !isComment(t) {
@@ -214,21 +211,22 @@ func (p *parser) parseDoc(parentID string) {
 		return
 	}
 	p.next()
-	text := DocText(t.Text)
-	span := Span{Start: t.Start, End: t.End}
-	decl := Span{Start: docTok.Start, End: t.End}
-
-	parent := p.model.ByID[parentID]
-	if parent != nil && parent.Doc == "" && len(parent.Children) == 0 {
-		parent.Doc = text
-		parent.Spans.Doc = span
-		parent.Spans.DocDecl = decl
-		parent.DocResolved = text
+	if len(t.Text) < 4 || !strings.HasSuffix(t.Text, "*/") {
+		p.diag(SeverityError, "Unclosed documentation block comment", t, parentID)
 		return
 	}
-	p.pendingDoc = text
-	p.pendingDocSpan = span
-	p.pendingDocDecl = decl
+	annotation.Text = DocText(t.Text)
+	annotation.Comment = Span{Start: t.Start, End: t.End}
+	annotation.Declaration = Span{Start: start.Start, End: t.End}
+
+	owner := p.model.ByID[parentID]
+	owner.Documentation = append(owner.Documentation, annotation)
+	// The native inspector and existing structured edits use the first owned annotation.
+	if len(owner.Documentation) == 1 {
+		owner.Doc = annotation.Text
+		owner.Spans.Doc = annotation.Comment
+		owner.Spans.DocDecl = annotation.Declaration
+	}
 }
 
 func (p *parser) parseImport(parentID string) {
@@ -281,9 +279,6 @@ func (p *parser) skipDeclaration() {
 }
 
 func (p *parser) parseDeclaration(parentID string) {
-	pendingDoc, pendingSpan, pendingDecl := p.pendingDoc, p.pendingDocSpan, p.pendingDocDecl
-	p.pendingDoc, p.pendingDocSpan, p.pendingDocDecl = "", Span{}, Span{}
-
 	startTok := p.cur()
 	before := p.pos
 
@@ -309,10 +304,13 @@ func (p *parser) parseDeclaration(parentID string) {
 	if parent := p.model.ByID[parentID]; parent != nil && parent.Kind == "calc" &&
 		(direction == "in" || direction == "out" || direction == "inout") &&
 		(p.peek(1).Text == ":" || p.peek(1).Text == "=" || p.peek(1).Text == ";") {
-		p.parseNamed(parentID, startTok, "reference", direction, pendingDoc, pendingSpan, pendingDecl)
+		p.parseNamed(parentID, startTok, "reference", direction)
 		return
 	}
 	switch keyword {
+	case "doc":
+		p.parseDoc(parentID, startTok)
+		return
 	case "first", "then":
 		p.parseOrdering(parentID, startTok)
 		return
@@ -328,17 +326,24 @@ func (p *parser) parseDeclaration(parentID string) {
 		p.next()
 		p.parseVerify(parentID, startTok)
 		return
-	case "require", "assume":
+	case "require", "assume", "assert":
 		p.next()
+		negated := keyword == "assert" && p.accept("not")
 		if !p.accept("constraint") {
+			if keyword == "assert" {
+				p.unsupported(startTok, "assertions referencing an existing constraint are not projected")
+				p.skipDeclaration()
+				return
+			}
 			p.unsupported(startTok, "only inline constraint usages are projected")
 			p.diag(SeverityWarning, "Expected a supported inline constraint", p.cur(), parentID)
 			p.skipDeclaration()
 			return
 		}
 		index := len(p.model.Elements)
-		p.parseNamed(parentID, startTok, "constraint", direction, pendingDoc, pendingSpan, pendingDecl)
+		p.parseNamed(parentID, startTok, "constraint", direction)
 		p.model.Elements[index].ConstraintRole = keyword
+		p.model.Elements[index].Negated = negated
 		return
 	case "event":
 		p.next()
@@ -347,30 +352,33 @@ func (p *parser) parseDeclaration(parentID string) {
 			p.skipDeclaration()
 			return
 		}
-		p.parseNamed(parentID, startTok, "event occurrence", direction, pendingDoc, pendingSpan, pendingDecl)
+		p.parseNamed(parentID, startTok, "event occurrence", direction)
 		return
 	case "import":
 		p.parseImport(parentID)
 		return
 	case "package":
 		p.next() // package
-		p.parsePackage(parentID, startTok, pendingDoc, pendingSpan, pendingDecl)
+		p.parsePackage(parentID, startTok)
+		return
+	case "binding", "bind":
+		p.parseBinding(parentID, startTok)
 		return
 	case "connection", "connect":
 		if keyword == "connection" {
 			p.next()
 		}
-		p.parseDirectedUsage(parentID, startTok, "connection", "connect", pendingDoc, pendingSpan, pendingDecl)
+		p.parseDirectedUsage(parentID, startTok, "connection", "connect")
 		return
 	case "allocation", "allocate":
 		if keyword == "allocation" {
 			p.next()
 			if p.isIdent("def") {
-				p.parseNamed(parentID, startTok, "allocation", direction, pendingDoc, pendingSpan, pendingDecl)
+				p.parseNamed(parentID, startTok, "allocation", direction)
 				return
 			}
 		}
-		p.parseDirectedUsage(parentID, startTok, "allocation", "allocate", pendingDoc, pendingSpan, pendingDecl)
+		p.parseDirectedUsage(parentID, startTok, "allocation", "allocate")
 		return
 	case "satisfy":
 		p.next() // satisfy
@@ -419,10 +427,10 @@ func (p *parser) parseDeclaration(parentID string) {
 		p.next()
 		keyword += " case"
 	}
-	p.parseNamed(parentID, startTok, keyword, direction, pendingDoc, pendingSpan, pendingDecl)
+	p.parseNamed(parentID, startTok, keyword, direction)
 }
 
-func (p *parser) parsePackage(parentID string, startTok Token, doc string, docSpan, docDecl Span) {
+func (p *parser) parsePackage(parentID string, startTok Token) {
 	shortName := p.shortName()
 	name := ""
 	nameSpan := Span{}
@@ -443,11 +451,8 @@ func (p *parser) parsePackage(parentID string, startTok Token, doc string, docSp
 		ParentID:  parentID,
 		Line:      startTok.Line,
 		Col:       startTok.Col,
-		Doc:       doc,
 		Spans: Spans{
 			Name:      nameSpan,
-			Doc:       docSpan,
-			DocDecl:   docDecl,
 			BodyOpen:  -1,
 			BodyClose: -1,
 		},
@@ -473,17 +478,17 @@ func (p *parser) parsePackage(parentID string, startTok Token, doc string, docSp
 	}
 }
 
-func (p *parser) parseNamed(parentID string, startTok Token, kind, direction, doc string, docSpan, docDecl Span) {
+func (p *parser) parseNamed(parentID string, startTok Token, kind, direction string) {
 	isDef := false
 	if p.isIdent("def") {
 		p.next()
 		isDef = true
 	}
-	shortName := p.shortName()
+	shortName, shortNameSpan := p.readShortName()
 
 	name := ""
 	nameSpan := Span{}
-	if p.cur().Kind == TokIdent {
+	if p.cur().Kind == TokIdent && !p.isIdent("ordered") && !p.isIdent("nonunique") {
 		t := p.next()
 		name = t.Text
 		nameSpan = Span{Start: t.Start, End: t.End}
@@ -498,12 +503,10 @@ func (p *parser) parseNamed(parentID string, startTok Token, kind, direction, do
 		ParentID:  parentID,
 		Line:      startTok.Line,
 		Col:       startTok.Col,
-		Doc:       doc,
 		Direction: direction,
 		Spans: Spans{
 			Name:      nameSpan,
-			Doc:       docSpan,
-			DocDecl:   docDecl,
+			ShortName: shortNameSpan,
 			BodyOpen:  -1,
 			BodyClose: -1,
 		},
@@ -552,21 +555,16 @@ func (p *parser) parseNamed(parentID string, startTok Token, kind, direction, do
 		case t.Text == ":>" || t.Kind == TokIdent && (t.Text == "subsets" || t.Text == "references" || t.Text == "crosses"):
 			p.next()
 			_, _ = p.readPath()
-		case t.Text == "[":
-			start := p.next().Start
-			var b strings.Builder
-			for p.cur().Kind != TokEOF && p.cur().Text != "]" {
-				b.WriteString(p.cur().Text)
-				p.next()
-			}
-			end := p.cur().Start
-			if p.cur().Text == "]" {
-				end = p.cur().End
-				p.next()
-			}
-			e.Multiplicity = b.String()
-			_ = start
-			_ = end
+		case t.Kind == TokPunct && t.Text == "[":
+			p.parseMultiplicity(e)
+		case p.isIdent("ordered"):
+			p.next()
+			e.Ordered = true
+			e.Spans.Ordered = Span{Start: t.Start, End: t.End}
+		case p.isIdent("nonunique"):
+			p.next()
+			e.Nonunique = true
+			e.Spans.Nonunique = Span{Start: t.Start, End: t.End}
 		case t.Text == "=":
 			p.next()
 			value, span := p.readValue()
@@ -660,7 +658,7 @@ func (p *parser) readValue() (string, Span) {
 	return raw, Span{Start: start, End: end}
 }
 
-func (p *parser) parseDirectedUsage(parentID string, startTok Token, kind, verb, doc string, docSpan, docDecl Span) {
+func (p *parser) parseDirectedUsage(parentID string, startTok Token, kind, verb string) {
 	shortName := p.shortName()
 	name := ""
 	nameSpan := Span{}
@@ -736,17 +734,16 @@ func (p *parser) parseDirectedUsage(parentID string, startTok Token, kind, verb,
 		ParentID:   parentID,
 		Line:       startTok.Line,
 		Col:        startTok.Col,
-		Doc:        doc,
 		Type:       typ,
 		Source:     source,
 		Target:     target,
 		SourceSpan: sourceSpan,
 		TargetSpan: targetSpan,
-		Spans:      Spans{Name: nameSpan, Type: typeSpan, Doc: docSpan, DocDecl: docDecl, BodyOpen: -1, BodyClose: -1},
+		Spans:      Spans{Name: nameSpan, Type: typeSpan, BodyOpen: -1, BodyClose: -1},
 	}
 	if name == "" {
 		if kind == "allocation" {
-			e.Name = p.anonymousAllocationName(p.model.ByID[parentID], source, target)
+			e.Name = p.anonymousRelationshipName(p.model.ByID[parentID], kind, source, target)
 		} else {
 			e.Name = fmt.Sprintf("%s_%d_%d", kind, startTok.Line, startTok.Col)
 		}
@@ -895,12 +892,16 @@ func (p *parser) semantic() {
 	m := p.model
 	for _, e := range m.Elements {
 		switch e.Kind {
-		case "connection", "flow":
+		case "connection", "flow", "binding":
+			relation := "connection"
+			if e.Kind == "binding" {
+				relation = "binding"
+			}
 			scope := m.ByID[e.ParentID]
 			src, srcTop := p.resolveFeature(scope, e.Source, e.SourceSpan)
 			dst, dstTop := p.resolveFeature(scope, e.Target, e.TargetSpan)
 			if src == nil {
-				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved connection source '%s'", e.Source), e.SourceSpan, e.ID)
+				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved %s source '%s'", relation, e.Source), e.SourceSpan, e.ID)
 			} else {
 				e.SourceID = src.ID
 				if srcTop != nil {
@@ -910,7 +911,7 @@ func (p *parser) semantic() {
 				}
 			}
 			if dst == nil {
-				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved connection target '%s'", e.Target), e.TargetSpan, e.ID)
+				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved %s target '%s'", relation, e.Target), e.TargetSpan, e.ID)
 			} else {
 				e.TargetID = dst.ID
 				if dstTop != nil {
@@ -953,7 +954,7 @@ func (p *parser) semantic() {
 	// Resolve requirement documentation through usage types.
 	for _, e := range m.Elements {
 		e.DocResolved = e.Doc
-		if e.Kind == "requirement" && !e.IsDef && e.TypeID != "" {
+		if e.Kind == "requirement" && !e.IsDef && e.TypeID != "" && len(e.Documentation) == 0 {
 			if def := m.ByID[e.TypeID]; def != nil && def.Doc != "" {
 				e.DocResolved = def.Doc
 			}

@@ -10,13 +10,26 @@ import (
 func (p *parser) parseConstraintBody(e *Element) {
 	for p.cur().Kind == TokComment || p.isIdent("doc") {
 		if p.isIdent("doc") {
-			p.parseDoc(e.ID)
+			p.parseDoc(e.ID, p.cur())
 		} else {
 			p.next()
 		}
 	}
 	start, end := p.cur().Start, p.cur().Start
-	for p.cur().Kind != TokEOF && p.cur().Text != "}" {
+	depth := 0
+body:
+	for t := p.cur(); t.Kind != TokEOF; t = p.cur() {
+		if t.Kind == TokPunct {
+			switch t.Text {
+			case "{":
+				depth++
+			case "}":
+				if depth == 0 {
+					break body
+				}
+				depth--
+			}
+		}
 		end = p.next().End
 	}
 	e.Expression = strings.TrimSpace(p.src[start:end])
