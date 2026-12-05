@@ -44,10 +44,18 @@ the expected result and a project ZIP or minimal model if you can share it. The 
 deployment mode, SysML checker identity and selected model revision. Review any project data separately
 before attaching it. From a terminal use `skyview version -json` to identify the executable.
 
-Maintainers use the release milestone for issues selected for the next release. Reproducible regressions
-and small fixes with clear verification are good candidates. Leave broader work in the open backlog.
-In a PR targeting `main`, include verification and a `Fixes #123` link for each completed issue
-taken on by the branch. Use `Refs #123` for related issues outside the PR's implementation scope.
+GitHub Issues records work, native status and parent links. Public milestones show planned releases
+and their due dates. The releases page shows what has shipped.
+[Public roadmap](https://github.com/Rexus/SkyView/milestones) · [Published releases](https://github.com/Rexus/SkyView/releases)
+
+Maintainers and collaborators with access can browse work by parent issue, by status, or on the
+release timeline from the repository's [Projects tab](https://github.com/Rexus/SkyView/projects).
+Update the issue and milestone when the plan changes.
+
+Follow the [issue lifecycle](AGENTS.md#issue-lifecycle). Set native Status to **In progress** before
+starting and verify **In review** after the signed branch is pushed. In the ready PR targeting `main`,
+include verification and a closing link such as `Closes #123` for each fully delivered issue. Use
+`Refs #123` for related or partial work. Verify **Done** after the PR merges.
 
 Under **Release notes** in the PR, write one short bullet per user-visible change. Start each
 bullet with `Added`, `Fixed`, or `Improved` and include the relevant issue number when available.
