@@ -1,7 +1,7 @@
 {
-  "capturedAt": "2026-12-04T07:43:18.926Z",
-  "revision": "4e362c6193861f718708cecd30b8d4bfd583b672",
-  "version": "v0.9.0",
+  "capturedAt": "2026-12-05T13:13:09.810Z",
+  "revision": "f1628da84a988168ce9b1bbf114f9306388995cc",
+  "version": "v0.10.0",
   "browser": "159.0.8154.6",
   "viewport": {
     "width": 1600,
@@ -16,6 +16,6 @@
     "mode": "split",
     "projection": "interconnection"
   },
-  "runId": "47290870553",
+  "runId": "47523328225",
   "runAttempt": "1"
 }
