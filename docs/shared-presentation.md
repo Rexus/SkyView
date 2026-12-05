@@ -56,16 +56,37 @@ identify invalid nesting, overlaps, missing identities or detached routes. A fai
 replace the saved file. Saving detects changed source and changed existing view revisions.
 
 The **Diagram view** picker begins with **Model diagram** for the automatic layout and lists saved
-diagrams beneath it. In **Model diagram**, choose an arrangement from the arrow beside **Auto layout**,
-then click the wand to arrange and fit the current scope. SkyView remembers the
+diagrams beneath it. On first open, a file whose only top-level element is a populated package shows
+that package’s contents. Choose **Entire model** for the top-level overview, which is the default
+when a file has several top-level elements. In **Model diagram**, choose an arrangement from the arrow
+beside **Auto layout**, then click the wand to arrange and fit the current scope. SkyView remembers the
 applied arrangement for that scope in its model layout metadata and reuses it across projections,
-view switches, and project reopening. Your browser remembers the last open scope for each model in
-each project. Links and tabs for a specific scope open that scope. A link with `?view=` opens the
-named saved diagram directly.
+view switches, and project reopening. Your browser remembers your scope selection for each model and
+your projection choice for each scope. Links and tabs for a specific scope open that scope. A link with
+`?view=` opens the named saved diagram directly.
 Dragging a box records a placement step for that model scope and projection. Use **Undo** or
 **Redo** in the diagram toolbar to move the affected boxes back or forward in Diagram or Split.
 Placement history lasts for the workbench session and changes are saved as model layout metadata.
 The canvas, titled frame, native elements and shared keyword colours apply to both.
+
+### Linear Action flow
+
+Choose **Action flow** in the diagram picker and select an action definition or usage
+with a single sequence of named actions. A directed edge comes from a modeled succession.
+SkyView shows Start or Done when a succession references that endpoint. The supported
+forms include named `succession ... first ... then ...;` and ordered declarations such as
+`first start; then action inspect; then done;`.
+
+Select an action or succession and choose **Diagram actions → Show in Code** to reach
+its declaration. **Create saved view** opens an editable layout with the existing placement
+locks, undo, redo, and save controls. The SVG export uses the same identities and geometry.
+When edited source changes the sequence or its identities, reopen **Action flow** to inspect
+the current model and create a fresh saved layout.
+
+The view reports ambiguous or missing endpoints, disconnected actions, branches, cycles,
+and unsupported control constructs. Graphical edits apply to presentation. Action and
+succession authoring, parallel behavior, guarded transitions, nested flows, and simulation
+are outside this scope.
 
 ## Diagram workspace
 

@@ -11,6 +11,8 @@ package SharedPresentation {
         attribute pinnedPlacementPreserved : Boolean;
         attribute nativeMeaningPreserved : Boolean;
         attribute projectLanguageColoursShared : Boolean;
+        attribute actionOrderPreserved : Boolean;
+        attribute actionSourceNavigationResolves : Boolean;
     }
     part def ViewEditor {
         doc /* Select native parts/items and relationships. Add annotation boundaries; drag groups,
@@ -61,7 +63,14 @@ package SharedPresentation {
             and SVG exports. Saved views shall not override native notation or project colours. */
         require constraint { presentation.projectLanguageColoursShared }
     }
+    requirement linearActionOrder {
+        subject presentation : Presentation;
+        doc /* SP-05: Browser and SVG presentations shall derive the order of supported linear
+            actions from resolved native successions. Code navigation shall reach their declarations. */
+        require constraint { presentation.actionOrderPreserved and presentation.actionSourceNavigationResolves }
+    }
     verification paletteRoundTrip { subject presentation : Presentation; objective { verify commonLanguageColours; } }
     verification roundTrip { subject presentation : Presentation; objective { verify preserveMeaning; verify portableGeometry; } }
     verification lockedGroupLayout { subject presentation : Presentation; objective { verify lockedInteriors; } }
+    verification actionFlowRoundTrip { subject presentation : Presentation; objective { verify linearActionOrder; } }
 }

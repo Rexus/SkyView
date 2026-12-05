@@ -1,4 +1,4 @@
-import type { DiagramMode, SysmlElement, SysmlModel } from './types'
+import type { SysmlElement, SysmlModel } from './types'
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(' ')
@@ -216,15 +216,6 @@ export function diagramScopes(model: SysmlModel): SysmlElement[] {
       return (e.children?.length ?? 0) > 0 || e.spans.bodyOpen >= 0
     })
     .sort((a, b) => a.qname.localeCompare(b.qname))
-}
-
-export function defaultScope(model: SysmlModel, mode: DiagramMode): string {
-  const withConn = connectionScope(model)
-  if (withConn) return withConn.id
-  const root = model.elements.find((e) => e.kind === 'root')
-  if (root) return root.id
-  const candidate = model.elements.find((e) => e.kind === 'package' || e.kind === 'part')
-  return candidate?.id ?? ''
 }
 
 export function docFor(model: SysmlModel, el: SysmlElement): string {

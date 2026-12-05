@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { Network, Plus } from 'lucide-react'
-import type { FileResponse } from '../types'
+import type { FileResponse, SysmlElement } from '../types'
+import { ACTION_FLOW_VIEW, actionFlowScopes } from '../actionFlow'
 import type { ModelViews } from '../modelViews'
 import type { SharedView, ViewConfig } from '../sharedViews'
 import { layoutDirty, type LayoutDraft } from '../diagramTabs'
@@ -43,6 +44,7 @@ interface Props {
   onLayoutChange?: (update: (config: ViewConfig) => ViewConfig) => void
   onLayoutSaving?: (busy: boolean) => void
   onOpenElementDiagram?: (id: string) => void
+  onShowInSource?: (element: SysmlElement) => void
   onElementsInView?: (ids: ReadonlySet<string> | undefined) => void
   empty?: boolean
 }
@@ -54,8 +56,10 @@ export default function DiagramWorkspace({ file, view, catalog, catalogError, on
       onChange={event => onOpen(event.target.value === 'model' ? null : event.target.value.slice(5))}>
       {empty && <option value="closed" disabled>Choose a diagram</option>}
       <option value="model">Model diagram</option>
+      {(view === ACTION_FLOW_VIEW || actionFlowScopes(file.model).length > 0) &&
+        <option value={'view:' + ACTION_FLOW_VIEW}>Action flow</option>}
       {view === '' && <option value="view:">New saved view</option>}
-      {view && !choices.some(item => item.id === view) && <option value={'view:' + view}>Saved view</option>}
+      {view && view !== ACTION_FLOW_VIEW && !choices.some(item => item.id === view) && <option value={'view:' + view}>Saved view</option>}
       {!!choices.length && <optgroup label="Saved views">
         {choices.map(item => <option key={item.id} value={'view:' + item.id}>{item.title}{layoutDirty(tools.layoutDraft, item.id) ? ' · Unsaved' : ''}</option>)}
       </optgroup>}

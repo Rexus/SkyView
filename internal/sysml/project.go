@@ -32,7 +32,8 @@ func ParseProject(file, source string, files map[string]string) *Model {
 	if active == nil || len(documents) == 1 {
 		return Parse(source)
 	}
-	names := map[string]*Element{}
+	rootMembers := map[string][]*Element{}
+	linkedElements := map[*Element]bool{}
 	elements := map[string]*Element{}
 	var external []*Element
 	for _, name := range keys {
@@ -40,10 +41,8 @@ func ParseProject(file, source string, files map[string]string) *Model {
 			for _, e := range p.model.Elements[1:] {
 				e.File = name
 				elements[e.ID] = e
-				if _, exists := names[e.QName]; exists {
-					names[e.QName] = nil
-				} else {
-					names[e.QName] = e
+				if e.ParentID == "root" {
+					rootMembers[e.Name] = append(rootMembers[e.Name], e)
 				}
 				if name != file {
 					external = append(external, e)
@@ -55,12 +54,22 @@ func ParseProject(file, source string, files map[string]string) *Model {
 	// each file's lexical passes.
 	for _, p := range documents {
 		p.model.ByID = elements
-		elements["root"] = p.model.Elements[0]
-		p.names = names
-		p.resolveTypes()
+		p.rootMembers = rootMembers
+		p.documents = documents
+		p.linkedElements = linkedElements
 	}
 	active.model.siblingReferences = map[string]bool{}
-	for name, p := range documents {
+	for _, name := range keys {
+		if p := documents[name]; p != nil {
+			elements["root"] = p.model.Elements[0]
+			p.resolveTypes()
+		}
+	}
+	for _, name := range keys {
+		p := documents[name]
+		if p == nil {
+			continue
+		}
 		elements["root"] = p.model.Elements[0]
 		p.semantic()
 		if name != file {

@@ -20,6 +20,7 @@ type Config struct {
 }
 type View struct {
 	Presentation bool             `json:"presentation,omitempty"`
+	Projection   string           `json:"projection,omitempty"`
 	Boundaries   []Boundary       `json:"boundaries,omitempty"`
 	Layout       *Arrangement     `json:"layout,omitempty"`
 	Styles       map[string]Style `json:"-"`
@@ -77,6 +78,9 @@ func Parse(data []byte) (*Config, error) {
 	for index := range c.Views {
 		c.Views[index].Styles = c.Styles
 		v := c.Views[index]
+		if v.Projection != "" && (v.Projection != ActionFlowProjection || !v.Presentation) {
+			return nil, fmt.Errorf("invalid projection for view %s", v.ID)
+		}
 		if !v.Presentation && v.hasPresentationSettings() {
 			return nil, fmt.Errorf("view %s must enable presentation for boundary/layout/style settings", v.ID)
 		}
@@ -133,6 +137,14 @@ func (c *Config) Find(id string) (View, error) {
 func (v View) Validate(m *sysml.Model) error {
 	if !v.validCanvas() {
 		return fmt.Errorf("invalid canvas geometry")
+	}
+	if v.Projection != "" {
+		if v.Projection != ActionFlowProjection || !v.Presentation {
+			return fmt.Errorf("invalid view projection")
+		}
+		if err := v.validateActionFlow(m); err != nil {
+			return err
+		}
 	}
 	if v.Presentation {
 		return v.validatePresentation(m)
@@ -191,7 +203,8 @@ func (v View) Validate(m *sysml.Model) error {
 		if e.Kind != "dependency" {
 			return fmt.Errorf("edge kind %q not supported by shared-view renderer", e.Kind)
 		}
-		if from == nil || to == nil || e.SourceID != from.ID || e.TargetID != to.ID {
+		source, target := relationshipEndpoints(e)
+		if from == nil || to == nil || source != from.ID || target != to.ID {
 			return fmt.Errorf("edge %s endpoints differ from the native model", edge.Element)
 		}
 		if len(edge.Points) < 2 || len(edge.Points) > 20 || !within(edge.Label, v) {
@@ -210,4 +223,15 @@ func (v View) Validate(m *sysml.Model) error {
 		}
 	}
 	return nil
+}
+
+func relationshipEndpoints(e *sysml.Element) (source, target string) {
+	source, target = e.SourceID, e.TargetID
+	if e.SourceNodeID != "" {
+		source = e.SourceNodeID
+	}
+	if e.TargetNodeID != "" {
+		target = e.TargetNodeID
+	}
+	return source, target
 }

@@ -4,11 +4,52 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"github.com/Rexus/SkyView/internal/sysml"
+	"os"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Rexus/SkyView/internal/sysml"
 )
+
+func TestInheritedDependencyScenePreservesUsageEndpoints(t *testing.T) {
+	files := map[string]string{}
+	for _, file := range []string{"Definitions.sysml", "Example.sysml"} {
+		source, err := os.ReadFile("../sysml/testdata/qualified-references/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[file] = string(source)
+	}
+	source := files["Example.sysml"]
+	model := sysml.ParseProject("Example.sysml", source, files)
+	const left, right = "Example::left", "Example::right"
+	const dependency = "Example::inheritedUse"
+	view := View{ID: "example", Title: "Example", Owner: ".", Subject: "Example", Presentation: true, Width: 620, Height: 260,
+		Nodes: []Node{
+			{Element: left, X: 40, Y: 80, Width: 200, Height: 100},
+			{Element: right, X: 380, Y: 80, Width: 200, Height: 100},
+		},
+		Edges: []Edge{{Element: dependency, From: left, To: right, Points: [][2]float64{{240, 130}, {380, 130}}, Label: [2]float64{310, 120}}},
+	}
+	scene, err := BuildModelScene(source, view, model)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edge := scene.Edges[0]
+	if edge.ElementID != dependency || edge.From != left || edge.To != right ||
+		!strings.Contains(edge.SVG, `data-kind="dependency"`) || !strings.Contains(edge.SVG, "--dependency-end:url(#dependency)") {
+		t.Fatalf("relationship lost context or direction: %+v", edge)
+	}
+	exported, err := RenderModel(source, view, model)
+	if err != nil || !bytes.Equal(exported, []byte(scene.SVG)) {
+		t.Fatalf("SVG export differs from the interactive scene: %v", err)
+	}
+	view.Edges[0].From, view.Edges[0].To = right, left
+	if _, err := BuildModelScene(source, view, model); err == nil || !strings.Contains(err.Error(), "endpoints differ") {
+		t.Fatalf("saved view accepted reversed contextual endpoints: %v", err)
+	}
+}
 
 func TestInteractiveSceneAndExportShareDrawing(t *testing.T) {
 	c := presentationFixture()

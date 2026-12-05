@@ -7,6 +7,7 @@ import { useModelViews, type ModelViews } from '../modelViews'
 import type { FileInfo, FileResponse, SysmlElement, SysmlModel } from '../types'
 import { displayName } from '../utils'
 import { layoutDirty, type LayoutDraft } from '../diagramTabs'
+import { ACTION_FLOW_VIEW, actionFlowScopes } from '../actionFlow'
 import UnsavedDot from './UnsavedDot'
 import ActionMenu from './ActionMenu'
 
@@ -96,6 +97,9 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
         <div className="project-tree-level">
           <button type="button" className="explorer-row" onClick={() => onOpenDiagram(path)} {...tabActions({ file: path }, onMenu, onOpenDiagram)}
             aria-current={active && view === null ? 'page' : undefined}><Network size={14} /><span>Model diagram</span></button>
+          {model && actionFlowScopes(model).length > 0 && <button type="button" className="explorer-row"
+            onClick={() => onOpenDiagram(path, ACTION_FLOW_VIEW)} {...tabActions({ file: path, view: ACTION_FLOW_VIEW }, onMenu, onOpenDiagram)}
+            aria-current={active && view === ACTION_FLOW_VIEW ? 'page' : undefined}><Network size={14} /><span>Action flow</span></button>}
           {availableViews?.map(item => <button type="button" className="explorer-row" key={item.id}
             title={item.owner === '.' ? item.title : item.owner + ' / ' + item.title}
             aria-current={active && view === item.id ? 'page' : undefined}

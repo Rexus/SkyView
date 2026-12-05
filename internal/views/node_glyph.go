@@ -181,6 +181,17 @@ func drawNativeCard(drawing *strings.Builder, width, height, headerBottom float6
 // Saved containment reserves the space below the first child for the child.
 // This keeps parent text out of imported compact layouts without scaling it.
 func savedNativeNode(m *sysml.Model, element *sysml.Element, view View, node Node) SceneNode {
+	if element.Kind == "action-start" || element.Kind == "action-done" {
+		x, y := node.Width/2, node.Height/2
+		radius := min(x, y) - 2
+		var glyph strings.Builder
+		if element.Kind == "action-done" {
+			fmt.Fprintf(&glyph, `<circle cx="%g" cy="%g" r="%g" fill="none" stroke="%s" stroke-width="2"/>`, x, y, max(1, radius), diagramInk)
+			radius *= 0.62
+		}
+		fmt.Fprintf(&glyph, `<circle cx="%g" cy="%g" r="%g" fill="%s"/>`, x, y, max(1, radius), diagramInk)
+		return SceneNode{ElementID: element.ID, Width: node.Width, Height: node.Height, SVG: glyph.String(), Ports: []ScenePort{}}
+	}
 	textHeight := node.Height
 	for _, child := range view.Nodes {
 		if child.Parent == node.Element {

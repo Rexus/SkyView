@@ -106,7 +106,7 @@ func (v View) validatePresentation(m *sysml.Model) error {
 	}
 	for _, n := range v.Nodes {
 		nodes[n.Element] = n
-		e, err := m.Select(n.Element)
+		e, err := v.resolveNode(m, n.Element)
 		if err != nil {
 			return err
 		}
@@ -114,7 +114,9 @@ func (v View) validatePresentation(m *sysml.Model) error {
 			return fmt.Errorf("native element %s selected more than once", e.QName)
 		}
 		native[e.ID] = true
-		if e.Kind != "part" && e.Kind != "package" && e.Kind != "item" && e.Kind != "requirement" {
+		actionNode := v.Projection == ActionFlowProjection &&
+			(e.Kind == "action" || e.Kind == "action-start" || e.Kind == "action-done")
+		if !actionNode && e.Kind != "part" && e.Kind != "package" && e.Kind != "item" && e.Kind != "requirement" {
 			return fmt.Errorf("node kind %q not supported by presentation renderer", e.Kind)
 		}
 		if n.Shape != "" && n.Shape != "rectangle" && n.Shape != "cylinder" && n.Shape != "hexagon" {
@@ -233,19 +235,16 @@ func (v View) validatePresentation(m *sysml.Model) error {
 		if from == nil || to == nil {
 			return fmt.Errorf("relationship endpoints must be selected native elements")
 		}
-		source, target := e.SourceID, e.TargetID
 		switch e.Kind {
-		case "dependency":
-		case "connection", "flow":
-			if e.SourceNodeID != "" {
-				source = e.SourceNodeID
-			}
-			if e.TargetNodeID != "" {
-				target = e.TargetNodeID
+		case "dependency", "connection", "flow":
+		case "succession":
+			if v.Projection != ActionFlowProjection {
+				return fmt.Errorf("successions require an Action flow view")
 			}
 		default:
 			return fmt.Errorf("edge kind %q not supported", e.Kind)
 		}
+		source, target := relationshipEndpoints(e)
 		if source != from.ID || target != to.ID {
 			return fmt.Errorf("edge %s endpoints differ from native model", edge.Element)
 		}

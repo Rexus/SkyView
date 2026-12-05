@@ -93,6 +93,7 @@ import ToolbarButton from './components/ToolbarButton'
 import WorkbenchSidebar, { type NavigatorPanel, type SettingsPage } from './components/WorkbenchSidebar'
 import { useModelViews, type ModelViews } from './modelViews'
 import { diagramDestinations, diagramTabKey, discardLayouts, layoutDirty, openModelTab, type DiagramTab, type LayoutDraft, type ModelTabs, type WorkbenchSession } from './diagramTabs'
+import { ACTION_FLOW_VIEW } from './actionFlow'
 import type { SharedView, ViewConfig } from './sharedViews'
 import { emptyMoves, sameLayout, type MoveHistoryActions, type PlacementHistory, type ViewHistories } from './layoutMoveHistory'
 import type { CustomViewActions } from './components/CustomViews'
@@ -300,7 +301,8 @@ export default function App() {
     setDiagramVisible(Boolean(key))
     setScopeRequest(scope ? { element: scope } : undefined)
     if (key && name) {
-      const label = title || (view === '' ? 'New saved view' : view || name.split('/').at(-1) || name)
+      const label = title || (view === '' ? 'New saved view' : view === ACTION_FLOW_VIEW ? 'Action flow'
+        : view || name.split('/').at(-1) || name)
       setModelTabs(tabs => openModelTab(tabs, { key, file: name, view, scope, title: label }, newTab, replaceKey))
     }
     const page = new URL(location.href)
@@ -1207,7 +1209,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [undo, redo])
 
-  const handleShowInSource = useCallback((line: number) => {
+  const handleShowInSource = useCallback((line: number, column = 1) => {
     if (activeDraft.current.sourceDirty) {
       pushToast('info', 'Save or revert the source draft to locate saved declarations.')
       return
@@ -1215,7 +1217,7 @@ export default function App() {
     if (!showsSource(activeDraft.current.tab) && !setTab('source')) return
     setSourceFocus(null)
     setJumpLine(line)
-    setJumpColumn(1)
+    setJumpColumn(column)
     setJumpNonce((n) => n + 1)
   }, [pushToast, setTab])
 
@@ -1786,6 +1788,11 @@ export default function App() {
                       paletteRevision={palette?.revision} palettePreview={palettePreview} settingsHost={settingsHost}
                       layoutSettingsVisible={sidebarVisible && sidebarTab === 'settings' && settingsPage === 'layout'}
                       onOpenSettings={openViewSettings} onActions={setCustomActions} selectedId={selectedId} onSelectElement={selectElement}
+                      onShowInSource={element => {
+                        if (element.file && element.file !== file.name) {
+                          requestSourceLocation({ file: element.file, library: false, line: element.line, column: element.col })
+                        } else handleShowInSource(element.line, element.col)
+                      }}
                       onAddElement={openAddElement} onOpenElementDiagram={openElementDiagram} authoring={diagramAuthoring}
                       onAddConnection={connectFromDiagram} onOpenAddConnection={openAddConnection}>
                       {navigation => <DiagramView readOnly={EXAMPLE_PROJECT} key={currentDiagramKey} historyControls={historyControls} propertiesControl={propertiesControl} onNotice={showDiagramNotice} split={tab === 'split'} navigation={navigation} requestedScope={scopeRequest} scopeStorageKey={scopeStorageKey} onOpenElementDiagram={openElementDiagram}
