@@ -76,8 +76,16 @@ func TestDroneBrokenReferencesRemainVisible(t *testing.T) {
 		{"order", "first upload then ready;", "first upload then missing;", "Unresolved succession endpoint"},
 		{"verify", "verify Requirements::preflightInterlock;", "verify Requirements::missing;", "Unresolved verification requirement"},
 		{"constraint member", "not vehicle.armed", "not vehicle.missing", "Unresolved expression reference"},
+		{
+			"quoted constraint member", "not vehicle.armed", `not vehicle.'door\'s "armed" state'`,
+			`Unresolved expression reference "vehicle.door's \"armed\" state"`,
+		},
 		{"constraint operand", "not vehicle.armed", "not", "Expected an expression operand"},
 		{"quantity unit", "3[SI::s]", "3[SI::missing]", "unit"},
+		{
+			"quoted quantity unit", "3[SI::s]", `3[SI::'operator\'s "time" unit']`,
+			`Unresolved or unsupported unit "SI::operator's \"time\" unit"`,
+		},
 		{"library typo", "ISQ::DurationValue", "ISQ::MissingValue", "Unresolved type"},
 		{"binding", "= inspectionSystem.groundStation", "= inspectionSystem.missing", "Unresolved expression reference"},
 	} {

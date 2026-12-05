@@ -19,7 +19,12 @@ export default function Modal({ title, subtitle, icon, headerContent, children, 
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      const dialogs = document.querySelectorAll('.overlay > [aria-modal="true"]')
+      if (dialogs[dialogs.length - 1] === ref.current) {
+        e.preventDefault()
+        onClose()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

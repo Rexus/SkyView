@@ -7,10 +7,6 @@ import (
 	"embed"
 	"encoding/hex"
 	"encoding/json"
-	"github.com/Rexus/SkyView/examples"
-	"github.com/Rexus/SkyView/internal/projects"
-	"github.com/Rexus/SkyView/internal/standards"
-	"github.com/Rexus/SkyView/internal/views"
 	"io/fs"
 	"log"
 	"net/http"
@@ -19,6 +15,12 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/Rexus/SkyView/architecture"
+	"github.com/Rexus/SkyView/examples"
+	"github.com/Rexus/SkyView/internal/projects"
+	"github.com/Rexus/SkyView/internal/standards"
+	"github.com/Rexus/SkyView/internal/views"
 )
 
 //go:embed dist
@@ -39,6 +41,7 @@ type Server struct {
 	localStateRoot      *os.Root
 	localState          *projects.Directory
 	localRecords        map[string]localFolderRecord
+	selfModel           bool
 	recursive           bool
 	example             fs.FS
 	exampleOwner        *Server
@@ -85,7 +88,7 @@ func newServer(workspace string, native *standards.Runner) *Server {
 // Handler returns the application's HTTP handler.
 func (s *Server) Handler() http.Handler {
 	app := s.handler("single-user", "local")
-	if len(s.localRoots) != 0 {
+	if len(s.localRoots) != 0 || s.selfModel {
 		return localOnly(app)
 	}
 	return protectStandaloneBrowser(app)
@@ -98,7 +101,9 @@ func (s *Server) handler(mode, account string) http.Handler {
 	mux.HandleFunc("GET /api/about", aboutHandler(mode, account))
 	mux.HandleFunc("GET /LICENSE", legalNoticeHandler("LICENSE"))
 	mux.HandleFunc("GET /CREDITS.md", legalNoticeHandler("CREDITS.md"))
-	mux.HandleFunc("GET /api/help", legalNoticeHandler("docs/help/README.md"))
+	mux.HandleFunc("GET /api/help", helpHandler(mode == "multi-user"))
+	mux.HandleFunc("GET /api/help/tour", s.handleTourPreference)
+	mux.HandleFunc("PUT /api/help/tour", s.handleTourPreference)
 	mux.HandleFunc("GET /api/standards/updates", handleReleaseUpdates)
 	mux.HandleFunc("GET /api/diagram/relationship.css", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
@@ -119,6 +124,15 @@ func (s *Server) handler(mode, account string) http.Handler {
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			writeError(w, http.StatusMethodNotAllowed, "method not allowed", nil)
 			return
+		}
+		if s.selfModel && r.URL.Path == "/" {
+			query := r.URL.Query()
+			if !query.Has("project") && !query.Has("workspace") {
+				query.Set("project", architecture.CheckoutProjectID)
+				w.Header().Set("Location", "?"+query.Encode())
+				w.WriteHeader(http.StatusTemporaryRedirect)
+				return
+			}
 		}
 		p := strings.TrimPrefix(r.URL.Path, "/")
 		if _, err := fs.Stat(static, p); err == nil && p != "index.html" && p != "." {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -134,28 +135,47 @@ type gateCheck struct {
 	Result              standards.Result `json:"result"`
 }
 type gateReport struct {
-	Status         string            `json:"status"`
-	Started        string            `json:"started"`
-	Release        standards.Release `json:"release"`
-	LockSHA256     string            `json:"lockSHA256"`
-	SourceRevision string            `json:"sourceRevision,omitempty"`
-	Scope          string            `json:"scope"`
-	Checks         []gateCheck       `json:"checks"`
-	Error          string            `json:"error,omitempty"`
+	SchemaVersion      int                 `json:"schemaVersion"`
+	Status             string              `json:"status"`
+	Started            string              `json:"started"`
+	Finished           string              `json:"finished,omitempty"`
+	Release            standards.Release   `json:"release"`
+	Bundle             standards.Bundle    `json:"bundle"`
+	LockSHA256         string              `json:"lockSHA256"`
+	SourceRevision     string              `json:"sourceRevision,omitempty"`
+	SourceState        string              `json:"sourceState"`
+	ApplicationVersion string              `json:"applicationVersion"`
+	Platform           string              `json:"platform"`
+	GoVersion          string              `json:"goVersion"`
+	JavaVersion        string              `json:"javaVersion,omitempty"`
+	Scope              string              `json:"scope"`
+	Coverage           []standardsCoverage `json:"coverage"`
+	Checks             []gateCheck         `json:"checks"`
+	Error              string              `json:"error,omitempty"`
 }
 
 func repositoryGate(runner *standards.Runner, path string, out, errOut io.Writer) error {
-	report := gateReport{Status: "running", Started: time.Now().UTC().Format(time.RFC3339),
-		Release: runner.Release(), LockSHA256: runner.LockSHA256(), SourceRevision: skyview.Current().Revision,
-		Scope:  "Native static validation and supplementary model rules. Results apply only to tested cases.",
+	build := skyview.Current()
+	release := runner.Release()
+	report := gateReport{SchemaVersion: 2, Status: "running", Started: time.Now().UTC().Format(time.RFC3339),
+		Release: release, Bundle: release.Bundle(), LockSHA256: runner.LockSHA256(),
+		SourceRevision: build.Revision, SourceState: build.SourceState, ApplicationVersion: build.Version,
+		Platform: build.Platform, GoVersion: build.GoVersion,
+		Scope:  "Native validation and SkyView round-trip evidence for the tested scope.",
 		Checks: []gateCheck{}}
-	if e := emitReport(path, report, nil); e != nil {
+	var official []string
+	writeReport := func(output io.Writer) error {
+		report.Coverage = coverageFor(report.Checks, official)
+		return emitReport(path, report, output)
+	}
+	if e := writeReport(nil); e != nil {
 		return e
 	}
 	finishError := func(e error) error {
 		report.Status = "failed"
 		report.Error = e.Error()
-		if writeErr := emitReport(path, report, out); writeErr != nil {
+		report.Finished = time.Now().UTC().Format(time.RFC3339)
+		if writeErr := writeReport(out); writeErr != nil {
 			return writeErr
 		}
 		return e
@@ -163,18 +183,55 @@ func repositoryGate(runner *standards.Runner, path string, out, errOut io.Writer
 	if e := standards.Verify(runner.Home); e != nil {
 		return finishError(e)
 	}
+	java, e := javaRuntimeVersion(runner.Java)
+	if e != nil {
+		return finishError(e)
+	}
+	report.JavaVersion = java
 	run := func(name string, files map[string]string, expected string, findings []fixtureFinding) error {
 		result, e := runner.Check(context.Background(), files)
 		passed := e == nil && result.Status == expected && matchesFindings(result.Diagnostics, findings)
+		if expected == "failed" && len(findings) == 0 {
+			passed = passed && slices.ContainsFunc(result.Diagnostics, func(finding standards.Diagnostic) bool {
+				_, inFixture := files[finding.File]
+				return inFixture && finding.Severity == "error"
+			})
+		}
 		report.Checks = append(report.Checks, gateCheck{Name: name, Expected: expected, Passed: passed, ExpectedDiagnostics: findings, Result: result})
 		fmt.Fprintf(errOut, "%s: %s (expected %s; %d official-library findings)\n", name, result.Status, expected, len(result.LibraryDiagnostics))
-		if writeErr := emitReport(path, report, nil); writeErr != nil {
+		if writeErr := writeReport(nil); writeErr != nil {
 			return writeErr
 		}
 		if !passed {
 			return fmt.Errorf("%s did not meet native validation expectation: %s %v", name, result.Status, e)
 		}
 		return nil
+	}
+	controls := []struct {
+		name, expected string
+		files          map[string]string
+	}{
+		{sysmlCrossFile, "passed", map[string]string{"a/Use.sysml": "package Consumer { private import Definitions::*; part p : Vehicle; attribute length : ISQ::LengthValue = 2 [SI::m]; }", "z/Types.sysml": "package Definitions { part def Vehicle; }"}},
+		{isolationCheck, "failed", map[string]string{"Use.sysml": "package Consumer { part p : Definitions::Vehicle; }"}},
+		{sysmlAnonymous, "passed", map[string]string{"Anonymous.sysml": "package Anonymous { part def ; }"}},
+		{sysmlBroken, "failed", map[string]string{"Broken.sysml": "package Broken { part def Vehicle {"}},
+		{sysmlTypeError, "failed", map[string]string{"Broken.sysml": "// 🛰\r\npackage Broken { part p : MissingType; }"}},
+		{kermlValid, "passed", map[string]string{"KernelEvidence.kerml": "package KernelEvidence { class Record; class Packet specializes Record; feature input : Packet; }"}},
+		{kermlBroken, "failed", map[string]string{"KernelEvidence.kerml": "package KernelEvidence { class Packet {"}},
+	}
+	for _, control := range controls {
+		if e := run(control.name, control.files, control.expected, nil); e != nil {
+			return finishError(e)
+		}
+	}
+	reopened, e := roundTripEvidence()
+	if e != nil {
+		report.Checks = append(report.Checks, gateCheck{Name: editExchange, Expected: "passed",
+			Result: standards.Result{Status: "failed", Error: e.Error()}})
+		return finishError(e)
+	}
+	if e = run(editExchange, reopened, "passed", nil); e != nil {
+		return finishError(e)
 	}
 	// Discover every model-bearing example directory; fail on an empty or unreadable first-party group.
 	dirs := []string{"architecture/models"}
@@ -216,6 +273,12 @@ func repositoryGate(runner *standards.Runner, path string, out, errOut io.Writer
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	for _, name := range names {
+		official = append(official, "official/"+name)
+	}
+	if len(official) == 0 {
+		return finishError(fmt.Errorf("the pinned official example corpus is empty"))
+	}
 	var failures []string
 	for _, name := range names {
 		findings := officialFindings(report.Release, name)
@@ -227,24 +290,10 @@ func repositoryGate(runner *standards.Runner, path string, out, errOut io.Writer
 			failures = append(failures, e.Error())
 		}
 	}
-	controls := []struct {
-		name, expected string
-		files          map[string]string
-	}{
-		{"cross-file reference and SI library", "passed", map[string]string{"a/Use.sysml": "package Consumer { private import Definitions::*; part p : Vehicle; attribute length : ISQ::LengthValue = 2 [SI::m]; }", "z/Types.sysml": "package Definitions { part def Vehicle; }"}},
-		{"no declarations leaked between projects", "failed", map[string]string{"Use.sysml": "package Consumer { part p : Definitions::Vehicle; }"}},
-		{"anonymous definitions accepted", "passed", map[string]string{"Anonymous.sysml": "package Anonymous { part def ; }"}},
-		{"unclosed definition rejected", "failed", map[string]string{"Broken.sysml": "package Broken { part def Vehicle {"}},
-		{"unresolved type rejected with Unicode and CRLF", "failed", map[string]string{"Broken.sysml": "// 🛰\r\npackage Broken { part p : MissingType; }"}},
-	}
-	for _, c := range controls {
-		if e = run(c.name, c.files, c.expected, nil); e != nil {
-			return finishError(e)
-		}
-	}
 	if len(failures) > 0 {
 		return finishError(fmt.Errorf("official corpus failures: %s", strings.Join(failures, "; ")))
 	}
 	report.Status = "passed"
-	return emitReport(path, report, out)
+	report.Finished = time.Now().UTC().Format(time.RFC3339)
+	return writeReport(out)
 }

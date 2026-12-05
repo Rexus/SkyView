@@ -2,6 +2,62 @@
 
 [Back to SkyView](../README.md) · [Project workflow](../docs/projects.md)
 
+Open **Examples → SkyView architecture** to browse the release snapshot. The project opens on
+**System overall**. Select **Project data and trust** for the storage and account boundaries.
+**Project actions → Duplicate project** creates an independent copy. The build revision in About
+identifies the snapshot's source, and the project manifest records its repository and revision.
+
+[SkyView.sysml](models/SkyView.sysml) connects the existing project, presentation, deployment, and
+standards models. The source-adjacent saved views select elements from that model. The pipeline
+qualifies and publishes the application from outside the running workbench. Standalone and hosted
+deployments use the same project service with different access boundaries. The workbench can import
+Git snapshots and report changes in an approved local checkout. Commit and push remain outside the
+workbench. Follow the [standalone Git work](https://github.com/Rexus/SkyView/issues/9),
+[advanced Git and shared projects](https://github.com/Rexus/SkyView/issues/21), and
+[enterprise release roadmap](https://github.com/Rexus/SkyView/milestones) for planned capabilities.
+
+## Maintain the canonical project
+
+From a SkyView Git checkout, start a separate local workbench for the architecture.
+
+```sh
+go run ./cmd/skyview -self-model -addr 127.0.0.1:8082
+```
+
+Open [the standalone workbench](http://127.0.0.1:8082). It opens **SkyView architecture
+(checkout)**. If starting outside that checkout, pass
+`-self-model-path /path/to/skyview/architecture` with `-self-model`. Save Code and view changes
+to update the checked-out model and its layout sidecar. History, drafts and index caches are kept
+in the separate workspace directory. Review the saved changes with `git diff -- architecture`
+and use the ordinary signed PR workflow.
+
+The local mode requires a SkyView Git checkout and a loopback listener. It authorizes the
+architecture directory as one project. Use the bundled example for ordinary released deployments.
+
+## Verify the architecture project
+
+Run these checks from the repository root with the pinned checker installed.
+
+```sh
+go run ./cmd/skyview lint -project-dir architecture/models -report bin/architecture-validation.json
+go test ./cmd/skyview ./internal/server ./architecture -run 'Test.*(Architecture|SelfModel)'
+```
+
+| Model obligation | Owning implementation | Evidence |
+| --- | --- | --- |
+| PW-06 protects the release snapshot and makes copies independent | [Example catalogue](../examples/examples.go), [bundled project routes](../internal/server/project_tree.go), [bundled architecture #32](https://github.com/Rexus/SkyView/issues/32) | [Architecture example round trip](../internal/server/self_model_test.go) checks the read-only example, copy, and reopened ZIP. |
+| PW-01 and SP-02 preserve saved geometry and source paths | [Project archive](../internal/projects/archive.go), [saved view service](../internal/server/views.go) | The round trip checks both saved views, their native edge identities, and matching SVG exports. |
+| SKY-01 confines explicit checkout editing | [Local startup](../cmd/skyview/self_model.go), [project routing](../internal/server/projects.go), [folder access #8](https://github.com/Rexus/SkyView/issues/8), [security #25](https://github.com/Rexus/SkyView/issues/25) | [Checkout tests](../cmd/skyview/self_model_test.go) and [request tests](../internal/server/self_model_test.go) verify path selection, in-place writes, and rejection of external access. |
+| SV-01 binds validation to the checked inputs | [Native runner](../internal/standards/validate.go), [repository gate](../internal/cli/standards.go), [standards evidence #28](https://github.com/Rexus/SkyView/issues/28) | The CI native gate checks the architecture sources with the pinned bundle. The [release evidence](../docs/standards.md#release-evidence) records the checker and source identities. |
+
+CI checks these traces for missing local paths and exercises the project as part of the normal Go
+and native gates. The [browser check](../web/scripts/architecture-check.mjs) opens both diagrams,
+duplicates the example, saves a source edit and downloads the exported project. Update the model
+alongside the implementation when a change affects a modeled contract. Review the model and trace
+links in the same PR. Verification reports record the behaviors exercised by tests.
+
+## Project workspaces
+
 SkyView keeps its Go service and React workbench. Project management is an in-process capability:
 there is no extra service, database or Git daemon. The native
 [ProjectWorkspaces model](models/ProjectWorkspaces.sysml) owns the accepted project responsibilities,
@@ -21,6 +77,15 @@ The [verification record](../docs/projects.md#verification) maps each modeled ob
 checks and records remaining live-provider limits. Source/editor behavior and shared-renderer ownership
 are described in [model exchange](../docs/model-exchange.md) and the [API](../docs/api.md).
 
+## Workbench help
+
+The [user guide](../docs/help/README.md) is embedded in the binary and served from `/api/help`
+under the workbench base path. Hosted mode adds its account and deployment topics after sign-in.
+The browser uses the same topic IDs for the guide, field help and guided tour. The account's workspace
+store holds its automatic-tour preference. Each browser window remembers its own step and dismissal.
+The tour opens a bundled read-only model and uses the existing
+project-copy control for hands-on editing. Guidance has no separate project write path.
+
 ## Deployment
 
 [Deployment.sysml](models/Deployment.sysml) defines the local and hosted access boundaries.
@@ -35,6 +100,10 @@ access, a root workspace upgrade, an example imported into a second account, cro
 and exports, restart persistence and credential rotation. Hosted authentication tests also check
 independently salted verifiers, bounded password checking and health probe availability.
 
+The [release security gates](../docs/maintainer-releases.md#maintain-continuous-security-gates)
+check dependency changes before merge and qualify the exact signed release image before publishing.
+The scheduled recheck verifies the stable image's attestation and uses the same scanner on its digest.
+
 ## Standards validation
 
 [StandardsValidation.sysml](models/StandardsValidation.sysml) defines the native checker boundary,
@@ -42,6 +111,12 @@ project snapshot behavior, build and project bundle selection, and verification 
 setup and isolated execution; `internal/cli/standards.go` owns the shared repository gate;
 `internal/server/standards.go` and `SourceView.tsx` expose draft validation. See the
 [authority, operating and verification map](../docs/standards.md) and [viewer direction](../docs/viewer-design.md).
+
+The release job binds the standards report to the checked source revision and runs the
+[performance baseline](../docs/local-development.md#release-performance-baseline) on the official
+Linux binary. Both reports record their checker identity. The standards report contains the
+[tested scope and limits](../docs/standards.md#release-evidence), and the performance workload uses
+the same parse, scene and connector paths as the workbench.
 
 ## Shared presentation
 

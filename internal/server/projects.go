@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/Rexus/SkyView/architecture"
 	"github.com/Rexus/SkyView/examples"
 	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/views"
@@ -52,6 +53,45 @@ func (s *Server) ConfigureProject(name, root string) error {
 	s.localProjects[id] = localProject{root: absolute, info: localProjectInfo(id, name, "", "local")}
 	return nil
 }
+
+// ConfigureSelfModel opens a pinned checkout directory. The caller owns root's lifetime.
+func (s *Server) ConfigureSelfModel(root *os.Root) error {
+	folder := projects.Directory{Path: root.Name(), Root: root, Child: "."}
+	raw, err := folder.ReadFile(projects.ManifestName, 16<<10)
+	if err != nil {
+		return fmt.Errorf("read architecture project manifest: %w", err)
+	}
+	var manifest projects.Manifest
+	if json.Unmarshal(raw, &manifest) != nil || manifest.Version != 1 || manifest.Origin.Example != architecture.ExampleID ||
+		manifest.DefaultView == nil || !projects.ModelPath(manifest.DefaultView.File) {
+		return fmt.Errorf("invalid SkyView architecture project manifest")
+	}
+	if _, err := folder.ReadFile(manifest.DefaultView.File, maxFileSize); err != nil {
+		return fmt.Errorf("open architecture entry model: %w", err)
+	}
+	id := architecture.CheckoutProjectID
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	if _, exists := s.localProjects[id]; exists {
+		return fmt.Errorf("duplicate local architecture project")
+	}
+	if s.localStateRoot == nil {
+		s.localStateRoot, err = os.OpenRoot(s.workspace)
+		if err != nil {
+			return fmt.Errorf("open self-model workspace: %w", err)
+		}
+	}
+	state := s.localProjectState(id)
+	if err := state.Root.MkdirAll(state.Child, 0o700); err != nil {
+		return fmt.Errorf("prepare self-model workspace state: %w", err)
+	}
+	info := localProjectInfo(id, "SkyView architecture (checkout)", "", "local")
+	info.DefaultView = manifest.DefaultView
+	s.localProjects[id] = localProject{root: folder.Path, info: info, folder: &folder}
+	s.selfModel = true
+	return nil
+}
+
 func (s *Server) projectRoot() string { return filepath.Join(s.workspace, "projects") }
 func (s *Server) project(id string) (*Server, projects.Info, error) {
 	if id == "workspace" {
@@ -88,7 +128,7 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 	child := s.projectServers[id]
 	if child == nil {
 		child = &Server{workspace: root, recursive: true, native: s.native, standardProfiles: s.standardProfiles,
-			indexContext: s.indexContext, indexWake: s.indexWake, localFolder: folder}
+			indexContext: s.indexContext, indexWake: s.indexWake, localFolder: folder, defaultView: info.DefaultView}
 		if folder != nil {
 			child.localState = s.localProjectState(id)
 		}
@@ -186,17 +226,23 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	files := map[string][]byte{"System.sysml": []byte(starterModel("System.sysml"))}
-	origin := projects.Origin{Kind: "new"}
+	manifest := projects.Manifest{Name: request.Name, WorkspaceID: request.WorkspaceID, Origin: projects.Origin{Kind: "new"}}
 	if request.Example != "" {
+		example, ok := bundledProject("example-" + request.Example)
+		if !ok {
+			writeError(w, 400, "example not found", nil)
+			return
+		}
 		var err error
 		files, err = examples.Files(request.Example)
 		if err != nil {
 			writeError(w, 400, err.Error(), nil)
 			return
 		}
-		origin = projects.Origin{Kind: "example", Example: request.Example}
+		manifest.Origin = example.Origin
+		manifest.DefaultView = example.DefaultView
 	}
-	s.publishProject(w, projects.Manifest{Name: request.Name, Origin: origin, WorkspaceID: request.WorkspaceID}, files)
+	s.publishProject(w, manifest, files)
 }
 func (s *Server) handleUploadProject(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, projects.MaxArchive+(1<<20))
@@ -237,6 +283,7 @@ func (s *Server) handleUploadProject(w http.ResponseWriter, r *http.Request) {
 		}
 		// Provenance travels as data only; it never grants paths or credentials.
 		manifest.Origin = previous.Origin
+		manifest.DefaultView = previous.DefaultView
 	}
 	s.publishProject(w, manifest, files)
 }
@@ -275,7 +322,12 @@ func (s *Server) handleExportProject(w http.ResponseWriter, r *http.Request) {
 		var files map[string][]byte
 		files, err = examples.Files(info.Origin.Example)
 		if err == nil {
-			data, err = projects.Pack(files)
+			manifest := info.Manifest
+			manifest.WorkspaceID = ""
+			files[projects.ManifestName], err = json.MarshalIndent(manifest, "", "  ")
+			if err == nil {
+				data, err = projects.Pack(files)
+			}
 		}
 	} else {
 		data, err = project.projectDirectory().Export(info, project.recursive)

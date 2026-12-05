@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/Rexus/SkyView/internal/views"
 )
@@ -189,11 +190,14 @@ func (s *Server) handlePreviewView(w http.ResponseWriter, r *http.Request) {
 	model := s.projectModel(r.PathValue("name"), source)
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Query().Get("format") == "scene" {
-		scene, sceneErr := views.BuildModelScene(source, view, model)
+		started := time.Now()
+		scene, routing, sceneErr := views.TimedModelScene(source, view, model)
 		if sceneErr != nil {
 			writeError(w, 422, sceneErr.Error(), nil)
 			return
 		}
+		w.Header().Set("Server-Timing", fmt.Sprintf("scene;dur=%.6f, routing;dur=%.6f",
+			time.Since(started).Seconds()*1000, routing.Seconds()*1000))
 		writeJSON(w, 200, scene)
 		return
 	}

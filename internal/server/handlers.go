@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Rexus/SkyView/internal/sysml"
 )
@@ -191,7 +192,9 @@ func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
 			content = *req.Content
 		}
 	}
+	started := time.Now()
 	resp := s.makeFileResponse(name, content)
+	w.Header().Set("Server-Timing", fmt.Sprintf("model;dur=%.6f", time.Since(started).Seconds()*1000))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"diagnostics": resp.Diagnostics,
 		"revision":    resp.Revision,

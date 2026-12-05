@@ -55,5 +55,5 @@ export default function TypeReferenceField({ value, onChange, disabled, source, 
   return <ReferenceField label="Type" listLabel="Type suggestions" placeholder="Type name or qualified reference"
     emptyMessage={loading ? 'Looking up types…' : 'No matching types found'}
     value={value} candidates={types} disabled={disabled} onChange={onChange}
-    onRequest={() => setRequested(true)} inline={inline} />
+    onRequest={() => setRequested(true)} inline={inline} helpTopic="choose-a-sysml-type" />
 }

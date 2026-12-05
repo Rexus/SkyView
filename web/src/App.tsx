@@ -3,8 +3,8 @@ import StandardsVersion, { ProjectStandards, type StandardsIdentity } from './co
 import type { ReleaseUpdates } from './standards'
 import BuildStatus from './components/BuildStatus'
 import AboutDialog from './components/AboutDialog'
-import WorkbenchDocument from './components/WorkbenchDocument'
-import { useAbout } from './about'
+import { GuidedTour, OpenGuide, UserGuide, tourSteps, useGuidedTour } from './components/HelpCenter'
+import { deploymentLabel, useAbout } from './about'
 import { useDirectoryRefresh } from './useDirectoryRefresh'
 import { PROJECT_ID, WORKSPACE_ID, EXAMPLE_PROJECT, getProjectPalette, type ProjectPalette } from './api'
 import KeywordPalette from './components/KeywordPalette'
@@ -50,6 +50,7 @@ import {
   downloadUrl,
   evaluateCalculation,
   getFile,
+  getFileForNavigation,
   getFileRevision,
   getSourceIndex,
   listFiles,
@@ -162,15 +163,17 @@ type ModalState =
   | { type: 'import'; files?: ImportFile[] }
   | { type: 'history' }
   | { type: 'help' }
-  | { type: 'guide' }
   | { type: 'about' }
   | null
 
 export default function App() {
   const { about, unavailable: aboutUnavailable } = useAbout()
+  const [guide, setGuide] = useState<string>()
+  const openGuide = useCallback((topic = 'open-a-project') => setGuide(topic), [])
+  const tour = useGuidedTour(about ? about.mode + '/' + about.account : undefined)
   const [standards, setStandards] = useState<StandardsIdentity | null>()
   const [standardsUpdates, setStandardsUpdates] = useState<ReleaseUpdates>()
-  const projectSettings = useRef<{ openSettings: (trigger?: HTMLElement) => void }>(null)
+  const projectSettings = useRef<{ openSettings: (trigger?: HTMLElement) => void; duplicateExample: () => void }>(null)
   const standardsProblem = standards === null ? 'Could not read the checker status. Check the SkyView server connection.'
     : standards?.state === 'unavailable' ? standards.error || 'Check the standards installation on the SkyView host.' : undefined
   const [waitForReferences, setWaitForReferences] = useState(() => localStorage.getItem('skyview-wait-for-reference-index') === 'true')
@@ -190,6 +193,7 @@ export default function App() {
     lastReferenceRevision.current = file ?? undefined
   }, [file])
   const [loading, setLoading] = useState(true)
+  const [openingFile, setOpeningFile] = useState<string>()
   const [session] = useState(() => {
     const saved = history.state?.skyviewWorkbench as WorkbenchSession | undefined
     return saved?.project === workbenchProject && viewModes.includes(saved.mode) && Array.isArray(saved.tabs?.kept)
@@ -573,8 +577,9 @@ export default function App() {
     const existing = currentFile.current
     const changingModel = existing?.name !== name
     setLoading(changingModel)
+    setOpeningFile(changingModel ? name : undefined)
     try {
-      const doc = changingModel ? await getFile(name) : existing
+      const doc = changingModel ? await getFileForNavigation(name) : existing
       if (request !== openSequence.current) return false
       if (changingModel) {
         setFile(doc)
@@ -598,7 +603,10 @@ export default function App() {
       if (request === openSequence.current) pushToast('error', err instanceof Error ? err.message : String(err))
       return false
     } finally {
-      if (request === openSequence.current) setLoading(false)
+      if (request === openSequence.current) {
+        setOpeningFile(undefined)
+        setLoading(false)
+      }
     }
   }, [chooseDiagramView, pushToast, selectElement])
 
@@ -627,6 +635,8 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false
+    const startupRequest = openSequence.current
+    const isCurrent = () => !cancelled && startupRequest === openSequence.current
     ;(async () => {
       try {
         const { files: fs, defaultView, sourceRevision, sourceIndex } = await listProjectFiles()
@@ -634,6 +644,7 @@ export default function App() {
         setFiles(fs)
         setProjectSourceRevision(sourceRevision)
         setProjectIndex(sourceIndex)
+        if (!isCurrent()) return
         const modelNames = new Set(fs.map(item => item.name))
         setModelTabs(tabs => ({
           kept: tabs.kept.filter(item => modelNames.has(item.file)),
@@ -645,8 +656,8 @@ export default function App() {
           if (requested && !modelNames.has(requested)) throw new Error(`Requested model ${requested} is not in this workspace`)
           const openingView = !session && !route.has('file') && !route.has('view') && !route.has('scope') &&
             defaultView && modelNames.has(defaultView.file) ? defaultView : undefined
-          const doc = await getFile(requested || openingView?.file || fs[0].name)
-          if (!cancelled) {
+          const doc = await getFileForNavigation(requested || openingView?.file || fs[0].name)
+          if (isCurrent()) {
             setFile(doc)
             const view = route.get('view') ?? openingView?.id ?? null
             const scope = !view ? route.get('scope') ?? undefined : undefined
@@ -657,9 +668,9 @@ export default function App() {
           }
         }
       } catch (err) {
-        if (!cancelled) pushToast('error', err instanceof Error ? err.message : String(err))
+        if (isCurrent()) pushToast('error', err instanceof Error ? err.message : String(err))
       } finally {
-        if (!cancelled) setLoading(false)
+        if (isCurrent()) setLoading(false)
       }
     })()
     return () => {
@@ -735,13 +746,16 @@ export default function App() {
       if (newTab && modelTabs.preview?.key === key) keepModelTab(modelTabs.preview)
       return
     }
-    if (saving || layoutSaving) return
+    if (saving || layoutSaving) {
+      pushToast('info', 'Wait for the current operation to finish before opening another file or view.')
+      return
+    }
     if (sourceDirty && (!sameFile || switchToDiagram)) {
       setModal({ type: 'confirm-open-file', name, view, element, newTab, showDiagram, edits: 'source edits' })
       return
     }
     void loadFile(name, view, element, newTab, showDiagram)
-  }, [file?.name, currentDiagramKey, modelTabs.preview, keepModelTab, loading, saving, layoutSaving, sourceDirty, loadFile])
+  }, [file?.name, currentDiagramKey, modelTabs.preview, keepModelTab, loading, saving, layoutSaving, sourceDirty, loadFile, pushToast])
 
   const openProjectFile = (file: string, line = 1) =>
     requestSourceLocation({ file, artifact: !file.endsWith('.sysml'), library: false, line, column: 1 })
@@ -1490,7 +1504,40 @@ export default function App() {
       disabled={!selectedElement} onClick={() => setInspectorOpen(!inspectorVisible)} />
   )
 
+  const tourStep = tour.step === null ? undefined : tourSteps[tour.step]
+  const tourSaving = saving || layoutSaving
+  const tourAction = (() => {
+    switch (tourStep?.action) {
+      case 'example':
+        return PROJECT_ID === 'example-inverted-pendulum' ? undefined : {
+          label: 'Open Inverted pendulum',
+          disabled: tourSaving || sourceDirty || viewDirty || paletteDirty,
+          run: () => {
+            const url = new URL(location.href)
+            url.search = '?workspace=examples&project=example-inverted-pendulum'
+            url.hash = ''
+            tour.onStep(1)
+            location.assign(url)
+          },
+        }
+      case 'diagram': return { label: 'Open Diagram', disabled: !file || tourSaving || sourceDirty, run: () => setTab('diagram') }
+      case 'split': return { label: 'Open Split', disabled: !file || tourSaving, run: () => setTab('split') }
+      case 'requirements': return { label: 'Open Requirements', disabled: !file || tourSaving || sourceDirty, run: () => setTab('requirements') }
+      case 'settings': return { label: 'Open project settings', disabled: !PROJECT_ID, run: openProjectSettings }
+      case 'duplicate': return EXAMPLE_PROJECT ? {
+        label: 'Duplicate example',
+        disabled: tourSaving,
+        run: () => {
+          openPanel('projects')
+          setSidebarVisible(true)
+          projectSettings.current?.duplicateExample()
+        },
+      } : undefined
+    }
+  })()
+
   return (
+    <OpenGuide.Provider value={openGuide}>
     <div
       className="app"
       style={paletteVariables}
@@ -1534,7 +1581,9 @@ export default function App() {
         diagnostics={file?.diagnostics ?? []}
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
         onOpenHelp={() => setModal({ type: 'help' })}
-        onOpenGuide={() => setModal({ type: 'guide' })}
+        onOpenGuide={openGuide}
+        onOpenTour={() => tour.onStep(0)}
+        tourAutoShow={tour.autoShow}
         onOpenAbout={() => setModal({ type: 'about' })}
         onShowDiagnostic={showDiagnosticInSource}
       />
@@ -1624,12 +1673,17 @@ export default function App() {
             dirty={item => (sourceDirty && item.file === file.name) || layoutDirty(layoutDrafts[item.file], item.view)}
             onOpen={item => requestOpenFile(item.file, item.view, item.scope)}
             onKeep={keepModelTab} onClose={keys => void closeDiagrams(keys)} />}
-          <div className="workbench-surface" ref={workbenchSurface}>
+          {openingFile && file && <div className="model-open-notice" role="status" title={openingFile}>
+            <Loader2 size={14} className="spin" aria-hidden="true" /> Opening {openingFile.split('/').at(-1)}…
+          </div>}
+          <div className="workbench-surface" ref={workbenchSurface} inert={Boolean(openingFile && file)}>
             <div className="workbench-view">
               {loading && !file ? (
                 <div className="loading-screen" role="status">
                   <BrandIntro />
-                  <div className="loading-message"><Loader2 size={14} className="spin" aria-hidden="true" /> Loading the SysML workspace…</div>
+                  <div className="loading-message"><Loader2 size={14} className="spin" aria-hidden="true" />
+                    {openingFile ? `Opening ${openingFile.split('/').at(-1)}…` : 'Loading the SysML workspace…'}
+                  </div>
                 </div>
               ) : !file ? (
                 <div className="empty-state welcome-state">
@@ -1906,11 +1960,12 @@ export default function App() {
       {modal?.type === 'project-validation' && <ProjectValidationDialog onClose={() => setModal(null)}
         validate={signal => validateNativeFile(modal.name, undefined, signal)} />}
       {modal?.type === 'help' && <HelpModal onClose={() => setModal(null)} />}
-      {modal?.type === 'guide' && <Modal title="SkyView user guide" wide onClose={() => setModal(null)}>
-        <WorkbenchDocument path="/api/help" name="User guide" />
-      </Modal>}
+      {tour.visible && <GuidedTour step={tour.step} action={tourAction} onStep={tour.onStep} onClose={tour.onClose} />}
       {modal?.type === 'about' && <AboutDialog about={about} standards={standards} projectId={PROJECT_ID}
         modelRevision={file?.revision} onClose={() => setModal(null)} />}
+      {guide && <UserGuide key={guide} initialTopic={guide} onClose={() => setGuide(undefined)}
+        version={about ? `SkyView ${about.build.version} · ${deploymentLabel(about.mode)}` : undefined} />}
     </div>
+    </OpenGuide.Provider>
   )
 }

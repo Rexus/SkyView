@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronRight, Ellipsis, File, FileCode2, Folder, FolderTree, Network, Package, PanelsTopLeft } from 'lucide-react'
-import { EXAMPLE_PROJECT, PROJECT_ID, artifactDownload, downloadUrl, getFile, listProjectTree, type ProjectEntry } from '../api'
+import { EXAMPLE_PROJECT, PROJECT_ID, artifactDownload, downloadUrl, getFileForNavigation, listProjectTree, type ProjectEntry } from '../api'
 import { useDirectoryRefresh } from '../useDirectoryRefresh'
 import { useModelViews, type ModelViews } from '../modelViews'
 import type { FileInfo, FileResponse, SysmlElement, SysmlModel } from '../types'
@@ -56,7 +56,7 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
   useEffect(() => {
     if (!open || active || summary) return
     let current = true
-    getFile(path).then(model => { if (current) setSummary(model) })
+    getFileForNavigation(path).then(model => { if (current) setSummary(model) })
       .catch(() => { if (current) setError('Packages could not be loaded.') })
     return () => { current = false }
   }, [open, active, summary, path])
@@ -72,7 +72,7 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
       <button type="button" className="project-file project-model-file explorer-row" title={path}
-        data-active={Boolean(active)} onClick={() => { setOpen(true); onOpen(path) }}
+        data-active={Boolean(active)} onClick={() => onOpen(path)}
         {...tabActions({ file: path, modelFile: true }, onMenu, onOpen)}>
         <FileCode2 size={15} /><span>{name}</span>
         {(sourceDirty || draft) && <UnsavedDot label={sourceDirty && draft ? 'Unsaved source and views'

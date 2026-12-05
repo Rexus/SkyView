@@ -24,8 +24,10 @@ stored as plain `.sysml` files.
 
 [![SkyView Split view in light mode showing the inspection drone’s source and interconnection diagram](https://raw.githubusercontent.com/Rexus/SkyView/screenshots/skyview-workbench.jpg)](https://raw.githubusercontent.com/Rexus/SkyView/screenshots/skyview-workbench.jpg)
 
-> **Experimental:** SkyView implements a subset of SysML v2. OMG conformance has not been established.
-> See [language support](#language-support) and the [initial baseline record](docs/baseline.md) for known limits.
+[![Standards evidence for the latest stable release](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2FRexus%2FSkyView%2Freleases%2Flatest%2Fdownload%2Fstandards-badge.json)](https://github.com/Rexus/SkyView/releases/latest/download/sysml-validation.json)
+
+SkyView implements a subset of SysML v2. See the [standards evidence and scope limits](docs/standards.md#release-evidence)
+and the [performance benchmark](docs/local-development.md#release-performance-baseline) for the tested workloads.
 
 Explore the [inspection drone example](examples/inspection-drone/): connected subsystems, four requirements,
 mission behavior and planned verification checks. The native-valid model loads without diagnostics.
@@ -77,8 +79,8 @@ podman run -d --name skyview \
 ```
 
 Open [SkyView](http://127.0.0.1:8081) and select the **Examples** workspace to browse the inspection
-drone, inverted pendulum, or starter system. Use **Project actions → Duplicate project** to create
-an editable copy in a workspace of your choice.
+drone, inverted pendulum, [SkyView architecture](architecture/), or starter system.
+Use **Project actions → Duplicate project** to create an editable copy in a workspace of your choice.
 The named volume keeps workspaces across container replacement. See the [standalone deployment guide](deployment/docker/)
 for host projects, backups, upgrades, image verification, Docker and Compose.
 The [official native archives](deployment/go/README.md#official-native-binaries) support Linux and Windows AMD64.

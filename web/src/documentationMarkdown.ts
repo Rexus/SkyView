@@ -48,3 +48,23 @@ function highlightFence(code: string, language: string): string {
 export function renderDocumentation(value: string) {
   return markdown.render(value)
 }
+
+export function helpTopics(value: string) {
+  const lines = value.split(/\r?\n/)
+  const tokens = markdown.parse(value, {})
+  const headings = tokens.flatMap((token, index) => {
+    if (token.type !== 'heading_open' || token.tag !== 'h2' || !token.map) return []
+    const title = tokens[index + 1].content
+    const id = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+    return [{ title, id, start: token.map[0] }]
+  })
+  return headings.map(({ id, title, start }, index) => {
+    const body = lines.slice(start + 1, headings[index + 1]?.start).join('\n').trim()
+    const summary = body.split(/\r?\n\s*\r?\n/, 1)[0]
+    return { id, title, body, summary }
+  })
+}
+
+export function helpLink(href: string) {
+  return /^(?:(?:\.\/)?(?:README|hosted)\.md)?#([a-z0-9-]+)$/.exec(href)?.[1]
+}

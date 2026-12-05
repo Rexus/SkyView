@@ -1,13 +1,13 @@
-# syntax=docker/dockerfile:1
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 
-FROM docker.io/library/node:22-alpine AS web
+FROM docker.io/library/node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS web
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build -- --outDir dist
 
-FROM docker.io/library/golang:1.27.4-alpine AS build
+FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
 RUN apk add --no-cache git ca-certificates
 WORKDIR /src
 COPY go.mod ./
@@ -33,7 +33,7 @@ RUN package=github.com/Rexus/SkyView; \
 
 RUN mkdir -p /out/workspace
 
-FROM gcr.io/distroless/static-debian12:nonroot AS minimal
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab AS minimal
 WORKDIR /app
 COPY --from=build /out/skyview /app/skyview
 COPY --from=build --chown=65532:65532 /out/workspace/ /data/
@@ -45,12 +45,12 @@ USER nonroot:nonroot
 ENTRYPOINT ["/app/skyview"]
 
 # Default image includes the pinned native checker. The minimal target keeps the Go-only runtime.
-FROM docker.io/library/eclipse-temurin:21-jdk-jammy AS native-tools
+FROM docker.io/library/eclipse-temurin:21-jdk-jammy@sha256:d8f38a1b0dd10ea48bfdd161614157d29ef6154ca86371446dcd54cadcda8faf AS native-tools
 COPY --from=build /out/skyview /usr/local/bin/skyview
 RUN --mount=type=cache,target=/tmp/sysml-downloads \
     skyview standards-setup -toolchain /opt/sysml -cache /tmp/sysml-downloads
 
-FROM docker.io/library/eclipse-temurin:21-jdk-jammy
+FROM docker.io/library/eclipse-temurin:21-jdk-jammy@sha256:d8f38a1b0dd10ea48bfdd161614157d29ef6154ca86371446dcd54cadcda8faf
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \

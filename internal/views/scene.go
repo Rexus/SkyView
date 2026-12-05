@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/Rexus/SkyView/internal/sysml"
 	"io"
+	"time"
 )
 
 // Scene is the interactive decomposition of the canonical drawing. Geometry is
@@ -55,7 +56,18 @@ func BuildScene(source string, v View) (*Scene, error) {
 }
 
 func BuildModelScene(source string, v View, m *sysml.Model) (*Scene, error) {
-	drawing, edges, err := drawPresentation(source, v, m)
+	return buildModelScene(source, v, m, nil)
+}
+
+// TimedModelScene separately measures routing within ordinary scene generation.
+func TimedModelScene(source string, v View, m *sysml.Model) (*Scene, time.Duration, error) {
+	var routing time.Duration
+	scene, err := buildModelScene(source, v, m, &routing)
+	return scene, routing, err
+}
+
+func buildModelScene(source string, v View, m *sysml.Model, routing *time.Duration) (*Scene, error) {
+	drawing, edges, err := drawPresentation(source, v, m, routing)
 	if err != nil {
 		return nil, err
 	}

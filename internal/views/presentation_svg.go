@@ -11,6 +11,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 )
 
 //go:embed relationship.css
@@ -22,7 +23,7 @@ var diagramCSS string
 // RelationshipCSS includes the paper/ink tokens shared by exports and the canvas.
 func RelationshipCSS() string { return diagramCSS + "\n" + relationshipCSS }
 
-func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdge, error) {
+func drawPresentation(source string, v View, m *sysml.Model, routing *time.Duration) ([]byte, []SceneEdge, error) {
 	if err := v.Validate(m); err != nil {
 		return nil, nil, err
 	}
@@ -70,6 +71,7 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 		}
 	}
 	drawChildren("")
+	routeStart := time.Now()
 	edges := make([]SceneEdge, 0, len(v.Edges))
 	portGroups := map[sharedPort][]portBranch{}
 	parents := viewParentIndex(v)
@@ -180,6 +182,9 @@ func drawPresentation(source string, v View, m *sysml.Model) ([]byte, []SceneEdg
 			}
 		}
 		occupied = reserveSavedTrack(points, occupied, route.sourcePort, route.targetPort)
+	}
+	if routing != nil {
+		*routing = time.Since(routeStart)
 	}
 	for i, edge := range v.Edges {
 		scene := &edges[i]

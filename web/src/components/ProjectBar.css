@@ -7,6 +7,7 @@
 .local-git-branch { display: flex; align-items: center; gap: 6px; }
 .project-settings { padding: 8px 10px 12px; border-bottom: 1px solid var(--border); }
 .project-settings-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.project-settings-heading h3 { margin-inline-end: auto; }
 .project-settings :is(h3, h4) { margin: 0; font-size: 12px; }
 .project-settings .project-form { gap: 8px; }
 .project-settings .project-form + .standards-panel { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }

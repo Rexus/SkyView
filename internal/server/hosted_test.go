@@ -78,7 +78,31 @@ func TestHostedModeSeparatesAccountWorkspaces(t *testing.T) {
 	call("GET", "/api/projects", "root", strings.Repeat("x", 257), "", "", http.StatusUnauthorized)
 	call("GET", "/api/projects", "unknown", testRootPassword, "", "", http.StatusUnauthorized)
 	call("GET", "/api/files/legacy.sysml/download", "", "", "", "", http.StatusUnauthorized)
+	call("GET", "/api/help", "", "", "", "", http.StatusUnauthorized)
 	call("GET", "/api/projects/workspace/source-index/inventory", "", "", "", "", http.StatusUnauthorized)
+	help := call("GET", "/api/help", "alice", testUserPassword, "", "", http.StatusOK)
+	if !strings.Contains(help.Body.String(), "## Open a project") || !strings.Contains(help.Body.String(), "## Sign in to hosted SkyView") {
+		t.Fatal("the hosted guide is missing core or hosted workflows")
+	}
+	const tourPath = "/api/help/tour"
+	readTour := func(response *httptest.ResponseRecorder) tourPreference {
+		t.Helper()
+		var preference tourPreference
+		if err := json.Unmarshal(response.Body.Bytes(), &preference); err != nil {
+			t.Fatal(err)
+		}
+		return preference
+	}
+	call("GET", tourPath, "", "", "", "", http.StatusUnauthorized)
+	call("PUT", tourPath, "alice", testUserPassword, "https://other.example.com", `{"enabled":false}`, http.StatusForbidden)
+	call("PUT", tourPath, "alice", testUserPassword, testPublicURL, `{}`, http.StatusBadRequest)
+	disabled := readTour(call("PUT", tourPath, "alice", testUserPassword, testPublicURL, `{"enabled":false}`, http.StatusOK))
+	if disabled.Enabled || disabled.Revision == "" {
+		t.Fatalf("unexpected disabled preference: %+v", disabled)
+	}
+	if rootTour := readTour(call("GET", tourPath, "root", testRootPassword, "", "", http.StatusOK)); !rootTour.Enabled || rootTour.Revision != "" {
+		t.Fatalf("Alice's setting changed root's preference: %+v", rootTour)
+	}
 	workbench := call("GET", "/", "root", testRootPassword, "", "", http.StatusOK)
 	if workbench.Header().Get("Referrer-Policy") != "no-referrer" || workbench.Header().Get("X-Frame-Options") != "DENY" {
 		t.Fatal("authenticated workbench is missing browser security headers")
@@ -114,6 +138,13 @@ func TestHostedModeSeparatesAccountWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler = restarted
+	if saved := readTour(call("GET", tourPath, "alice", testUserPassword, "", "", http.StatusOK)); saved != disabled {
+		t.Fatalf("tour preference did not survive restart: %+v", saved)
+	}
+	enabled := readTour(call("PUT", tourPath, "alice", testUserPassword, testPublicURL, `{"enabled":true}`, http.StatusOK))
+	if !enabled.Enabled || enabled.Revision == "" || enabled.Revision == disabled.Revision {
+		t.Fatalf("reenabling did not create a fresh tour: %+v", enabled)
+	}
 	call("GET", file, "alice", testUserPassword, "", "", http.StatusOK)
 
 	rotated := "another-root-test-generated-password"

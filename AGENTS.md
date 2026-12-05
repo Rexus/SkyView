@@ -14,11 +14,21 @@ SysML v2 models. Use this guide to find the owning component and the checks for 
 
 ## Issue lifecycle
 
-- Set the GitHub issue status to **In progress** when implementation starts.
-- Set **In review** when the fix is committed and ready for review. Link the issue to its PR
-  when available. A linked draft PR stays **In progress**.
-- Use `Fixes #123` in the PR description when the change meets the issue's acceptance criteria.
-  Use `Refs #123` for partial work so the wider issue stays open.
+- Before starting an issue, confirm its acceptance criteria and dependencies fit the branch.
+  Define a smaller, independently verifiable issue before starting if the broader work needs
+  more than one PR.
+- Before making the first implementation change, set the issue's native GitHub status to
+  **In progress**. Verify the status on GitHub.
+- Finish and verify every issue in the PR for the branch that takes it on, including issues
+  opened to track work on that branch. Keep the PR open until every in-scope issue meets all
+  of its acceptance criteria and the PR records the verification.
+- Once the completed fix is pushed to the remote branch, set the issue to **In review**.
+  Verify the status after the push even if the PR has yet to open. Link the issue to its PR
+  when available.
+- If the GitHub client only exposes the open or closed state, update the native `status` with
+  `PATCH /repos/{owner}/{repo}/issues/{issue_number}` and verify `status.name` on a fresh issue read.
+- Use `Fixes #123` in the PR description for each completed issue taken on by the branch.
+  Reserve `Refs #123` for related issues outside the branch's implementation scope.
 - After the verified fix merges into `main`, check that GitHub shows the issue as **Done**.
   Close it as completed if the merge missed the closing link.
 
@@ -26,6 +36,9 @@ SysML v2 models. Use this guide to find the owning component and the checks for 
 
 - Native `.sysml` and `.kerml` files own model meaning. Saved views own element selection,
   placement, and presentation grouping. Hiding an element in a view preserves the model source.
+- Update the [canonical architecture project](architecture/README.md) in the same PR when a
+  change affects a modeled responsibility, interface, data flow, deployment boundary, or verification
+  obligation. Review the affected model elements and their evidence against the implementation.
 - Use the [published OMG specifications and pinned release](docs/standards.md#authority-and-baseline)
   for language meaning, standard libraries, and examples. Preserve valid source through projection
   gaps and keep projection diagnostics separate from native validation.

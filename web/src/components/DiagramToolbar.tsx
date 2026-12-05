@@ -4,6 +4,7 @@ import type { LayoutChoice } from '../flowLayout'
 import ActionMenu from './ActionMenu'
 import { ArrangementMenu } from './ArrangementSelect'
 import ToolbarButton from './ToolbarButton'
+import { ContextHelp } from './HelpCenter'
 
 export default function DiagramToolbar({ navigation, scopeControls, historyControls, resetControl, saveControl,
   onAutoLayout, autoLayoutDisabled, arrangement, propertiesControl, children }: {
@@ -29,6 +30,7 @@ export default function DiagramToolbar({ navigation, scopeControls, historyContr
       {onAutoLayout && <div className="diagram-auto-layout">
         <ToolbarButton icon={Wand2} label="Auto layout" disabled={autoLayoutDisabled} onClick={onAutoLayout} />
         {arrangement && <ArrangementMenu {...arrangement} disabled={autoLayoutDisabled || arrangement.disabled} />}
+        <ContextHelp label="Auto layout" topic="arrange-and-save-views" />
       </div>}
       {propertiesControl}
       {children && <ActionMenu label="Diagram actions" iconOnly>{children}</ActionMenu>}

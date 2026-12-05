@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useId, useMemo, useState } from 'react'
 import {
   ArrowRight,
   Code2,
@@ -16,6 +16,7 @@ import EditHistory from './EditHistory'
 import ElementDocumentation, { DocumentationPreview } from './ElementDocumentation'
 import RevertButton from './RevertButton'
 import SaveButton from './SaveButton'
+import { HelpLabel } from './HelpCenter'
 import ToolbarButton from './ToolbarButton'
 import TypeReferenceField, { type TypeSource } from './TypeReferenceField'
 import type { ElementPatch } from '../api'
@@ -77,6 +78,7 @@ export default function Inspector({
   readOnly,
   onOpenProjectFile,
 }: Props) {
+  const nameId = useId()
   const [saving, setSaving] = useState(false)
   const typeSpan = element.spans.type
   const savedType = useMemo(() => typeText(element, source?.content),
@@ -201,9 +203,10 @@ export default function Inspector({
         )}
 
         {canName && (
-          <label className="field">
-            <span className="field-label">Name</span>
+          <div className="field">
+            <HelpLabel label="Name" htmlFor={nameId} topic="edit-element-properties" />
             <input
+              id={nameId}
               className="input"
               data-element-name
               value={name}
@@ -212,7 +215,7 @@ export default function Inspector({
               spellCheck={false}
               placeholder="SysML identifier"
             />
-          </label>
+          </div>
         )}
 
         {canType && (

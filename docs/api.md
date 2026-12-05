@@ -13,6 +13,8 @@ and [the frontend client](../web/src/api.ts).
 | --- | --- | --- |
 | GET | `/api/health` | Service health |
 | GET | `/api/about` | Embedded build identity, deployment mode and current account |
+| GET | `/api/help` | Embedded Markdown guide for the active deployment mode. The Help menu, tour and field help use the same local content. |
+| GET, PUT | `/api/help/tour` | Read or set the current account's tour preference. PUT accepts an `enabled` boolean. |
 | GET | `/api/files` | List workspace models |
 | POST | `/api/files` | Create a model or import content |
 | GET | `/api/files/{name}` | Read source, parsed model and diagnostics |
@@ -108,6 +110,8 @@ absolute geometry, native port handles and the canonical per-node SVG glyph. Edg
 relationship identity/direction and their canonical drawing. `scene.svg` is the exact full export for
 that validated view. The browser attaches these objects to its common interactive canvas; it never
 infers semantic elements from SVG markup. The CLI uses the same drawing engine directly.
+Scene previews report `scene` and `routing` durations in milliseconds through `Server-Timing`.
+The routing duration is part of scene generation.
 
 Sidecar GET and successful PUT return `ETag`. Clients send optional `If-View-Match` on PUT to
 protect an existing sidecar against concurrent changes; mismatches return 409. Browser saves use
@@ -123,6 +127,7 @@ implementation of the OMG Systems Modeling API.
 `POST /api/files/{name}/validate` accepts `{"content":"..."}` and returns `diagnostics` for that
 exact draft without changing stored source. File read/save responses also include diagnostics.
 These are SkyView's partial parser checks, not full native SysML conformance results.
+The `Server-Timing` header reports the `model` projection duration in milliseconds.
 
 Each diagnostic has `severity`, `message`, 1-based `line` and UTF-8-byte `column`, and optionally
 `elementId`. `range: {"start": n, "end": m}` is a half-open UTF-8 byte range in the submitted text;
