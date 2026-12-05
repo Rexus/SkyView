@@ -114,10 +114,12 @@ reports the checker as unavailable for that project. Library navigation, native 
 assistance use the same chosen bundle.
 
 Select the standards badge at the bottom left to open **Project settings**. The badge shows the
-active SysML and KerML editions, bundle, and status. **Latest supported** refers to the configured
-bundles in the active release channel. **Older** means a newer bundle is configured. **Unknown**
-appears when SkyView cannot establish freshness, including when discovery is off. Hover for
-the latest upstream bundle when known and the reason a checker is unavailable.
+active SysML and KerML editions, bundle, and status. **Latest** refers to the latest supported
+configured bundle in its release channel. **Legacy** means a newer bundle is configured.
+**Preview** identifies the preview channel. **Unknown** appears when SkyView cannot establish
+freshness, including when discovery is off. **Unavailable** indicates that SkyView could not verify
+the checker. Hover or tab to the badge for the project pin or build default, the latest upstream
+bundle when known, and any checker failure details. Press Escape to dismiss the tooltip.
 
 When an administrator has provisioned multiple bundles, choose a **Project bundle** in **Project settings**,
 then select **Check and switch**. SkyView validates the complete saved project

@@ -41,6 +41,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     const nativeRequests = []
     let saves = 0
     let caretElement
+    let waitPreference
     const source = 'package Example {\n  part rover : Vehcle;\n}'
     const from = source.indexOf('Vehcle')
     const diagnostic = { severity: 'warning', message: 'Unresolved type Vehcle',
@@ -56,6 +57,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
       diagramVisible: true,
       jumpLine: null, jumpNonce: 0, saving: false,
       onSave: async () => { saves++ }, onDirtyChange: () => {},
+      onWaitForReferences: wait => { waitPreference = wait },
       onNativeValidate: content => new Promise((resolve, reject) => nativeRequests.push({ content, resolve, reject })),
       onValidate: content => new Promise((resolve, reject) => requests.push({ content, resolve, reject })),
     }
@@ -80,6 +82,40 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
       })
     }
     await act(async () => root.render(createElement(SourceView, { ...props, key: 'project-one/Example.sysml' })))
+    const help = host.querySelector('.source-toolbar > .context-help [aria-label="Help for Validation"]')
+    assert.ok(help.querySelector('.lucide-circle-help'))
+    assert.ok(validationMenu().querySelector('.lucide-list-checks'))
+    assert.equal(validationMenu().parentElement.closest('.source-toolbar-main').nextElementSibling, help.parentElement)
+    const validationOptions = () => [...validationMenu().parentElement.querySelectorAll('.action-menu-items button')]
+    assert.deepEqual(validationOptions().map(button => button.getAttribute('aria-label')),
+      ['Check current file', 'Validate project', 'Wait for reference index'])
+    assert.deepEqual(validationOptions().map(button => [...button.querySelector('svg').classList]), [
+      ['lucide', 'lucide-file-check'], ['lucide', 'lucide-folder-check'], ['lucide', 'lucide-database'],
+    ])
+    assert.ok(validationOptions().every(button => button.querySelector('svg').getAttribute('aria-hidden') === 'true'))
+    const waitOption = validationOptions()[2]
+    assert.equal(waitOption.getAttribute('aria-pressed'), 'false')
+    assert.equal(waitOption.querySelector('.validation-option-check'), null)
+    await act(async () => validationMenu().click())
+    await act(async () => waitOption.click())
+    assert.equal(waitPreference, true)
+    assert.equal(document.activeElement, validationMenu(), 'a menu action returns focus to its trigger')
+    await act(async () => validationMenu().click())
+    validationOptions()[0].focus()
+    await act(async () => validationOptions()[0].dispatchEvent(new dom.window.KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true,
+    })))
+    assert.equal(validationMenu().parentElement.open, false)
+    assert.equal(document.activeElement, validationMenu(), 'Escape restores focus to the validation trigger')
+    const panShortcut = event => { if (event.code === 'Space') event.preventDefault() }
+    window.addEventListener('keydown', panShortcut)
+    try {
+      assert.equal(validationMenu().dispatchEvent(new dom.window.KeyboardEvent('keydown', {
+        key: ' ', code: 'Space', bubbles: true, cancelable: true,
+      })), true, 'the diagram shortcut cannot cancel native Space activation')
+    } finally {
+      window.removeEventListener('keydown', panShortcut)
+    }
     await pause(550)
     assert.deepEqual([...host.querySelectorAll('.cm-line.cm-linked-declaration')].map(line => line.textContent),
       ['  part rover : Vehcle;'])
@@ -178,6 +214,12 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.match(host.querySelector('.source-overview-marker.error')?.getAttribute('aria-label') ?? '', /Line 1/)
     await act(async () => host.querySelector('.source-overview-marker.error').click())
     assert.equal(view.state.selection.main.from, 8)
+    await runNative()
+    await act(async () => nativeRequests[5].resolve({ ...nativeResult, diagnostics: [
+      { ...diagnostic, file: 'Elsewhere.sysml' },
+    ] }))
+    projectState('warnings', 'Project validation passed with warnings')
+    assert.ok(validationMenu().querySelector('.lucide-triangle-alert'))
     assert.equal(saves, 0, 'validation never saves source')
 
     const completionDraft = 'package Example { attribute measure : Rea; }'
@@ -442,6 +484,10 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
       await pause(25)
       assert.ok(host.querySelector('.source-editor[inert]'))
       assert.match(notice().textContent, /Indexing references/)
+      const waitAction = host.querySelector('[aria-label="Wait for reference index"]')
+      assert.equal(waitAction.getAttribute('aria-pressed'), 'true')
+      assert.ok(waitAction.querySelector('.lucide-database'))
+      assert.ok(waitAction.querySelector('.validation-option-check'))
     }
     await renderWaiting('wait/Example.sysml')
     await act(async () => rejectIndex(new Error('Checker disconnected')))

@@ -16,6 +16,7 @@ const highlightStyle = HighlightStyle.define([
   { tag: tags.number, color: 'var(--syntax-number)' },
   { tag: tags.bool, color: 'var(--syntax-number)' },
   { tag: tags.comment, color: 'var(--syntax-comment)', fontStyle: 'italic' },
+  { tag: tags.docComment, color: 'var(--syntax-documentation)' },
   { tag: tags.variableName, color: 'var(--syntax-name)' },
   { tag: tags.operator, color: 'var(--syntax-operator)' },
   { tag: tags.bracket, color: 'var(--text-muted)' },

@@ -182,10 +182,11 @@ To review a newer revision, import it separately. For a private checkout use an
 
 ## Validate the model
 
-**Check current file** in Code gives fast feedback on the current draft. **Validate
-project** checks saved project files with the official SysML checker for the active
-bundle. Save pending source changes before validating the project. Open **Issues** or a
-diagnostic marker to inspect the message and jump to a source location.
+Open the **Validation** checklist in Code or Split. **Check current file** gives fast
+feedback on the current draft. **Validate project** checks the project against the
+active bundle with the official SysML checker and includes the open draft. Open **Issues**
+or a diagnostic marker to inspect the message and jump to a source location. The
+question mark on the right of the Code toolbar opens validation help.
 
 Use **Requirements** to review coverage and trace relationships. A declared verification
 case is a plan. The existence of a case alone does not establish a passing result.

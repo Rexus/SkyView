@@ -20,6 +20,16 @@ function contrast(a, b) {
 }
 
 for (const theme of ['light', 'dark']) {
+  test(`${theme}: native documentation is distinct and readable on editor backgrounds`, () => {
+    const t = tokens('../src/theme.css', theme)
+    const documentation = t['--syntax-documentation']
+    assert.notEqual(documentation, t['--syntax-comment'])
+    assert.notEqual(documentation, t['--syntax-string'])
+    for (const background of ['--source-surface', '--accent-soft']) {
+      assert.ok(contrast(documentation, t[background]) >= 4.5, `documentation text on ${background}`)
+    }
+  })
+
   test(`${theme}: action states, selected rows and table text remain readable`, () => {
     const t = tokens('../src/theme.css', theme)
     for (const background of ['--accent', '--accent-hover', '--accent-pressed']) {

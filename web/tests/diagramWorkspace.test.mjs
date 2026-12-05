@@ -288,7 +288,11 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     await click('Split')
     assert.ok(host.querySelector('.split-panes .source-pane'))
     assert.ok(host.querySelector('.split-panes .diagram-pane'))
-    const historyAtToolbarEnd = () => host.querySelector('.source-toolbar').lastElementChild.querySelector('button')
+    const historyAtToolbarEnd = () => {
+      const history = host.querySelector('.source-toolbar').lastElementChild
+      assert.equal(history.previousElementSibling.querySelector('button').getAttribute('aria-label'), 'Help for Validation')
+      return history.querySelector('button')
+    }
     assert.equal(historyAtToolbarEnd()?.getAttribute('aria-label'), 'History', 'Split has saved versions at the end of its Code toolbar')
     assert.equal(historyAtToolbarEnd()?.textContent.trim(), '')
     assert.equal(host.querySelectorAll('#properties-toggle').length, 1, 'Split has one Properties tool')

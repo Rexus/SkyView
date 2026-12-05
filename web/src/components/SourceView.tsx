@@ -27,14 +27,18 @@ import RevertButton from './RevertButton'
 import SaveButton from './SaveButton'
 import ToolbarButton from './ToolbarButton'
 import {
+  Check,
   CheckCircle2,
   ChevronRight,
   Calculator,
   CircleAlert,
-  CircleHelp,
   ChevronsDownUp,
   ChevronsUpDown,
+  Database,
+  FileCheck,
+  FolderCheck,
   Info,
+  ListChecks,
   Loader2,
   TriangleAlert,
   XCircle,
@@ -106,9 +110,10 @@ const linkedRange = StateField.define<DecorationSet>({
 const emptyDiagnostics: Diagnostic[] = []
 
 const projectValidationIndicators = {
-  pending: { icon: CircleHelp, description: 'Project validation needed' },
+  pending: { icon: ListChecks, description: 'Project validation needed' },
   checking: { icon: Loader2, description: 'Validating project…' },
   passed: { icon: CheckCircle2, description: 'Project validation passed' },
+  warnings: { icon: TriangleAlert, description: 'Project validation passed with warnings' },
   failed: { icon: XCircle, description: 'Project validation found issues' },
   unavailable: { icon: CircleAlert, description: 'Project validation unavailable' },
 }
@@ -455,8 +460,10 @@ export default function SourceView({
 
   const diagnostics = checked?.source === draft ? checked.diagnostics : emptyDiagnostics
   const activeNative = native?.source === draft ? native.result : null
+  const nativeWarnings = activeNative?.status === 'passed' && activeNative.diagnostics.some(issue => issue.severity === 'warning')
   const projectValidationState = nativeBusy ? 'checking'
     : nativeError || !onNativeValidate ? 'unavailable'
+    : nativeWarnings ? 'warnings'
     : activeNative?.status ?? 'pending'
   const { icon: ValidationIcon, description: validationDescription } = projectValidationIndicators[projectValidationState]
   const currentFileDiagnostics = useMemo(() =>
@@ -510,21 +517,25 @@ export default function SourceView({
               }} />
               <SaveButton disabled={!dirty} saving={saving} onClick={() => void save()} />
             </EditHistory>}
-            <ActionMenu label="Validation" description={validationDescription} iconOnly
+            <ActionMenu label="Validation" description={validationDescription} iconOnly restoreFocus
               className={`validation-menu validation-${projectValidationState}`}
               trigger={<ValidationIcon size={15} aria-hidden="true" />}>
               <button type="button" aria-label="Check current file" onClick={validate}>
+                <FileCheck size={15} aria-hidden="true" />
                 <span>Check current file<small>Runs automatically as you type.</small></span>
               </button>
               <button type="button" aria-label="Validate project" onClick={() => void nativeCheck()} disabled={nativeBusy || !onNativeValidate}>
+                <FolderCheck size={15} aria-hidden="true" />
                 <span>{nativeBusy ? 'Validating project…' : 'Validate project'}<small>Checks all project files with the official SysML checker.</small></span>
               </button>
-              {onWaitForReferences && <button type="button" aria-pressed={waitForReferences}
+              {onWaitForReferences && <button type="button" aria-label="Wait for reference index"
+                aria-pressed={Boolean(waitForReferences)}
                 onClick={() => onWaitForReferences(!waitForReferences)}>
+                <Database size={15} aria-hidden="true" />
                 <span>Wait for reference index<small>Applies when opening Code or Split.</small></span>
+                {waitForReferences && <Check size={15} aria-hidden="true" className="validation-option-check" />}
               </button>}
             </ActionMenu>
-            <ContextHelp label="Validation" topic="validate-the-model" />
             {!!calculations.length && onEvaluateCalculation && <ToolbarButton icon={Calculator} label="Evaluate calculation"
               onClick={() => setEvaluatingCalculation(true)} />}
             {propertiesControl}
@@ -538,6 +549,7 @@ export default function SourceView({
             <span className="source-line-count">{plural(draft.split('\n').length, 'line')}</span>
           </div>
         </div>
+        <ContextHelp label="Validation" topic="validate-the-model" />
         {versionHistory && <div className="source-toolbar-history">{versionHistory}</div>}
       </div>
 

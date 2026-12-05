@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { BookOpen } from 'lucide-react'
 import { bundleLabel, releaseDate, type ReleaseUpdates, type StandardsBundle } from '../standards'
 import StandardsBundleDetails from './StandardsBundleDetails'
@@ -43,13 +43,15 @@ function bundleFreshness(info: StandardsIdentity, updates?: ReleaseUpdates) {
     upstream ? `Latest upstream ${bundle.status === 'preview' ? 'preview' : 'published'} bundle ${upstream.release}` : '',
   ]
   if (info.state !== 'verified') return { label: 'Unavailable', tone: 'danger', details }
-  if (newer) return { label: 'Older', tone: 'warning', details }
+  if (newer) return { label: 'Legacy', tone: 'warning', details }
   if (upstream && Number.isFinite(Date.parse(upstream.publishedAt)) &&
       bundle.status && configured.some(item => item.release === bundle.release) &&
       configured.every(item => Number.isFinite(Date.parse(item.publishedAt))) && Number.isFinite(published)) {
-    return { label: 'Latest supported', tone: 'success', details }
+    const channel = bundle.status === 'preview' ? 'preview' : 'published'
+    return { label: 'Latest', tone: 'success', details: [`Latest supported ${channel} bundle`, ...details] }
   }
-  return { label: 'Unknown', tone: 'muted', details: [...details, 'Release freshness unknown'] }
+  return { label: 'Unknown', tone: 'muted', details: [...details,
+    updates?.disabled ? 'Release freshness unknown. Update checks are off.' : 'Release freshness unknown'] }
 }
 
 export default function StandardsVersion({ info, updates, onOpen }: {
@@ -57,21 +59,44 @@ export default function StandardsVersion({ info, updates, onOpen }: {
   updates?: ReleaseUpdates
   onOpen?: (trigger: HTMLButtonElement) => void
 }) {
+  const tooltipId = useId()
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const [dismissed, setDismissed] = useState(false)
+  const showTooltip = (hovered || focused) && !dismissed
+  useEffect(() => {
+    if (!showTooltip) return
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDismissed(true)
+    }
+    document.addEventListener('keydown', dismiss)
+    return () => document.removeEventListener('keydown', dismiss)
+  }, [showTooltip])
+
   const status = info ? bundleFreshness(info, updates) : info === null
     ? { label: 'Unavailable', tone: 'danger', details: ['Checker unavailable'] }
-    : { label: 'Checking…', tone: 'muted', details: [] }
+    : { label: 'Checking…', tone: 'muted', details: ['Checking the standards bundle…'] }
   const label = info ? bundleLabel(info.bundle) || info.release.specification || 'Standards' : 'Standards'
   const release = info ? `${label} · ${info.bundle.release}` : label
-  const details = [release, status.label, ...(info ? [checkerStatus(info), bundleSource(info), info.error] : []),
-    ...status.details, onOpen && 'Open Project Settings'].filter(Boolean).join(' · ')
-  return <button type="button" className="status-standard build-status-summary" data-testid="standards-version"
-    aria-label={details} title={details} onClick={event => onOpen?.(event.currentTarget)} disabled={!onOpen}
-    aria-controls={onOpen ? 'project-settings-panel' : undefined}>
-    <BookOpen size={13} aria-hidden="true" />
-    <span className="status-standard-label">{release}</span>
-    {info?.bundle.status === 'preview' && <span className="badge badge-info">Preview</span>}
-    <span className={`badge badge-${status.tone}`}>{status.label}</span>
-  </button>
+  const preview = info?.bundle.status === 'preview'
+  const name = [release, preview && 'Preview', status.label, onOpen && 'Open Project settings'].filter(Boolean).join(' · ')
+  const details = [...(info ? [checkerStatus(info), bundleSource(info), info.error] : []), ...status.details].filter(Boolean)
+  return <span className="standards-tooltip-anchor" onPointerEnter={() => { setHovered(true); setDismissed(false) }}
+    onPointerLeave={() => setHovered(false)}>
+    <button type="button" className="status-standard build-status-summary" data-testid="standards-version"
+      aria-label={name} aria-describedby={tooltipId} onClick={event => onOpen?.(event.currentTarget)}
+      aria-disabled={!onOpen || undefined} aria-controls={onOpen ? 'project-settings-panel' : undefined}
+      onFocus={() => { setFocused(true); setDismissed(false) }} onBlur={() => setFocused(false)}>
+      <BookOpen size={13} aria-hidden="true" />
+      <span className="status-standard-label">{release}</span>
+      {preview && <span className="badge badge-info">Preview</span>}
+      <span className={`badge badge-${status.tone}`}>{status.label}</span>
+    </button>
+    <span className="standards-tooltip" role="tooltip" id={tooltipId} hidden={!showTooltip}>
+      {info && <span aria-hidden="true">{release} · </span>}
+      {details.join(' · ')}
+    </span>
+  </span>
 }
 
 export function ProjectStandards({ projectId, sourceBusy, onIdentity, onUpdates, onSwitch }: {

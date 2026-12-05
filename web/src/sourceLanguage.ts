@@ -1,4 +1,4 @@
-import { foldEffect, foldedRanges, foldService, StreamLanguage, syntaxTree, syntaxTreeAvailable } from '@codemirror/language'
+import { foldEffect, foldedRanges, foldService, StreamLanguage, syntaxTree, syntaxTreeAvailable, type StringStream } from '@codemirror/language'
 import type { EditorState, Text } from '@codemirror/state'
 import { Decoration, ViewPlugin, type EditorView, type ViewUpdate } from '@codemirror/view'
 import { tags } from '@lezer/highlight'
@@ -33,39 +33,102 @@ const controls = new Set(['accept', 'assign', 'else', 'first', 'fork', 'if', 'jo
   'perform', 'return', 'send', 'then', 'transition', 'until', 'while'])
 const references = new Set(['redefines', 'specializes', 'specialises', 'subsets'])
 
-export const sysmlLanguage = StreamLanguage.define({
-  startState: () => ({ inComment: false, nextName: '', path: '', shortName: false }),
+type DocumentationHeader = 'start' | 'shortName' | 'shortNameEnd' | 'name' | 'localeClause' | 'localeString' | 'body'
+type SourceState = {
+  blockText: 'comment' | 'documentationBody' | null
+  documentationHeader: DocumentationHeader | null
+  nextName: string
+  path: string
+  shortName: boolean
+}
+
+const annotationName = /'(?:[^'\\]|\\.)*'|[A-Za-z_][A-Za-z0-9_]*/
+
+// SysML 2.0 §8.2.2.4.2 permits an optional identification and locale before a
+// documentation body. Resume ordinary tokenization when a draft breaks that sequence.
+function documentationHeaderToken(stream: StringStream, state: SourceState) {
+  const phase = state.documentationHeader
+  if (phase === 'start' && stream.match('<')) {
+    state.documentationHeader = 'shortName'
+    return 'operator'
+  }
+  if (phase === 'shortNameEnd' && stream.match('>')) {
+    state.documentationHeader = 'name'
+    return 'operator'
+  }
+  const canHaveName = phase === 'start' || phase === 'name'
+  if ((canHaveName || phase === 'localeClause') && stream.match(/locale\b/)) {
+    state.documentationHeader = 'localeString'
+    return 'keyword'
+  }
+  if (canHaveName || phase === 'shortName') {
+    const match = stream.match(annotationName, false)
+    const name = Array.isArray(match) ? match[0] : ''
+    if (name && !keywords.has(name) && name !== 'locale' && name !== 'true' && name !== 'false') {
+      stream.match(annotationName)
+      state.documentationHeader = phase === 'shortName' ? 'shortNameEnd' : 'localeClause'
+      return phase === 'shortName' ? 'shortName' : 'variableName'
+    }
+  }
+  if (phase === 'localeString' && stream.match(/"(?:[^"\\]|\\.)*"/)) {
+    state.documentationHeader = 'body'
+    return 'string'
+  }
+  state.documentationHeader = null
+  return null
+}
+
+export const sysmlLanguage = StreamLanguage.define<SourceState>({
+  startState: () => ({
+    blockText: null, documentationHeader: null, nextName: '', path: '', shortName: false,
+  }),
   mergeTokens: false,
   tokenTable: {
     blockOpen: tags.brace, blockClose: tags.brace, namespace: tags.namespace,
     definitionName: tags.definition(tags.typeName), propertyName: tags.propertyName,
     control: tags.controlKeyword, modifier: tags.modifier, constant: tags.bool,
-    shortName: tags.labelName,
+    shortName: tags.labelName, documentationBody: tags.docComment,
   },
   token(stream, state) {
-    if (!state.inComment) {
+    if (!state.blockText) {
       if (stream.eatSpace()) return null
-      if (stream.match('//')) {
+      if (stream.match('//*')) {
+        state.blockText = 'comment'
+      } else if (stream.match('//')) {
         stream.skipToEnd()
         return 'comment'
+      } else if (stream.match('/*')) {
+        const phase = state.documentationHeader
+        state.blockText = phase === 'start' || phase === 'name' || phase === 'localeClause' || phase === 'body'
+          ? 'documentationBody' : 'comment'
+        state.documentationHeader = null
       }
-      state.inComment = Boolean(stream.match('/*'))
     }
-    if (state.inComment) {
+    if (state.blockText) {
+      const style = state.blockText
       while (!stream.eol()) {
         if (stream.match('*/')) {
-          state.inComment = false
+          state.blockText = null
           break
         }
         stream.next()
       }
-      return 'comment'
+      return style
+    }
+    if (state.documentationHeader) {
+      const style = documentationHeaderToken(stream, state)
+      if (style) return style
     }
     if (stream.match(/"(?:[^"\\]|\\.)*"?/)) return 'string'
     if (stream.match(/\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/)) return 'number'
     if (stream.match(/'(?:[^'\\]|\\.)*'?|[A-Za-z_$][A-Za-z0-9_$]*/)) {
       const word = stream.current()
       if (state.shortName) return 'shortName'
+      if (word === 'doc') {
+        state.documentationHeader = 'start'
+        state.path = state.nextName = ''
+        return 'keyword'
+      }
       if (word === 'true' || word === 'false') return 'constant'
       if (word === 'def') { state.nextName = 'definitionName'; return 'keyword' }
       if (word === 'import') { state.path = 'namespace'; return 'keyword' }
