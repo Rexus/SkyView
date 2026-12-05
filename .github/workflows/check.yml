@@ -5,6 +5,9 @@ on:
     branches: [main, "feat/**", "fix/**", "docs/**", "release/**", "codex/**"]
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
   workflow_call:
     inputs:
       revision:
@@ -41,6 +44,33 @@ jobs:
             printf 'Expected %s from main at %s, found %s in .version\n' "$expected" "$BASE_SHA" "$current" >&2
             exit 1
           fi
+      - name: Review dependency changes
+        id: dependency-review
+        if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && !inputs.revision
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          fail-on-scopes: runtime, development, unknown
+          allow-licenses: Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, MIT, PSF-2.0
+          # GitHub's graph omits licenses for these exact action commits. The
+          # maintainer guide links each pin's reviewed license.
+          allow-dependencies-licenses: >-
+            pkg:githubactions/actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961,
+            pkg:githubactions/actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec
+          retry-on-snapshot-warnings: true
+      - name: Require complete dependency and license evidence
+        if: steps.dependency-review.outcome == 'success'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LICENSE_FINDINGS: ${{ steps.dependency-review.outputs.invalid-license-changes }}
+        run: |
+          python3 -B deployment/security/check-dependency-review.py licenses <<<"$LICENSE_FINDINGS"
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          gh api --include "repos/$GITHUB_REPOSITORY/dependency-graph/compare/$BASE_SHA...$HEAD_SHA" |
+            python3 -B deployment/security/check-dependency-review.py snapshot
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
@@ -48,8 +78,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          package-manager-cache: false
       - run: npm ci --no-audit --no-fund
         working-directory: web
       - name: Check frontend dependencies
@@ -124,7 +153,7 @@ jobs:
           SYSML_REFRESH: '0'
         run: |
           bash deployment/docker/build.sh --platform linux/amd64 -t skyview:pr-check
-          bash deployment/security/scan-container.sh image skyview:pr-check "$RUNNER_TEMP/skyview-container-audit.json"
+          bash deployment/security/scan-container.sh image skyview:pr-check "$RUNNER_TEMP/skyview-container-audit.json" --native-runtime
       - name: Test release automation when present in this revision
         run: |
           if [[ -f deployment/release/test_release.py ]]; then
@@ -132,6 +161,24 @@ jobs:
           else
             echo 'This revision predates the automatic versioning tests'
           fi
+      - name: Test security gate failure cases
+        run: python3 -B deployment/security/test_security.py
+
+  published-image:
+    if: github.repository == 'Rexus/SkyView' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Recheck the attested stable image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash deployment/security/rescan-stable-image.sh "$RUNNER_TEMP/skyview-stable-audit.json"
 
   screenshot:
     needs: check
@@ -151,8 +198,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          package-manager-cache: false
       - run: npm ci --no-audit --no-fund
         working-directory: web
       - run: npm run build
@@ -177,8 +223,9 @@ jobs:
           retention-days: 7
 
   pendulum:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    container: python:3.12-slim
+    container: docker.io/library/python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -194,8 +241,9 @@ jobs:
           retention-days: 7
 
   sysml:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    container: eclipse-temurin:21-jdk-jammy
+    container: docker.io/library/eclipse-temurin:21-jdk-jammy@sha256:d8f38a1b0dd10ea48bfdd161614157d29ef6154ca86371446dcd54cadcda8faf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

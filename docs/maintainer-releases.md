@@ -101,6 +101,19 @@ Official native builds use the `toolchain` version in `go.mod`. Update the Go bu
 the installed compiler matches that pin. Scan the candidate image by digest and record the
 disposition of high or critical findings as part of the release security review.
 
+### Maintain continuous security gates
+
+The existing required **check** job runs GitHub dependency review for pull requests to `main`.
+It blocks high and critical advisories in runtime, development, and unknown dependency scopes,
+and checks added versions against the job's SPDX license allowlist. It requires a complete
+comparison of the PR base and head and blocks incompatible, unresolved, or missing license evidence.
+When GitHub omits an action's license, review its license at the exact pinned commit before adding
+an exception for that package and version. The current reviewed exceptions are
+[setup-java](https://github.com/actions/setup-java/blob/b6effb05e454b25005698d916606bdc6ffcbf961/LICENSE) and
+[dependency-review-action](https://github.com/actions/dependency-review-action/blob/bbc44d14a204704ccc493733616cd1e93a0321ec/LICENSE),
+both MIT. The dependency comparison covers the ecosystems present in GitHub's graph. The locked
+SysML bundle and its notices are checked separately by the native setup and container scan.
+
 The required build runs `govulncheck ./...` with the Go toolchain pin and
 `npm audit --audit-level=high` against the frontend lockfile. A failed scan or an
 unavailable advisory service fails the check. Reproduce locally for details and
@@ -114,12 +127,45 @@ private qualification record.
 The same build checks the reachable commit history with redacted Gitleaks output.
 Pull requests to main scan the locked-bundle container. Publishing scans the signed
 candidate's exact image digest before creating the release or promoting the tag.
-Reproduce the container check with `bash deployment/security/scan-container.sh image IMAGE /absolute/report.json`,
-or use `archive` and an absolute Docker archive path. The scanner binary is
-checksum-pinned. A high or critical result or an incomplete scan blocks publication.
+Reproduce the check from the repository root with
+`bash deployment/security/scan-container.sh image IMAGE /absolute/report.json --native-runtime`,
+or use `archive` and an absolute Docker archive path. The checksum-pinned scanner must report
+operating-system packages, the Go binary and Java archives for the native image. A high or
+critical result or incomplete evidence blocks publication.
 The installed 2026-04 runtime replaces the affected bundled Java dependencies after
 verifying the publisher's kernel. The [runtime package and checksum pins](../internal/standards/pilot_runtime.go)
 identify the assembled JAR scanned by this gate.
+
+**Check and build** rechecks the default branch daily at 04:23 UTC and runs a separate read-only
+job for the latest stable OCI image. The job resolves the released tag to its digest, verifies
+the release workflow attestation for that tag, and invokes the same container scan by digest.
+The summary records the tag, digest and outcome. To recheck on demand, run **Check and build**
+on `main` from Actions. On Linux with GitHub CLI, Docker Buildx and jq, maintainers can also run
+`bash deployment/security/rescan-stable-image.sh /absolute/report.json`. Keep full scanner reports
+private. Update base-image digests deliberately when upstream images change, then rebuild and
+scan the candidate through the same gate.
+
+#### Repository controls and workflow review
+
+Verified on 5 December 2026 for [Rexus/SkyView](https://github.com/Rexus/SkyView).
+
+| Control | Verified configuration |
+| --- | --- |
+| Dependency graph and alerts | Dependency graph and comparison API available. Dependabot alerts and security updates enabled. The required PR job owns dependency-review enforcement. |
+| Secret and source scanning | Secret scanning, push protection, private reporting and default CodeQL are enabled. Default CodeQL includes Actions, Go, Java, JavaScript/TypeScript and Python. |
+| `main` | Active rules require squash PRs, resolved review threads and up-to-date `check`, `pendulum`, and `sysml` results. History and deletion protections apply. Signed developer commits follow the maintainer policy. |
+| Release tags | Active rules restrict release-tag creation to repository admins and the release App, with a separate rule protecting existing tags against updates and deletes. Publishing requires a verified signed tag. |
+| Actions | Read-only default token, first-time contributor approval, and an allowlist limited to GitHub-owned actions and approved Docker Buildx refs. Workflow and image pins are maintained in source. |
+
+GoSec complements CodeQL for the Go source. An offline [zizmor](https://github.com/zizmorcore/zizmor)
+review identified package-manager caching in workflows that produce release evidence. Those jobs
+now install from the lockfile with the shared cache disabled. Review the two privileged triggers
+when they change. Version preparation runs trusted `main` code and checks the same-repository PR
+and its exact head before writing. Screenshot publishing uses only a successful `main` push and
+checks the artifact's provenance and current revision before publication. CodeQL remains the
+continuous workflow analysis.
+
+### Qualify the release candidate
 
 The PR and release checks run the pinned ZAP passive scan against anonymous and authenticated
 HTTPS responses. To reproduce it, run

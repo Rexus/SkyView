@@ -44,6 +44,10 @@ access, a root workspace upgrade, an example imported into a second account, cro
 and exports, restart persistence and credential rotation. Hosted authentication tests also check
 independently salted verifiers, bounded password checking and health probe availability.
 
+The [release security gates](../docs/maintainer-releases.md#maintain-continuous-security-gates)
+check dependency changes before merge and qualify the exact signed release image before publishing.
+The scheduled recheck verifies the stable image's attestation and uses the same scanner on its digest.
+
 ## Standards validation
 
 [StandardsValidation.sysml](models/StandardsValidation.sysml) defines the native checker boundary,

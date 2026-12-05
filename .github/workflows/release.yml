@@ -95,9 +95,8 @@ jobs:
         if: steps.state.outputs.skip != 'true'
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - uses: actions/setup-java@b6effb05e464b25005698d916606bdc6ffcbf961 # v5
+          package-manager-cache: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         if: steps.state.outputs.skip != 'true'
         with:
           distribution: temurin
@@ -141,7 +140,7 @@ jobs:
           IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
         run: |
           [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-          bash deployment/security/scan-container.sh image "$IMAGE@$IMAGE_DIGEST" "$RUNNER_TEMP/skyview-container-audit.json"
+          bash deployment/security/scan-container.sh image "$IMAGE@$IMAGE_DIGEST" "$RUNNER_TEMP/skyview-container-audit.json" --native-runtime
       - name: Build release archives
         if: steps.state.outputs.skip != 'true'
         env:
