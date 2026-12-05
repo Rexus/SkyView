@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "SkyView architecture",
+  "origin": {
+    "kind": "example",
+    "example": "skyview-architecture",
+    "repository": "https://github.com/Rexus/SkyView",
+    "directory": "architecture"
+  },
+  "defaultView": {
+    "file": "models/SkyView.sysml",
+    "id": "system-overall"
+  }
+}

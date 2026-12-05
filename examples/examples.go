@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io/fs"
 
+	"github.com/Rexus/SkyView"
+	"github.com/Rexus/SkyView/architecture"
 	"github.com/Rexus/SkyView/internal/projects"
 )
 
@@ -14,23 +16,38 @@ import (
 //go:embed inspection-drone/tools/*.py inverted-pendulum/simulation/*.py inverted-pendulum/simulation/*.json inverted-pendulum/simulation/requirements.txt
 var content embed.FS
 
+var ids = []string{"inspection-drone", "inverted-pendulum", architecture.ExampleID, "starter"}
+
 func List() []projects.Info {
-	result := []projects.Info{}
-	for _, id := range []string{"inspection-drone", "inverted-pendulum", "starter"} {
-		raw, _ := content.ReadFile(id + "/" + projects.ManifestName)
+	result := make([]projects.Info, 0, len(ids))
+	for _, id := range ids {
+		root, err := Open(id)
+		if err != nil {
+			panic(err)
+		}
+		raw, err := fs.ReadFile(root, projects.ManifestName)
+		if err != nil {
+			panic(err)
+		}
 		var example projects.Info
 		if err := json.Unmarshal(raw, &example); err != nil {
 			panic(err)
 		}
 		example.ID = id
+		if id == architecture.ExampleID {
+			example.Origin.Commit = skyview.Current().Revision
+		}
 		result = append(result, example)
 	}
 	return result
 }
 func Open(id string) (fs.FS, error) {
-	for _, example := range List() {
-		if example.ID == id {
-			return fs.Sub(content, id)
+	if id == architecture.ExampleID {
+		return architecture.Snapshot(), nil
+	}
+	for _, known := range ids {
+		if known == id {
+			return fs.Sub(content, known)
 		}
 	}
 	return nil, fmt.Errorf("example not found")

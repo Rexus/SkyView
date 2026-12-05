@@ -22,6 +22,22 @@ Use **Add project** to create a project, import a ZIP of an existing project, or
 relative directory such as `models/subsystem`. The archive and extracted project must fit
 within 64 MiB limits and each file within 16 MiB. Keep symlinks out of the archive.
 
+## Explore the SkyView architecture
+
+1. In **Examples**, open **SkyView architecture**. **System overall** shows the workbench, project
+   service, diagram renderer, native checker, and release pipeline.
+2. Switch to **Project data and trust** to see how standalone access and hosted accounts reach
+   project storage. Expand the model files in **Projects** to inspect the subsystem requirements
+   and verification cases. Use **Split** to follow the same elements in the diagram and Code.
+3. Use **Project actions → Duplicate project** to make an editable copy. Save your changes there
+   and use **Export project** to download a ZIP of its source and saved diagrams. To export one
+   view, use **Download SVG** in the diagram menu.
+
+The bundled source and views work offline. To check a copy with the official checker, install the
+project's pinned bundle and [validate the model](#validate-the-model). The
+[canonical architecture project](https://github.com/Rexus/SkyView/tree/main/architecture) links
+the model to SkyView's source and tests.
+
 ## Name model files and packages
 
 Use a project-relative path ending in `.sysml`, such as `models/Control.sysml`. New file

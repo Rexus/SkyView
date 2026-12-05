@@ -26,6 +26,8 @@ func main() {
 	workspace := flag.String("workspace", envOr("SKYVIEW_WORKSPACE", "./workspace"), "server data directory for workspaces and managed projects")
 	mode := flag.String("mode", envOr("SKYVIEW_MODE", "single-user"), "deployment mode: single-user or multi-user")
 	basePath := flag.String("base-path", os.Getenv("SKYVIEW_BASE_PATH"), "optional application URL prefix, for example /skyview")
+	selfModel := flag.Bool("self-model", false, "edit this checkout's SkyView architecture project in place (standalone loopback only)")
+	selfModelPath := flag.String("self-model-path", "", "architecture directory of a SkyView checkout (requires -self-model)")
 	var localProjects, localRoots projectFlags
 	flag.Var(&localProjects, "project", "expose an existing server directory as NAME=PATH (repeatable)")
 	flag.Var(&localRoots, "project-root", "approve a standalone folder root as NAME=PATH (repeatable)")
@@ -36,7 +38,25 @@ func main() {
 	if *mode == "multi-user" && (len(localProjects) != 0 || len(localRoots) != 0) {
 		log.Fatal("-project and -project-root are available in single-user mode only")
 	}
-	listener, err := listenHTTP(*addr, len(localRoots) != 0)
+	if *selfModelPath != "" && !*selfModel {
+		log.Fatal("-self-model-path requires -self-model")
+	}
+	var architectureRoot *os.Root
+	if *selfModel {
+		if *mode != "single-user" {
+			log.Fatal("-self-model requires single-user mode")
+		}
+		var err error
+		architectureRoot, err = openArchitectureCheckout(*selfModelPath)
+		if err != nil {
+			log.Fatalf("open self-model project: %v", err)
+		}
+		defer architectureRoot.Close()
+		if err := separateArchitectureWorkspace(*workspace, architectureRoot.Name()); err != nil {
+			log.Fatal(err)
+		}
+	}
+	listener, err := listenHTTP(*addr, len(localRoots) != 0 || architectureRoot != nil)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -45,7 +65,7 @@ func main() {
 	var handler http.Handler
 	switch *mode {
 	case "single-user":
-		handler = localHandler(ctx, *workspace, localProjects, localRoots)
+		handler = localHandler(ctx, *workspace, localProjects, localRoots, architectureRoot)
 	case "multi-user":
 		handler, err = server.NewHostedWithIndexing(ctx, *workspace, os.Getenv("SKYVIEW_ACCOUNTS_FILE"), os.Getenv("SKYVIEW_PUBLIC_URL"))
 		if err != nil {
@@ -89,13 +109,13 @@ func main() {
 	}
 }
 
-func listenHTTP(addr string, localFolders bool) (*net.TCPListener, error) {
+func listenHTTP(addr string, loopbackOnly bool) (*net.TCPListener, error) {
 	resolved, err := net.ResolveTCPAddr("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("resolve HTTP listen address: %w", err)
 	}
-	if localFolders && !resolved.IP.IsLoopback() {
-		return nil, errors.New("-project-root requires a loopback -addr, such as 127.0.0.1:8080")
+	if loopbackOnly && !resolved.IP.IsLoopback() {
+		return nil, errors.New("-project-root and -self-model require a loopback -addr, such as 127.0.0.1:8080")
 	}
 	listener, err := net.ListenTCP("tcp", resolved)
 	if err != nil {
@@ -104,7 +124,7 @@ func listenHTTP(addr string, localFolders bool) (*net.TCPListener, error) {
 	return listener, nil
 }
 
-func localHandler(ctx context.Context, workspace string, localProjects, localRoots projectFlags) http.Handler {
+func localHandler(ctx context.Context, workspace string, localProjects, localRoots projectFlags, architectureRoot *os.Root) http.Handler {
 	if _, err := os.Stat(workspace); err != nil {
 		if err := os.MkdirAll(workspace, 0o755); err != nil {
 			log.Fatalf("create workspace: %v", err)
@@ -132,6 +152,11 @@ func localHandler(ctx context.Context, workspace string, localProjects, localRoo
 	}
 	if err := app.LoadLocalFolders(); err != nil {
 		log.Fatalf("load local projects: %v", err)
+	}
+	if architectureRoot != nil {
+		if err := app.ConfigureSelfModel(architectureRoot); err != nil {
+			log.Fatalf("configure self-model project: %v", err)
+		}
 	}
 	app.StartSourceIndexing(ctx)
 	return app.Handler()

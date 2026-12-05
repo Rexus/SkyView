@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
+import { verifyArchitectureJourney } from './architecture-check.mjs'
 import { verifyHelpJourney } from './help-check.mjs'
 import { verifyCapturedSource, verifyReloadedSource } from './source-highlight-check.mjs'
 
@@ -91,6 +92,10 @@ try {
     const screenshot = await capture(page)
     await verifyReloadedSource(page)
     assert.deepEqual(errors, [], 'expected no browser errors during the screenshot and syntax checks')
+    const architecture = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+    architecture.on('pageerror', error => errors.push(error.message))
+    await verifyArchitectureJourney(architecture, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during the architecture project checks')
     const help = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce', hasTouch: true })
     help.on('pageerror', error => errors.push(error.message))
     await verifyHelpJourney(help, base, build.version)

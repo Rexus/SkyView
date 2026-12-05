@@ -36,6 +36,9 @@ SysML v2 models. Use this guide to find the owning component and the checks for 
 
 - Native `.sysml` and `.kerml` files own model meaning. Saved views own element selection,
   placement, and presentation grouping. Hiding an element in a view preserves the model source.
+- Update the [canonical architecture project](architecture/README.md) in the same PR when a
+  change affects a modeled responsibility, interface, data flow, deployment boundary, or verification
+  obligation. Review the affected model elements and their evidence against the implementation.
 - Use the [published OMG specifications and pinned release](docs/standards.md#authority-and-baseline)
   for language meaning, standard libraries, and examples. Preserve valid source through projection
   gaps and keep projection diagnostics separate from native validation.

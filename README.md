@@ -79,8 +79,8 @@ podman run -d --name skyview \
 ```
 
 Open [SkyView](http://127.0.0.1:8081) and select the **Examples** workspace to browse the inspection
-drone, inverted pendulum, or starter system. Use **Project actions → Duplicate project** to create
-an editable copy in a workspace of your choice.
+drone, inverted pendulum, [SkyView architecture](architecture/), or starter system.
+Use **Project actions → Duplicate project** to create an editable copy in a workspace of your choice.
 The named volume keeps workspaces across container replacement. See the [standalone deployment guide](deployment/docker/)
 for host projects, backups, upgrades, image verification, Docker and Compose.
 The [official native archives](deployment/go/README.md#official-native-binaries) support Linux and Windows AMD64.

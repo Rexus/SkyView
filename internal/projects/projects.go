@@ -30,11 +30,12 @@ type Origin struct {
 	Example    string `json:"example,omitempty"`
 }
 type Manifest struct {
-	Version     int    `json:"version"`
-	Name        string `json:"name"`
-	Origin      Origin `json:"origin"`
-	WorkspaceID string `json:"workspaceId,omitempty"`
-	Removed     bool   `json:"removed,omitempty"`
+	Version     int          `json:"version"`
+	Name        string       `json:"name"`
+	Origin      Origin       `json:"origin"`
+	WorkspaceID string       `json:"workspaceId,omitempty"`
+	Removed     bool         `json:"removed,omitempty"`
+	DefaultView *DefaultView `json:"defaultView,omitempty"`
 }
 type DefaultView struct {
 	File string `json:"file"`
@@ -45,8 +46,7 @@ type Info struct {
 	ReadOnly bool   `json:"readOnly,omitempty"`
 	ID       string `json:"id"`
 	Manifest
-	DefaultView  *DefaultView `json:"defaultView,omitempty"`
-	ManifestFile string       `json:"-"`
+	ManifestFile string `json:"-"`
 }
 
 func ValidID(id string) bool {

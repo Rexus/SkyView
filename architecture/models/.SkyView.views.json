@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "views": [
+    {
+      "id": "system-overall",
+      "title": "System overall",
+      "owner": ".",
+      "subject": "SkyViewArchitecture",
+      "width": 1164,
+      "height": 650,
+      "presentation": true,
+      "nodes": [
+        {"element": "SkyViewArchitecture::operator", "x": 40, "y": 100, "width": 228, "height": 90},
+        {"element": "SkyViewArchitecture::browser", "x": 364, "y": 100, "width": 292, "height": 90},
+        {"element": "SkyViewArchitecture::presentation", "x": 770, "y": 100, "width": 348, "height": 90},
+        {"element": "SkyViewArchitecture::workspaceService", "x": 364, "y": 315, "width": 292, "height": 90},
+        {"element": "SkyViewArchitecture::validation", "x": 770, "y": 315, "width": 348, "height": 90},
+        {"element": "SkyViewArchitecture::releasePipeline", "x": 364, "y": 524, "width": 292, "height": 90}
+      ],
+      "edges": [
+        {"element": "SkyViewArchitecture::openWorkbench", "from": "SkyViewArchitecture::operator", "to": "SkyViewArchitecture::browser", "points": [[268, 145], [364, 145]], "label": [316, 122]},
+        {"element": "SkyViewArchitecture::projectRequests", "from": "SkyViewArchitecture::browser", "to": "SkyViewArchitecture::workspaceService", "points": [[510, 190], [510, 315]], "label": [590, 251]},
+        {"element": "SkyViewArchitecture::requestDiagram", "from": "SkyViewArchitecture::browser", "to": "SkyViewArchitecture::presentation", "points": [[656, 145], [770, 145]], "label": [713, 122]},
+        {"element": "SkyViewArchitecture::checkSnapshot", "from": "SkyViewArchitecture::workspaceService", "to": "SkyViewArchitecture::validation", "points": [[656, 360], [770, 360]], "label": [713, 337]},
+        {"element": "SkyViewArchitecture::qualifyModels", "from": "SkyViewArchitecture::releasePipeline", "to": "SkyViewArchitecture::validation", "points": [[656, 569], [944, 569], [944, 405]], "label": [797, 546]}
+      ]
+    },
+    {
+      "id": "project-boundaries",
+      "title": "Project data and trust",
+      "owner": ".",
+      "subject": "SkyViewArchitecture",
+      "width": 1164,
+      "height": 478,
+      "presentation": true,
+      "nodes": [
+        {"element": "SkyViewArchitecture::localDeployment", "x": 40, "y": 84, "width": 288, "height": 94},
+        {"element": "SkyViewArchitecture::hostedDeployment", "x": 40, "y": 314, "width": 288, "height": 94},
+        {"element": "SkyViewArchitecture::workspaceService", "x": 442, "y": 199, "width": 288, "height": 94},
+        {"element": "SkyViewArchitecture::projectStorage", "x": 844, "y": 199, "width": 280, "height": 94}
+      ],
+      "edges": [
+        {"element": "SkyViewArchitecture::localProjects", "from": "SkyViewArchitecture::localDeployment", "to": "SkyViewArchitecture::workspaceService", "points": [[328, 131], [381, 131], [381, 223], [442, 223]], "label": [393, 107]},
+        {"element": "SkyViewArchitecture::accountProjects", "from": "SkyViewArchitecture::hostedDeployment", "to": "SkyViewArchitecture::workspaceService", "points": [[328, 361], [404, 361], [404, 268], [442, 268]], "label": [399, 338]},
+        {"element": "SkyViewArchitecture::confinedFiles", "from": "SkyViewArchitecture::workspaceService", "to": "SkyViewArchitecture::projectStorage", "points": [[730, 246], [844, 246]], "label": [787, 222]}
+      ]
+    }
+  ]
+}

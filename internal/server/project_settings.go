@@ -49,8 +49,8 @@ func (s *Server) updateProject(w http.ResponseWriter, id string, settings projec
 		writeError(w, 403, "This example is read-only. Duplicate it to make changes.", nil)
 		return
 	}
-	if local, ok := s.localProjects[id]; ok && local.folder != nil {
-		s.updateLocalFolder(w, id, s.localRecords[id], settings, remove)
+	if record, ok := s.localRecords[id]; ok {
+		s.updateLocalFolder(w, id, record, settings, remove)
 		return
 	}
 	if _, local := s.localProjects[id]; local || id == "workspace" {
