@@ -203,6 +203,20 @@ The [version workflow](../.github/workflows/version-main.yml) signs the tags, th
 Beta builds use their versioned container tags and GitHub's prerelease flag. The latest stable
 release stays the default download during the test window.
 
+## Verify the published evidence
+
+1. Open the tagged GitHub release. Check that `sysml-validation.json`, `performance-baseline.json`,
+   and `standards-badge.json` are published with `SHA256SUMS`. After downloading the assets, run
+   `sha256sum -c SHA256SUMS`. Verify the report with
+   `gh attestation verify sysml-validation.json --repo Rexus/SkyView`. Repeat for the other evidence files.
+2. Compare the standards report's source revision, application version and checker lock with
+   `build-info.json`. Check the tested scope and the recorded limitations. The release generates
+   the badge only after the gate verifies that the referenced cases ran and passed.
+3. Check that the performance runs report the same official Linux executable hash and checker
+   lock. Compare timings on the same host and fixture revisions. Follow the [benchmark
+   instructions](local-development.md#release-performance-baseline) and [standards
+   replay](standards.md#release-evidence) to reproduce them.
+
 ## Publish the README screenshot
 
 1. Open a successful **Check and build** run for `main` and check its `workbench-screenshot-<attempt>` artifact.

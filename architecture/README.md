@@ -52,6 +52,12 @@ setup and isolated execution; `internal/cli/standards.go` owns the shared reposi
 `internal/server/standards.go` and `SourceView.tsx` expose draft validation. See the
 [authority, operating and verification map](../docs/standards.md) and [viewer direction](../docs/viewer-design.md).
 
+The release job binds the standards report to the checked source revision and runs the
+[performance baseline](../docs/local-development.md#release-performance-baseline) on the official
+Linux binary. Both reports record their checker identity. The standards report contains the
+[tested scope and limits](../docs/standards.md#release-evidence), and the performance workload uses
+the same parse, scene and connector paths as the workbench.
+
 ## Shared presentation
 
 [SharedPresentation.sysml](models/SharedPresentation.sysml) separates native model meaning from view

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure SkyView's source-index HTTP path with disposable copies of bundled models."""
+"""Measure SkyView indexing and workbench operations on disposable bundled projects."""
 
 import argparse
 from contextlib import contextmanager
@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import gzip
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -34,13 +35,22 @@ FIXTURES = {
     "inverted-pendulum": ("models/InvertedPendulum.sysml", "models/control/PendulumControl.sysml"),
 }
 HTTP = build_opener(ProxyHandler({}))
+INDEX_WAIT_SECONDS = 120
 
 
-def request(base, path, method="GET", body=None, headers=None, timeout=130):
+def request(base, path, method="GET", body=None, headers=None, timeout=130, timings=None):
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = Request(base + path, data=data, method=method, headers={"Content-Type": "application/json", **(headers or {})})
     try:
         with HTTP.open(req, timeout=timeout) as response:
+            if timings is not None:
+                for metric in response.headers.get("Server-Timing", "").split(","):
+                    name, separator, value = metric.strip().partition(";dur=")
+                    if separator:
+                        duration = float(value)
+                        if not math.isfinite(duration) or duration < 0:
+                            raise ValueError(f"{path}: invalid duration for {name}")
+                        timings[name] = duration
             return response.read()
     except HTTPError as error:
         detail = error.read(1000).decode("utf-8", errors="replace")
@@ -73,7 +83,7 @@ def serve(binary, project, workspace, secondary=None):
                     time.sleep(0.1)
                 else:
                     raise RuntimeError("The isolated SkyView server did not start")
-                yield base
+                yield base, process.pid
             except Exception:
                 log.seek(0)
                 print(log.read().decode("utf-8", errors="replace"), file=sys.stderr, end="")
@@ -92,8 +102,70 @@ def file_path(name):
     return f"{PROJECT}/files/{quote(name, safe='')}"
 
 
+def peak_rss(pid):
+    status = Path(f"/proc/{pid}/status")
+    if status.is_file():
+        for line in status.read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1])
+    return None
+
+
+def workbench(base, rows, fixture, active, project):
+    # A shipped view with named ports and real routing constraints.
+    if fixture == "inverted-pendulum":
+        active = FIXTURES[fixture][1]
+    saved = json.loads(request(base, file_path(active), timeout=15))
+    if not saved["model"]["elements"]:
+        raise RuntimeError(f"{active}: projection returned no elements")
+    timings = {}
+    draft = saved["content"] + "\n// Benchmark draft, uncached by the saved model projection.\n"
+    checked = json.loads(request(base, file_path(active) + "/validate", "POST",
+                                 {"content": draft}, timeout=15, timings=timings))
+    if checked["revision"] != hashlib.sha256(draft.encode("utf-8")).hexdigest()[:16]:
+        raise RuntimeError(f"{active}: projection did not validate the supplied source revision")
+    rows["project_parse"] = {"file": active, "ms": timings["model"], "elements": len(saved["model"]["elements"])}
+    if fixture != "inverted-pendulum":
+        return None
+
+    source_path = project / active
+    view_path = source_path.with_name("." + source_path.stem + ".views.json")
+    view_bytes = view_path.read_bytes()
+    view_config = json.loads(view_bytes)
+    view = next(candidate for candidate in view_config["views"] if candidate["id"] == "control-loop")
+    preview = file_path(active) + "/views/preview?view=control-loop"
+    headers = {"If-Match": saved["revision"]}
+
+    started = time.perf_counter_ns()
+    svg = request(base, preview, "POST", view_config, headers, timeout=15)
+    svg_ms = (time.perf_counter_ns() - started) / 1_000_000
+    if not svg.startswith(b"<svg") or svg.count(b'data-relation=') != len(view["edges"]):
+        raise RuntimeError("The saved SVG dropped a required relationship")
+    rows["svg_render"] = {"file": active, "ms": round(svg_ms, 3), "responseBytes": len(svg)}
+
+    timings.clear()
+    data = request(base, preview + "&format=scene", "POST", view_config, headers, timeout=15, timings=timings)
+    scene = json.loads(data)
+    expected_edges = {edge["element"] for edge in view["edges"]}
+    if not expected_edges or {edge["key"] for edge in scene["edges"]} != expected_edges:
+        raise RuntimeError("The routed scene and the saved view contain different relationships")
+    if any(edge.get("unrouted") or len(edge["points"]) < 2 for edge in scene["edges"]):
+        raise RuntimeError("A control-loop connector could not be routed")
+    if len(scene["nodes"]) != len(view["nodes"]) + len(view.get("boundaries", [])):
+        raise RuntimeError("The rendered scene lost diagram nodes")
+    if timings["routing"] > timings["scene"] + 0.001:
+        raise RuntimeError("The routing duration exceeds the containing scene duration")
+    rows["scene_render"] = {"file": active, "ms": timings["scene"], "responseBytes": len(data),
+                            "nodes": len(scene["nodes"])}
+    rows["connector_route"] = {"file": active, "ms": timings["routing"], "edges": len(expected_edges),
+                               "points": sum(len(edge["points"]) for edge in scene["edges"])}
+    return {"path": view_path.relative_to(project).as_posix(), "id": view["id"],
+            "sha256": hashlib.sha256(view_bytes).hexdigest()}
+
+
 def measure(base, rows, scenario, name, content, expected_symbol=None):
     started = time.perf_counter_ns()
+    deadline = time.monotonic() + INDEX_WAIT_SECONDS
     retries = 0
     while True:
         try:
@@ -101,7 +173,7 @@ def measure(base, rows, scenario, name, content, expected_symbol=None):
             break
         except RuntimeError as error:
             response = error.__cause__
-            if not isinstance(response, HTTPError) or response.code != 429 or retries == 30:
+            if not isinstance(response, HTTPError) or response.code != 429 or time.monotonic() >= deadline:
                 raise
             retries += 1
             time.sleep(1)
@@ -136,7 +208,7 @@ def index_manifest(project):
 def wait_for_background(project, previous, count, started=None):
     if started is None:
         started = time.monotonic()
-    while time.monotonic() - started < 120:
+    while time.monotonic() - started < INDEX_WAIT_SECONDS:
         current = cache_records(project)
         manifest = index_manifest(project)
         if manifest is not None:
@@ -152,7 +224,7 @@ def index_status(base, project_url=PROJECT):
     return json.loads(request(base, project_url + "/files")).get("sourceIndex", {})
 
 
-def wait_for_index_status(base, complete, project_url=PROJECT, timeout=120):
+def wait_for_index_status(base, complete, project_url=PROJECT, timeout=INDEX_WAIT_SECONDS):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         status = index_status(base, project_url)
@@ -213,10 +285,10 @@ def verify_large_project(binary):
         (secondary / "Independent.sysml").write_text("package Independent;\n", encoding="utf-8")
         (project / "README.md").write_text("Supporting project documentation.\n", encoding="utf-8")
         (project / ".env").write_text("DUMMY_TEST_VALUE=excluded\n", encoding="utf-8")
-        rows = {}
+        rows = {"files": len(sources), "inactiveProjectFiles": 1}
         usage_before = resource.getrusage(resource.RUSAGE_CHILDREN) if resource else None
         started = time.monotonic()
-        with serve(binary, project, workspace, secondary) as base:
+        with serve(binary, project, workspace, secondary) as (base, _):
             rows["inactive_ready_ms"] = wait_for_background(secondary, {}, 1, started)
             rows["background_ready_ms"] = wait_for_background(project, {}, len(sources), started)
             ready = wait_for_index_status(base, len(sources))
@@ -245,7 +317,7 @@ def verify_large_project(binary):
             wait_for_index_status(base, 1, f"/api/projects/{created['id']}")
             rows["new_project_ready_ms"] = round((time.monotonic() - created_at) * 1000, 3)
         started = time.monotonic()
-        with serve(binary, project, workspace, secondary) as base:
+        with serve(binary, project, workspace, secondary) as (base, _):
             ready = wait_for_index_status(base, len(sources))
             rows["warm_native_runs"] = ready["nativeRuns"]
             rows["warm_indexed_files"] = ready["indexedFiles"]
@@ -278,7 +350,6 @@ def verify_large_project(binary):
             rows["edit_watch_events"] = edited["watchEvents"] - recovered["watchEvents"]
             if rows["incremental_indexed_files"] != 1:
                 raise RuntimeError("An independent edit regenerated an unrelated file")
-        rows["files"] = len(sources)
         cache = project / ".skyview/cache/source-index"
         rows["cache_bytes"] = sum(path.stat().st_size for path in cache.glob("*.gz"))
         if usage_before and resource:
@@ -288,23 +359,36 @@ def verify_large_project(binary):
         return rows
 
 
-def benchmark(binary, fixture, verify_background):
+def benchmark(binary, fixture, verify_background, workload):
     active, alternate = FIXTURES[fixture]
     bundled = ROOT / "examples" / fixture
     with tempfile.TemporaryDirectory(prefix="skyview-index-bench-") as temporary:
         root = Path(temporary).resolve()
         project, workspace = root / "project", root / "workspace"
         workspace.mkdir()
-        shutil.copytree(bundled / "models", project / "models", ignore=shutil.ignore_patterns(".*", "*.json"))
+        ignore = shutil.ignore_patterns(".skyview") if workload != "index" else shutil.ignore_patterns(".*", "*.json")
+        shutil.copytree(bundled / "models", project / "models", ignore=ignore)
         files = sorted(path for path in project.rglob("*") if path.suffix in {".sysml", ".kerml"})
         inventory = [{"path": path.relative_to(project).as_posix(), "bytes": path.stat().st_size,
                       "sha256": hashlib.sha256(path.read_bytes()).hexdigest()} for path in files]
-        rows = {}
-        with serve(binary, project, workspace) as base:
+        sample = {"files": inventory, "samples": {}}
+        rows = sample["samples"]
+        with serve(binary, project, workspace) as (base, pid):
             build = json.loads(request(base, "/api/about"))["build"]
+            sample["build"] = {key: build.get(key) for key in
+                               ("version", "tag", "revision", "sourceState", "official", "goVersion", "executableSHA256")}
+            if workload != "index":
+                view = workbench(base, rows, fixture, active, project)
+                if view:
+                    sample["view"] = view
+                sample["workbenchPeakRSSKiB"] = peak_rss(pid)
+            if workload == "workbench":
+                return sample
             identity = json.loads(request(base, f"{PROJECT}/standards"))
             if identity["state"] != "verified":
                 raise RuntimeError(identity.get("error") or "The installed native checker could not be verified")
+            sample["standards"] = {key: identity[key] for key in
+                                   ("bundle", "lockSHA256", "adapterSHA256", "runtimeSHA256")}
             saved = json.loads(request(base, file_path(active)))
             source = saved["content"].replace("\r\n", "\n").replace("\r", "\n")
             cold = measure(base, rows, "cold_saved", active, source)
@@ -324,8 +408,9 @@ def benchmark(binary, fixture, verify_background):
             measure(base, rows, "draft_edit", active, draft, "DraftMarker")
             if cache_records(project) != records or json.loads(request(base, file_path(active)))["revision"] != saved["revision"]:
                 raise RuntimeError("Indexing the draft modified the saved source or persisted cache")
+            sample["indexPeakRSSKiB"] = peak_rss(pid)
 
-        with serve(binary, project, workspace) as base:
+        with serve(binary, project, workspace) as (base, pid):
             if measure(base, rows, "restart_saved", active, source) != cold or cache_records(project) != records:
                 raise RuntimeError("The restarted server did not reuse the original persisted index")
             edited = source + "\npackage IndexBenchmarkSaved { part def SavedMarker; }\n"
@@ -333,6 +418,7 @@ def benchmark(binary, fixture, verify_background):
             measure(base, rows, "saved_edit", active, edited, "SavedMarker")
             if cache_records(project) == records:
                 raise RuntimeError("The saved edit did not create an index for its new snapshot")
+            sample["restartPeakRSSKiB"] = peak_rss(pid)
         if verify_background:
             # Start without persisted records and wait for every model index before
             # sending any source-index request. Neither loading a file nor polling
@@ -340,7 +426,7 @@ def benchmark(binary, fixture, verify_background):
             fresh = root / "background-project"
             shutil.copytree(bundled / "models", fresh / "models", ignore=shutil.ignore_patterns(".*", "*.json"))
             started = time.monotonic()
-            with serve(binary, fresh, workspace) as base:
+            with serve(binary, fresh, workspace) as (base, pid):
                 rows["background_ready"] = {"ms": wait_for_background(fresh, {}, len(inventory), started)}
                 records = cache_records(fresh)
                 if measure(base, rows, "first_open_after_background", active, source) != cold:
@@ -348,9 +434,8 @@ def benchmark(binary, fixture, verify_background):
                 if cache_records(fresh) != records:
                     raise RuntimeError("Opening the prepared file rewrote the persisted index")
                 verify_external_changes(base, rows, fresh, active, source, len(inventory))
-        return {"files": inventory, "samples": rows,
-                "build": {key: build.get(key) for key in ("version", "revision", "sourceState", "official")},
-                "standards": {key: identity[key] for key in ("bundle", "lockSHA256", "adapterSHA256")}}
+                sample["backgroundPeakRSSKiB"] = peak_rss(pid)
+        return sample
 
 
 def summarize(runs):
@@ -361,17 +446,23 @@ def summarize(runs):
     return summary
 
 
-def host_identity():
+def host_identity(include_java):
     cpu = platform.processor() or platform.machine()
     if Path("/proc/cpuinfo").is_file():
         for line in Path("/proc/cpuinfo").read_text().splitlines():
             if line.startswith("model name"):
                 cpu = line.split(":", 1)[1].strip()
                 break
-    java = os.environ.get("SKYVIEW_SYSML_JAVA") or (str(Path(os.environ["JAVA_HOME"]) / "bin" / "java") if os.environ.get("JAVA_HOME") else "java")
-    version = subprocess.run([java, "-version"], capture_output=True, text=True, check=True, timeout=10)
-    return {"platform": platform.platform(), "cpu": cpu, "logicalCPUs": os.cpu_count(),
-            "java": (version.stderr or version.stdout).splitlines()[0]}
+    host = {"platform": platform.platform(), "cpu": cpu, "logicalCPUs": os.cpu_count(),
+            "python": platform.python_version()}
+    meminfo = Path("/proc/meminfo")
+    if meminfo.is_file():
+        host["memoryKiB"] = int(meminfo.read_text().splitlines()[0].split()[1])
+    if include_java:
+        java = os.environ.get("SKYVIEW_SYSML_JAVA") or (str(Path(os.environ["JAVA_HOME"]) / "bin" / "java") if os.environ.get("JAVA_HOME") else "java")
+        version = subprocess.run([java, "-version"], capture_output=True, text=True, check=True, timeout=10)
+        host["java"] = (version.stderr or version.stdout).splitlines()[0]
+    return host
 
 
 def main():
@@ -383,27 +474,38 @@ def main():
                         help="also measure background indexing at startup and after external file changes")
     parser.add_argument("--verify-large-project", action="store_true",
                         help="also verify a 40-file project and an inactive second project")
+    workload = parser.add_mutually_exclusive_group()
+    workload.add_argument("--workbench", dest="workload", action="store_const", const="all",
+                          help="also sample model parsing, saved views and process memory")
+    workload.add_argument("--workbench-only", dest="workload", action="store_const", const="workbench",
+                          help="run the parse, render and routing smoke checks without a native toolchain")
+    parser.set_defaults(workload="index")
     parser.add_argument("--output", type=Path, default=Path("bin/source-index-benchmark.json"))
     args = parser.parse_args()
     binary = args.binary.resolve()
     if not binary.is_file() or args.samples < 1:
         parser.error("provide an existing executable and at least one sample")
+    if args.workload == "workbench" and (args.verify_background or args.verify_large_project):
+        parser.error("background and large-project checks require native indexing")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     report = {"schemaVersion": 1, "startedAt": datetime.now(timezone.utc).isoformat(), "status": "running",
-              "scope": "Source-index HTTP responses, using fresh project copies and an installed native checker", "fixtures": {}}
+              "scope": "Disposable bundled projects and their saved views on an isolated loopback server",
+              "configuration": {"workload": args.workload, "samplesPerFixture": args.samples,
+                                "background": args.verify_background, "largeProject": args.verify_large_project,
+                                "fixtureStorage": tempfile.gettempdir()}, "fixtures": {}}
 
     def write_report():
         args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
     write_report()
     try:
-        report["host"] = host_identity()
+        report["host"] = host_identity(args.workload != "workbench")
         for fixture in args.fixture or FIXTURES:
             runs = []
             report["fixtures"][fixture] = {"runs": runs}
             for attempt in range(args.samples):
                 print(f"{fixture}: sample {attempt + 1}/{args.samples}", flush=True)
-                runs.append(benchmark(binary, fixture, args.verify_background))
+                runs.append(benchmark(binary, fixture, args.verify_background, args.workload))
             report["fixtures"][fixture]["summary"] = summarize(runs)
         if args.verify_large_project:
             print("40-file project and inactive project", flush=True)

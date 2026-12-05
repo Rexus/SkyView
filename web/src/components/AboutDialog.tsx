@@ -43,7 +43,8 @@ export default function AboutDialog({ about, standards, projectId, modelRevision
   const tag = build?.official && build.tag ? encodeURIComponent(build.tag) : undefined
   const downloads = tag ? `${repository}/releases/download/${tag}` : undefined
   const evidence = downloads && build?.validationLockSHA256 ? downloads + '/sysml-validation.json' : undefined
-  const matches = Boolean(evidence && active?.lockSHA256 && active.lockSHA256 === build?.validationLockSHA256)
+  const performance = downloads && evidence && downloads + '/performance-baseline.json'
+  const matches = Boolean(evidence && active?.state === 'verified' && active.lockSHA256 === build?.validationLockSHA256)
   const report = JSON.stringify({
     build: build ? {
       version: build.version, tag: build.tag, official: build.official, channel: build.channel,
@@ -60,6 +61,7 @@ export default function AboutDialog({ about, standards, projectId, modelRevision
       lockSHA256: active.lockSHA256, adapterSHA256: active.adapterSHA256, checkerState: active.state,
     } : null,
     validationEvidence: evidence && { url: evidence, matchesActiveBundle: matches },
+    performanceEvidence: performance,
     modelRevision,
   }, null, 2)
 
@@ -112,9 +114,11 @@ export default function AboutDialog({ about, standards, projectId, modelRevision
           <StandardsBundleDetails bundle={active.bundle} />
           <p>Native checker {active.state === 'verified' ? 'verified locally' : 'unavailable'}.</p>
         </> : <p>{active === null ? 'Active runtime unavailable.' : 'Loading runtime information…'}</p>}
-        <p>{matches && <span className="badge badge-success">Tested scope passed</span>}{' '}
-          {evidence ? <a href={evidence}>{matches ? 'Release validation report' : 'Validation report for the release bundle'}</a>
+        <p>{evidence ? <a href={evidence} className={matches ? 'badge badge-success' : undefined}>
+          {matches ? 'Tested scope passed' : 'Validation report for the release bundle'}
+        </a>
             : 'Release-bound validation evidence unavailable.'}
+          {performance && <> {' · '}<a href={performance}>Performance baseline</a></>}
         </p>
         {evidence && <p>Tested cases only. OMG certification has not been established.</p>}
       </section>

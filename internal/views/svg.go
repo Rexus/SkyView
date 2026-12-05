@@ -12,7 +12,7 @@ func Render(source string, view View) ([]byte, error) {
 }
 
 func RenderModel(source string, view View, model *sysml.Model) ([]byte, error) {
-	drawing, _, err := drawPresentation(source, view, model)
+	drawing, _, err := drawPresentation(source, view, model, nil)
 	return drawing, err
 }
 

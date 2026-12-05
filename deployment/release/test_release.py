@@ -11,6 +11,43 @@ import unittest
 
 from version import beta_ready, next_version, promotion_target, release_intent
 from notes import entries, previous_stable, release_notes
+from evidence import FIXTURES, INDEX_CASES, TESTED_SCOPE, performance_evidence, standards_evidence
+
+
+class ReleaseEvidence(unittest.TestCase):
+    def test_badge_requires_matching_revision_and_executed_checks(self):
+        revision = "a" * 40
+        lock = "b" * 64
+        report = {"schemaVersion": 2, "sourceRevision": revision, "applicationVersion": "v1.0.0",
+                  "status": "passed", "javaVersion": "openjdk 21", "finished": "2026-12-05T00:00:00Z",
+                  "lockSHA256": lock, "checks": [{"name": "sample", "passed": True}],
+                  "coverage": [{"id": name, "verdict": "tested", "checks": ["sample"]}
+                               for name in TESTED_SCOPE] + [{"id": "KPAR", "verdict": "unsupported"}]}
+        self.assertEqual(standards_evidence(report, revision, "v1.0.0")[0], lock)
+        with self.assertRaises(ValueError):
+            standards_evidence(report, "c" * 40, "v1.0.0")
+        report["coverage"][0]["checks"] = ["missing"]
+        with self.assertRaises(ValueError):
+            standards_evidence(report, revision, "v1.0.0")
+
+    def test_performance_requires_full_workloads_and_matches_the_binary(self):
+        build = {"official": True, "tag": "v1.0.0", "revision": "a" * 40, "executableSHA256": "b" * 64,
+                 "validationLockSHA256": "c" * 64}
+        cases = INDEX_CASES | {"switch_file", "return_to_file", "svg_render", "scene_render", "connector_route"}
+        sample = {"build": build.copy(), "standards": {"lockSHA256": build["validationLockSHA256"]},
+                  "files": [{"path": "Model.sysml"}], "samples": dict.fromkeys(cases, {"ms": 1}),
+                  "workbenchPeakRSSKiB": 32, "indexPeakRSSKiB": 64}
+        report = {"status": "passed", "configuration": {"workload": "all", "background": True,
+                  "largeProject": True, "samplesPerFixture": 3},
+                  "host": {"platform": "linux", "cpu": "test CPU", "java": "openjdk 21"},
+                  "largeProject": {"files": 40, "inactiveProjectFiles": 1},
+                  "fixtures": {fixture: {"runs": [sample] * 3} for fixture in FIXTURES}}
+        performance_evidence(report, build)
+        with self.assertRaises(ValueError):
+            performance_evidence(report, {**build, "executableSHA256": "d" * 64})
+        del sample["samples"]["connector_route"]
+        with self.assertRaises(ValueError):
+            performance_evidence(report, build)
 
 
 class ReleaseNotes(unittest.TestCase):

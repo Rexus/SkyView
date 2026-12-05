@@ -97,6 +97,11 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-java@b6effb05e464b25005698d916606bdc6ffcbf961 # v5
+        if: steps.state.outputs.skip != 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         if: steps.state.outputs.skip != 'true'
       - name: Bind publishing to the native validation report
@@ -107,10 +112,8 @@ jobs:
         run: |
           gh run download "$GITHUB_RUN_ID" --name sysml-validation --dir "$RUNNER_TEMP/validation"
           report="$RUNNER_TEMP/validation/latest.json"
-          lock=$(jq -er --arg revision "$REVISION" '
-            select(.sourceRevision == $revision and .status == "passed" and
-                   (.checks | length > 0 and all(.[]; .passed == true))) |
-            .lockSHA256 | select(test("^[0-9a-f]{64}$"))' "$report")
+          lock=$(python3 -B deployment/release/evidence.py standards "$report" "$REVISION" \
+            "$RELEASE_TAG" "$RUNNER_TEMP/validation/standards-badge.json")
           echo "SKYVIEW_VALIDATION_LOCK_SHA256=$lock" >> "$GITHUB_ENV"
       - name: Build OCI image by digest
         if: steps.state.outputs.skip != 'true'
@@ -146,7 +149,19 @@ jobs:
         run: |
           bash deployment/release/build-binaries.sh "$RELEASE_TAG"
           cp "$RUNNER_TEMP/validation/latest.json" bin/release/sysml-validation.json
-          (cd bin/release && sha256sum sysml-validation.json >> SHA256SUMS)
+          cp "$RUNNER_TEMP/validation/standards-badge.json" bin/release/standards-badge.json
+      - name: Measure the official Linux release binary
+        if: steps.state.outputs.skip != 'true'
+        timeout-minutes: 45
+        run: |
+          export SKYVIEW_SYSML_HOME="$RUNNER_TEMP/skyview-benchmark-standards"
+          binary="bin/release/skyview-$RELEASE_TAG-linux-amd64/skyview"
+          "$binary" standards-setup
+          python3 -B scripts/benchmark_source_index.py "$binary" --samples 3 \
+            --workbench --verify-background --verify-large-project --output bin/release/performance-baseline.json
+          python3 -B deployment/release/evidence.py performance \
+            bin/release/performance-baseline.json bin/release/build-info.json
+          (cd bin/release && sha256sum sysml-validation.json standards-badge.json performance-baseline.json >> SHA256SUMS)
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         if: steps.state.outputs.skip != 'true'
         with:
@@ -156,6 +171,8 @@ jobs:
             bin/release/SHA256SUMS
             bin/release/build-info.json
             bin/release/sysml-validation.json
+            bin/release/standards-badge.json
+            bin/release/performance-baseline.json
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         if: steps.state.outputs.skip != 'true'
         with:
@@ -183,7 +200,8 @@ jobs:
             gh release create "$RELEASE_TAG" --draft --verify-tag --title "$RELEASE_TAG" --notes-file "$notes"
           fi
           gh release upload "$RELEASE_TAG" bin/release/*.tar.gz bin/release/*.zip \
-            bin/release/SHA256SUMS bin/release/build-info.json bin/release/sysml-validation.json --clobber
+            bin/release/SHA256SUMS bin/release/build-info.json bin/release/sysml-validation.json \
+            bin/release/standards-badge.json bin/release/performance-baseline.json --clobber
           release_id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq \
             ".[] | select(.tag_name == \"$RELEASE_TAG\" and .draft) | .id")
           [[ "$release_id" =~ ^[1-9][0-9]*$ ]]

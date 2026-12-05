@@ -14,6 +14,7 @@ rendering and supported edits; its quick diagnostics are separate from native va
 - [Run locally](#run-locally)
 - [Editor and API](#editor-and-api)
 - [Repository gate](#repository-gate)
+- [Release evidence](#release-evidence)
 - [Coverage and remaining gaps](#coverage-and-remaining-gaps)
 - [Design and verification](#design-and-verification)
 - [Dependency and license](#dependency-and-license)
@@ -240,6 +241,41 @@ upstream fixtures are not edited to satisfy SkyView. The suite records the curre
 before execution and updates it throughout. CI retains failed reports. A missing dependency or empty
 project fails the gate. The upstream examples provide broad regression coverage, not an exhaustive
 OMG conformance test suite. Go/frontend tests independently verify integration and source preservation.
+
+## Release evidence
+
+[![Standards evidence for the latest stable release](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2FRexus%2FSkyView%2Freleases%2Flatest%2Fdownload%2Fstandards-badge.json)](https://github.com/Rexus/SkyView/releases/latest/download/sysml-validation.json)
+
+The [release downloads](https://github.com/Rexus/SkyView/releases/latest) include `sysml-validation.json`.
+Its schema v2 report records the source revision, application version, Go and Java runtimes, checker
+and adapter hashes, normative editions, tested source hashes and observed diagnostics. The
+**Tested scope passed** badge in About links to the report for the installed official release when
+the active checker matches its recorded bundle. The report lists each scope row's check names and
+results alongside work that remains unsupported or unevaluated.
+
+| Report row | Specification reference | What the repository gate verifies |
+| --- | --- | --- |
+| `SY-TEXT` | [SysML 2.0 §8.2.2][sysml-baseline] | The native checker accepts representative SysML declarations and rejects an incomplete definition. |
+| `KE-TEXT` | [KerML 1.0 §8.2][kerml-baseline] | The native checker accepts classifier specialization and feature typing and rejects malformed KerML. |
+| `STATIC-MODEL` | [SysML §8.3][sysml-baseline], [KerML §8.3][kerml-baseline] | Cross-file name and type resolution, matching SI libraries, and project isolation. |
+| `PILOT-CORPUS` | [Informative SysML Annex A][sysml-baseline] and the pinned pilot corpus | The official reference implementation checks unchanged, checksum-pinned examples. Known diagnostics in the corpus are compared against their exact expected locations and rule IDs. |
+| `EDIT-EXCHANGE` | [SysML §§8.2.2.6, 8.2.2.11][sysml-baseline] | The graphical authoring engine writes a typed part. A SkyView project ZIP round trip preserves source and saved view bytes, resolves the type again, renders the reopened view and validates its source. |
+| `KPAR` | [SysML Clause 2][sysml-baseline], [KerML Clause 10][kerml-baseline] | Unsupported. The project ZIP check covers SkyView's exchange format. |
+| `GRAPHICAL` | [SysML §8.2.3][sysml-baseline] | Full graphical notation, viewpoints and native views remain unevaluated. |
+| `EXECUTION` | [SysML §8.4 and Clause 9][sysml-baseline], [KerML §8.4 and Clause 9][kerml-baseline] | General execution and semantic conformance remain unevaluated. |
+| `SYSTEMS-API` | [Systems Modeling API and Services 1.0][systems-api], `formal/26-03-04` | Unsupported. SkyView serves its own workbench API. |
+
+For an independent replay, check out the report's revision, install the recorded [toolchain and
+lock](#run-locally), and run the [repository gate](#repository-gate). Expect `status: passed`,
+the same tested scope and expected findings, and matching model, lock and adapter hashes for the
+same inputs. Check the [release checksums and attestations](maintainer-releases.md#verify-the-published-evidence)
+when using the published artifact. The published baseline is SysML 2.0 `formal/26-03-02` and KerML
+1.0 `formal/26-03-01`. Scope rows marked tested describe these particular cases. Full OMG tool
+conformance and certification have not been established.
+
+[sysml-baseline]: https://www.omg.org/spec/SysML/2.0/Language/PDF
+[kerml-baseline]: https://www.omg.org/spec/KerML/1.0/PDF
+[systems-api]: https://www.omg.org/spec/SystemsModelingAPI/1.0/
 
 ## Coverage and remaining gaps
 

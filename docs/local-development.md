@@ -191,7 +191,37 @@ on the same machine with the same fixture hashes and checker. A cold sample star
 index cache. The operating system's file cache and preinstalled checker can already be warm.
 To compare mounted and native filesystems on WSL, set `TMPDIR` to an existing directory on the
 filesystem you want to measure and record that location alongside the report.
-Browser work, rendering, routing, and capacity limits require separate measurements.
+
+### Release performance baseline
+
+The [release downloads](https://github.com/Rexus/SkyView/releases/latest) include
+`performance-baseline.json` once the release publishes this evidence. Use the same pinned checker
+and executable to reproduce the measurements on Linux or AlmaLinux WSL.
+
+```sh
+bin/skyview standards-setup
+python3 -B scripts/benchmark_source_index.py bin/skyview --samples 3 --workbench \
+  --verify-background --verify-large-project --output bin/performance-baseline.json
+```
+
+The report records the executable hash and revision, checker identity, CPU, operating system,
+fixture hashes, individual samples and the median and range for each scenario.
+
+| Workload | Measurement |
+| --- | --- |
+| Project parsing | Server time for the workbench to parse and project an uncached draft in both bundled models. |
+| Saved SVG | End-to-end HTTP time to produce the pendulum's control-loop SVG. |
+| Interactive diagram | Server time to build its scene, with connector routing measured separately inside that duration. |
+| Memory | Linux peak RSS for the Go server per sample. The 40-file run also records child-process resource usage. |
+| Indexing | Cold, warm, restart, draft, incremental and background indexing on the bundled models. The large-project check verifies a 40-file project and a separate one-file project. |
+
+Use the recorded workload sizes when comparing systems. The scenarios cover project indexing and
+those saved views. Browser paint, GPU memory and larger or distributed deployments remain outside
+the benchmark. The PR smoke check verifies the model, rendered nodes, and routed connectors within
+bounded request timeouts. Review timing comparisons from comparable runners.
+
+For the PR smoke workload on a local binary, use `--workbench-only --fixture inverted-pendulum --samples 1`.
+This exercises the Go workbench without installing the native checker.
 
 ### v0.6.0 indexing baseline
 

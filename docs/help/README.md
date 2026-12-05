@@ -159,5 +159,6 @@ Use **Requirements** to review coverage and trace relationships. A declared veri
 case is a plan. The existence of a case alone does not establish a passing result.
 
 Open **Help → About SkyView** or select the footer version for release identity and any
-available validation evidence. **Copy diagnostic report** provides those details for an
-issue report.
+available validation evidence. **Tested scope passed** opens the official release's standards
+report. **Performance baseline** opens the measurements for that release. **Copy diagnostic report**
+provides build and checker details for an issue report.

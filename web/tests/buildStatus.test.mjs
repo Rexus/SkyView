@@ -75,6 +75,8 @@ test('Help and the footer open the same About dialog with deployment-scoped, sec
     assert.match(dialog().querySelector('.about-identity').textContent, /© SkyView/)
     assert.match(dialog().textContent, /Hosted multi-user/)
     assert.match(dialog().textContent, /Tested scope passed/)
+    assert.equal(dialog().querySelector('a.badge-success[href$="sysml-validation.json"]').textContent, 'Tested scope passed')
+    assert.equal(dialog().querySelector('a[href$="performance-baseline.json"]').origin, 'https://github.com')
     assert.match(dialog().textContent, /not checked by this app/)
     assert.equal(dialog().querySelector('a[href$="SHA256SUMS"]').href, buildInfo.repository + '/releases/download/v0.6.0/SHA256SUMS')
     const projectLinks = dialog().querySelector('.modal-head nav[aria-label="Project links"]')
