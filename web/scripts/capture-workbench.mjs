@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
+import { verifyHelpJourney } from './help-check.mjs'
 import { verifyCapturedSource, verifyReloadedSource } from './source-highlight-check.mjs'
 
 const [binary, directory] = process.argv.slice(2)
@@ -49,6 +50,7 @@ async function capture(page) {
   location.search = new URLSearchParams(fixture)
   await page.addInitScript(() => localStorage.setItem('skyview-wait-for-reference-index', 'true'))
   await page.goto(location.href)
+  await page.getByRole('button', { name: 'Skip', exact: true }).click()
   await page.getByRole('button', { name: 'Split', exact: true }).click()
   await page.getByLabel('Model scope').selectOption({ label: scope })
   await page.getByLabel('Diagram projection').selectOption({ label: 'Interconnection' })
@@ -89,6 +91,10 @@ try {
     const screenshot = await capture(page)
     await verifyReloadedSource(page)
     assert.deepEqual(errors, [], 'expected no browser errors during the screenshot and syntax checks')
+    const help = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce', hasTouch: true })
+    help.on('pageerror', error => errors.push(error.message))
+    await verifyHelpJourney(help, base, build.version)
+    assert.deepEqual(errors, [], 'expected no browser errors during the Help checks')
     await mkdir(output, { recursive: true })
     await writeFile(join(output, 'skyview-workbench.jpg'), screenshot)
     await writeFile(join(output, 'provenance.json'), JSON.stringify({

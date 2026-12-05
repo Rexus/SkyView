@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
+import { HelpLabel } from './HelpCenter'
 
 export type ReferenceOption = { name: string; reference: string }
 export type InlineReferenceEdit = { onCommit: (value: string) => void; onCancel: () => void }
@@ -17,7 +18,7 @@ function matchingOptions(candidates: ReferenceOption[], value: string) {
 }
 
 export default function ReferenceField({ label, listLabel, placeholder, emptyMessage, value, candidates, disabled,
-  onChange, onRequest, inline }: {
+  onChange, onRequest, inline, helpTopic }: {
   label: string
   listLabel: string
   placeholder: string
@@ -28,6 +29,7 @@ export default function ReferenceField({ label, listLabel, placeholder, emptyMes
   onChange: (value: string) => void
   onRequest?: () => void
   inline?: InlineReferenceEdit
+  helpTopic?: string
 }) {
   const id = useId()
   const listId = id + '-references'
@@ -125,7 +127,8 @@ export default function ReferenceField({ label, listLabel, placeholder, emptyMes
     if (inline) inline.onCommit(value)
     else close()
   }}>
-    {!inline && <label className="field-label" htmlFor={id}>{label}</label>}
+    {!inline && (helpTopic ? <HelpLabel label={label} htmlFor={id} topic={helpTopic} />
+      : <label className="field-label" htmlFor={id}>{label}</label>)}
     <input ref={inputRef} id={id} className={inline ? 'cell-editor' : 'input mono'}
       aria-label={inline ? label : undefined} autoFocus={Boolean(inline)} role="combobox" aria-autocomplete="list"
       aria-expanded={expanded} aria-controls={expanded ? listId : undefined}

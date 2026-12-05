@@ -1,0 +1,84 @@
+.help-guide .modal-body {
+  max-height: min(67vh, 550px);
+}
+
+.help-guide-layout {
+  display: grid;
+  grid-template-columns: minmax(140px, 30%) minmax(0, 1fr);
+  gap: 16px;
+  min-height: 0;
+}
+
+.help-guide-layout nav,
+.help-guide-topic {
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+.help-guide-layout nav {
+  border-inline-end: 1px solid var(--border);
+  padding-inline-end: 8px;
+}
+
+.help-guide-layout nav button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+
+.help-guide-layout nav button:hover,
+.help-guide-layout nav [aria-current] {
+  background: var(--bg-hover);
+}
+
+.help-guide-topic h3 { margin: 0 0 8px; }
+.help-guide-topic .element-doc-preview { padding: 0; border: 0; background: none; }
+
+.context-help-label { display: flex; align-items: center; gap: 4px; }
+.context-help { display: inline-flex; flex: none; }
+.context-help .context-help-button { width: 22px; height: 22px; color: var(--text-dim); }
+
+.context-help-popover,
+.guided-tour {
+  position: fixed;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  color: var(--text);
+  background: var(--bg-elev);
+  box-shadow: var(--shadow);
+}
+
+.context-help-popover { margin: 0; inset: auto; overflow: auto; }
+.context-help-popover .element-doc-preview { padding: 6px 0; border: 0; background: none; }
+.context-help-popover p { margin: 6px 0; }
+
+.guided-tour {
+  z-index: 45;
+  inset-inline-end: 12px;
+  inset-block-end: 42px;
+  width: min(350px, calc(100vw - 24px));
+  max-height: calc(100dvh - 100px);
+  overflow: auto;
+}
+
+.guided-tour-heading,
+.guided-tour-links,
+.guided-tour-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.guided-tour-heading { justify-content: space-between; }
+.guided-tour-heading h2 { margin: 0; font-size: 15px; }
+.guided-tour p { margin: 4px 0 12px; }
+.guided-tour-actions { justify-content: end; }
+.guided-tour-links { margin-block-end: 8px; }
+.guided-tour-actions span { margin-inline-end: auto; color: var(--text-dim); }
+
+@media (max-width: 580px) {
+  .help-guide-layout { grid-template-columns: 1fr; }
+  .help-guide-layout nav { max-height: 25vh; border-inline-end: 0; border-block-end: 1px solid var(--border); }
+}

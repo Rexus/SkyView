@@ -14,11 +14,17 @@ SysML v2 models. Use this guide to find the owning component and the checks for 
 
 ## Issue lifecycle
 
+- Before starting an issue, confirm its acceptance criteria and dependencies fit the branch.
+  Define a smaller, independently verifiable issue before starting if the broader work needs
+  more than one PR.
 - Set the GitHub issue status to **In progress** when implementation starts.
+- Finish and verify every issue in the PR for the branch that takes it on, including issues
+  opened to track work on that branch. Keep the PR open until every in-scope issue meets all
+  of its acceptance criteria and the PR records the verification.
 - Set **In review** when the fix is committed and ready for review. Link the issue to its PR
   when available. A linked draft PR stays **In progress**.
-- Use `Fixes #123` in the PR description when the change meets the issue's acceptance criteria.
-  Use `Refs #123` for partial work so the wider issue stays open.
+- Use `Fixes #123` in the PR description for each completed issue taken on by the branch.
+  Reserve `Refs #123` for related issues outside the branch's implementation scope.
 - After the verified fix merges into `main`, check that GitHub shows the issue as **Done**.
   Close it as completed if the merge missed the closing link.
 

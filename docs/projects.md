@@ -12,8 +12,10 @@ open document or discarding edits.
 Dot-prefixed files and SkyView metadata are hidden by default. Choose **Model actions → Show hidden
 files** to see them in their actual folders. Git internals and private workspace state stay outside
 the project map.
+Click a SysML file to preview it in the current workbench mode. SkyView shows the file name
+while it loads. Double-click the file or choose **Open in new tab** to keep its tab open.
 Expand a SysML file to open its **Diagrams** and **Packages** on the canvas from the indented
-model branch. This keeps both panes open when you are in **Split**.
+model branch. Both panes stay open in **Split**.
 Use the file menu's **Open in Code** to read its SysML text. Supporting text and implementation
 files open for reference, and the file menu can download an asset. **Model actions** creates and
 imports SysML files.

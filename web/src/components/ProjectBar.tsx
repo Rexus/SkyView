@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
+import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
 import { Plus, Upload, GitBranch, Download, Boxes, CircleCheck, Copy, FolderOpen, Lock, RefreshCw, Settings2, Trash2, X } from 'lucide-react'
 import { API_BASE, PROJECT_ID, WORKSPACE_ID } from '../api'
@@ -9,6 +9,7 @@ import Modal from './Modal'
 import { ConfirmModal } from './modals'
 import ActionMenu from './ActionMenu'
 import ToolbarButton from './ToolbarButton'
+import { ContextHelp, HelpLabel } from './HelpCenter'
 import './ProjectBar.css'
 
 type Mode = 'examples' | 'new' | 'upload' | 'git' | 'local'
@@ -37,7 +38,7 @@ function CatalogControls({ kind, onAdd, addDisabled, menu, children }: {
 }
 
 export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, workspaceHost, projectStandards, onValidateProject, onCheckSourceIndex }: {
-  ref?: Ref<{ openSettings: (trigger?: HTMLElement) => void }>
+  ref?: Ref<{ openSettings: (trigger?: HTMLElement) => void; duplicateExample: () => void }>
   sourceDirty: boolean
   saving: boolean
   workspaceHost?: HTMLElement | null
@@ -45,6 +46,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
   onValidateProject?: () => void
   onCheckSourceIndex?: () => void
 }) {
+  const repositoryId = useId()
   const [projects, setProjects] = useState<ProjectInfo[]>([])
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([defaultWorkspace])
   const [catalogReady, setCatalogReady] = useState(false)
@@ -150,7 +152,12 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
     setDestination(next === 'duplicateExample' ? defaultWorkspace.id : workspaceId)
     setDialog(next)
   }
-  useImperativeHandle(settingsRef, () => ({ openSettings: trigger => openDialog('projectSettings', trigger) }))
+  useImperativeHandle(settingsRef, () => ({
+    openSettings: trigger => openDialog('projectSettings', trigger),
+    duplicateExample: () => {
+      if (current?.origin.example && !controlsDisabled) openDialog('duplicateExample')
+    },
+  }))
   const submitSettings = async (event: FormEvent) => {
     event.preventDefault()
     if (busy || saving) return
@@ -300,6 +307,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
       }}>
       <div className="project-settings-heading">
         <h3 id="project-settings-title" ref={projectSettingsHeading} tabIndex={-1}>Project settings</h3>
+        <ContextHelp label="Project settings" topic="configure-a-project" />
         <ToolbarButton icon={X} label="Close project settings" onClick={closeProjectSettings} disabled={busy} />
       </div>
       {managedProject && <form className="project-form" onSubmit={event => void submitSettings(event)}>
@@ -340,7 +348,10 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
           <input className="input" type="file" accept=".zip,application/zip" required disabled={busy} onChange={e => setArchive(e.target.files?.[0] || null)} />
           <span className="form-hint">Up to 64 MiB total, 16 MiB per file. Include at least one .sysml model. Relative paths, assets and saved views are kept.</span></label>}
         {mode === 'git' && <>
-          <label className="field"><span className="field-label">Public repository URL</span><input className="input" type="url" required value={repository} disabled={busy} onChange={e => setRepository(e.target.value)} placeholder="https://github.com/owner/repository" /></label>
+          <div className="field">
+            <HelpLabel label="Public repository URL" htmlFor={repositoryId} topic="work-with-git" />
+            <input id={repositoryId} className="input" type="url" required value={repository} disabled={busy} onChange={e => setRepository(e.target.value)} placeholder="https://github.com/owner/repository" />
+          </div>
           <label className="field"><span className="field-label">Branch, tag or commit</span><input className="input" required value={ref} disabled={busy} onChange={e => setRef(e.target.value)} /></label>
           <p className="form-hint">Public GitHub.com and GitLab.com repositories. HEAD selects the default branch. Imports are independent snapshots; export your edits for review. Private or self-hosted repositories can be uploaded as ZIP files.</p>
         </>}

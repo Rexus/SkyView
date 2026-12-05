@@ -1,48 +1,163 @@
 # SkyView user guide
 
+## Use the guided tour
+
+Open **Help → Guided tour** to start a tour of the workbench. The switch beside **Guided tour**
+controls whether it appears in each new SkyView window. Your account remembers the switch across
+sign-ins. Turning it back on starts the tour from the first step.
+
+Use **Skip**, **Close** or **Finish** to dismiss the tour in the current window. You can open it
+manually from Help at any time. The tour starts in a read-only example and lets you choose to make
+an editable practice copy.
+
 ## Open a project
 
 Choose a workspace in the header and a project in **Projects**. Start in **Examples** to
 explore a bundled model. Use **Project actions → Duplicate project** to make an editable copy.
-Import a ZIP archive or open a project configured by your deployment from the same panel.
+The bundled model stays read-only and the copy belongs to its destination workspace.
 
-## Work with a model
+Use **Add project** to create a project, import a ZIP of an existing project, or
+[import a Git snapshot](#work-with-git). On supported local deployments you can also
+[open an existing folder](#open-a-local-folder). For a ZIP, use `.` for the whole archive or a
+relative directory such as `models/subsystem`. The archive and extracted project must fit
+within 64 MiB limits and each file within 16 MiB. Keep symlinks out of the archive.
 
-Use **Diagram** for the model and saved views, **Code** for SysML source, or **Split** for both.
-Select a diagram element to locate its declaration in Code. Use the context menu on a symbol to
-jump to its definition or find references. **Model** lists elements that can be added to a view.
+## Name model files and packages
 
-In **Grid**, select an editable **Type / link** cell and start typing to filter type suggestions.
-Choose a match with the mouse or arrow keys and Enter. Press Enter to save a typed reference or
-Escape to cancel the edit.
+Use a project-relative path ending in `.sysml`, such as `models/Control.sysml`. New file
+paths accept letters, digits, dots, dashes, underscores and folder separators. Choose a
+parent package or part to own the element in SysML. A saved diagram can show an element
+without changing its owner.
 
-In an editable project, right-click open space in a diagram to add a part, a part
-definition, or both. Drag the **Add or drag a part** control onto the canvas to
-create a part at that position. Right-click a part definition to create a usage of
-that type, or a part to add a child part or port. Use **Connect ports** or drag
-between port handles on sibling parts.
+SkyView creates a starter package in a new file. Use meaningful package and element names
+such as `Control` and `controller`. A name containing spaces is a quoted name in SysML,
+for example `'Balance controller'`. When the Add element Name field is blank, SkyView
+uses the first available generated name in the declaration's owning scope, even when
+other names in that scope are hidden in the diagram.
 
-A part with an empty Type uses the standard SysML base type. Choose **Definition**
-to author a reusable part type, or **Part and new definition** to author both in
-one edit. Generated names use the first available number in the native owning
-scope, including elements hidden in the current diagram. Code declaration
-snippets use the same naming rules. For example, type `part def`, select the
-declaration snippet, and press Tab to complete its name.
+## Navigate the model
 
-Use **Auto layout** to arrange movable boxes and choose a direction from its arrow menu.
-Select a connector to adjust its permitted segments and label. Toggle a box’s lock to pin it.
-A saved view records diagram placement. Save Code and view changes using their own toolbars.
-Yellow dots mark areas with unsaved edits.
+Use **Diagram** for the model and saved views, **Code** for SysML source, or **Split**
+to see both. In Split, open Element properties and select a diagram element to locate
+its declaration in Code.
 
-## Review the build and diagnostics
+Right-click a symbol in Code to go to its definition or find its references. Hover
+over an import or reference for resolution details. Library source is available under
+**Standard libraries**. If links are unavailable while the reference index is being
+prepared, wait for the indexing notice to clear. **Project actions → Check source index**
+rechecks the project's saved files.
 
-Open **Issues** to review model findings. The **Requirements** view shows requirement coverage.
-Select the standards badge at the bottom left to inspect the active bundle and native checker in
-**Project settings**. Hover over the badge for the version and release status.
+If an open file changes on disk, use **Reload file** in Code to read the new version.
+SkyView keeps unsaved edits open. Copy edits you want to keep before reverting and reloading.
 
-If a file you have open in **Code** changes on disk, select **Reload file** to read the new version.
-SkyView keeps any unsaved edits open. Copy edits you want to keep before reverting and reloading.
+## Create elements and connections
 
-Open **Help → About SkyView** or select the footer version to view release identity, runtime
-details and any available validation evidence. **Copy diagnostic report** provides those details
-for an issue report.
+In an editable diagram, right-click open space to add a part, a part definition, or both.
+A **Definition** is a reusable type. A **Usage** is a particular part that can use that type.
+**Part and new definition** creates both in one edit. An untyped part uses the SysML base type.
+
+1. In a copy of the bundled Inverted pendulum project, open **System overall**.
+2. Use **Add part** in the canvas menu or drag **Add or drag a part** to place a new part.
+   Create another part in the same model container.
+3. Right-click each part and choose **Add port**. From the first part's menu, choose
+   **Connect ports**. Select one port on each part and choose **Create connection**.
+   You can also drag from one port handle to the other.
+4. Open **Element properties** to review names, types and documentation. Use its save
+   button to apply property edits to the SysML file. Arrange and save the view separately.
+
+The context menu on a part definition can create a typed usage. The menu on a part can add
+a child or port. Add element creates SysML. Dragging an existing element from **Model**
+into a saved view adds its representation to the view. See
+[how to choose endpoints](#choose-connection-endpoints) for the connection picker.
+
+## Choose connection endpoints
+
+Choose a container that contains both ends, then select features such as
+`controller.command` and `actuator.command`. The source and target identify the ends in
+that order. Use the sender first for a directed relationship or flow. An ordinary
+connection links its endpoints without assigning a flow direction.
+
+**Connect ports** preselects the part's owning container and its first available port.
+Dragging between existing port handles identifies both endpoints. When the picker shows
+no matches, check the selected container and confirm the ports exist there.
+A port declared by a part's type can appear as a feature of that usage. Use
+`part.port` with a dot for composed features and `Package::Name` with double colons for a
+qualified SysML name.
+
+## Edit element properties
+
+Use **Element properties** to edit the selected element's Name, Type or Documentation
+where available. Saving updates the SysML declaration. Use the diagram toolbar for
+placement, locks and connectors' visual routing.
+
+The **Model** sidebar's element details describe model metadata. To rename a symbol and
+its resolved references together, use **Rename symbol** from the Code context menu.
+See [type references](#choose-a-sysml-type) for qualified names and suggestions.
+
+## Choose a SysML type
+
+A type refers to a compatible definition, such as `Control::BalanceController` for a
+part or `ScalarValues::Real` for an attribute. Use a short name if it resolves in scope.
+If names collide, enter the qualified name. A definition's own declaration has no usage Type.
+
+In **Element properties** and editable **Grid** type cells, start typing to filter type
+suggestions. Choose a match with the mouse or with the arrow keys and Enter. In Grid,
+Enter applies the edit and Escape cancels it. When a name cannot be resolved, check the
+declaration, package and imports, then [validate the project](#validate-the-model).
+
+## Arrange and save views
+
+Use the arrow by **Auto layout** to choose Automatic, a connection direction such as
+**Left to right**, a single row or column, or a grid. Auto layout arranges movable boxes in
+the current scope or saved view. A locked box keeps its placement.
+
+In a saved view, select a connector to adjust permitted route segments or drag its label.
+Layout settings can apply to the whole view or a selected container. Save a layout through
+the diagram toolbar and save Code edits through the Code toolbar. Yellow dots mark
+unsaved edits. A layout save changes view placement without changing SysML declarations.
+
+## Configure a project
+
+Open **Project actions → Project settings** to inspect the project's standards bundle.
+**Build default** follows the installed release. Choose a configured bundle and
+**Check and switch** to validate compatibility before changing the project pin.
+
+The standards badge also opens Project settings and shows the active release. Editable
+managed projects can change name or workspace here. The selected project bundle affects
+library sources and native validation for that project. If the required checker is
+unavailable, compare the pinned bundle with the configured bundles before retrying.
+
+## Open a local folder
+
+In **Add project → Local folder**, choose an approved root and a relative folder. Use
+`.` for the root itself or a path such as `projects/pendulum`. This opens the existing
+files in place on the SkyView server.
+
+Local folder access requires a standalone deployment with roots configured by its
+operator. Use **Upload ZIP** if the files are on another machine and no approved root
+contains them. In a local Git checkout, **Git status** shows the branch and file changes
+without committing or pushing. Use your Git client for those operations.
+
+## Work with Git
+
+**Git snapshot** accepts a public HTTPS GitHub.com or GitLab.com repository URL, such as
+`https://github.com/owner/repository`, and a branch, tag or commit. Choose `.` or a
+relative folder inside the repository. The import records the resolved commit.
+
+Use a tag or commit for repeatable reviews. The imported project is an independent copy.
+To review a newer revision, import it separately. For a private checkout use an
+[approved local folder](#open-a-local-folder) or an approved ZIP export.
+
+## Validate the model
+
+**Check current file** in Code gives fast feedback on the current draft. **Validate
+project** checks saved project files with the official SysML checker for the active
+bundle. Save pending source changes before validating the project. Open **Issues** or a
+diagnostic marker to inspect the message and jump to a source location.
+
+Use **Requirements** to review coverage and trace relationships. A declared verification
+case is a plan. The existence of a case alone does not establish a passing result.
+
+Open **Help → About SkyView** or select the footer version for release identity and any
+available validation evidence. **Copy diagnostic report** provides those details for an
+issue report.

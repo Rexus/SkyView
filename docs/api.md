@@ -13,6 +13,8 @@ and [the frontend client](../web/src/api.ts).
 | --- | --- | --- |
 | GET | `/api/health` | Service health |
 | GET | `/api/about` | Embedded build identity, deployment mode and current account |
+| GET | `/api/help` | Embedded Markdown guide for the active deployment mode. The Help menu, tour and field help use the same local content. |
+| GET, PUT | `/api/help/tour` | Read or set the current account's tour preference. PUT accepts an `enabled` boolean. |
 | GET | `/api/files` | List workspace models |
 | POST | `/api/files` | Create a model or import content |
 | GET | `/api/files/{name}` | Read source, parsed model and diagnostics |

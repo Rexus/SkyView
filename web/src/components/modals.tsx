@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react'
+import { useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   CheckCheck,
   CircleAlert,
@@ -36,6 +36,7 @@ import {
 } from '../utils'
 import Modal from './Modal'
 import ReferenceField from './ReferenceField'
+import { HelpLabel } from './HelpCenter'
 
 // ------------------------------------------------------------------ new file
 
@@ -47,6 +48,7 @@ export function NewFileModal({
   onCreate: (name: string) => Promise<void>
 }) {
   const [name, setName] = useState('new-model.sysml')
+  const fileNameId = useId()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -83,11 +85,11 @@ export function NewFileModal({
         </>
       }
     >
-      <label className="field">
-        <span className="field-label">File name</span>
-        <input className="input mono" value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
+      <div className="field">
+        <HelpLabel label="File name" htmlFor={fileNameId} topic="name-model-files-and-packages" />
+        <input id={fileNameId} className="input mono" value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
         <span className="form-hint">Use a name or nested path such as models/System.sysml. A starter package is created.</span>
-      </label>
+      </div>
       {error && <div className="form-error">{error}</div>}
     </Modal>
   )
@@ -311,6 +313,7 @@ export function AddElementModal({
   onClose: () => void
   onCreate: (element: NewElement) => Promise<unknown>
 }) {
+  const fieldId = useId()
   const containers = model.elements.filter(el => isContainer(el) || el.kind === 'part').sort((a, b) => a.qname.localeCompare(b.qname))
   const fallback = containers.find((e) => e.kind === 'root') ?? containers[0]
   const initialParent = defaultParent && containers.some((e) => e.id === defaultParent)
@@ -377,16 +380,16 @@ export function AddElementModal({
       }
     >
       <div className="modal-grid">
-        <label className="field">
-          <span className="field-label">Parent container</span>
-          <select className="select" value={parent} onChange={(e) => setParent(e.target.value)}>
+        <div className="field">
+          <HelpLabel label="Parent container" htmlFor={fieldId + '-parent'} topic="name-model-files-and-packages" />
+          <select id={fieldId + '-parent'} className="select" value={parent} onChange={(e) => setParent(e.target.value)}>
             {containers.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.kind === 'root' ? 'root (top level)' : c.qname}
               </option>
             ))}
           </select>
-        </label>
+        </div>
         <label className="field">
           <span className="field-label">Kind</span>
           <select
@@ -405,20 +408,20 @@ export function AddElementModal({
       </div>
 
       <div className="modal-grid">
-        <label className="field">
-          <span className="field-label">Name</span>
-          <input className="input mono" value={name} onChange={(e) => setName(e.target.value)} placeholder="Automatic if blank" spellCheck={false} autoFocus />
-        </label>
-        <label className="field">
-          <span className="field-label">Type</span>
-          <input className="input mono" value={definition || pair ? '' : type} onChange={(e) => setType(e.target.value)} placeholder="Optional existing type" spellCheck={false} disabled={definition || pair} />
-        </label>
+        <div className="field">
+          <HelpLabel label="Name" htmlFor={fieldId + '-name'} topic="name-model-files-and-packages" />
+          <input id={fieldId + '-name'} className="input mono" value={name} onChange={(e) => setName(e.target.value)} placeholder="Automatic if blank" spellCheck={false} autoFocus />
+        </div>
+        <div className="field">
+          <HelpLabel label="Type" htmlFor={fieldId + '-type'} topic="choose-a-sysml-type" />
+          <input id={fieldId + '-type'} className="input mono" value={definition || pair ? '' : type} onChange={(e) => setType(e.target.value)} placeholder="Optional existing type" spellCheck={false} disabled={definition || pair} />
+        </div>
       </div>
 
       <div className="modal-grid">
         <div className="field">
-          <span className="field-label">Declaration</span>
-          <select className="select" aria-label="Declaration" value={definition ? 'definition' : pair ? 'pair' : 'usage'}
+          <HelpLabel label="Declaration" htmlFor={fieldId + '-declaration'} topic="create-elements-and-connections" />
+          <select id={fieldId + '-declaration'} className="select" value={definition ? 'definition' : pair ? 'pair' : 'usage'}
             onChange={event => {
               setIsDef(event.target.value === 'definition')
               setWithDefinition(event.target.value === 'pair')
@@ -461,6 +464,7 @@ export function AddConnectionModal({
   onClose: () => void
   onCreate: (connection: NewConnection) => Promise<void>
 }) {
+  const containerId = useId()
   const { model } = file
   const containers = model.elements.filter(isContainer).sort((a, b) => a.qname.localeCompare(b.qname))
   const [parent, setParent] = useState(() => {
@@ -521,14 +525,14 @@ export function AddConnectionModal({
         </>
       }
     >
-      <label className="field">
-        <span className="field-label">Container</span>
-        <select className="select" value={parent} onChange={(e) => { setParent(e.target.value); setSource(''); setTarget('') }}>
+      <div className="field">
+        <HelpLabel label="Container" htmlFor={containerId} topic="choose-connection-endpoints" />
+        <select id={containerId} className="select" value={parent} onChange={(e) => { setParent(e.target.value); setSource(''); setTarget('') }}>
           {containers.map((c) => (
             <option key={c.id} value={c.id}>{c.kind === 'root' ? 'root (top level)' : c.qname}</option>
           ))}
         </select>
-      </label>
+      </div>
 
       <label className="field">
         <span className="field-label">Name (optional)</span>
@@ -537,9 +541,9 @@ export function AddConnectionModal({
 
       <div className="modal-grid">
         <ReferenceField label="Source feature" listLabel="Source feature suggestions" value={source} onChange={setSource}
-          placeholder="Search or enter a feature path" emptyMessage={emptyMessage} candidates={suggestions} disabled={busy} />
+          placeholder="Search or enter a feature path" emptyMessage={emptyMessage} candidates={suggestions} disabled={busy} helpTopic="choose-connection-endpoints" />
         <ReferenceField label="Target feature" listLabel="Target feature suggestions" value={target} onChange={setTarget}
-          placeholder="Search or enter a feature path" emptyMessage={emptyMessage} candidates={suggestions} disabled={busy} />
+          placeholder="Search or enter a feature path" emptyMessage={emptyMessage} candidates={suggestions} disabled={busy} helpTopic="choose-connection-endpoints" />
       </div>
       <span className="form-hint">
         Ports are shown as <span className="mono">part.port</span>. The source and target must resolve inside the container.

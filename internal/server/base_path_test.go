@@ -31,6 +31,9 @@ func TestWorkbenchAtConfiguredBasePath(t *testing.T) {
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.contains) {
 			t.Errorf("%s returned %d, want %d containing %q", tc.path, w.Code, tc.status, tc.contains)
 		}
+		if tc.path == "/tools/skyview/api/help" && strings.Contains(w.Body.String(), "## Sign in to hosted SkyView") {
+			t.Error("the standalone guide exposed hosted workflows")
+		}
 		if tc.status == http.StatusPermanentRedirect && w.Header().Get("Location") != "/tools/skyview/?project=workspace" {
 			t.Errorf("unexpected Location: %q", w.Header().Get("Location"))
 		}

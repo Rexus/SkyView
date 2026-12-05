@@ -98,7 +98,9 @@ func (s *Server) handler(mode, account string) http.Handler {
 	mux.HandleFunc("GET /api/about", aboutHandler(mode, account))
 	mux.HandleFunc("GET /LICENSE", legalNoticeHandler("LICENSE"))
 	mux.HandleFunc("GET /CREDITS.md", legalNoticeHandler("CREDITS.md"))
-	mux.HandleFunc("GET /api/help", legalNoticeHandler("docs/help/README.md"))
+	mux.HandleFunc("GET /api/help", helpHandler(mode == "multi-user"))
+	mux.HandleFunc("GET /api/help/tour", s.handleTourPreference)
+	mux.HandleFunc("PUT /api/help/tour", s.handleTourPreference)
 	mux.HandleFunc("GET /api/standards/updates", handleReleaseUpdates)
 	mux.HandleFunc("GET /api/diagram/relationship.css", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")

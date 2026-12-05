@@ -21,6 +21,7 @@ import { CalculationDialog, modelCalculationNames } from './AnalysisDialogs'
 import type { CalculationResponse, ProjectIndexProgress } from '../api'
 import SourceSymbolMenu from './SourceSymbolMenu'
 import ActionMenu from './ActionMenu'
+import { ContextHelp } from './HelpCenter'
 import EditHistory from './EditHistory'
 import RevertButton from './RevertButton'
 import SaveButton from './SaveButton'
@@ -523,6 +524,7 @@ export default function SourceView({
                 <span>Wait for reference index<small>Applies when opening Code or Split.</small></span>
               </button>}
             </ActionMenu>
+            <ContextHelp label="Validation" topic="validate-the-model" />
             {!!calculations.length && onEvaluateCalculation && <ToolbarButton icon={Calculator} label="Evaluate calculation"
               onClick={() => setEvaluatingCalculation(true)} />}
             {propertiesControl}

@@ -21,6 +21,15 @@ The [verification record](../docs/projects.md#verification) maps each modeled ob
 checks and records remaining live-provider limits. Source/editor behavior and shared-renderer ownership
 are described in [model exchange](../docs/model-exchange.md) and the [API](../docs/api.md).
 
+## Workbench help
+
+The [user guide](../docs/help/README.md) is embedded in the binary and served from `/api/help`
+under the workbench base path. Hosted mode adds its account and deployment topics after sign-in.
+The browser uses the same topic IDs for the guide, field help and guided tour. The account's workspace
+store holds its automatic-tour preference. Each browser window remembers its own step and dismissal.
+The tour opens a bundled read-only model and uses the existing
+project-copy control for hands-on editing. Guidance has no separate project write path.
+
 ## Deployment
 
 [Deployment.sysml](models/Deployment.sysml) defines the local and hosted access boundaries.

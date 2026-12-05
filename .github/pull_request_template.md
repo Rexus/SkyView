@@ -1,6 +1,7 @@
 ## Change
 
-<!-- Describe the change and why it helps. Use Fixes #123 for a finished issue or Refs #123 for partial work. -->
+<!-- Describe the change and why it helps. List every issue taken on by the branch. Use Fixes #123
+     when its acceptance criteria are met. Use Refs #123 for related issues outside the PR's scope. -->
 
 ## Release notes
 
@@ -9,4 +10,9 @@
 
 ## Verification
 
-<!-- List what you tested and what still needs verification. -->
+<!-- Record the checks for each in-scope issue. Keep the PR open if any acceptance criteria remain. -->
+
+- [ ] Every issue taken on by this branch is complete, verified in this PR, and linked with `Fixes #123` syntax.
+
+<!-- For each new user workflow, update docs/help in this PR and verify that the steps are visible
+     and work in the release and deployment modes that support the feature. -->

@@ -85,6 +85,16 @@ export function getFile(name: string, signal?: AbortSignal): Promise<FileRespons
   return request<FileResponse>(`/files/${encodeURIComponent(name)}`, { signal, cache: 'no-store' })
 }
 
+const pendingFileReads = new Map<string, Promise<FileResponse>>()
+
+export function getFileForNavigation(name: string): Promise<FileResponse> {
+  const pending = pendingFileReads.get(name)
+  if (pending) return pending
+  const task = getFile(name).finally(() => pendingFileReads.delete(name))
+  pendingFileReads.set(name, task)
+  return task
+}
+
 export async function getFileRevision(name: string, signal?: AbortSignal) {
   const response = await fetch(`${API_BASE}/files/${encodeURIComponent(name)}`, { method: 'HEAD', signal, cache: 'no-store' })
   if (response.status === 404) return null

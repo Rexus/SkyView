@@ -1,11 +1,13 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { ArrowUp, FolderOpen } from 'lucide-react'
 import { listLocalFolderRoots, listLocalFolders, type LocalFolderListing } from '../projects'
+import { HelpLabel } from './HelpCenter'
 
 export default function LocalFolderPicker({ disabled, onOpen }: {
   disabled: boolean
   onOpen: (root: string, path: string, name: string) => void
 }) {
+  const pathId = useId()
   const [roots, setRoots] = useState<string[]>([])
   const [location, setLocation] = useState({ root: '', path: '.' })
   const [pathInput, setPathInput] = useState('.')
@@ -48,9 +50,10 @@ export default function LocalFolderPicker({ disabled, onOpen }: {
         {roots.map(root => <option key={root} value={root}>{root}</option>)}
       </select>
     </label>
-    <label className="field"><span className="field-label">Folder path on the SkyView server</span>
-      <input className="input" value={pathInput} onChange={event => setPathInput(event.target.value)} disabled={disabled} />
-    </label>
+    <div className="field">
+      <HelpLabel label="Folder path on the SkyView server" htmlFor={pathId} topic="open-a-local-folder" />
+      <input id={pathId} className="input" value={pathInput} onChange={event => setPathInput(event.target.value)} disabled={disabled} />
+    </div>
     <div className="local-folder-browse">
       <button className="btn" type="button" title="Parent folder" aria-label="Parent folder" disabled={disabled || !listing || listing.path === '.'} onClick={() => browse(parent)}><ArrowUp size={14} /></button>
       <select className="input" aria-label="Subfolder" value="" disabled={disabled || !listing?.folders.length} onChange={event => browse(event.target.value)}>

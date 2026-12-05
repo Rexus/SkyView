@@ -15,8 +15,12 @@ Start from the current upstream `main` and make changes on a branch.
 
 Open a pull request targeting `Rexus/SkyView:main`. Explain what changed and include the checks
 and evidence that apply. Keep discussions constructive and focused on the work.
-Before squash merging, update the branch from `main`, resolve review conversations and wait for
-all three **Check and build** jobs to pass (`check`, `pendulum` and `sysml`).
+Update the [end-user guide](docs/help/README.md) when a user-facing workflow changes. Verify
+the updated instructions through the app for the deployment modes that support the feature.
+Before squash merging, verify that every issue taken on by the branch meets its acceptance
+criteria. Follow the [issue lifecycle](AGENTS.md#issue-lifecycle), update the branch from `main`,
+resolve review conversations and wait for all three **Check and build** jobs to pass
+(`check`, `pendulum` and `sysml`).
 GitHub blocks force pushes and deletion on `main`. A maintainer approves workflow runs for
 first-time fork contributors.
 
@@ -42,8 +46,8 @@ before attaching it. From a terminal use `skyview version -json` to identify the
 
 Maintainers use the release milestone for issues selected for the next release. Reproducible regressions
 and small fixes with clear verification are good candidates. Leave broader work in the open backlog.
-In a PR targeting `main`, write `Fixes #123` to close an issue on merge, or `Refs #123` for partial work.
-Include the verification that covers the issue.
+In a PR targeting `main`, include verification and a `Fixes #123` link for each completed issue
+taken on by the branch. Use `Refs #123` for related issues outside the PR's implementation scope.
 
 Under **Release notes** in the PR, write one short bullet per user-visible change. Start each
 bullet with `Added`, `Fixed`, or `Improved` and include the relevant issue number when available.
@@ -53,7 +57,7 @@ bullet with `Added`, `Fixed`, or `Improved` and include the relevant issue numbe
 - Improved connector spacing in dense diagrams (#6)
 
 Use the **Change** section for GitHub's closing keywords and the **Release notes** section for
-what ships. Write `Improved` for partial fixes so the entry reflects the scope of the change.
+what ships. Use `Improved` for enhancements to existing behavior.
 
 ## Version and release workflow
 

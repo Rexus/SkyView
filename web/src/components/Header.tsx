@@ -7,6 +7,7 @@ import {
   CircleHelp,
   Info,
   Keyboard,
+  Route,
   UserRound,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -31,6 +32,13 @@ interface Props {
   onToggleTheme: () => void
   onOpenHelp: () => void
   onOpenGuide: () => void
+  onOpenTour: () => void
+  tourAutoShow?: {
+    enabled?: boolean
+    saving: boolean
+    error: string
+    setEnabled: (enabled: boolean) => void
+  }
   onOpenAbout: () => void
   onShowDiagnostic: (diagnostic: Diagnostic) => void
 }
@@ -48,6 +56,8 @@ export default function Header(props: Props) {
     onToggleTheme,
     onOpenHelp,
     onOpenGuide,
+    onOpenTour,
+    tourAutoShow,
     onOpenAbout,
     onShowDiagnostic,
   } = props
@@ -123,7 +133,18 @@ export default function Header(props: Props) {
         <ActionMenu className="header-menu header-help" label="Help" iconOnly restoreFocus
           trigger={<CircleHelp size={16} aria-hidden="true" />}>
           <ul className="header-menu-list">
-            <li><button type="button" aria-haspopup="dialog" onClick={onOpenGuide}><BookOpen size={14} />User guide</button></li>
+            <li><button type="button" aria-haspopup="dialog" onClick={() => onOpenGuide()}><BookOpen size={14} />User guide</button></li>
+            <li>
+              <div className="help-tour-menu-row">
+                <button type="button" onClick={onOpenTour}><Route size={14} />Guided tour</button>
+                {tourAutoShow && <label className="help-tour-switch" title="Show guided tour in new windows">
+                  <input type="checkbox" role="switch" aria-label="Show guided tour in new windows"
+                    checked={tourAutoShow.enabled ?? false} disabled={tourAutoShow.saving || tourAutoShow.enabled === undefined}
+                    onChange={event => tourAutoShow.setEnabled(event.currentTarget.checked)} />
+                </label>}
+              </div>
+              {tourAutoShow?.error && <p className="header-menu-empty" role="status">{tourAutoShow.error}</p>}
+            </li>
             <li><button type="button" aria-haspopup="dialog" onClick={onOpenHelp}><Keyboard size={14} />Keyboard shortcuts</button></li>
             <li><button type="button" aria-haspopup="dialog" onClick={onOpenAbout}><Info size={14} />About SkyView</button></li>
           </ul>
