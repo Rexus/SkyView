@@ -181,8 +181,18 @@ busy checks, timeout, process failure and incomplete output never become empty s
 The `.sysml` file menu offers **Evaluate calculation** for calculations declared in that saved file.
 The equivalent action in Code can use the current unsaved draft. The official pilot checks the
 project snapshot and evaluates the selected calculation using positional finite numbers or Booleans.
-It returns one numeric or Boolean value. Time simulation is a separate engineering analysis; the
+It returns one finite numeric or Boolean value, or an explicit evaluation error. For the 2026-04
+Pilot (0.59.0), SkyView reports an error when `IntegerFunctions::sum` remains unevaluated, including
+inside a comparison. The adapter also copies owned predicate arguments before native binding so
+testing one element of a sequence preserves the operands for later tests. Both defects were
+reproduced directly in the pinned Pilot with the public [sum probe][sum-probe] and
+[placement probe][placement-probe]. Native validation still checks these models independently.
+
+Time simulation is a separate engineering analysis. The
 [pendulum example](pendulum-example.md) supplies a standalone numerical implementation.
+
+[sum-probe]: https://github.com/Rexus/SkyView/issues/124
+[placement-probe]: https://github.com/Rexus/SkyView/issues/125
 
 `GET /api/standards` returns the live build/installation identity with `Cache-Control: no-store`.
 `verified` refers to dependency identity; a model is checked only by an explicit validation request.

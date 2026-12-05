@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -14,6 +15,63 @@ func TestCalculationArgumentsRejectNonScalarValues(t *testing.T) {
 		if err == nil {
 			t.Errorf("accepted non-scalar argument %s", raw)
 		}
+	}
+}
+
+func TestNativeCalculationFailedSum(t *testing.T) {
+	if os.Getenv("SKYVIEW_NATIVE_TESTS") != "1" {
+		t.Skip("requires installed pinned native checker")
+	}
+	files, err := Collect("testdata/calculation/integer-sum")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := NewRunner(DefaultHome(), "java")
+	for _, test := range []struct {
+		name             string
+		value            string
+		allowUnavailable bool
+	}{
+		{"Sum", "3", true},
+		{"Guard", "true", true},
+		{"NestedGuard", "false", true},
+		{"SupportedComparisons", "true", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := runner.Evaluate(t.Context(), files, "EvaluationProbe.sysml", CalculationRequest{
+				Name: "EvaluationProbe::" + test.name,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.allowUnavailable && len(result.Value) == 0 && strings.Contains(result.Error, "IntegerFunctions::sum") {
+				return
+			}
+			if result.Error != "" || string(result.Value) != test.value {
+				t.Fatalf("unexpected result for %s (expected %s, unavailable allowed: %t): %+v", test.name, test.value, test.allowUnavailable, result)
+			}
+		})
+	}
+}
+
+func TestNativeCalculationQuantifierPreservesOperands(t *testing.T) {
+	if os.Getenv("SKYVIEW_NATIVE_TESTS") != "1" {
+		t.Skip("requires installed pinned native checker")
+	}
+	files, err := Collect("testdata/calculation/placement")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := NewRunner(DefaultHome(), "java")
+	for _, test := range []struct{ name, value string }{{"Selected", "false"}, {"Controls", "true"}} {
+		t.Run(test.name, func(t *testing.T) {
+			result, err := runner.Evaluate(t.Context(), files, "FreshProbe.sysml", CalculationRequest{
+				Name: "FreshProbe::" + test.name,
+			})
+			if err != nil || result.Error != "" || string(result.Value) != test.value {
+				t.Fatalf("expected %s, got %+v (%v)", test.value, result, err)
+			}
+		})
 	}
 }
 
