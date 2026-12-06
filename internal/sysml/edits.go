@@ -161,7 +161,7 @@ func SetValue(src string, m *Model, id, value string) (string, error) {
 	return ApplyEdits(src, []Edit{{Start: insert, End: insert, Text: " = " + value}})
 }
 
-// SetDoc sets or removes an element's documentation.
+// SetDoc sets or removes the first owned documentation annotation.
 func SetDoc(src string, m *Model, id, doc string) (string, error) {
 	e := m.Element(id)
 	if e == nil {
@@ -174,7 +174,6 @@ func SetDoc(src string, m *Model, id, doc string) (string, error) {
 	if strings.Contains(doc, "*/") {
 		return "", fmt.Errorf("documentation may not contain '*/'")
 	}
-	indent := lineIndentAt(src, e.Spans.Decl.Start)
 	if doc == "" {
 		if e.Spans.DocDecl.Start < e.Spans.DocDecl.End {
 			start, end := e.Spans.DocDecl.Start, e.Spans.DocDecl.End
@@ -184,8 +183,10 @@ func SetDoc(src string, m *Model, id, doc string) (string, error) {
 		return src, nil
 	}
 	if e.Spans.Doc.Start < e.Spans.Doc.End {
+		indent := lineIndentAt(src, e.Spans.DocDecl.Start)
 		return ApplyEdits(src, []Edit{{Start: e.Spans.Doc.Start, End: e.Spans.Doc.End, Text: formatDocComment(doc, indent)}})
 	}
+	indent := lineIndentAt(src, e.Spans.Decl.Start)
 	if e.Spans.BodyOpen >= 0 {
 		childIndent := indent + "    "
 		text := "\n" + childIndent + "doc " + formatDocComment(doc, childIndent)

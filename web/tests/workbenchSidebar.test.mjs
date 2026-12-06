@@ -21,9 +21,11 @@ test('Project panels navigate files and authored endpoints without inferring dep
   elements.push({id:'sub',name:'Subsystem',kind:'package',qname:'Architecture::Subsystem',parentId:'pkg'})
   elements.push({id:'nested',name:'Nested part',kind:'part',qname:'Architecture::Subsystem::nested',parentId:'sub'})
   elements.push({id:'req',name:'Availability',kind:'requirement',parentId:'pkg'})
+  elements.push({id:'binding',name:'',kind:'binding',parentId:'pkg',source:'A',target:'External::Configuration.settings',sourceId:'p',targetId:'external-setting'})
   elements.find(e => e.id === 'd').parentId = 'pkg'
   elements.forEach(e=>{e.spans={bodyOpen:-1,bodyClose:-1};e.line=1;e.qname??=e.name})
-  const props={panel:'projects',onPanel:value=>panel=value,files:[{name:'models/A.sysml'},{name:'models/nested/B.sysml'}],file:{name:'models/A.sysml',model:{rootId:'root',elements,diagnostics:[],imports:['External::*']}},selectedId:'p',onSelect:id=>selected=id,onOpenFile:(...args)=>opened=args,onOpenDocument:path=>openedDocument=path,onEvaluateFile:path=>evaluatedFile=path,view:null,catalog:{ config:{views:[{id:'overview',title:'System Overall',owner:'.'}]},etag:'one' },settingsPage:'colours',settingsHost:()=>{},actions:{addElement:id=>added=id},projectBar:createElement('div',null,'Project picker')}
+  const externalElements = [{id:'external-setting',name:'settings',kind:'attribute',qname:'External::Configuration::settings'}]
+  const props={panel:'projects',onPanel:value=>panel=value,files:[{name:'models/A.sysml'},{name:'models/nested/B.sysml'}],file:{name:'models/A.sysml',model:{rootId:'root',elements,external:externalElements,diagnostics:[],imports:['External::*']}},selectedId:'p',onSelect:id=>selected=id,onOpenFile:(...args)=>opened=args,onOpenDocument:path=>openedDocument=path,onEvaluateFile:path=>evaluatedFile=path,view:null,catalog:{ config:{views:[{id:'overview',title:'System Overall',owner:'.'}]},etag:'one' },settingsPage:'colours',settingsHost:()=>{},actions:{addElement:id=>added=id},projectBar:createElement('div',null,'Project picker')}
   const projectEntries = [
     {name:'models/nested/B.sysml',kind:'model'}, {name:'docs/design.md',kind:'file'},
     {name:'models/A.sysml',kind:'model'}, {name:'models/assumptions.md',kind:'file'}, {name:'models/quantities.kerml',kind:'file'},
@@ -147,6 +149,11 @@ test('Project panels navigate files and authored endpoints without inferring dep
   assert.ok(host.querySelector('.model-link-label .lucide-corner-down-right'))
   assert.equal(host.querySelectorAll('.model-link [aria-label="to"]').length,1,'only resolved relationships have arrows')
   await act(async()=>host.querySelector('.model-link button').click());assert.equal(selected,'p')
+  const bindingLink = host.querySelector('.model-link [aria-label="equals"]').closest('.model-link')
+  const bindingTarget = [...bindingLink.querySelectorAll('button')].find(item => item.textContent === 'External::Configuration.settings')
+  assert.ok(bindingTarget && !bindingTarget.disabled, 'a resolved feature in a sibling file keeps its authored path')
+  await act(async () => bindingTarget.click())
+  assert.equal(selected, 'external-setting')
   await act(async()=>button('Place selected in view').click());assert.equal(added,'p')
   assert.equal(host.querySelector('[aria-label="Element properties"]'), null)
   const row = name => host.querySelector(`.tree-row[title="${name}"]`)

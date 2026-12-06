@@ -1555,8 +1555,10 @@ a {
   width: 236px;
   min-width: 0;
 }
+.validation-menu .action-menu-items button > svg { flex: 0 0 auto; }
+.validation-option-check { margin-inline-start: auto; color: var(--accent); }
 .validation-menu small { display: block; color: var(--text-muted); }
-.validation-menu:is(.validation-pending, .validation-unavailable) > summary svg { color: var(--warning); }
+.validation-menu:is(.validation-pending, .validation-warnings, .validation-unavailable) > summary svg { color: var(--warning); }
 .validation-checking > summary svg { color: var(--accent); }
 .validation-passed > summary svg { color: var(--success); }
 .validation-failed > summary svg { color: var(--danger); }
@@ -2272,6 +2274,7 @@ a {
 /* ---------------------------------------------------------------- statusbar */
 
 .statusbar {
+  position: relative;
   min-height: var(--statusbar-h);
   flex: none;
   display: flex;
@@ -2294,8 +2297,20 @@ a {
 .model-status { overflow: hidden; }
 .app-status { position: relative; flex: none; gap: 12px; white-space: nowrap; }
 .status-standard-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.status-standard:disabled { cursor: default; }
+.status-standard[aria-disabled="true"] { cursor: default; }
+.status-standard:focus-visible { outline-offset: -2px; }
 .status-standard svg, .status-standard .badge, .status-diagnostics { flex: none; }
+.status-standard .badge-muted { background: var(--bg-panel); }
+.standards-tooltip-anchor { display: flex; min-width: 0; }
+.standards-tooltip {
+  position: absolute;
+  inset-inline-start: 10px;
+  bottom: calc(100% - 4px);
+  width: max-content;
+  max-width: min(400px, calc(100vw - 20px));
+  overflow-wrap: anywhere;
+  z-index: 300;
+}
 .status-diagnostics { gap: 7px; }
 .status-error { color: var(--danger); }
 .status-warning { color: var(--warning); }
@@ -2456,15 +2471,18 @@ a {
   top: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
+  font-size: 10px;
+  white-space: nowrap;
+  z-index: 300;
+  pointer-events: none;
+}
+
+.tooltip::after, .standards-tooltip {
   padding: 4px 7px;
   border-radius: var(--radius-sm);
   background: var(--bg-elev);
   border: 1px solid var(--border-strong);
   color: var(--text);
-  font-size: 10px;
-  white-space: nowrap;
-  z-index: 300;
-  pointer-events: none;
 }
 
 .tooltip:is(:hover, :focus-visible)::after {

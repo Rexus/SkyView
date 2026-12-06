@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.regex.Pattern;
 import com.google.gson.*;
+import org.eclipse.emf.common.util.EList;
 import org.eclipse.emf.ecore.resource.Resource;
 import org.eclipse.emf.ecore.util.EcoreUtil;
 import org.eclipse.emf.common.util.URI;
@@ -20,6 +21,7 @@ import org.omg.sysml.interactive.SysMLInteractive;
 import org.omg.sysml.execution.expressions.ExpressionEvaluator;
 import org.omg.sysml.lang.sysml.CalculationDefinition;
 import org.omg.sysml.lang.sysml.Expression;
+import org.omg.sysml.lang.sysml.InvocationExpression;
 import org.omg.sysml.lang.sysml.LiteralBoolean;
 import org.omg.sysml.lang.sysml.LiteralInteger;
 import org.omg.sysml.lang.sysml.LiteralRational;
@@ -32,6 +34,7 @@ import org.omg.sysml.lang.sysml.Import;
 import org.omg.sysml.lang.sysml.Membership;
 import org.omg.sysml.lang.sysml.Namespace;
 import org.omg.sysml.lang.sysml.OwningMembership;
+import org.omg.sysml.util.ElementUtil;
 import org.omg.sysml.util.FeatureUtil;
 import org.omg.sysml.util.TypeUtil;
 
@@ -175,7 +178,7 @@ public class SkyViewValidator {
         var calc = (Type)((Namespace)invocation.getRootElement()).getOwnedMember().getFirst();
         var expression = (Expression)TypeUtil.getFeatureByMembershipIn(calc, ResultExpressionMembership.class);
         try {
-            var values = ExpressionEvaluator.INSTANCE.evaluate(expression, null);
+            var values = new CalculationEvaluator().evaluate(expression, null);
             if (values != null && values.size() == 1) {
                 switch (values.getFirst()) {
                     case LiteralBoolean v -> { result.addProperty("value", v.isValue()); return; }
@@ -187,10 +190,47 @@ public class SkyViewValidator {
                 }
             }
             result.addProperty("evaluationError", "The pilot did not return one finite numeric or Boolean value.");
+        } catch (EvaluationUnavailable e) {
+            result.addProperty("evaluationError", e.getMessage());
         } catch (RuntimeException e) {
             result.addProperty("evaluationError", "The official pilot could not evaluate this invocation.");
         }
     }
+
+    private static final class CalculationEvaluator extends ExpressionEvaluator {
+        @Override
+        public EList<Element> evaluateExpression(Expression expression, Element target, Element... arguments) {
+            // Pilot argument binding takes ownership of expressions. Keep values held by the
+            // surrounding calculation available to later predicates and indexed reads.
+            var actuals = arguments.clone();
+            for (int i = 0; i < actuals.length; i++) {
+                if (actuals[i] instanceof Expression argument && argument.eContainer() != null) {
+                    actuals[i] = EcoreUtil.copy(argument);
+                }
+            }
+            return super.evaluateExpression(expression, target, actuals);
+        }
+
+        @Override
+        public EList<Element> evaluateInvocation(InvocationExpression invocation, Element target) {
+            var values = super.evaluateInvocation(invocation, target);
+            var function = invocation.getFunction();
+            if (function != null && "IntegerFunctions::sum".equals(function.getQualifiedName())
+                    && ElementUtil.isStandardLibraryElement(function)
+                    && (values == null || values.size() != 1 || !(values.getFirst() instanceof LiteralInteger))) {
+                // An unevaluated standard sum can otherwise be consumed as a value by equality.
+                throw new EvaluationUnavailable("The official pilot could not evaluate IntegerFunctions::sum to one integer.");
+            }
+            return values;
+        }
+    }
+
+    private static final class EvaluationUnavailable extends RuntimeException {
+        EvaluationUnavailable(String message) {
+            super(message);
+        }
+    }
+
     // OMG SysML 2.0 clauses 8.3.7 and 8.3.17. The pinned pilot leaves these
     // constraints as TODOs. Inspect resolved native elements, never source patterns.
     static void supplement(Map<String, Resource> resources, Map<String, String> sources, JsonArray diagnostics) {

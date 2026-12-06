@@ -2,6 +2,7 @@ import { useCallback, useId, useMemo, useState } from 'react'
 import {
   ArrowRight,
   Code2,
+  Equal,
   Link2,
   PanelBottom,
   PanelLeft,
@@ -30,6 +31,7 @@ import {
   displayName,
   kindColor,
   kindLabel,
+  multiplicityLabel,
   shortKind,
   satisfiesFor,
   editCapabilities,
@@ -43,6 +45,7 @@ const placements = [
   ['bottom', 'Dock below', PanelBottom],
   ['floating', 'Float', Square],
 ] as const
+const endpointLabels: Partial<Record<string, string>> = { binding: 'Bound features', connection: 'Connect' }
 export type PropertiesPlacement = typeof placements[number][0]
 
 interface Props {
@@ -99,6 +102,7 @@ export default function Inspector({
 
   const isSatisfy = element.kind === 'satisfy'
   const isRequirement = element.kind === 'requirement'
+  const isBinding = element.kind === 'binding'
   const capabilities = editCapabilities(element)
   const canName = capabilities.name && !readOnly
   const canValue = capabilities.value && !readOnly
@@ -107,7 +111,9 @@ export default function Inspector({
   const typeDocumentation = byId(model, element.typeId)?.doc
   const constraints = isRequirement ? requirementConstraints(model, element) : []
   const verifications = isRequirement ? verificationCasesFor(model, element) : []
-  const hasEndpoints = ['connection', 'dependency', 'flow', 'allocation', 'message', 'succession', 'first'].includes(element.kind) && !element.isDef
+  const hasEndpoints = ['binding', 'connection', 'dependency', 'flow', 'allocation', 'message', 'succession', 'first'].includes(element.kind) && !element.isDef
+  const endpointsLabel = endpointLabels[element.kind] ?? 'Order / endpoints'
+  const multiplicity = multiplicityLabel(element)
   const issues = elementDiagnostics(model, element.id)
   const parent = byId(model, element.parentId)
   const satisfies = useMemo(
@@ -229,6 +235,10 @@ export default function Inspector({
             <EndpointChip id={element.typeId} label={element.type} model={model} onSelect={onSelect} />
           </div>
         )}
+        {multiplicity && <div className="field">
+          <span className="field-label">Multiplicity</span>
+          <div className="field-value mono">{multiplicity}</div>
+        </div>}
         {element.expression && (
           <div className="field"><span className="field-label">{element.constraintRole || 'Constraint'} expression</span>
             <div className="field-value mono" style={{ whiteSpace: 'pre-wrap' }}>{element.expression}</div>
@@ -321,11 +331,11 @@ export default function Inspector({
         {hasEndpoints && (
           <>
             <div className="field">
-              <span className="field-label">{element.kind === 'connection' ? 'Connect' : 'Order / endpoints'}</span>
+              <span className="field-label">{endpointsLabel}</span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                {element.source && <EndpointChip id={element.sourceId} label={element.source} model={model} onSelect={onSelect} />}
-                <ArrowRight size={13} style={{ color: 'var(--accent)' }} />
-                <EndpointChip id={element.targetId} label={element.target} model={model} onSelect={onSelect} />
+                {element.source && <EndpointChip id={element.sourceId} label={element.source} preferLabel={isBinding} model={model} onSelect={onSelect} />}
+                {isBinding ? <Equal size={13} aria-hidden="true" /> : <ArrowRight size={13} style={{ color: 'var(--accent)' }} />}
+                <EndpointChip id={element.targetId} label={element.target} preferLabel={isBinding} model={model} onSelect={onSelect} />
               </div>
             </div>
             <div className="field">
@@ -389,11 +399,13 @@ export default function Inspector({
 function EndpointChip({
   id,
   label,
+  preferLabel,
   model,
   onSelect,
 }: {
   id?: string
   label?: string
+  preferLabel?: boolean
   model: SysmlModel
   onSelect: (id: string) => void
 }) {
@@ -408,7 +420,7 @@ function EndpointChip({
   return (
     <button className="chip" onClick={() => onSelect(el.id)}>
       <span className="dot" style={{ background: kindColor(el) }} />
-      {displayName(el)}
+      {preferLabel && label ? label : displayName(el)}
       <span style={{ color: 'var(--text-dim)', fontSize: 9 }}>{shortKind(el)}</span>
     </button>
   )

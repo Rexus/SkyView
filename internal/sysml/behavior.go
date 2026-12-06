@@ -9,7 +9,7 @@ type endpoint struct {
 
 func isRelationship(e *Element) bool {
 	switch e.Kind {
-	case "flow", "connection", "allocation", "dependency", "satisfy", "verify", "message", "succession", "first":
+	case "flow", "connection", "binding", "allocation", "dependency", "satisfy", "verify", "message", "succession", "first":
 		return true
 	}
 	return false

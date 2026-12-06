@@ -1,6 +1,6 @@
 # Maintain SkyView releases
 
-[Contribution workflow](../CONTRIBUTING.md#version-and-release-workflow) · [GitHub Actions](https://github.com/Rexus/SkyView/actions) · [Releases](https://github.com/Rexus/SkyView/releases)
+[Contribution workflow](../CONTRIBUTING.md#version-and-release-workflow) · [Public roadmap](https://github.com/Rexus/SkyView/milestones) · [GitHub Actions](https://github.com/Rexus/SkyView/actions) · [Releases](https://github.com/Rexus/SkyView/releases)
 
 ## Choose release issues
 
@@ -10,6 +10,40 @@
    Use [the issue-linking convention](../CONTRIBUTING.md#track-bugs-and-ideas) so GitHub closes fixed issues on merge.
 3. Keep deferred issues open and record known limitations in the PR. Before squashing, check that
    the PR's [Release notes](../CONTRIBUTING.md#track-bugs-and-ideas) cover each user-visible change.
+
+GitHub Issues owns issue status, labels, and parent links. Public milestones own release targets
+and dates. Open the repository's **Projects** tab with project access to triage by parent in
+**Backlog**, see native statuses in **Execution**, or compare milestone dates in **Roadmap**.
+When status sync is enabled, moving a card can change the issue's status, close it, or reopen it.
+Use the [issue lifecycle](../AGENTS.md#issue-lifecycle) to decide when to change status.
+[Repository Projects](https://github.com/Rexus/SkyView/projects)
+
+## Move the backlog with a repository transfer
+
+Repository listing and native issue-status sync require a project and repository to share an
+owner. Include planning projects in the approved CodeOOf transfer plan.
+[SkyView transfer issue](https://github.com/Rexus/SkyView/issues/93) ·
+[Repository linking](https://docs.github.com/en/issues/planning-and-tracking-with-projects/managing-your-project/adding-your-project-to-a-repository) ·
+[Native status sync](https://docs.github.com/en/issues/tracking-your-work-with-issues/learning-about-issues/about-issue-statuses#syncing-statuses-with-projects)
+
+1. Before the approved cutover, record the project identity, approved access, saved views,
+   workflows, item membership and any project-only field values or drafts. Record issue and PR
+   links, native statuses, milestone due dates and parent links for comparison after the move.
+   Keep this inventory private.
+2. Check whether **Move work to an organization** can move both the repository and its planning
+   project to CodeOOf. If the repository moves separately, plan the project move for the same
+   cutover. If the project is ineligible, copy its view and field configuration into a private
+   CodeOOf project. Add the transferred issues, including closed issues, and restore project-only
+   values, approved access and repository links from the inventory. [Move work to an organization](https://docs.github.com/en/account-and-profile/how-tos/account-management/moving-your-work-to-an-organization) ·
+   [Copying a GitHub project](https://docs.github.com/en/issues/planning-and-tracking-with-projects/creating-projects/copying-an-existing-project)
+3. Verify private visibility and the `CodeOOf/SkyView` repository link and default. Compare board
+   status values with the native issue statuses before enabling sync on the destination. Check
+   the auto-close and automatic status workflows against the signed-push and PR-based review
+   workflow. Verify the three saved views, milestone date markers and item counts against the
+   inventory.
+4. Update the repository's public issue, milestone and Projects links, and share the verified
+   project and view URLs with approved maintainers. If using the fallback copy, keep the original
+   board available until the destination passes these checks.
 
 ## What goes into release notes
 

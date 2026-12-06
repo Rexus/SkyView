@@ -46,6 +46,8 @@ Select a suggestion to preview its help or available declaration details before 
 Type `::` for members of an indexed namespace or type. Type `.` after a resolved feature to see
 its indexed members and the members of its declared type. The editor highlights resolved occurrences
 of the symbol at the caret, including its declaration when the declaration is in that file.
+Code and Split highlight `doc` as a SysML keyword and show documentation text in amber. Ordinary
+comments keep their muted style.
 The native index uses the active draft and the saved sources in the rest of the project.
 The **Indexing references…** notice above the editor appears when preparing links takes more than a moment.
 Under **Validation**, enable **Wait for reference index** to show Code or Split after links are
@@ -88,9 +90,10 @@ to run either check on demand.
 - **Validate project** uses the pinned official SysML v2 and KerML checker on the whole project,
   including the draft in the editor. Use it to check language rules and references across files.
 
-The **Validation** icon shows the official check status. Amber means a check is needed or unavailable,
-blue means it is running, green means it passed, and red means it found issues. Editing the draft
-clears the result. Hover over the icon for the current status.
+The **Validation** icon shows the official check status. Amber marks a needed or unavailable
+check or a pass with warnings. Blue means it is running, green means it passed without warnings,
+and red means it found errors. Editing the draft clears the result. Hover over the icon for the
+current status or use the question mark on the right for validation help.
 
 - Select a marked element in **Model** to see the saved model check's message and guidance in its
   metadata. The same details appear in **Properties** and the header's **Issues** menu. Select the

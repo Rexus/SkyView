@@ -140,6 +140,9 @@ func Lex(src string) []Token {
 		if c >= '0' && c <= '9' {
 			start := i
 			for i < n && (src[i] >= '0' && src[i] <= '9' || src[i] == '.' || src[i] == 'e' || src[i] == 'E' || src[i] == '+' || src[i] == '-') {
+				if src[i] == '.' && i+1 < n && src[i+1] == '.' {
+					break
+				}
 				// Stop at a '-'/'+' that is not part of an exponent.
 				if (src[i] == '+' || src[i] == '-') && !(i > start && (src[i-1] == 'e' || src[i-1] == 'E')) {
 					break

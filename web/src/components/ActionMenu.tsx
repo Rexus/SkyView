@@ -40,6 +40,10 @@ export default function ActionMenu({ label, description, iconOnly, className, tr
     data-floating={floating || undefined} onToggle={floating ? position : undefined}>
     <summary className={iconOnly ? 'icon-button' : 'btn btn-sm'} aria-label={label}
       aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : undefined}
+      onKeyDown={event => {
+        // Keep native Space activation when a diagram listens for Space to pan.
+        if (event.key === ' ') event.stopPropagation()
+      }}
       onClick={event => { if (disabled) event.preventDefault() }}
       aria-description={description} title={iconOnly ? description ?? label : undefined}>
       {trigger ?? (iconOnly ? <Ellipsis size={16} /> : <>{label}<ChevronDown size={13} /></>)}

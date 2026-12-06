@@ -15,6 +15,10 @@ package StandardsValidation {
         attribute projectPinVerified : Boolean;
         attribute updateLookupIndependent : Boolean;
     }
+    part def CalculationRun {
+        attribute boundOperandsPreserved : Boolean;
+        attribute failedEvaluationReported : Boolean;
+    }
     part def ProjectSnapshot {
         doc /* Collect bounded UTF-8 SysML/KerML sources within one project, with a draft overlay
             when checking an unsaved browser document. Do not combine independent projects.
@@ -24,7 +28,8 @@ package StandardsValidation {
         doc /* Run the pinned pilot with official release libraries in an isolated Java process.
             Verify the publisher's checker before assembling its runtime with pinned dependency updates.
             Verify the runtime checksum before checking models.
-            Parse and index all project files before validating. No model behavior execution.
+            Parse and index all project files before validating. Validation does not execute calculations.
+            Explicit calculation requests use the official evaluator on the validated snapshot.
             Time out, cancel and bound concurrent processes; failures never become a clean result.
             Prepare saved-file indexes in the background for registered projects. The official pilot
             establishes a project-wide name catalogue. Changed resources, affected lookups and their
@@ -90,6 +95,13 @@ package StandardsValidation {
                 also fails the result on those dependency defects, without modifying release files. */
             require constraint { run.failuresReported }
         }
+        requirement calculationOutcome {
+            subject run : CalculationRun;
+            doc /* SV-07: Preserve bound operands across nested predicates in explicit scalar
+                evaluations. An unevaluated integer sum must remain an evaluation error inside
+                a comparison. A successful comparison may legitimately return false. */
+            require constraint { run.boundOperandsPreserved and run.failedEvaluationReported }
+        }
     }
     package Scenarios {
         use case checkDraft {
@@ -115,5 +127,6 @@ package StandardsValidation {
         verification sourceIntegrity { subject run : ValidationRun; objective { verify Intent::preserveSource; } }
         verification failureCases { subject run : ValidationRun; objective { verify Intent::honestOutcome; } }
         verification bundleSelection { subject run : ValidationRun; objective { verify Intent::projectBundleSelection; } }
+        verification calculationResults { subject run : CalculationRun; objective { verify Intent::calculationOutcome; } }
     }
 }

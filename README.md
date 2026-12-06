@@ -14,7 +14,7 @@
 [![React 19](https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white)](web/package.json)
 [![JDK 21+ for native SysML tools](https://img.shields.io/badge/native%20SysML-JDK%2021%2B-3b6978)](docs/standards.md#run-locally)
 
-**[Quick start](#quick-start) · [Examples](examples/) · [Documentation](#documentation) · [Contribute](#contributing) · [Issues](https://github.com/Rexus/SkyView/issues)**
+**[Quick start](#quick-start) · [Examples](examples/) · [Documentation](#documentation) · [Roadmap](https://github.com/Rexus/SkyView/milestones) · [Contribute](#contributing) · [Issues](https://github.com/Rexus/SkyView/issues)**
 
 </div>
 
@@ -200,7 +200,7 @@ files, and generated assets.
 
 Bug reports, small example models, documentation improvements and code contributions are welcome.
 If a model does not behave as expected, a minimal `.sysml` example and the app's **Copy build report**
-help us reproduce it. See [how to report a bug](CONTRIBUTING.md#report-a-bug) before sharing project data.
+help us reproduce it. See [how to report a bug](CONTRIBUTING.md#track-bugs-and-ideas) before sharing project data.
 
 [Open an issue](https://github.com/Rexus/SkyView/issues/new/choose) to report a problem or suggest an improvement,
 or follow the [contributor guide](CONTRIBUTING.md) to open a pull request against `main`.

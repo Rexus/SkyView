@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { foldable } from '@codemirror/language'
+import { ensureSyntaxTree, foldable } from '@codemirror/language'
 import { EditorState } from '@codemirror/state'
+import { highlightTree, tagHighlighter, tags } from '@lezer/highlight'
 import { declarationAt, sourceDeclarations } from '../src/sourceNavigation.ts'
 import { sysmlFolding, sysmlLanguage } from '../src/sourceLanguage.ts'
 
@@ -50,4 +51,94 @@ test('source folds match nested braces while ignoring comments and quoted text',
   assert.deepEqual(foldable(edited, edited.doc.line(10).from, edited.doc.line(10).to), {
     from: edited.doc.line(10).to, to: edited.doc.line(12).from,
   })
+})
+
+const documentationHighlighter = tagHighlighter([
+  { tag: tags.docComment, class: 'documentation' },
+  { tag: tags.comment, class: 'comment' },
+  { tag: tags.keyword, class: 'keyword' },
+  { tag: tags.string, class: 'string' },
+])
+
+function sourceHighlights(state) {
+  const tree = ensureSyntaxTree(state, state.doc.length)
+  assert.ok(tree)
+  const highlights = []
+  highlightTree(tree, documentationHighlighter, (from, to, style) => {
+    highlights.push({ text: state.sliceDoc(from, to), style })
+  })
+  return highlights
+}
+
+test('native documentation gets its own highlight and stops at the closing delimiter', () => {
+  const doc = [
+    'package Example {',
+    '  doc /* brief */ /* regular */',
+    "  private doc <'MAIN'> 'Primary notes' locale \"en_US\"",
+    '    /* first line with {',
+    '       second line with } */',
+    '  doc <SHORT> /* short name only */',
+    '  doc Guide /* long name only */',
+    '  doc locale "sv" /* locale only */',
+    '  // doc /* ignored in a line note */',
+    '  //* doc',
+    '      ignored in a multiline note */',
+    '  comment Note /* named comment */',
+    '  attribute text = "doc /* in a string */";',
+    '  part Nested {',
+    "    part 'doc'; /* after a quoted name */",
+    '  }',
+    '}',
+  ].join('\n')
+  const state = EditorState.create({ doc, extensions: sysmlLanguage })
+  const highlights = sourceHighlights(state)
+  assert.deepEqual(highlights.filter(item => item.style === 'documentation').map(item => item.text), [
+    '/* brief */',
+    '/* first line with {',
+    '       second line with } */',
+    '/* short name only */',
+    '/* long name only */',
+    '/* locale only */',
+  ])
+  for (const [text, style] of [
+    ['doc', 'keyword'],
+    ['"en_US"', 'string'],
+    ['/* regular */', 'comment'],
+    ['// doc /* ignored in a line note */', 'comment'],
+    ['      ignored in a multiline note */', 'comment'],
+    ['/* named comment */', 'comment'],
+    ['"doc /* in a string */"', 'string'],
+    ['/* after a quoted name */', 'comment'],
+    ['part', 'keyword'],
+  ]) {
+    assert.ok(highlights.some(item => item.text === text && item.style === style), text)
+  }
+  assert.equal(state.doc.toString(), doc)
+})
+
+test('documentation retokenizes after edits and recovers at adjacent declarations', () => {
+  const doc = [
+    'package Example {',
+    '  doc Broken locale',
+    '  /* regular while the locale is incomplete */',
+    '  doc Missing',
+    '  part Next; /* regular after the declaration */',
+    '  part Owner {',
+    '    doc Waiting',
+    '  }',
+    '  /* regular outside Owner */',
+    '}',
+  ].join('\n')
+  const state = EditorState.create({ doc, extensions: sysmlLanguage })
+  const documentation = state => sourceHighlights(state).filter(item => item.style === 'documentation')
+  assert.deepEqual(documentation(state), [])
+
+  const localeEnd = doc.indexOf('locale') + 'locale'.length
+  const completed = state.update({ changes: { from: localeEnd, insert: ' "en"' } }).state
+  assert.deepEqual(documentation(completed), [{ text: '/* regular while the locale is incomplete */', style: 'documentation' }])
+
+  const keyword = doc.indexOf('doc Broken')
+  const changed = completed.update({ changes: { from: keyword, to: keyword + 3, insert: 'comment' } }).state
+  assert.deepEqual(documentation(changed), [])
+  assert.ok(sourceHighlights(changed).some(item => item.text === '/* regular outside Owner */' && item.style === 'comment'))
 })

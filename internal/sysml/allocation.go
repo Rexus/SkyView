@@ -17,14 +17,17 @@ func (p *parser) allocatedFeature(span Span) (string, Span) {
 	return strings.TrimSpace(p.src[span.Start:span.End]), span
 }
 
-func (p *parser) anonymousAllocationName(owner *Element, source, target string) string {
+func (p *parser) anonymousRelationshipName(owner *Element, kind, source, target string) string {
 	hash := sha256.New()
 	for _, path := range []string{source, target} {
 		for _, token := range Lex(path) {
-			fmt.Fprintf(hash, "%d:%t:%q\n", token.Kind, token.Quoted, token.Text)
+			// Binding names can be quoted without changing identity. The lexer
+			// still distinguishes one quoted name from a path of several names.
+			quoted := token.Quoted && kind != "binding"
+			fmt.Fprintf(hash, "%d:%t:%q\n", token.Kind, quoted, token.Text)
 		}
 	}
-	base := fmt.Sprintf("_allocation_%x", hash.Sum(nil)[:8])
+	base := fmt.Sprintf("_%s_%x", kind, hash.Sum(nil)[:8])
 	name := base
 	for i := 2; p.model.Element(qnameOf(owner, name)) != nil && p.model.Element(qnameOf(owner, name)).ParentID == owner.ID; i++ {
 		name = fmt.Sprintf("%s_%d", base, i)

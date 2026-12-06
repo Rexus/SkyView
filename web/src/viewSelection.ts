@@ -15,7 +15,7 @@ export interface ViewMember {
 }
 
 export function isSavedRelationship(element: SysmlElement) {
- return !element.isDef && ['connection', 'flow', 'dependency', 'allocation'].includes(element.kind)
+ return !element.isDef && ['binding', 'connection', 'flow', 'dependency', 'allocation'].includes(element.kind)
 }
 
 export function relationshipEnds(element: SysmlElement) {
@@ -27,6 +27,7 @@ export function relationshipEnds(element: SysmlElement) {
 export function relationshipName(element: SysmlElement) {
  const unnamed = element.spans.name.start === element.spans.name.end
  const name = unnamed && ['allocation', 'connection'].includes(element.kind) ? element.shortName ?? '' : element.name
+ if (element.kind === 'binding') return ['«bind»', element.name || element.shortName].filter(Boolean).join(' ')
  return element.kind === 'allocation' ? ('«allocate» ' + name).trim() : name
 }
 

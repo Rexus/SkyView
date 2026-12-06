@@ -14,6 +14,8 @@ SysML v2 models. Use this guide to find the owning component and the checks for 
 
 ## Issue lifecycle
 
+- Use native GitHub issues and release milestones to plan and track work. For navigation see
+  [the contributor guide](CONTRIBUTING.md#track-bugs-and-ideas).
 - Before starting an issue, confirm its acceptance criteria and dependencies fit the branch.
   Define a smaller, independently verifiable issue before starting if the broader work needs
   more than one PR.
@@ -27,7 +29,7 @@ SysML v2 models. Use this guide to find the owning component and the checks for 
   when available.
 - If the GitHub client only exposes the open or closed state, update the native `status` with
   `PATCH /repos/{owner}/{repo}/issues/{issue_number}` and verify `status.name` on a fresh issue read.
-- Use `Fixes #123` in the PR description for each completed issue taken on by the branch.
+- Use `Closes #123` in the PR description for each completed issue taken on by the branch.
   Reserve `Refs #123` for related issues outside the branch's implementation scope.
 - After the verified fix merges into `main`, check that GitHub shows the issue as **Done**.
   Close it as completed if the merge missed the closing link.

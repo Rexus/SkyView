@@ -1,10 +1,10 @@
 import { useState, type ReactNode, type Ref } from 'react'
-import { ArrowRight, Box, FolderOpen, Layers, List, Plus, Settings2 } from 'lucide-react'
+import { ArrowRight, Box, Equal, FolderOpen, Layers, List, Plus, Settings2 } from 'lucide-react'
 import type { Diagnostic, FileInfo, FileResponse } from '../types'
 import type { ModelViews } from '../modelViews'
 import type { LayoutDraft } from '../diagramTabs'
 import type { CustomViewActions } from './CustomViews'
-import { byId, displayName, elementDiagnostics, isContainer, kindLabel } from '../utils'
+import { byId, displayName, elementDiagnostics, isContainer, kindLabel, multiplicityLabel } from '../utils'
 import ActionMenu from './ActionMenu'
 import ProjectMap, { type OpenModel } from './ProjectMap'
 import Sidebar from './Sidebar'
@@ -133,6 +133,7 @@ function ElementMetadata({ file, element, onShowDiagnostic }: {
 }) {
   const owner = byId(file.model, element?.parentId)
   const type = byId(file.model, element?.typeId)
+  const binding = element?.kind === 'binding'
   const rows = element ? [
     ['Kind', kindLabel(element)],
     ['Name', element.name],
@@ -142,10 +143,10 @@ function ElementMetadata({ file, element, onShowDiagnostic }: {
     ['Type', type?.qname || element.type],
     ['Specializes', element.specializes],
     ['Redefines', element.redefines],
-    ['Multiplicity', element.multiplicity],
+    ['Multiplicity', multiplicityLabel(element)],
     ['Direction', element.direction],
-    ['From', element.source],
-    ['To', element.target],
+    [binding ? 'Left feature' : 'From', element.source],
+    [binding ? 'Right feature' : 'To', element.target],
     ['Source', element.line > 0 ? `${file.name}:${element.line}` : file.name],
   ] : []
 
@@ -165,23 +166,27 @@ function ElementMetadata({ file, element, onShowDiagnostic }: {
 
 function Relationships({ model, onSelect }: { model: FileResponse['model']; onSelect: (id: string) => void }) {
   const [open, setOpen] = useState(false)
-  const relationships = model.elements.filter(e => ['dependency', 'connection', 'flow'].includes(e.kind))
-  const byId = new Map(model.elements.map(e => [e.id, e]))
+  const relationships = model.elements.filter(e => ['binding', 'dependency', 'connection', 'flow'].includes(e.kind))
+  const byId = new Map([...(model.external ?? []), ...model.elements].map(e => [e.id, e]))
   if (!relationships.length && !model.imports?.length) return null
   return <details className="model-links" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>Relationships and imports</summary>
     {open && <div className="model-links-content">
       {relationships.map(relation => {
-        const from = byId.get(relation.sourceNodeId || relation.sourceId || '')
-        const to = byId.get(relation.targetNodeId || relation.targetId || '')
+        const binding = relation.kind === 'binding'
+        const from = byId.get((binding ? relation.sourceId : relation.sourceNodeId || relation.sourceId) || '')
+        const to = byId.get((binding ? relation.targetId : relation.targetNodeId || relation.targetId) || '')
+        const left = binding ? relation.source : from && displayName(from)
+        const right = binding ? relation.target : to && displayName(to)
+        const Operator = binding ? Equal : ArrowRight
         return <div className="model-link" key={relation.id}>
           <small className="model-link-label">
             <ModelKindIcon element={relation} /><span>{relation.kind} · {displayName(relation)}</span>
           </small>
           <div>
-            <button disabled={!from} onClick={() => from && onSelect(from.id)}>{from ? displayName(from) : relation.source || 'Unresolved source'}</button>
-            {from && to ? <ArrowRight size={13} aria-label="to" /> : <span className="dim">unresolved</span>}
-            <button disabled={!to} onClick={() => to && onSelect(to.id)}>{to ? displayName(to) : relation.target || 'Unresolved target'}</button>
+            <button disabled={!from} onClick={() => from && onSelect(from.id)}>{left || relation.source || 'Unresolved source'}</button>
+            {from && to ? <Operator size={13} aria-label={binding ? 'equals' : 'to'} /> : <span className="dim">unresolved</span>}
+            <button disabled={!to} onClick={() => to && onSelect(to.id)}>{right || relation.target || 'Unresolved target'}</button>
           </div>
         </div>
       })}

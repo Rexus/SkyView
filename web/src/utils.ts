@@ -108,9 +108,15 @@ export function displayName(el: SysmlElement | undefined): string {
   if (el.kind === 'succession') return `${el.source} → ${el.target}`
   if (el.kind === 'first') return `first ${el.target}`
   if (el.kind === 'verify') return `verify ${el.requirement}`
-  if (el.kind === 'constraint') return `${el.constraintRole ?? ''} constraint`.trim()
+  if (el.kind === 'constraint') return el.shortName || `${el.constraintRole ?? ''} constraint`.trim()
+  if (el.kind === 'binding') return el.shortName || 'Binding'
   if (el.kind === 'objective' || el.kind === 'entry') return el.kind
   return '(unnamed)'
+}
+
+export function multiplicityLabel(el: SysmlElement): string {
+  return [el.multiplicity ? `[${el.multiplicity}]` : '', el.ordered && 'ordered', el.nonunique && 'nonunique']
+    .filter(Boolean).join(' ')
 }
 
 export function safeImportName(raw: string): string {
@@ -219,6 +225,7 @@ export function diagramScopes(model: SysmlModel): SysmlElement[] {
 }
 
 export function docFor(model: SysmlModel, el: SysmlElement): string {
+  if (el.documentation?.length) return el.doc ?? ''
   if (el.docResolved) return el.docResolved
   if (el.doc) return el.doc
   const seen = new Set<string>()
@@ -308,7 +315,7 @@ export function elementDiagnostics(model: SysmlModel, elementId: string) {
 }
 
 export function isRelationship(el: SysmlElement): boolean {
-  return (el.kind === 'allocation' && !el.isDef) || ['connection', 'dependency', 'satisfy', 'verify', 'message', 'succession', 'first'].includes(el.kind)
+  return (el.kind === 'allocation' && !el.isDef) || ['binding', 'connection', 'dependency', 'satisfy', 'verify', 'message', 'succession', 'first'].includes(el.kind)
 }
 
 // Keep UI affordances aligned with the source editor's supported operations.
