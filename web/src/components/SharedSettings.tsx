@@ -1,11 +1,15 @@
-import { boxesOf, boxKey, descendants, interiorLocked, lockedAncestor } from '../sharedViews'
+import { boxesOf, boxKey, descendants, interiorLocked, lockedAncestor, relationshipLayoutTarget } from '../sharedViews'
 import type { DiagramScene } from '../diagramScene'
 import type { SysmlElement, SysmlModel } from '../types'
 import type { Arrangement, SharedView } from '../sharedViews'
 import { resizeLimits } from '../sharedLayout'
+import { canEditSavedConnector } from '../savedDiagramRouting'
 import ArrangementSelect from './ArrangementSelect'
 import { ContextHelp } from './HelpCenter'
 import LayoutNumberField from './LayoutNumberField'
+import LayoutTextField from './LayoutTextField'
+import CompartmentSettings from './CompartmentSettings'
+import PresentationLabels from './PresentationLabels'
 
 interface Props {
  view: SharedView
@@ -28,12 +32,14 @@ const boundaryKinds = [['group', 'Group'], ['tier', 'Tier'], ['zone', 'Zone'], [
 export default function SharedSettings({ view, model, scene, target, onChange, onArrange, onClose, onTarget,
  onResize, onPosition, onCanvasSize, onFitCanvas, canvasReady }: Props) {
  const boxes = boxesOf(view), box = boxes.find(b => boxKey(b) === target)
+ const relationship = view.edges.find(edge => relationshipLayoutTarget(edge.element) === target)
  const container = !target || !!box && ('id' in box || boxes.some(b => b.parent === target))
  const options = box?.layout ?? (target ? {} : view.layout ?? {})
  const frozen = interiorLocked(options)
  const locker = target ? lockedAncestor(view, target) : undefined
  const dimensions = box && resizeLimits(view, target, scene?.nodes.find(node => node.key === target))
  const boundary = box && 'id' in box ? box : undefined
+ const node = box && 'element' in box ? box : undefined
  const descendantsOfTarget = target ? descendants(view, target) : new Set<string>()
  const byId = new Map(model.elements.map(element => [element.id, element]))
  const sceneNames = new Map(scene?.nodes.map(node => [node.key, byId.get(node.elementId ?? '')]))
@@ -50,6 +56,11 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
   const element = sceneNames.get(box.element) ?? references.get(box.element)
   return [box.element, element?.name || (element ? box.element : `Unresolved: ${box.element}`)]
  }))
+ const liveRelationships = new Map(scene?.edges.map(edge => [edge.key, byId.get(edge.elementId)]))
+ for (const edge of view.edges) {
+  const native = liveRelationships.get(edge.element) ?? references.get(edge.element)
+  names.set(relationshipLayoutTarget(edge.element), native?.name || native?.shortName || edge.element)
+ }
  const counts = new Map<string, number>()
  for (const name of names.values()) counts.set(name, (counts.get(name) ?? 0) + 1)
  const nameOf = (key: string) => names.get(key) ?? key
@@ -71,6 +82,7 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
     <option value="">Whole view</option>
     {!!view.nodes.length && <optgroup label="Model elements">{view.nodes.map(node => option(node.element))}</optgroup>}
     {!!view.boundaries?.length && <optgroup label="Layout boundaries">{view.boundaries.map(boundary => option(boundary.id))}</optgroup>}
+    {!!view.edges.length && <optgroup label="Relationships">{view.edges.map(edge => option(relationshipLayoutTarget(edge.element)))}</optgroup>}
    </select>
   </label>
   {locker && <p className="shared-layout-lock">
@@ -80,6 +92,17 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
   {box && <label className="shared-checkbox"><input type="checkbox" checked={options.positionLocked ?? false}
    disabled={Boolean(locker)} onChange={e => layout({ positionLocked: e.target.checked })} /> Lock placement</label>}
   <fieldset disabled={Boolean(locker)}>
+   {relationship && <fieldset className="shared-presentation-editor"
+    disabled={!canEditSavedConnector(view, relationship.from, relationship.to)}>
+    <LayoutTextField key={relationship.element} label="Presentation caption" value={relationship.caption ?? ''} maxLength={200}
+     onValue={caption => update(v => {
+      const edge = v.edges.find(candidate => candidate.element === relationship.element)!
+      if (caption.trim()) edge.caption = caption
+      else delete edge.caption
+     })} />
+   </fieldset>}
+   {relationship && !canEditSavedConnector(view, relationship.from, relationship.to) &&
+    <p>Unlock the containing group to edit this caption.</p>}
    {!target && <>
     <label>View title<input className="input" value={view.title} onChange={e => update(v => { v.title = e.target.value })} /></label>
     <label>Owner folder<input className="input" value={view.owner} onChange={e => update(v => { v.owner = e.target.value })} /></label>
@@ -127,6 +150,22 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
     </div>
     {frozen && <p>Unlock placement and contents to resize this box.</p>}
    </>}
+   {(!target || node) && <CompartmentSettings view={view} node={node} disabled={frozen}
+    onChange={(key, value) => update(v => {
+     const scope = node ? v.nodes.find(candidate => candidate.element === node.element)! : v
+     const settings = { ...scope.compartments }
+     if (value && (node || value !== 'auto')) settings[key] = value
+     else delete settings[key]
+     if (Object.keys(settings).length) scope.compartments = settings
+     else delete scope.compartments
+    })} />}
+   {node && <PresentationLabels key={node.element} node={node} disabled={frozen}
+    onLabels={labels => update(v => {
+     const selected = v.nodes.find(candidate => candidate.element === node.element)!
+     if (labels.length) selected.labels = labels
+     else delete selected.labels
+    })}
+    onResetShape={() => update(v => { delete v.nodes.find(candidate => candidate.element === node.element)!.shape })} />}
    {container && <>
    {!!target && <label className="shared-checkbox"><input type="checkbox" checked={options.locked ?? false} disabled={options.positionLocked} onChange={e => layout({ locked: e.target.checked })} /> Lock contents</label>}
     <label>Arrangement<ArrangementSelect choice={options} onChange={layout} disabled={frozen} /></label>

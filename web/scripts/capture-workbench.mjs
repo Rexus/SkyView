@@ -11,7 +11,9 @@ import { verifyArchitectureJourney } from './architecture-check.mjs'
 import { verifyHelpJourney } from './help-check.mjs'
 import { verifyFirstModelDiagram } from './model-diagram-check.mjs'
 import { verifyActionFlowJourney } from './action-flow-check.mjs'
+import { verifyCompartmentVisibility } from './compartment-visibility-check.mjs'
 import { verifyLayoutResize } from './layout-resize-check.mjs'
+import { verifyPresentationFields } from './presentation-fields-check.mjs'
 import { verifySavedViewPlacement } from './saved-view-placement-check.mjs'
 import { verifyCapturedSource, verifyReloadedSource } from './source-highlight-check.mjs'
 
@@ -121,6 +123,14 @@ try {
     resize.on('pageerror', error => errors.push(error.message))
     await verifyLayoutResize(resize, base)
     assert.deepEqual(errors, [], 'expected no browser errors during saved-view resizing')
+    const compartments = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
+    compartments.on('pageerror', error => errors.push(error.message))
+    await verifyCompartmentVisibility(compartments, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during compartment visibility checks')
+    const presentation = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
+    presentation.on('pageerror', error => errors.push(error.message))
+    await verifyPresentationFields(presentation, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during saved presentation field checks')
     await mkdir(output, { recursive: true })
     await writeFile(join(output, 'skyview-workbench.jpg'), screenshot)
     await writeFile(join(output, 'provenance.json'), JSON.stringify({

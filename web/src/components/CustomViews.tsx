@@ -9,7 +9,7 @@ import { ACTION_FLOW_PROJECTION, ACTION_FLOW_VIEW, actionFlowScopes } from '../a
 import { diagramCreation, type DiagramAuthoring, type DiagramCreation, type MenuItem } from '../diagramAuthoring'
 import { includeViewRelationship, nodeRemovalReason, omitViewRelationship, removeViewElement } from '../viewContent'
 import { byId } from '../utils'
-import { boxKey, boxesOf, canvasBounds, descendants, interiorLocked, lockedParent } from '../sharedViews'
+import { boxKey, boxesOf, canvasBounds, descendants, interiorLocked, lockedParent, relationshipLayoutTarget } from '../sharedViews'
 import type { Point, SharedView, ViewConfig } from '../sharedViews'
 import { canEditSavedConnector, editSavedConnector, moveSavedLabel } from '../savedDiagramRouting'
 import { followRoute } from '../relationshipLabels'
@@ -202,9 +202,12 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
    return local.length === previous.length ? previous : local
   })
  }, [currentScene, selectedId])
- const selectedTarget = selectedId ? currentScene?.nodes.find(node => node.elementId === selectedId)?.key : picked.at(-1)
+ const selectedRelationship = selectedId ? currentScene?.edges.find(edge => edge.elementId === selectedId) : undefined
+ const selectedTarget = selectedRelationship ? relationshipLayoutTarget(selectedRelationship.key)
+  : selectedId ? currentScene?.nodes.find(node => node.elementId === selectedId)?.key : picked.at(-1)
  const target = targetOverride && targetOverride.selection === selectedId ? targetOverride.key : selectedTarget
- const settingsTarget = target && view && boxesOf(view).some(box => boxKey(box) === target) ? target : ''
+ const settingsTarget = target && view && (boxesOf(view).some(box => boxKey(box) === target) ||
+  view.edges.some(edge => relationshipLayoutTarget(edge.element) === target)) ? target : ''
  const chooseSettingsTarget = (key: string) => setTargetOverride({ key, selection: selectedId })
  const graph = useSavedDiagram(currentScene, previewView ?? undefined, file.model, picked, !!readOnly || saving || !previewReady,
   readOnly ? undefined : toggleLock, selectedId, layoutSettingsVisible || (!settingsHost && inlineSettings) ? settingsTarget : undefined, view)
@@ -320,8 +323,11 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
    const native = !canAuthor ? [] : viewOnly ? declaration && onShowInSource ? [{ label: 'Show in Code', run: () => onShowInSource(declaration) }] : []
     : nativeCreation.menu(target)
    const key = target.nodeKey
-   const settings: MenuItem[] = key && view && boxesOf(view).some(box => boxKey(box) === key)
-    ? [{ label: 'Layout properties', run: () => { chooseSettingsTarget(key); openSettings() } }] : []
+   const edgeKey = target.edgeKey
+   const layoutKey = edgeKey && view?.edges.some(edge => edge.element === edgeKey) ? relationshipLayoutTarget(edgeKey)
+    : key && view && boxesOf(view).some(box => boxKey(box) === key) ? key : undefined
+   const settings: MenuItem[] = layoutKey
+    ? [{ label: 'Layout properties', run: () => { chooseSettingsTarget(layoutKey); openSettings() } }] : []
    return [...(canAuthor ? contentCommands(key, target.edgeKey) : []), ...settings, ...native]
   },
  } : undefined
@@ -578,6 +584,10 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   {currentScene?.edges.some(edge => edge.unrouted) && <p className="shared-render-status" role="status">
     No clear route was found for some connectors. Try moving the boxes apart.
   </p>}
+  {!!currentScene?.diagnostics?.length && <details className="shared-render-status" aria-label="Presentation diagnostics">
+   <summary>Presentation diagnostics ({currentScene.diagnostics.length})</summary>
+   <ul>{currentScene.diagnostics.map(message => <li key={message}>{message}</li>)}</ul>
+  </details>}
   {error && <p role="alert" className="shared-error">{error}</p>}
   <div className="shared-workbench">
    {view && currentScene && previewView && <DiagramCanvas onElementsInView={onElementsInView} nodesDraggable={!readOnly} nodesConnectable={canAuthor} onConnectorRouteChange={readOnly ? undefined : rerouteConnector} onConnectorLabelChange={readOnly ? undefined : moveConnectorLabel} includeRoutes elementDrop={canAuthor ? { file: file.name, place: placeElement } : undefined} split={split} key={selected} frameTitle={previewView.title} fitRevision={fitRevision} nodes={graph.nodes} edges={graph.edges} onNodesChange={graph.onNodesChange} onEdgesChange={graph.onEdgesChange}

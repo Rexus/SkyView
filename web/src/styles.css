@@ -2598,6 +2598,9 @@ button.diag-item:hover, button.diag-item:focus-visible { background: var(--bg-ho
 .shared-settings p, .shared-view-note { font-size: 12px; line-height: 1.5; }
 .shared-layout-lock { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .shared-dimensions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.shared-settings .shared-compartments, .shared-settings .shared-presentation-editor { margin: 14px 0; }
+.shared-compartments legend, .shared-presentation-editor legend { padding: 0; font-weight: 600; }
+.shared-settings .shared-presentation-label { padding: 0 8px 8px; margin: 8px 0; border: 1px solid var(--border); }
 .shared-error { padding: 10px; border: 1px solid var(--danger); color: var(--danger); }
 .shared-create { display: flex; gap: 12px; align-items: center; padding: 12px 0; }
 @media(max-width: 1000px) { .shared-workbench { flex-direction: column; } .shared-settings { width: auto; align-self: stretch; position: static; } }

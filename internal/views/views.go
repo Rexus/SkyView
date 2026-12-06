@@ -23,6 +23,7 @@ type View struct {
 	Projection   string           `json:"projection,omitempty"`
 	Boundaries   []Boundary       `json:"boundaries,omitempty"`
 	Layout       *Arrangement     `json:"layout,omitempty"`
+	Compartments Compartments     `json:"compartments,omitempty"`
 	Styles       map[string]Style `json:"-"`
 	Palette      Palette          `json:"-"`
 	ID           string           `json:"id"`
@@ -37,17 +38,18 @@ type View struct {
 	OmittedEdges []Edge           `json:"omittedEdges,omitempty"`
 }
 type Node struct {
-	Detail  bool         `json:"detail,omitempty"`
-	Parent  string       `json:"parent,omitempty"`
-	Style   string       `json:"style,omitempty"`
-	Shape   string       `json:"shape,omitempty"`
-	Labels  []Label      `json:"labels,omitempty"`
-	Layout  *Arrangement `json:"layout,omitempty"`
-	Element string       `json:"element"`
-	X       float64      `json:"x"`
-	Y       float64      `json:"y"`
-	Width   float64      `json:"width"`
-	Height  float64      `json:"height"`
+	Detail       *bool        `json:"detail,omitempty"`
+	Parent       string       `json:"parent,omitempty"`
+	Style        string       `json:"style,omitempty"`
+	Shape        string       `json:"shape,omitempty"`
+	Labels       []Label      `json:"labels,omitempty"`
+	Layout       *Arrangement `json:"layout,omitempty"`
+	Compartments Compartments `json:"compartments,omitempty"`
+	Element      string       `json:"element"`
+	X            float64      `json:"x"`
+	Y            float64      `json:"y"`
+	Width        float64      `json:"width"`
+	Height       float64      `json:"height"`
 }
 type Edge struct {
 	Caption    string       `json:"caption,omitempty"`
@@ -95,6 +97,9 @@ func Parse(data []byte) (*Config, error) {
 		if v.Title == "" || v.Subject == "" || !v.validCanvas() {
 			return nil, fmt.Errorf("view %s needs title, subject and valid canvas geometry", v.ID)
 		}
+		if err := v.validateCompartmentSettings(); err != nil {
+			return nil, err
+		}
 		if v.Owner != "." && (path.Clean(v.Owner) != v.Owner || strings.HasPrefix(v.Owner, "/") || strings.Contains(v.Owner, "\\") || v.Owner == ".." || strings.HasPrefix(v.Owner, "../")) {
 			return nil, fmt.Errorf("invalid view owner %q", v.Owner)
 		}
@@ -138,6 +143,23 @@ func (c *Config) Find(id string) (View, error) {
 func (v View) Validate(m *sysml.Model) error {
 	if !v.validCanvas() {
 		return fmt.Errorf("invalid canvas geometry")
+	}
+	if err := v.validateCompartmentSettings(); err != nil {
+		return err
+	}
+	for _, node := range v.Nodes {
+		if err := validateNodePresentation(node); err != nil {
+			return err
+		}
+	}
+	for _, edge := range v.Edges {
+		if err := validateEdgeCaption(edge); err != nil {
+			return err
+		}
+		if caption := strings.TrimSpace(edge.Caption); caption != "" &&
+			(v.Height < 14 || fitPresentationText(caption, v.Width-4) == "") {
+			return fmt.Errorf("edges[%q].caption: enlarge the view to fit its caption", edge.Element)
+		}
 	}
 	if err := v.validateOmittedEdges(); err != nil {
 		return err
@@ -239,8 +261,11 @@ func (v View) validateOmittedEdges() error {
 	}
 	for _, edge := range v.OmittedEdges {
 		if edge.Element == "" || edge.From == "" || edge.To == "" || shown[edge.Element] ||
-			len(edge.Points) > 40 || !finite(edge.Label[0]) || !finite(edge.Label[1]) || len(edge.Caption) > 200 {
+			len(edge.Points) > 40 || !finite(edge.Label[0]) || !finite(edge.Label[1]) {
 			return fmt.Errorf("invalid omitted relationship %q", edge.Element)
+		}
+		if err := validateEdgeCaption(edge); err != nil {
+			return err
 		}
 		shown[edge.Element] = true
 		for _, point := range edge.Points {

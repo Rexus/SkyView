@@ -3,13 +3,18 @@ import type { LayoutChoice } from './flowLayout.ts'
 export type Point = [number, number]
 export type Arrangement = LayoutChoice & { columns?: number; locked?: boolean; positionLocked?: boolean; gap?: number; padding?: number }
 export type ViewStyle = { fill?: string; stroke?: string; color?: string; dash?: string }
+export type Compartment = 'documentation' | 'attributes' | 'ports'
+export type CompartmentVisibility = 'auto' | 'show' | 'hide'
+export type ViewCompartments = Partial<Record<Compartment, CompartmentVisibility>> & Record<string, unknown>
+export type PresentationLabel = { text: string; x: number; y: number; size?: number }
 export type Box = { x: number; y: number; width: number; height: number; parent?: string; style?: string; layout?: Arrangement }
-export type ViewNode = Box & { element: string; detail?: boolean; shape?: 'rectangle' | 'cylinder' | 'hexagon'; labels?: { text: string; x: number; y: number; size?: number }[] }
+export type ViewNode = Box & { element: string; detail?: boolean; compartments?: ViewCompartments; shape?: 'rectangle' | 'cylinder' | 'hexagon'; labels?: PresentationLabel[] }
 export type Boundary = Box & { id: string; label: string; kind?: string }
 export type ViewEdge = { element: string; from: string; to: string; points: Point[]; label: Point; labelMoved?: boolean; routeMoved?: boolean; caption?: string }
-export type SharedView = { id: string; title: string; owner: string; subject: string; origin?: Point; width: number; height: number; presentation?: boolean; projection?: 'action-flow'; layout?: Arrangement; nodes: ViewNode[]; boundaries?: Boundary[]; edges: ViewEdge[]; omittedEdges?: ViewEdge[] }
+export type SharedView = { id: string; title: string; owner: string; subject: string; origin?: Point; width: number; height: number; presentation?: boolean; projection?: 'action-flow'; layout?: Arrangement; compartments?: ViewCompartments; nodes: ViewNode[]; boundaries?: Boundary[]; edges: ViewEdge[]; omittedEdges?: ViewEdge[] }
 export type ViewConfig = { version: number; styles?: Record<string, ViewStyle>; views: SharedView[] }
 export const boxKey = (box: ViewNode | Boundary) => 'element' in box ? box.element : box.id
+export const relationshipLayoutTarget = (element: string) => `[relationship] ${element}`
 export const boxesOf = (view: SharedView) => [...view.nodes, ...(view.boundaries ?? [])]
 export const interiorLocked = (layout?: Arrangement) => Boolean(layout?.locked || layout?.positionLocked)
 export function canvasBounds(view: SharedView, inset = 0) {

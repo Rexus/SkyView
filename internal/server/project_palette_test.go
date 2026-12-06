@@ -43,8 +43,9 @@ func TestProjectColoursReachAutomaticSavedAndOfflineRenderers(t *testing.T) {
 	if !bytes.Contains(automatic, []byte(chosen)) {
 		t.Fatal("automatic model ignored project palette")
 	}
+	detail := true
 	config := views.Config{Version: 2, Views: []views.View{{ID: "design", Title: "Design", Owner: ".", Subject: "A", Presentation: true, Width: 400, Height: 250,
-		Nodes: []views.Node{{Element: "A", Detail: true, X: 40, Y: 60, Width: 200, Height: 110}}}}}
+		Nodes: []views.Node{{Element: "A", Detail: &detail, X: 40, Y: 60, Width: 200, Height: 110}}}}}
 	raw, err := json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)

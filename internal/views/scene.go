@@ -4,19 +4,21 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
-	"github.com/Rexus/SkyView/internal/sysml"
 	"io"
 	"time"
+
+	"github.com/Rexus/SkyView/internal/sysml"
 )
 
 // Scene is the interactive decomposition of the canonical drawing. Geometry is
 // view-owned; ElementID and port identities come from the single native projector.
 type Scene struct {
-	SVG       string            `json:"svg"`
-	Resources string            `json:"resources"`
-	Nodes     []SceneNode       `json:"nodes"`
-	Edges     []SceneEdge       `json:"edges"`
-	Omitted   map[string]string `json:"omitted,omitempty"`
+	SVG         string            `json:"svg"`
+	Resources   string            `json:"resources"`
+	Nodes       []SceneNode       `json:"nodes"`
+	Edges       []SceneEdge       `json:"edges"`
+	Omitted     map[string]string `json:"omitted,omitempty"`
+	Diagnostics []string          `json:"diagnostics,omitempty"`
 }
 type ScenePort struct {
 	ID   string  `json:"id"`
@@ -45,6 +47,8 @@ type SceneEdge struct {
 	ElementID     string         `json:"elementId"`
 	From          string         `json:"from"`
 	To            string         `json:"to"`
+	SourcePort    bool           `json:"sourcePort,omitempty"`
+	TargetPort    bool           `json:"targetPort,omitempty"`
 	Points        [][2]float64   `json:"points"`
 	EditPoints    [][2]float64   `json:"editPoints,omitempty"`
 	Unrouted      bool           `json:"unrouted,omitempty"`
@@ -80,7 +84,7 @@ func buildModelScene(source string, v View, m *sysml.Model, routing *time.Durati
 	if err != nil {
 		return nil, err
 	}
-	scene := &Scene{SVG: string(drawing), Resources: resources, Nodes: []SceneNode{}, Edges: edges}
+	scene := &Scene{SVG: string(drawing), Resources: resources, Nodes: []SceneNode{}, Edges: edges, Diagnostics: v.PresentationDiagnostics()}
 	for _, b := range v.Boundaries {
 		scene.Nodes = append(scene.Nodes, SceneNode{Key: b.ID, Parent: b.Parent, Annotation: true, X: b.X, Y: b.Y, Width: b.Width, Height: b.Height, SVG: standaloneGlyph(resources, groups["boundary:"+b.ID], b.X, b.Y, b.Width, b.Height), Ports: []ScenePort{}})
 	}

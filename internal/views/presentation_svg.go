@@ -6,12 +6,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"github.com/Rexus/SkyView/internal/sysml"
 	"html"
 	"math"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/Rexus/SkyView/internal/sysml"
 )
 
 //go:embed relationship.css
@@ -34,8 +35,16 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 	}{v, v.Styles, v.Palette.Colours})
 	var b bytes.Buffer
 	x, y := v.origin()
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" data-theme="light" viewBox="%g %g %g %g" role="img" aria-labelledby="title" data-view-id="%s">`+"\n", x, y, v.Width, v.Height, html.EscapeString(v.ID))
-	fmt.Fprintf(&b, "<title id=\"title\">%s</title>\n<metadata>renderer=skyview-svg-12; source-sha256=%x; view-sha256=%x</metadata>\n", html.EscapeString(v.Title), sha256.Sum256([]byte(source)), sha256.Sum256(config))
+	diagnostics := v.PresentationDiagnostics()
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" data-theme="light" viewBox="%g %g %g %g" role="img" aria-labelledby="title" data-view-id="%s"`, x, y, v.Width, v.Height, html.EscapeString(v.ID))
+	if len(diagnostics) > 0 {
+		b.WriteString(` aria-describedby="presentation-diagnostics"`)
+	}
+	fmt.Fprintf(&b, ">\n<title id=\"title\">%s</title>\n", html.EscapeString(v.Title))
+	if len(diagnostics) > 0 {
+		fmt.Fprintf(&b, "<desc id=\"presentation-diagnostics\">%s</desc>\n", html.EscapeString(strings.Join(diagnostics, "\n")))
+	}
+	fmt.Fprintf(&b, "<metadata>renderer=skyview-svg-12; source-sha256=%x; view-sha256=%x</metadata>\n", sha256.Sum256([]byte(source)), sha256.Sum256(config))
 	b.WriteString("<style>" + RelationshipCSS() + "</style>\n")
 	fmt.Fprintf(&b, "<rect x=\"%g\" y=\"%g\" width=\"%g\" height=\"%g\" fill=\"var(--canvas-surface, #fcfcf9)\"/>\n", x, y, v.Width, v.Height)
 	b.WriteString(`<defs class="diagram-relationship">
@@ -66,7 +75,9 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			glyph := savedNativeNode(m, e, v, n)
 			glyph.X, glyph.Y = n.X, n.Y
 			glyphs[n.Element] = glyph
-			fmt.Fprintf(&b, "<g transform=\"translate(%g %g)\">%s</g></g>\n", n.X, n.Y, glyph.SVG)
+			fmt.Fprintf(&b, "<g transform=\"translate(%g %g)\">%s", n.X, n.Y, glyph.SVG)
+			drawPresentationLabels(&b, n)
+			b.WriteString("</g></g>\n")
 			drawChildren(n.Element)
 		}
 	}
@@ -79,6 +90,8 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		e, _ := m.Select(edge.Element)
 		points := slices.Clone(edge.Points)
 		var fromVisible, toVisible bool
+		source, target := m.Element(e.SourceID), m.Element(e.TargetID)
+		sourceIsPort, targetIsPort := source != nil && source.Kind == "port", target != nil && target.Kind == "port"
 		label := e.Name
 		if e.Kind == "connection" && e.Spans.Name.Start == e.Spans.Name.End {
 			label = e.ShortName
@@ -104,10 +117,10 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			points, toVisible = attachPort(points, glyphs[edge.To], e.TargetID, x, x+v.Width, clear)
 			slices.Reverse(points)
 			var suppressedPorts []string
-			if port := m.Element(e.SourceID); !fromVisible && port != nil && port.Kind == "port" {
+			if !fromVisible && sourceIsPort {
 				suppressedPorts = append(suppressedPorts, e.Source)
 			}
-			if port := m.Element(e.TargetID); !toVisible && port != nil && port.Kind == "port" {
+			if !toVisible && targetIsPort {
 				suppressedPorts = append(suppressedPorts, e.Target)
 			}
 			if label != "" {
@@ -122,7 +135,10 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		if fromVisible && toVisible && !edge.RouteMoved {
 			collectPortBranches(portGroups, len(edges), edge, points, e.SourceID, e.TargetID, glyphs)
 		}
-		edges = append(edges, SceneEdge{Key: edge.Element, ElementID: e.ID, From: edge.From, To: edge.To, Points: points, Label: label})
+		edges = append(edges, SceneEdge{
+			Key: edge.Element, ElementID: e.ID, From: edge.From, To: edge.To, Points: points, Label: label,
+			SourcePort: sourceIsPort || fromVisible, TargetPort: targetIsPort || toVisible,
+		})
 	}
 	fanSavedPorts(edges, v, parents, portGroups)
 	type routeState struct {
@@ -201,9 +217,14 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 	for i, edge := range v.Edges {
 		scene := &edges[i]
 		e := m.Element(scene.ElementID)
+		caption := strings.TrimSpace(edge.Caption)
+		title := e.QName
+		if caption != "" {
+			title += " · " + caption
+		}
 		if scene.Unrouted {
 			fmt.Fprintf(&b, "<g data-relation=\"%s\" data-kind=\"%s\" data-unrouted=\"true\"><title>%s: no clear connector route</title></g>\n",
-				html.EscapeString(edge.Element), e.Kind, html.EscapeString(e.QName))
+				html.EscapeString(edge.Element), e.Kind, html.EscapeString(title))
 			continue
 		}
 		label, points := scene.Label, scene.Points
@@ -213,10 +234,24 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			scene.LabelPosition[0] += after[0] - before[0]
 			scene.LabelPosition[1] += after[1] - before[1]
 		}
-		if (edge.LabelMoved || scene.EditPoints != nil) && label != "" {
+		if caption != "" {
+			if label != "" {
+				label += " · "
+			}
+			visible := fitPresentationText(caption, v.Width-4-presentationTextWidth(label))
+			if visible == "" {
+				return nil, nil, fmt.Errorf("edges[%q].caption: widen the view to fit the caption beside the native relationship label", edge.Element)
+			}
+			label += visible
+			scene.Label = label
+			halfWidth := (presentationTextWidth(label) + 4) / 2
+			scene.LabelPosition[0] = max(x+halfWidth, min(x+v.Width-halfWidth, scene.LabelPosition[0]))
+			scene.LabelPosition[1] = max(y+11, min(y+v.Height-3, scene.LabelPosition[1]))
+		}
+		if (edge.LabelMoved || scene.EditPoints != nil || caption != "" && scene.LabelPosition != edge.Label) && label != "" {
 			scene.LabelLeader = connectorLabelLeader(points, scene.LabelPosition, label)
 		}
-		fmt.Fprintf(&b, "<g class=\"diagram-relationship\" style=\"--flow-end:url(#flow);--dependency-end:url(#dependency)\" data-relation=\"%s\" data-kind=\"%s\" data-from=\"%s\" data-to=\"%s\"><title>%s</title><polyline class=\"relationship-line\" points=\"", html.EscapeString(edge.Element), e.Kind, html.EscapeString(edge.From), html.EscapeString(edge.To), html.EscapeString(e.QName))
+		fmt.Fprintf(&b, "<g class=\"diagram-relationship\" style=\"--flow-end:url(#flow);--dependency-end:url(#dependency)\" data-relation=\"%s\" data-kind=\"%s\" data-from=\"%s\" data-to=\"%s\"><title>%s</title><polyline class=\"relationship-line\" points=\"", html.EscapeString(edge.Element), e.Kind, html.EscapeString(edge.From), html.EscapeString(edge.To), html.EscapeString(title))
 		for _, p := range points {
 			fmt.Fprintf(&b, "%g,%g ", p[0], p[1])
 		}
@@ -247,21 +282,7 @@ func inLockedInterior(parents map[string]string, locked map[string]bool, from, t
 }
 
 func connectorLabelLeader(points [][2]float64, position [2]float64, label string) *[2][2]float64 {
-	width := 12.0
-	for _, r := range label {
-		switch {
-		case strings.ContainsRune(" .,:;!'ilI1", r):
-			width += 4
-		case strings.ContainsRune("MW@%&mw", r):
-			width += 11
-		case r >= 'A' && r <= 'Z' || r >= '0' && r <= '9':
-			width += 9
-		case r >= '!' && r <= '~':
-			width += 7
-		default:
-			width += 14
-		}
-	}
+	width := 12 + presentationTextWidth(label)
 	center := [2]float64{position[0], position[1] - 3.5}
 	best := math.Inf(1)
 	var dx, dy float64

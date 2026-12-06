@@ -137,6 +137,19 @@ Choose **Whole view** in **Layout properties** to set **Canvas width** and **Can
 or use **Fit canvas to contents**. These controls set the saved SVG bounds. **Fit diagram to
 window** adjusts the screen zoom. Choose a boundary to set its presentation kind.
 
+In **Layout properties → Compartments**, choose **Automatic**, **Show**, or **Hide** for
+documentation, attributes, and ports. **Whole view** sets the defaults. Select a model element
+to override a default or choose **Inherit view setting** to restore it. Automatic uses the
+space available on the card. If an explicit choice needs more room, enlarge the card or
+adjust the selection before saving. A hidden port keeps its connection and is named on
+the connector at the card boundary.
+
+Use **Presentation labels** to annotate a card at a position measured from its top-left
+corner. Select a connector and open **Layout properties** to add a **Presentation caption**.
+The native names and relationship markers remain visible. Imported cylinder and hexagon
+outlines show a diagnostic and use the native card outline. Choose **Use native outline**
+to clear an imported shape.
+
 Select a connector to adjust permitted route segments or drag its label. **Save views** keeps
 layout edits, and yellow dots mark unsaved changes. Save Code edits through the Code toolbar.
 

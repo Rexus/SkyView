@@ -192,6 +192,31 @@ The browser binds those drawings to the common canvas's native element IDs, hand
 It does not reconstruct a model from an SVG or redraw the same symbols using independent templates.
 The same canonical drawing produces the full SVG for browser download and the CLI.
 
+**Compartments** in **Layout properties** controls documentation, attributes and ports in a
+saved view. **Whole view** sets defaults. A model element may inherit each choice or use
+**Automatic**, **Show** or **Hide**. Automatic keeps the size-driven display of legacy views.
+Show keeps the compartment visible when its native content exists. If it cannot fit, the
+preview explains what needs more room. Increase the card height, widen the card to reduce
+wrapping, or make space before any contained cards. Saving waits for valid geometry.
+Long entries use the native card's wrapping and ellipsis.
+Unlock elements that inherit a default before changing that default.
+
+Hidden information remains available in Code and Properties. When a connected port is hidden,
+the connector approaches the card boundary and identifies the native port by name. Its
+semantic endpoint, direction, relationship and type stay in the model. The same choices apply
+to browser diagrams, saved SVGs, and offline renders.
+
+**Presentation labels** are supplementary text inside a model card. Their positions use the
+card's top-left corner. The renderer keeps each label within the card and retains the native
+name and identifiers. Select a connector to edit its **Presentation caption** in
+**Layout properties**. The caption appears with the native relationship name and any hidden-port
+endpoint names. It leaves the relationship's direction, line style and marker intact.
+
+The native outline is used when the shape is omitted or set to `rectangle`. Imported
+`cylinder` and `hexagon` values produce a field-specific presentation diagnostic. The browser
+shows it under **Presentation diagnostics**, and the exported SVG records it in the description.
+The imported value remains in the view file until **Use native outline** clears it.
+
 **Download SVG** exports the current validated layout draft, including unsaved colour/position changes.
 It stays disabled while the draft is pending or invalid; it never silently downloads older saved geometry.
 The offline CLI reads saved view configuration, so save/export that same configuration before comparing
@@ -217,11 +242,13 @@ Version 1 supports flat selections. Version 2 adds nested placement and arrangem
 | `layout` | Local `pattern`, `direction`, `columns`, `gap`, `padding`, `locked`, and `positionLocked`. Flow with an omitted direction is compact. Explicit flow directions are `TB`, `BT`, `LR`, and `RL`. |
 | `styles` | File-level named palettes with six-digit hex `fill`, `stroke`, `color` and optional numeric `dash` |
 | `nodes[].style`, `boundaries[].style` | Reference to one named palette |
-| `nodes[].detail` | Native compartment card, drawn by the same definition as an automatic diagram node |
-| `nodes[].shape` | `rectangle`, `cylinder` or `hexagon` presentation symbol |
-| `nodes[].labels` | Optional presentation captions with box-relative `x`, `y`, `size`, `text`; native identity stays in the tooltip |
+| `compartments`, `nodes[].compartments` | Optional `documentation`, `attributes`, and `ports` visibility with `auto`, `show`, and `hide`. An omitted node choice inherits the view. An omitted view choice is automatic. |
+| `nodes[].detail` | Preserved legacy Boolean. Existing files use automatic, size-driven presentation for compartments without an explicit setting. |
+| `nodes[].shape` | Native outline for omitted or `rectangle`. Imported `cylinder` and `hexagon` values are preserved and reported as unsupported. |
+| `nodes[].labels` | Supplementary text with box-relative `x`, `y`, `text`, and optional font `size` (defaults to 12) |
 | `edges[].from`, `to`, `points`, `label` | Verified native endpoints, orthogonal route, location of the native relationship label |
 | `edges[].labelMoved` | Keeps an explicitly moved label at its offset from the route midpoint and draws its leader in the canvas and SVG |
+| `edges[].caption` | Supplementary text displayed alongside the native relationship label |
 
 The view-content picker writes file-qualified identities when selecting across a project.
 For example, `file:model%2FSubsystem.sysml#Subsystem::box` identifies the declaration in
@@ -267,7 +294,7 @@ identity preservation), SP-02 (portable rendering) and SP-03 (container-relative
 | Canonical glyph/export and native-compartment parity | `TestInteractiveSceneAndExportShareDrawing`, `TestDetailedNativeNodeIsSharedWithSavedView` |
 | Shared canvas geometry and semantic connection path | `web/tests/diagramScene.test.mjs` |
 | Source, identity and meaning | `TestPresentationRejectsFalseMeaningAndInvalidGeometry`, `TestNativeFlowAndRedefinedMemberProjection`, `TestSharedPreviewPublicationAndConflicts` |
-| Saved rendering and settings | `TestPresentationPreservesNativeContentAndPortableSettings`, `TestSavedViewGeometryRoundTrip`, browser layout journey |
+| Saved rendering and settings | `TestSavedViewGeometryRoundTrip`, `TestSavedCompartmentsRoundTrip`, `TestSavedPresentationMetadataRoundTrip`, browser saved-view journeys |
 | Recursive layout and locks | `web/tests/sharedLayout.test.mjs` |
 | Shared palette, isolation and export parity | `TestProjectColoursReachAutomaticSavedAndOfflineRenderers`, `TestProjectPaletteIsolatedFromSiblingProjects` |
 | Settings, delayed previews, save/reopen and conflicts | `web/tests/sharedPresentation.test.mjs` |

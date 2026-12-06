@@ -21,7 +21,10 @@ package SharedPresentation {
             Resize a model card by dragging its handles or entering dimensions. Use numeric
             canvas coordinates for cards and groups, and edit SVG canvas bounds and boundary
             classifications without altering semantic ownership. Geometry edits share the
-            saved-view validation and undo history. Add annotation boundaries; drag groups,
+            saved-view validation and undo history. Set compartment visibility for a saved view
+            with optional element overrides. Hidden compartments retain their native members and
+            connector endpoints. Supplementary labels and captions preserve native identifiers,
+            shapes and relationship notation. Add annotation boundaries; drag groups,
             choose per-container Flow, Horizontal, Vertical or Grid; pin boxes relative to their
             containing layout, lock interiors; preview and save. Auto layout arranges unlocked
             interiors around pinned siblings before arranging enclosing groups. Independent
@@ -38,7 +41,8 @@ package SharedPresentation {
             and contextual endpoints. Model references are resolved and checked.
             Annotation frames do not create parts.
             Automatic and saved layouts use the same canvas and project language colours.
-            Saved layouts define selected elements, placement and grouping. Colours belong to the project. */
+            Saved layouts define selected elements, placement, grouping and compartment visibility.
+            Colours belong to the project. */
     }
     part editor : ViewEditor;
     part store : ViewStore;
