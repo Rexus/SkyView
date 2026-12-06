@@ -532,6 +532,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   onPosition={changePosition} onCanvasSize={size => editGeometry(active => resizeCanvas(active, size, currentScene))}
   onFitCanvas={() => editGeometry(active => fitCanvas(active, currentScene))} canvasReady={!saving}
   onClose={settingsHost ? undefined : () => setInlineSettings(false)} onTarget={chooseSettingsTarget} />
+ const updatingPreview = view && !layoutReady && !error
  return <section className="shared-views">
   <DiagramToolbar navigation={navigation?.(editorConfig?.views)} historyControls={historyControls} propertiesControl={propertiesControl}
    contentControl={view && canAuthor && <ActionMenu label="View content" iconOnly trigger={<Boxes size={16} />}>
@@ -580,7 +581,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
    <button className="btn btn-primary" disabled={!scopes.length || saving} onClick={createView}>Create view</button>
   </div>}
 
-  {view && !layoutReady && !error && <p className="shared-render-status" role="status">Updating preview…</p>}
+  {updatingPreview && !currentScene && <p className="shared-render-status" role="status">Updating preview…</p>}
   {currentScene?.edges.some(edge => edge.unrouted) && <p className="shared-render-status" role="status">
     No clear route was found for some connectors. Try moving the boxes apart.
   </p>}
@@ -590,6 +591,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   </details>}
   {error && <p role="alert" className="shared-error">{error}</p>}
   <div className="shared-workbench">
+   {updatingPreview && currentScene && <p className="shared-render-status shared-preview-progress" role="status">Updating preview…</p>}
    {view && currentScene && previewView && <DiagramCanvas onElementsInView={onElementsInView} nodesDraggable={!readOnly} nodesConnectable={canAuthor} onConnectorRouteChange={readOnly ? undefined : rerouteConnector} onConnectorLabelChange={readOnly ? undefined : moveConnectorLabel} includeRoutes elementDrop={canAuthor ? { file: file.name, place: placeElement } : undefined} split={split} key={selected} frameTitle={previewView.title} fitRevision={fitRevision} nodes={graph.nodes} edges={graph.edges} onNodesChange={graph.onNodesChange} onEdgesChange={graph.onEdgesChange}
     creation={creation} nativeElement={id => byId(file.model, id)}
     frameBounds={canvasBounds(previewView)}

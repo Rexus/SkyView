@@ -31,11 +31,29 @@ export async function verifyGraphicalLayout(page, model, base) {
  await enterNumber('Canvas width', 1800)
  await enterNumber('Canvas height', 1120)
  await waitForFrame(1800, 1120)
+ const updatingPreview = page.getByText('Updating preview…', { exact: true })
+ await updatingPreview.waitFor({ state: 'hidden' })
 
  const viewport = diagram.locator('.react-flow__viewport')
  const transform = await viewport.evaluate(node => node.style.transform)
- await layout.getByRole('button', { name: 'Fit canvas to contents', exact: true }).click()
- await waitForFrame(1128, 383)
+ const canvas = await diagram.boundingBox()
+ assert.ok(canvas, 'the diagram viewport is visible before updating the canvas bounds')
+ const preview = url => url.href.startsWith(`${model}/views/preview?`)
+ let resumePreview
+ const pending = new Promise(resolve => { resumePreview = resolve })
+ const pausePreview = async route => {
+  await pending
+  await route.continue()
+ }
+ await page.route(preview, pausePreview, { times: 1 })
+ try {
+  await layout.getByRole('button', { name: 'Fit canvas to contents', exact: true }).click()
+  await updatingPreview.waitFor()
+  assert.deepEqual(await diagram.boundingBox(), canvas, 'updating the preview leaves the viewport bounds unchanged')
+ } finally {
+  resumePreview()
+  await waitForFrame(1128, 383)
+ }
  assert.equal(await viewport.evaluate(node => node.style.transform), transform)
  assert.equal(await frame.evaluate(node => node.style.left), '34px')
  await page.getByRole('button', { name: 'Undo', exact: true }).click()
