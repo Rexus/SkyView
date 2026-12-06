@@ -11,6 +11,7 @@ import { verifyArchitectureJourney } from './architecture-check.mjs'
 import { verifyHelpJourney } from './help-check.mjs'
 import { verifyFirstModelDiagram } from './model-diagram-check.mjs'
 import { verifyActionFlowJourney } from './action-flow-check.mjs'
+import { verifyLayoutResize } from './layout-resize-check.mjs'
 import { verifySavedViewPlacement } from './saved-view-placement-check.mjs'
 import { verifyCapturedSource, verifyReloadedSource } from './source-highlight-check.mjs'
 
@@ -116,6 +117,10 @@ try {
     placement.on('pageerror', error => errors.push(error.message))
     await verifySavedViewPlacement(placement, base)
     assert.deepEqual(errors, [], 'expected no browser errors during multi-file saved-view checks')
+    const resize = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+    resize.on('pageerror', error => errors.push(error.message))
+    await verifyLayoutResize(resize, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during saved-view resizing')
     await mkdir(output, { recursive: true })
     await writeFile(join(output, 'skyview-workbench.jpg'), screenshot)
     await writeFile(join(output, 'provenance.json'), JSON.stringify({

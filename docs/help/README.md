@@ -127,10 +127,18 @@ Use the arrow by **Auto layout** to choose Automatic, a connection direction suc
 **Left to right**, a single row or column, or a grid. Auto layout arranges movable boxes in
 the current scope or saved view. A locked box keeps its placement.
 
-In a saved view, select a connector to adjust permitted route segments or drag its label.
-Layout settings can apply to the whole view or a selected container. Save a layout through
-the diagram toolbar and save Code edits through the Code toolbar. Yellow dots mark
-unsaved edits. A layout save changes view placement without changing SysML declarations.
+In an editable saved view, select one model element and drag its right, bottom, or corner
+handle to resize it. Press **Esc** during a drag to cancel. Right-click a box and choose
+**Layout properties** to enter **X**, **Y**, **Width**, or **Height**. X and Y use the same
+canvas coordinates as the saved layout. Unlock the box or its containing group when a lock
+prevents the edit. Read-only views allow inspection and export.
+
+Choose **Whole view** in **Layout properties** to set **Canvas width** and **Canvas height**
+or use **Fit canvas to contents**. These controls set the saved SVG bounds. **Fit diagram to
+window** adjusts the screen zoom. Choose a boundary to set its presentation kind.
+
+Select a connector to adjust permitted route segments or drag its label. **Save views** keeps
+layout edits, and yellow dots mark unsaved changes. Save Code edits through the Code toolbar.
 
 Use **View content → Add existing element** to find elements across project files. Select a
 typed usage and choose **Browse members** to select a member in that usage's context.

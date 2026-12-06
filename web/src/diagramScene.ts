@@ -1,5 +1,5 @@
 export interface ScenePort { id: string; name: string; type: string; y: number }
-export interface SceneNode { key: string; label?: string; elementId?: string; declarationId?: string; annotation?: boolean; parent?: string; x: number; y: number; width: number; height: number; svg: string; ports: ScenePort[] }
+export interface SceneNode { key: string; label?: string; elementId?: string; declarationId?: string; annotation?: boolean; parent?: string; x: number; y: number; width: number; height: number; minWidth?: number; minHeight?: number; svg: string; ports: ScenePort[] }
 export interface SceneEdge { key: string; elementId: string; from: string; to: string; points: [number, number][]; editPoints?: [number, number][]; unrouted?: boolean; label: string; labelPosition?: [number, number]; svg: string; labelLeader?: [[number, number], [number, number]] }
 export interface DiagramScene { svg: string; resources: string; nodes: SceneNode[]; edges: SceneEdge[]; omitted?: Record<string, string> }
 export const sceneNodeId = (node: SceneNode) => node.elementId || `annotation:${node.key}`

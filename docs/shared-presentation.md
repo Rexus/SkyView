@@ -24,6 +24,15 @@ does not run auto layout; other SkyView instances display its saved geometry.
    outer arrangement, title and owner folder. Choose **Automatic (compact)**, a flow direction
    (**Top to bottom**, **Bottom to top**, **Left to right**, or **Right to left**), **Single row**,
    **Single column**, or **Grid**. Grid also offers a column count.
+   Enter **X** and **Y** in absolute canvas units, or use **Width** and **Height** to resize a box.
+   Select one model element and drag its right, bottom, or corner handle for the same size edit.
+   **Esc** cancels a drag. Valid sizes leave room for children and the native glyph. Compact
+   imported cards can keep their existing size.
+   For a boundary, choose **Group**, **Tier**, **Zone**, or **Network**. Imported classifications
+   stay as recorded until explicitly changed. These labels describe presentation only.
+   Under **Whole view**, set **Canvas width** and **Canvas height** or choose **Fit canvas to
+   contents** to set the SVG bounds around all boxes, routes, and labels. A size that would clip
+   content is rejected. **Fit diagram to window** adjusts viewport zoom.
 4. Click the top-right padlock on any box to pin or unpin it. The padlock is open when unlocked
    and closed and red when locked. A pinned box's position and size stay fixed relative
    to its containing group or the canvas. Pinned groups also preserve their contents. To preserve
@@ -258,7 +267,7 @@ identity preservation), SP-02 (portable rendering) and SP-03 (container-relative
 | Canonical glyph/export and native-compartment parity | `TestInteractiveSceneAndExportShareDrawing`, `TestDetailedNativeNodeIsSharedWithSavedView` |
 | Shared canvas geometry and semantic connection path | `web/tests/diagramScene.test.mjs` |
 | Source, identity and meaning | `TestPresentationRejectsFalseMeaningAndInvalidGeometry`, `TestNativeFlowAndRedefinedMemberProjection`, `TestSharedPreviewPublicationAndConflicts` |
-| Saved rendering and settings | `TestPresentationPreservesNativeContentAndPortableSettings`, server preview/publication tests, project exchange tests |
+| Saved rendering and settings | `TestPresentationPreservesNativeContentAndPortableSettings`, `TestSavedViewGeometryRoundTrip`, browser layout journey |
 | Recursive layout and locks | `web/tests/sharedLayout.test.mjs` |
 | Shared palette, isolation and export parity | `TestProjectColoursReachAutomaticSavedAndOfflineRenderers`, `TestProjectPaletteIsolatedFromSiblingProjects` |
 | Settings, delayed previews, save/reopen and conflicts | `web/tests/sharedPresentation.test.mjs` |

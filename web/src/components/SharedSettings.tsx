@@ -2,7 +2,10 @@ import { boxesOf, boxKey, descendants, interiorLocked, lockedAncestor } from '..
 import type { DiagramScene } from '../diagramScene'
 import type { SysmlElement, SysmlModel } from '../types'
 import type { Arrangement, SharedView } from '../sharedViews'
+import { resizeLimits } from '../sharedLayout'
 import ArrangementSelect from './ArrangementSelect'
+import { ContextHelp } from './HelpCenter'
+import LayoutNumberField from './LayoutNumberField'
 
 interface Props {
  view: SharedView
@@ -13,14 +16,24 @@ interface Props {
  onArrange: (key?: string) => void
  onClose?: () => void
  onTarget: (key: string) => void
+ onResize: (key: string, size: { width: number; height: number }) => void
+ onPosition: (key: string, axis: 'x' | 'y', value: number) => void
+ onCanvasSize: (size: { width: number; height: number }) => void
+ onFitCanvas: () => void
+ canvasReady: boolean
 }
 
-export default function SharedSettings({ view, model, scene, target, onChange, onArrange, onClose, onTarget }: Props) {
+const boundaryKinds = [['group', 'Group'], ['tier', 'Tier'], ['zone', 'Zone'], ['network', 'Network']] as const
+
+export default function SharedSettings({ view, model, scene, target, onChange, onArrange, onClose, onTarget,
+ onResize, onPosition, onCanvasSize, onFitCanvas, canvasReady }: Props) {
  const boxes = boxesOf(view), box = boxes.find(b => boxKey(b) === target)
  const container = !target || !!box && ('id' in box || boxes.some(b => b.parent === target))
  const options = box?.layout ?? (target ? {} : view.layout ?? {})
  const frozen = interiorLocked(options)
  const locker = target ? lockedAncestor(view, target) : undefined
+ const dimensions = box && resizeLimits(view, target, scene?.nodes.find(node => node.key === target))
+ const boundary = box && 'id' in box ? box : undefined
  const descendantsOfTarget = target ? descendants(view, target) : new Set<string>()
  const byId = new Map(model.elements.map(element => [element.id, element]))
  const sceneNames = new Map(scene?.nodes.map(node => [node.key, byId.get(node.elementId ?? '')]))
@@ -50,6 +63,7 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
  return <aside className="shared-settings" aria-label="Layout properties">
   <div className="shared-settings-head">
    <strong>{target ? nameOf(target) : 'Whole view'}</strong>
+   <ContextHelp label="Layout properties" topic="arrange-and-save-views" />
    {onClose && <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close layout properties">×</button>}
   </div>
   <label>Layout target
@@ -64,13 +78,38 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
    <button type="button" className="btn btn-sm" onClick={() => onTarget(locker)}>Go to locking group</button>
   </p>}
   {box && <label className="shared-checkbox"><input type="checkbox" checked={options.positionLocked ?? false}
-   onChange={e => layout({ positionLocked: e.target.checked })} /> Lock placement</label>}
+   disabled={Boolean(locker)} onChange={e => layout({ positionLocked: e.target.checked })} /> Lock placement</label>}
   <fieldset disabled={Boolean(locker)}>
    {!target && <>
     <label>View title<input className="input" value={view.title} onChange={e => update(v => { v.title = e.target.value })} /></label>
     <label>Owner folder<input className="input" value={view.owner} onChange={e => update(v => { v.owner = e.target.value })} /></label>
+    <div className="shared-dimensions" key={view.id}>
+     <LayoutNumberField label="Canvas width" value={view.width} disabled={frozen || !canvasReady}
+      onValue={width => onCanvasSize({ width, height: view.height })} />
+     <LayoutNumberField label="Canvas height" value={view.height} disabled={frozen || !canvasReady}
+      onValue={height => onCanvasSize({ width: view.width, height })} />
+    </div>
+    <button className="btn" type="button" disabled={frozen || !canvasReady || !boxes.length} onClick={onFitCanvas}>
+     Fit canvas to contents
+    </button>
+    <p>Canvas size sets the SVG export bounds. Use Fit diagram to window to change the zoom.</p>
    </>}
-   {box && 'label' in box && <label>Boundary label<input className="input" value={box.label} onChange={e => update(v => { v.boundaries!.find(b => b.id === target)!.label = e.target.value })} /></label>}
+   {boundary && <>
+    <label>Boundary label<input className="input" value={boundary.label} onChange={e => update(v => { v.boundaries!.find(b => b.id === target)!.label = e.target.value })} /></label>
+    <label>Boundary kind
+     <select className="select" value={boundary.kind || ''} disabled={frozen} onChange={event => {
+      const kind = event.currentTarget.value
+      if (boundaryKinds.some(([value]) => value === kind)) {
+       update(v => { v.boundaries!.find(item => item.id === target)!.kind = kind })
+      }
+     }}>
+      {!boundary.kind && <option value="" disabled>Unspecified</option>}
+      {boundary.kind && !boundaryKinds.some(([kind]) => kind === boundary.kind) &&
+       <option value={boundary.kind} disabled>Imported: {boundary.kind}</option>}
+      {boundaryKinds.map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}
+     </select>
+    </label>
+   </>}
    {box && <>
     <label>Inside<select className="select" value={box.parent ?? ''} disabled={options.positionLocked} onChange={e => update(v => { boxesOf(v).find(b => boxKey(b) === target)!.parent = e.target.value || undefined })}>
      <option value="">Whole view</option>
@@ -78,7 +117,15 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
       (!descendantsOfTarget.has(boxKey(candidate)) && !interiorLocked(candidate.layout) &&
        !lockedAncestor(view, boxKey(candidate)))).map(boxKey).map(option)}
     </select></label>
-    <div className="shared-dimensions">{(['x', 'y', 'width', 'height'] as const).map(field => <label key={field}>{field}<input className="input" type="number" value={box[field]} disabled={field === 'x' || field === 'y' || frozen} onChange={e => update(v => { boxesOf(v).find(b => boxKey(b) === target)![field] = Number(e.target.value) })} /></label>)}</div>
+    <div className="shared-dimensions" key={target}>
+     <LayoutNumberField label="X" value={box.x} disabled={options.positionLocked} onValue={x => onPosition(target, 'x', x)} />
+     <LayoutNumberField label="Y" value={box.y} disabled={options.positionLocked} onValue={y => onPosition(target, 'y', y)} />
+     <LayoutNumberField label="Width" value={box.width} disabled={!dimensions} min={dimensions?.minWidth}
+      max={dimensions?.maxWidth} onValue={width => onResize(target, { width, height: box.height })} />
+     <LayoutNumberField label="Height" value={box.height} disabled={!dimensions} min={dimensions?.minHeight}
+      max={dimensions?.maxHeight} onValue={height => onResize(target, { width: box.width, height })} />
+    </div>
+    {frozen && <p>Unlock placement and contents to resize this box.</p>}
    </>}
    {container && <>
    {!!target && <label className="shared-checkbox"><input type="checkbox" checked={options.locked ?? false} disabled={options.positionLocked} onChange={e => layout({ locked: e.target.checked })} /> Lock contents</label>}

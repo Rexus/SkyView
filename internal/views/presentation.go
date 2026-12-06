@@ -2,9 +2,13 @@ package views
 
 import (
 	"fmt"
-	"github.com/Rexus/SkyView/internal/sysml"
 	"math"
 	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Rexus/SkyView/internal/sysml"
 )
 
 // Presentation settings do not instantiate SysML elements or establish ownership.
@@ -138,8 +142,10 @@ func (v View) validatePresentation(m *sysml.Model) error {
 		if !identifier.MatchString(b.ID) || b.Label == "" || len(b.Label) > 200 {
 			return fmt.Errorf("invalid boundary identity or label")
 		}
-		if b.Kind != "" && b.Kind != "tier" && b.Kind != "zone" && b.Kind != "network" && b.Kind != "group" {
-			return fmt.Errorf("unknown annotation kind %s", b.Kind)
+		// Imported kinds remain opaque because SVG uses this only as an escaped attribute.
+		if len(b.Kind) > 200 || !utf8.ValidString(b.Kind) || strings.ContainsFunc(b.Kind, unicode.IsControl) ||
+			strings.ContainsAny(b.Kind, "\uFFFE\uFFFF") {
+			return fmt.Errorf("invalid annotation kind for %s", b.ID)
 		}
 		if err := add(presentationBox{b.ID, b.Parent, b.X, b.Y, b.Width, b.Height, nil}, b.Style, b.Layout); err != nil {
 			return err

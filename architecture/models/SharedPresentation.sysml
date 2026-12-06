@@ -18,7 +18,10 @@ package SharedPresentation {
         doc /* Select native parts/items and relationships across files in the project. Inherited
             occurrences retain their usage context and navigate to their owning declaration.
             Remove a selection or omit a relationship in one view without modifying the model.
-            Add annotation boundaries; drag groups,
+            Resize a model card by dragging its handles or entering dimensions. Use numeric
+            canvas coordinates for cards and groups, and edit SVG canvas bounds and boundary
+            classifications without altering semantic ownership. Geometry edits share the
+            saved-view validation and undo history. Add annotation boundaries; drag groups,
             choose per-container Flow, Horizontal, Vertical or Grid; pin boxes relative to their
             containing layout, lock interiors; preview and save. Auto layout arranges unlocked
             interiors around pinned siblings before arranging enclosing groups. Independent

@@ -158,7 +158,29 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 	drawNativeCard(&drawing, width, height, headerBottom, style)
 	drawing.WriteString(body.String())
 	drawing.WriteString("</svg>")
-	return SceneNode{Key: e.QName, ElementID: e.ID, Width: width, Height: height, SVG: drawing.String(), Ports: ports}
+	const minWidth = 112.0
+	linesAtMinWidth := func(value string, size float64) float64 {
+		return float64(min(2, len(wrap(value, int((minWidth-24)/(size*.57))))))
+	}
+	// Reserve room for the wrapped identity, a readable first row per
+	// compartment and spaced anchors. The renderer still clips overflow in legacy cards.
+	minHeight := 12 + 14 + 17*linesAtMinWidth(e.Name, 13) + 5
+	if declaration := typeWithMultiplicity(e); declaration != "" {
+		if e.Type != "" {
+			declaration = ": " + declaration
+		}
+		minHeight += 15 * linesAtMinWidth(declaration, 11)
+	}
+	if len(attrs) > 0 {
+		minHeight += 33
+	}
+	if len(members) > 0 {
+		minHeight += max(33, 19+14*float64(len(members)))
+	}
+	if doc != "" {
+		minHeight += 33
+	}
+	return SceneNode{Key: e.QName, ElementID: e.ID, Width: width, Height: height, MinWidth: minWidth, MinHeight: minHeight, SVG: drawing.String(), Ports: ports}
 }
 
 func typeWithMultiplicity(e *sysml.Element) string {
@@ -210,7 +232,7 @@ func savedNativeNode(m *sysml.Model, element *sysml.Element, view View, node Nod
 			radius *= 0.62
 		}
 		fmt.Fprintf(&glyph, `<circle cx="%g" cy="%g" r="%g" fill="%s"/>`, x, y, max(1, radius), diagramInk)
-		return SceneNode{ElementID: element.ID, Width: node.Width, Height: node.Height, SVG: glyph.String(), Ports: []ScenePort{}}
+		return SceneNode{ElementID: element.ID, Width: node.Width, Height: node.Height, MinWidth: 18, MinHeight: 18, SVG: glyph.String(), Ports: []ScenePort{}}
 	}
 	textHeight := node.Height
 	for _, child := range view.Nodes {

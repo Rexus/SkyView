@@ -35,6 +35,8 @@ type SceneNode struct {
 	Y             float64     `json:"y"`
 	Width         float64     `json:"width"`
 	Height        float64     `json:"height"`
+	MinWidth      float64     `json:"minWidth,omitempty"`
+	MinHeight     float64     `json:"minHeight,omitempty"`
 	SVG           string      `json:"svg"`
 	Ports         []ScenePort `json:"ports"`
 }
@@ -84,8 +86,11 @@ func buildModelScene(source string, v View, m *sysml.Model, routing *time.Durati
 	}
 	for _, n := range v.Nodes {
 		e, _ := v.resolveNode(m, n.Element)
-		ports := savedNativeNode(m, e, v, n).Ports
-		scene.Nodes = append(scene.Nodes, SceneNode{Key: n.Element, Label: e.Name, ElementID: e.ID, DeclarationID: e.DeclarationID, Parent: n.Parent, X: n.X, Y: n.Y, Width: n.Width, Height: n.Height, SVG: standaloneGlyph(resources, groups["model:"+n.Element], n.X, n.Y, n.Width, n.Height), Ports: ports})
+		node := savedNativeNode(m, e, v, n)
+		node.Key, node.Label, node.DeclarationID, node.Parent = n.Element, e.Name, e.DeclarationID, n.Parent
+		node.X, node.Y = n.X, n.Y
+		node.SVG = standaloneGlyph(resources, groups["model:"+n.Element], n.X, n.Y, n.Width, n.Height)
+		scene.Nodes = append(scene.Nodes, node)
 	}
 	for i := range scene.Edges {
 		scene.Edges[i].SVG = groups["relation:"+scene.Edges[i].Key]
