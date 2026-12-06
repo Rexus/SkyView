@@ -9,12 +9,14 @@ import { ACTION_FLOW_PROJECTION, ACTION_FLOW_VIEW, actionFlowScopes } from '../a
 import { diagramCreation, type DiagramAuthoring, type DiagramCreation, type MenuItem } from '../diagramAuthoring'
 import { includeViewRelationship, nodeRemovalReason, omitViewRelationship, removeViewElement } from '../viewContent'
 import { byId } from '../utils'
-import { boxKey, boxesOf, descendants, interiorLocked, lockedParent } from '../sharedViews'
+import { boxKey, boxesOf, canvasBounds, descendants, interiorLocked, lockedParent, relationshipLayoutTarget } from '../sharedViews'
 import type { Point, SharedView, ViewConfig } from '../sharedViews'
 import { canEditSavedConnector, editSavedConnector, moveSavedLabel } from '../savedDiagramRouting'
 import { followRoute } from '../relationshipLabels'
-import { autoLayout, moveBox } from '../sharedLayout'
+import { autoLayout, moveBox, resizeBox, resizeLimits } from '../sharedLayout'
+import { fitCanvas, resizeCanvas } from '../savedCanvasGeometry'
 import DiagramCanvas from './DiagramCanvas'
+import type { NodeSize } from './DiagramNodeResize'
 import type { DiagramScene } from '../diagramScene'
 import { relativePosition, sceneNodeId, themedDiagramSVG } from '../diagramScene'
 import { useSavedDiagram } from '../useSavedDiagram'
@@ -200,12 +202,31 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
    return local.length === previous.length ? previous : local
   })
  }, [currentScene, selectedId])
- const selectedTarget = selectedId ? currentScene?.nodes.find(node => node.elementId === selectedId)?.key : picked.at(-1)
+ const selectedRelationship = selectedId ? currentScene?.edges.find(edge => edge.elementId === selectedId) : undefined
+ const selectedTarget = selectedRelationship ? relationshipLayoutTarget(selectedRelationship.key)
+  : selectedId ? currentScene?.nodes.find(node => node.elementId === selectedId)?.key : picked.at(-1)
  const target = targetOverride && targetOverride.selection === selectedId ? targetOverride.key : selectedTarget
- const settingsTarget = target && view && boxesOf(view).some(box => boxKey(box) === target) ? target : ''
+ const settingsTarget = target && view && (boxesOf(view).some(box => boxKey(box) === target) ||
+  view.edges.some(edge => relationshipLayoutTarget(edge.element) === target)) ? target : ''
  const chooseSettingsTarget = (key: string) => setTargetOverride({ key, selection: selectedId })
  const graph = useSavedDiagram(currentScene, previewView ?? undefined, file.model, picked, !!readOnly || saving || !previewReady,
   readOnly ? undefined : toggleLock, selectedId, layoutSettingsVisible || (!settingsHost && inlineSettings) ? settingsTarget : undefined, view)
+ const glyphFor = (key: string) => currentScene?.nodes.find(node => node.key === key)
+ const editGeometry = (edit: (active: SharedView, labels?: ReadonlyMap<string, string>) => SharedView) => {
+  if (!view || readOnly || savingNow.current || connectionPending.current) return
+  try {
+   const labels = currentScene && new Map(currentScene.edges.map(edge => [edge.key, edge.label]))
+   change(edit(view, labels ?? undefined))
+  } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)) }
+ }
+ const changeSize = (key: string, size: NodeSize) =>
+  editGeometry((active, labels) => resizeBox(active, key, size, glyphFor(key), labels))
+ const changePosition = (key: string, axis: 'x' | 'y', value: number) => editGeometry((active, labels) => {
+  const box = boxesOf(active).find(candidate => boxKey(candidate) === key)
+  if (!box) return active
+  const delta = value - box[axis]
+  return moveBox(active, key, axis === 'x' ? delta : 0, axis === 'y' ? delta : 0, labels)
+ })
  const subject = file.model.elements.find(e => e.shortName === view?.subject || e.qname === view?.subject)
  const pick = (key: string, multiple: boolean) => {
   const next = multiple ? picked.includes(key) ? picked.filter(k => k !== key) : [...picked, key] : [key]
@@ -293,15 +314,21 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
    { label: 'Add existing relationship', disabled: !previewReady, run: () => setContentPicker('relationship') },
   ]
  }
- const creation: DiagramCreation | undefined = canAuthor ? {
-  addPart: nativeCreation.addPart,
+ const creation: DiagramCreation | undefined = !readOnly ? {
+  addPart: canAuthor ? nativeCreation.addPart : undefined,
   menu: target => {
    const node = currentScene?.nodes.find(item => item.key === target.nodeKey)
    const declaration = byId(file.model, node?.declarationId ?? node?.elementId) ?? target.element
    const viewOnly = !!node?.declarationId || !!node?.annotation || !!declaration?.file && declaration.file !== file.name
-   const native = viewOnly ? declaration && onShowInSource ? [{ label: 'Show in Code', run: () => onShowInSource(declaration) }] : []
+   const native = !canAuthor ? [] : viewOnly ? declaration && onShowInSource ? [{ label: 'Show in Code', run: () => onShowInSource(declaration) }] : []
     : nativeCreation.menu(target)
-   return [...contentCommands(target.nodeKey, target.edgeKey), ...native]
+   const key = target.nodeKey
+   const edgeKey = target.edgeKey
+   const layoutKey = edgeKey && view?.edges.some(edge => edge.element === edgeKey) ? relationshipLayoutTarget(edgeKey)
+    : key && view && boxesOf(view).some(box => boxKey(box) === key) ? key : undefined
+   const settings: MenuItem[] = layoutKey
+    ? [{ label: 'Layout properties', run: () => { chooseSettingsTarget(layoutKey); openSettings() } }] : []
+   return [...(canAuthor ? contentCommands(key, target.edgeKey) : []), ...settings, ...native]
   },
  } : undefined
  const latestMove = moveHistory[selected]?.undo.at(-1)
@@ -501,8 +528,11 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   try { const laidOut = autoLayout(next); setConfig(c => ({ version: 2, views: [...(c?.views ?? []), laidOut] })); setSelected(next.id, next.title, true); setPicked([]) } catch (e) { setError(String(e)) }
  }
  const settingsPanel = !readOnly && view && (settingsHost || inlineSettings) && <SharedSettings view={view} model={file.model}
-  scene={currentScene} target={settingsTarget} onChange={change} onArrange={arrange}
+  scene={currentScene} target={settingsTarget} onChange={change} onArrange={arrange} onResize={changeSize}
+  onPosition={changePosition} onCanvasSize={size => editGeometry(active => resizeCanvas(active, size, currentScene))}
+  onFitCanvas={() => editGeometry(active => fitCanvas(active, currentScene))} canvasReady={!saving}
   onClose={settingsHost ? undefined : () => setInlineSettings(false)} onTarget={chooseSettingsTarget} />
+ const updatingPreview = view && !layoutReady && !error
  return <section className="shared-views">
   <DiagramToolbar navigation={navigation?.(editorConfig?.views)} historyControls={historyControls} propertiesControl={propertiesControl}
    contentControl={view && canAuthor && <ActionMenu label="View content" iconOnly trigger={<Boxes size={16} />}>
@@ -551,14 +581,24 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
    <button className="btn btn-primary" disabled={!scopes.length || saving} onClick={createView}>Create view</button>
   </div>}
 
-  {view && !layoutReady && !error && <p className="shared-render-status" role="status">Updating preview…</p>}
+  {updatingPreview && !currentScene && <p className="shared-render-status" role="status">Updating preview…</p>}
   {currentScene?.edges.some(edge => edge.unrouted) && <p className="shared-render-status" role="status">
     No clear route was found for some connectors. Try moving the boxes apart.
   </p>}
+  {!!currentScene?.diagnostics?.length && <details className="shared-render-status" aria-label="Presentation diagnostics">
+   <summary>Presentation diagnostics ({currentScene.diagnostics.length})</summary>
+   <ul>{currentScene.diagnostics.map(message => <li key={message}>{message}</li>)}</ul>
+  </details>}
   {error && <p role="alert" className="shared-error">{error}</p>}
   <div className="shared-workbench">
+   {updatingPreview && currentScene && <p className="shared-render-status shared-preview-progress" role="status">Updating preview…</p>}
    {view && currentScene && previewView && <DiagramCanvas onElementsInView={onElementsInView} nodesDraggable={!readOnly} nodesConnectable={canAuthor} onConnectorRouteChange={readOnly ? undefined : rerouteConnector} onConnectorLabelChange={readOnly ? undefined : moveConnectorLabel} includeRoutes elementDrop={canAuthor ? { file: file.name, place: placeElement } : undefined} split={split} key={selected} frameTitle={previewView.title} fitRevision={fitRevision} nodes={graph.nodes} edges={graph.edges} onNodesChange={graph.onNodesChange} onEdgesChange={graph.onEdgesChange}
     creation={creation} nativeElement={id => byId(file.model, id)}
+    frameBounds={canvasBounds(previewView)}
+    nodeResize={!readOnly && !saving && previewReady ? {
+     limits: key => resizeLimits(view, key, glyphFor(key)),
+     onChange: changeSize,
+    } : undefined}
     onClearSelection={() => selectDiagramElement(null)}
     onNodeClick={(event, node) => pick(String(node.data.viewKey), event.shiftKey || event.ctrlKey || event.metaKey)}
     onNodeDoubleClick={(event, node) => {

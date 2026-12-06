@@ -2,9 +2,13 @@ package views
 
 import (
 	"fmt"
-	"github.com/Rexus/SkyView/internal/sysml"
 	"math"
 	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/Rexus/SkyView/internal/sysml"
 )
 
 // Presentation settings do not instantiate SysML elements or establish ownership.
@@ -119,18 +123,10 @@ func (v View) validatePresentation(m *sysml.Model) error {
 		if !actionNode && e.Kind != "part" && e.Kind != "package" && e.Kind != "item" && e.Kind != "requirement" {
 			return fmt.Errorf("node kind %q not supported by presentation renderer", e.Kind)
 		}
-		if n.Shape != "" && n.Shape != "rectangle" && n.Shape != "cylinder" && n.Shape != "hexagon" {
-			return fmt.Errorf("unsupported shape %s", n.Shape)
-		}
-		if len(n.Labels) > 12 {
-			return fmt.Errorf("too many labels for %s", n.Element)
-		}
-		for _, l := range n.Labels {
-			if len(l.Text) > 500 || !finite(l.X) || !finite(l.Y) || l.X < 0 || l.X > n.Width || l.Y < 0 || l.Y > n.Height || !finite(l.Size) || l.Size < 0 || l.Size > 40 {
-				return fmt.Errorf("invalid label in %s", n.Element)
-			}
-		}
 		if err = add(presentationBox{n.Element, n.Parent, n.X, n.Y, n.Width, n.Height, e}, n.Style, n.Layout); err != nil {
+			return err
+		}
+		if err = v.validateCompartmentSpace(m, e, n); err != nil {
 			return err
 		}
 	}
@@ -138,8 +134,10 @@ func (v View) validatePresentation(m *sysml.Model) error {
 		if !identifier.MatchString(b.ID) || b.Label == "" || len(b.Label) > 200 {
 			return fmt.Errorf("invalid boundary identity or label")
 		}
-		if b.Kind != "" && b.Kind != "tier" && b.Kind != "zone" && b.Kind != "network" && b.Kind != "group" {
-			return fmt.Errorf("unknown annotation kind %s", b.Kind)
+		// Imported kinds remain opaque because SVG uses this only as an escaped attribute.
+		if len(b.Kind) > 200 || !utf8.ValidString(b.Kind) || strings.ContainsFunc(b.Kind, unicode.IsControl) ||
+			strings.ContainsAny(b.Kind, "\uFFFE\uFFFF") {
+			return fmt.Errorf("invalid annotation kind for %s", b.ID)
 		}
 		if err := add(presentationBox{b.ID, b.Parent, b.X, b.Y, b.Width, b.Height, nil}, b.Style, b.Layout); err != nil {
 			return err
@@ -234,7 +232,7 @@ func (v View) validatePresentation(m *sysml.Model) error {
 		if source != from.ID || target != to.ID {
 			return fmt.Errorf("edge %s endpoints differ from native model", edge.Element)
 		}
-		if len(edge.Points) < 2 || len(edge.Points) > 40 || !within(edge.Label, v) || len(edge.Caption) > 200 {
+		if len(edge.Points) < 2 || len(edge.Points) > 40 || !within(edge.Label, v) {
 			return fmt.Errorf("invalid route %s", edge.Element)
 		}
 		if !onPresentationBoundary(edge.Points[0], nodes[edge.From]) || !onPresentationBoundary(edge.Points[len(edge.Points)-1], nodes[edge.To]) {
@@ -261,11 +259,11 @@ func onPresentationBoundary(p [2]float64, n Node) bool {
 		(math.Abs(p[1]-n.Y) <= 2 || math.Abs(p[1]-n.Y-n.Height) <= 2)
 }
 func (v View) hasPresentationSettings() bool {
-	if len(v.Boundaries) > 0 || len(v.OmittedEdges) > 0 || v.Layout != nil {
+	if len(v.Boundaries) > 0 || len(v.OmittedEdges) > 0 || v.Layout != nil || len(v.Compartments) > 0 {
 		return true
 	}
 	for _, n := range v.Nodes {
-		if n.Detail || n.Parent != "" || n.Style != "" || n.Shape != "" || len(n.Labels) > 0 || n.Layout != nil {
+		if n.Detail != nil && *n.Detail || n.Parent != "" || n.Style != "" || n.Shape != "" || len(n.Labels) > 0 || n.Layout != nil || len(n.Compartments) > 0 {
 			return true
 		}
 	}

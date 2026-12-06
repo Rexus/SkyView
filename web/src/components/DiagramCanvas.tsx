@@ -17,6 +17,7 @@ import { elementDragType, readElementDrag, type DropPosition } from '../elementD
 import type { DiagramCreation, MenuItem } from '../diagramAuthoring'
 import type { SysmlElement } from '../types'
 import { ContextMenu } from './SourceSymbolMenu'
+import type { NodeResizeControls } from './DiagramNodeResize'
 
 function BoundaryNode({ data, selected }: NodeProps) {
   return <GlyphNode data={data as Partial<SysmlNodeData>} selected={selected} annotation />
@@ -57,8 +58,9 @@ function withRouteBounds(bounds: Rect, edges: Edge[]): Rect {
   return { x, y, width: right - x, height: bottom - y }
 }
 
-function CanvasTools({ title, fitRevision, split, hand, onHand, includeRoutes, onClearSelection, cancelDrag, cancelConnection }: {
+function CanvasTools({ title, frameBounds, fitRevision, split, hand, onHand, includeRoutes, onClearSelection, cancelDrag, cancelConnection }: {
   title?: string
+  frameBounds?: Rect
   fitRevision: number
   split: boolean
   hand: boolean
@@ -104,7 +106,8 @@ function CanvasTools({ title, fitRevision, split, hand, onHand, includeRoutes, o
       { nodeLookup: state.nodeLookup, nodeOrigin: state.nodeOrigin })
     return includeRoutes ? withRouteBounds(cards, state.edges) : cards
   }, boundsEqual)
-  const frame = scopeFrame(bounds)
+  const contentFrame = scopeFrame(bounds)
+  const frame = frameBounds ?? contentFrame
   const fit = useCallback(() => {
     // Layout can replace nodes between scheduling the fit and measuring the new cards.
     if (!flow.viewportInitialized || !store.getState().nodesInitialized) return false
@@ -150,7 +153,7 @@ function CanvasTools({ title, fitRevision, split, hand, onHand, includeRoutes, o
         <button type="button" className="icon-button tooltip" aria-label="Zoom out" data-tip="Zoom out"
           onClick={() => void flow.zoomOut({ duration: 110 })}><Minus size={15} /></button>
         <button type="button" className="icon-button tooltip" aria-label="Fit diagram to window" data-tip="Fit to window"
-          onClick={() => fit()} disabled={!measured || !frame}><Maximize size={15} /></button>
+          onClick={() => fit()} disabled={!measured || !contentFrame}><Maximize size={15} /></button>
         <button type="button" className="icon-button tooltip" aria-label="Overview map" data-tip="Overview map"
           aria-pressed={map} onClick={() => setMap(value => !value)}><Map size={15} /></button>
       </div>
@@ -168,10 +171,11 @@ function CanvasTools({ title, fitRevision, split, hand, onHand, includeRoutes, o
 
 /** One interactive canvas, viewport and scope frame for automatic and saved views. */
 export default function DiagramCanvas<N extends Node = Node, E extends Edge = Edge>({
-  frameTitle, fitRevision = 0, split = false, elementDrop, includeRoutes = false, onConnectorRouteChange,
-  onConnectorLabelChange, onClearSelection, onElementsInView, creation, nativeElement, emptyMessage, ...props
+  frameTitle, frameBounds, fitRevision = 0, split = false, elementDrop, includeRoutes = false, onConnectorRouteChange,
+  onConnectorLabelChange, onClearSelection, onElementsInView, creation, nativeElement, emptyMessage, nodeResize, ...props
 }: ReactFlowProps<N, E> & {
   frameTitle?: string
+  frameBounds?: Rect
   fitRevision?: number
   includeRoutes?: boolean
   onConnectorRouteChange?: ChangeConnectorRoute
@@ -183,6 +187,7 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
   creation?: DiagramCreation
   nativeElement?: (id: string) => SysmlElement | undefined
   emptyMessage?: string
+  nodeResize?: NodeResizeControls
 }) {
   const instance = useRef<ReactFlowInstance<N, E> | null>(null)
   const [hand, setHand] = useState(false)
@@ -271,9 +276,20 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
       props.onNodesChange?.([{ id: node.id, type: 'position', position: adjusted.position, dragging }])
     }
   }
-  const nodes = useMemo(() => hand ? props.nodes?.map(node => ({
-    ...node, draggable: false, connectable: false, selectable: false,
-  })) : props.nodes, [hand, props.nodes])
+  const nodes = useMemo(() => {
+    if (hand) return props.nodes?.map(node => ({ ...node, draggable: false, connectable: false, selectable: false }))
+    if (!nodeResize || props.nodesDraggable === false) return props.nodes
+    const selected = props.nodes?.filter(node => node.selected && !node.hidden)
+    if (selected?.length !== 1) return props.nodes
+    const [node] = selected
+    const { viewKey, ownLock, inheritedLock } = node.data as Partial<SysmlNodeData>
+    if (node.type !== 'sysml' || node.draggable === false || !viewKey || ownLock || inheritedLock) return props.nodes
+    const limits = nodeResize.limits(viewKey)
+    if (!limits) return props.nodes
+    return props.nodes?.map(item => item.id === node.id
+      ? { ...item, data: { ...item.data, resize: { limits, onChange: size => nodeResize.onChange(viewKey, size) } satisfies SysmlNodeData['resize'] } }
+      : item)
+  }, [hand, nodeResize, props.nodes, props.nodesDraggable])
   const edges = useMemo(() => onConnectorRouteChange && !hand ? props.edges?.map(edge =>
     edge.type === 'relationship' && edge.data?.routeEditable !== false
       ? { ...edge, data: { ...edge.data, onRouteChange: onConnectorRouteChange, onLabelChange: onConnectorLabelChange } } : edge
@@ -390,7 +406,7 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
           </g>
         })}
       </svg></ViewportPortal>}
-      <CanvasTools split={split} title={frameTitle} fitRevision={fitRevision} hand={hand} onHand={setHand} includeRoutes={includeRoutes}
+      <CanvasTools split={split} title={frameTitle} frameBounds={frameBounds} fitRevision={fitRevision} hand={hand} onHand={setHand} includeRoutes={includeRoutes}
         onClearSelection={onClearSelection} cancelDrag={cancelDrag} cancelConnection={() => { connectionCancelled.current = true }} />
     </ReactFlow>
     {menu && <ContextMenu target={menu} label="Diagram actions" onDismiss={dismissMenu} restoreFocus={() => menu.focus.focus()} />}

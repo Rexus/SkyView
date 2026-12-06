@@ -4,12 +4,14 @@ import type { SysmlElement } from '../types'
 import type { SceneNode } from '../diagramScene'
 import { cx } from '../utils'
 import { genericHandles, portHandle } from '../modelDiagramRouting'
+import DiagramNodeResize, { type NodeResizeLimits, type NodeSize } from './DiagramNodeResize'
 
 export type SysmlNodeData = {
  element: SysmlElement; ports: SysmlElement[]; attributes: SysmlElement[]; doc: string; diagnostics: number
  selected?: boolean; genericSource?: boolean; genericTarget?: boolean
  glyph?: SceneNode; viewKey?: string; layoutTarget?: boolean; settingsLabel?: string
  ownLock?: boolean; inheritedLock?: boolean; onToggleLock?: (key: string) => void
+ resize?: { limits: NodeResizeLimits; onChange: (size: NodeSize) => void }
 }
 export type SysmlFlowNode = Node<SysmlNodeData, 'sysml'>
 /** The engine's drawing is a glyph of this native node, not a diagram image.
@@ -42,6 +44,8 @@ export function GlyphNode({ data, selected, annotation = false }: { data: Partia
    onClick={event => { event.stopPropagation(); data.onToggleLock?.(glyph.key) }}>
    {locked ? <LockKeyhole size={12} aria-hidden="true" /> : <LockKeyholeOpen size={12} aria-hidden="true" />}
   </button>}
+  {!annotation && selected && !locked && data.resize && <DiagramNodeResize label={data.settingsLabel || element?.name || glyph.key}
+   size={{ width: glyph.width, height: glyph.height }} {...data.resize} />}
  </div>
 }
 export default function SysmlNode({data,selected}: NodeProps<SysmlFlowNode>) { return <GlyphNode data={data} selected={selected} /> }

@@ -1,9 +1,9 @@
-import { anchor, approachPoint, routeLabel, routeSides, segments } from './sharedRouting.ts'
+import { anchor, approachPoint, compactRoute, routeLabel, routeSides, segments } from './sharedRouting.ts'
 import type { RouteBox, RouteSegment } from './sharedRouting.ts'
 import { followRoute, isLabelPosition, labelBounds, placeRouteLabels } from './relationshipLabels.ts'
 import { boxKey, boxesOf, canvasBounds, expandCanvas, interiorLocked, lockedAncestor } from './sharedViews.ts'
 import type { Point, SharedView } from './sharedViews.ts'
-import { alignConnectorEnds, attachmentSide, bestConnector, clearConnector, freeAttachment, routingBounds } from './connectorRoutes.ts'
+import { alignConnectorEnds, attachmentSide, bestConnector, clearConnector, freeAttachment, routingBounds, tangentAxis } from './connectorRoutes.ts'
 
 const boxIndex = (view: SharedView) => new Map(boxesOf(view).map(box => [boxKey(box), box]))
 
@@ -76,6 +76,28 @@ export function moveSavedLabel(view: SharedView, key: string, position: Point | 
  return next
 }
 
+// Keep the authored bends when the original attachment sides can still reach them.
+function refitManualRoute(points: Point[], oldFrom: RouteBox, oldTo: RouteBox, from: RouteBox, to: RouteBox) {
+ const end = (point: Point, before: RouteBox, after: RouteBox) => {
+  const side = attachmentSide(point, before)
+  if (!side) return
+  const axis = tangentAxis(side)
+  const adjusted = anchor(after, side)
+  adjusted[axis] = axis === 1 ? after.y + Math.min(after.height, point[1] - before.y)
+   : after.x + Math.min(after.width, point[0] - before.x)
+  return { axis, point: adjusted }
+ }
+ const start = end(points[0], oldFrom, from), finish = end(points.at(-1)!, oldTo, to)
+ if (!start || !finish) return
+ if (points.length === 2) {
+  return start.point[start.axis] === finish.point[start.axis] ? [start.point, finish.point] : undefined
+ }
+ const startBend: Point = [...points[1]], endBend: Point = [...points[points.length - 2]]
+ startBend[start.axis] = start.point[start.axis]
+ endBend[finish.axis] = finish.point[finish.axis]
+ return compactRoute([start.point, startBend, ...points.slice(1, -1), endBend, finish.point])
+}
+
 export function routeEdges(view: SharedView, previous?: SharedView, improve = false, labels?: ReadonlyMap<string, string>) {
  const nodes = new Map(view.nodes.map(n => [n.element, n]))
  const old = new Map(previous?.nodes.map(n => [n.element, n]) ?? [])
@@ -98,7 +120,15 @@ export function routeEdges(view: SharedView, previous?: SharedView, improve = fa
   // require rerouting an unlocked edge whose endpoints did not move.
   const sameTranslation = oa && ob && a.width === oa.width && a.height === oa.height &&
    b.width === ob.width && b.height === ob.height && a.x - oa.x === b.x - ob.x && a.y - oa.y === b.y - ob.y
-  const preserve = edge.points.length >= 2 && sameTranslation && (lockedInterior || (clear && (!improve || edge.routeMoved)))
+  let preserve = edge.points.length >= 2 && sameTranslation && (lockedInterior || (clear && (!improve || edge.routeMoved)))
+  if (!preserve && edge.routeMoved && edge.points.length >= 2 && !sameTranslation && oa && ob) {
+   const route = refitManualRoute(edge.points, oa, ob, a, b)
+   if (route && clearConnector(route, obstacles, [a, b])) {
+    edge.label = edge.labelMoved ? followRoute(edge.label, edge.points, route) : routeLabel(route)
+    edge.points = route
+    preserve = true
+   }
+  }
   return { edge, a, b, ancestors, obstacles, preserve }
  })
  const preserved = geometry.filter(item => item.preserve).map(item => item.edge.points)

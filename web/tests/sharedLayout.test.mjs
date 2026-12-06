@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { autoLayout, moveBox } from '../src/sharedLayout.ts'
+import { autoLayout, moveBox, resizeBox, resizeLimits } from '../src/sharedLayout.ts'
+import { fitCanvas, resizeCanvas } from '../src/savedCanvasGeometry.ts'
 import { layoutFlow } from '../src/flowLayout.ts'
 import { connectorLaneGap, hasCrowding, routeCrowding, routeOrthogonal, segments } from '../src/sharedRouting.ts'
 import { portHandle, routeModelEdges } from '../src/modelDiagramRouting.ts'
@@ -35,6 +36,55 @@ function checkGeometry(view) {
  }
  for(const e of view.edges)for(let i=1;i<e.points.length;i++)assert.ok(e.points[i][0]===e.points[i-1][0]||e.points[i][1]===e.points[i-1][1],'route is not orthogonal')
 }
+test('resizing keeps the opposite corner, other geometry and clear manual approaches', () => {
+ const view = fixture()
+ view.edges[0].routeMoved = true
+ const resized = resizeBox(view, 'a', { width: 180, height: 95 }, { minWidth: 112, minHeight: 75 })
+ assert.deepEqual(resized.nodes[0], { ...view.nodes[0], width: 180, height: 95 })
+ assert.deepEqual(resized.nodes.slice(1), view.nodes.slice(1))
+ assert.deepEqual(resized.boundaries, view.boundaries)
+ assert.deepEqual(resized.edges[0].points, [[240, 150], [300, 150]])
+ assert.equal(resized.edges[0].routeMoved, true)
+ assert.deepEqual(resized.edges[1], view.edges[1])
+ assert.equal(view.nodes[0].width, 140)
+ checkGeometry(resized)
+})
+
+test('resize limits protect compact cards, nested children and layout locks', () => {
+ const view = fixture()
+ assert.equal(resizeLimits(view, 'a', { minHeight: 120 }).minHeight, 80)
+ assert.equal(resizeLimits(view, 'zone').minWidth, 410)
+ assert.throws(() => resizeBox(view, 'zone', { width: 350, height: 280 }), /needs at least/)
+ assert.throws(() => resizeBox(view, 'a', { width: 250, height: 80 }), /already a box/)
+ view.boundaries[1].layout.locked = true
+ assert.equal(resizeLimits(view, 'a'), undefined)
+ assert.throws(() => resizeBox(view, 'zone', { width: 525, height: 280 }), /Unlock/)
+})
+
+test('canvas sizing includes saved points and rendered labels without moving diagram geometry', () => {
+ const view = fixture()
+ const scene = { edges: [{ points: [[200, 150], [937, 490]], label: 'Telemetry path', labelPosition: [945, 490] }] }
+ const expanded = resizeCanvas(view, { width: 1800, height: 1120 }, scene)
+ assert.deepEqual(expanded, { ...view, width: 1800, height: 1120 })
+ assert.throws(() => resizeCanvas(expanded, { width: 940, height: 600 }, scene), /clip/)
+ assert.throws(() => resizeCanvas(expanded, { width: 1800, height: -1 }, scene), /positive/)
+ const fitted = fitCanvas(expanded, scene)
+ assert.deepEqual(fitted.origin, [-14, -14])
+ assert.ok(fitted.origin[0] + fitted.width > 969)
+ assert.deepEqual(fitted.nodes, view.nodes)
+ assert.deepEqual(fitted.edges, view.edges)
+ assert.equal(fitCanvas(fitted, scene), fitted)
+})
+
+test('numeric coordinates use the same movement transaction and retain fractional layout units', () => {
+ const view = fixture()
+ const moved = moveBox(view, 'zone', 10.5, 12.25)
+ assert.equal(moved.boundaries[1].x, 40.5)
+ assert.equal(moved.boundaries[1].y, 72.25)
+ assert.deepEqual(moved.nodes[0], { ...view.nodes[0], x: 70.5, y: 122.25 })
+ assert.deepEqual(moved.edges[0].points, [[210.5, 162.25], [310.5, 162.25]])
+ assert.throws(() => moveBox(view, 'zone', -100, 0), /inside/)
+})
 test('auto layout sizes nested boundaries before arranging them with outside elements',()=>{
  const original=fixture(), input=structuredClone(original), out=autoLayout(input)
  assert.deepEqual(input,original,'input mutated')

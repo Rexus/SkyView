@@ -11,3 +11,58 @@
 .diagram-workspace .react-flow__pane.selection {
   cursor: crosshair;
 }
+
+.diagram-node-resize-preview {
+  position: absolute;
+  inset: 0 auto auto 0;
+  border: 2px dashed var(--accent);
+  box-sizing: border-box;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  pointer-events: none;
+}
+
+.diagram-node-resize-handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  touch-action: none;
+}
+
+.diagram-node-resize-handle::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: var(--bg-panel);
+}
+
+.diagram-node-resize-handle:hover::after,
+.diagram-node-resize-handle:active::after {
+  background: var(--accent);
+}
+
+.diagram-node-resize-handle[data-axis="width"] {
+  top: 50%;
+  inset-inline-end: 4px;
+  transform: translateY(-50%);
+  cursor: ew-resize;
+}
+
+.diagram-node-resize-handle[data-axis="height"] {
+  inset-inline-start: 50%;
+  bottom: 1px;
+  transform: translateX(-50%);
+  cursor: ns-resize;
+}
+
+.diagram-node-resize-handle[data-axis="both"] {
+  inset-inline-end: 4px;
+  bottom: 1px;
+  cursor: nwse-resize;
+}

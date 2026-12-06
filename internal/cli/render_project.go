@@ -14,7 +14,7 @@ import (
 	"github.com/Rexus/SkyView/internal/views"
 )
 
-func renderProject(root, source, sidecar, view, dest, palette string, check, native bool, out io.Writer) error {
+func renderProject(root, source, sidecar, view, dest, palette string, check, native bool, out, errOut io.Writer) error {
 	if !projects.ModelPath(source) || view == "" || dest == "" {
 		return fmt.Errorf("project render requires project-relative -in, -view and -out")
 	}
@@ -77,6 +77,7 @@ func renderProject(root, source, sidecar, view, dest, palette string, check, nat
 	if err != nil {
 		return fmt.Errorf("resolve saved view in project: %w", err)
 	}
+	printPresentationDiagnostics(errOut, selected)
 	inputs := make([]string, 0, len(files)+4)
 	for name := range files {
 		inputs = append(inputs, filepath.Join(root, filepath.FromSlash(name)))
@@ -87,6 +88,12 @@ func renderProject(root, source, sidecar, view, dest, palette string, check, nat
 		}
 	}
 	return publishSVG(dest, svg, check, inputs, out)
+}
+
+func printPresentationDiagnostics(out io.Writer, view views.View) {
+	for _, diagnostic := range view.PresentationDiagnostics() {
+		fmt.Fprintln(out, "warning:", diagnostic)
+	}
 }
 
 func validateRenderProject(pin standards.ProjectPin, files map[string]string) error {

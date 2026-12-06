@@ -97,7 +97,7 @@ func run(args []string, out, errOut io.Writer) error {
 		if cmd != "render" || *projectDir == "" {
 			return fmt.Errorf("-project-dir and -validate-native apply to project-aware render")
 		}
-		return renderProject(*projectDir, *in, *config, *view, *dest, *palettePath, *check, *validateNative, out)
+		return renderProject(*projectDir, *in, *config, *view, *dest, *palettePath, *check, *validateNative, out, errOut)
 	}
 	apiBase := strings.TrimRight(*base, "/") + "/api"
 	if *project != "" {
@@ -150,6 +150,7 @@ func run(args []string, out, errOut io.Writer) error {
 			if err != nil {
 				return err
 			}
+			printPresentationDiagnostics(errOut, v)
 			return publishSVG(*dest, svg, *check, []string{*in, *config, *palettePath}, out)
 		}
 		// Preflight every selected view before creating any remote model.

@@ -66,14 +66,17 @@ func TestPresentationPreservesNativeContentAndPortableSettings(t *testing.T) {
 }
 func TestPresentationRejectsFalseMeaningAndInvalidGeometry(t *testing.T) {
 	cases := map[string]func(*View){
-		"reversed flow":           func(v *View) { v.Edges[0].From, v.Edges[0].To = "B", "A" },
-		"invented composition":    func(v *View) { v.Nodes[0].Parent = "B"; v.Nodes[0].X = 450; v.Nodes[0].Y = 170 },
-		"cycle":                   func(v *View) { v.Boundaries[0].Parent = "zone" },
-		"overlap":                 func(v *View) { v.Nodes[0].X = 450 },
-		"missing frame":           func(v *View) { v.Nodes[0].Parent = "missing" },
-		"unsupported arrangement": func(v *View) { v.Boundaries[0].Layout.Pattern = "unknown" },
-		"unsupported direction":   func(v *View) { v.Boundaries[0].Layout.Direction = "unknown" },
-		"bad style":               func(v *View) { v.Styles["zone"] = Style{Fill: `red\" onload=\"alert(1)`} },
+		"reversed flow":             func(v *View) { v.Edges[0].From, v.Edges[0].To = "B", "A" },
+		"invented composition":      func(v *View) { v.Nodes[0].Parent = "B"; v.Nodes[0].X = 450; v.Nodes[0].Y = 170 },
+		"cycle":                     func(v *View) { v.Boundaries[0].Parent = "zone" },
+		"overlap":                   func(v *View) { v.Nodes[0].X = 450 },
+		"missing frame":             func(v *View) { v.Nodes[0].Parent = "missing" },
+		"unsupported arrangement":   func(v *View) { v.Boundaries[0].Layout.Pattern = "unknown" },
+		"unsupported direction":     func(v *View) { v.Boundaries[0].Layout.Direction = "unknown" },
+		"oversized boundary kind":   func(v *View) { v.Boundaries[0].Kind = strings.Repeat("x", 201) },
+		"control in boundary kind":  func(v *View) { v.Boundaries[0].Kind = "legacy\nkind" },
+		"invalid XML boundary kind": func(v *View) { v.Boundaries[0].Kind = "legacy\uFFFFkind" },
+		"bad style":                 func(v *View) { v.Styles["zone"] = Style{Fill: `red\" onload=\"alert(1)`} },
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -85,6 +88,30 @@ func TestPresentationRejectsFalseMeaningAndInvalidGeometry(t *testing.T) {
 				t.Fatal("invalid view accepted")
 			}
 		})
+	}
+}
+func TestPresentationPreservesImportedBoundaryKind(t *testing.T) {
+	config := presentationFixture()
+	const kind = `Deployment & "security"`
+	config.Views[0].Boundaries[0].Kind = kind
+	raw, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := Parse(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := imported.Views[0]
+	if got := view.Boundaries[0].Kind; got != kind {
+		t.Fatalf("imported kind = %q, want %q", got, kind)
+	}
+	scene, err := BuildScene(presentationSource, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(scene.SVG, `data-boundary-kind="Deployment &amp; &#34;security&#34;"`) {
+		t.Fatal("imported kind missing from escaped SVG metadata")
 	}
 }
 func TestPresentationEscapesAnnotationText(t *testing.T) {

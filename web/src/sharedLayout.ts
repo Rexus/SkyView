@@ -115,7 +115,6 @@ export function autoLayout(input: SharedView, only?: string, labels?: ReadonlyMa
 export function moveBox(input: SharedView, key: string, dx: number, dy: number, labels?: ReadonlyMap<string, string>): SharedView {
  if (lockedParent(input, key)) throw new Error('Unlock the containing boundary before moving its contents.')
  if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new Error('The drop position is invalid.')
- dx = Math.round(dx); dy = Math.round(dy)
  if (!dx && !dy) return input
  const view = structuredClone(input)
  const boxes = boxesOf(view)
@@ -123,19 +122,69 @@ export function moveBox(input: SharedView, key: string, dx: number, dy: number, 
  if (!moved) throw new Error('This box is no longer in the view.')
  if (moved.layout?.positionLocked) throw new Error('Unlock placement before moving this box.')
  translate(view, key, dx, dy)
- const parent = boxes.find(box => boxKey(box) === moved.parent)
- if (parent && !fits(moved, parent)) throw new Error('The box must stay inside its containing group.')
- for (const peer of boxes) {
-  if (peer === moved || peer.parent !== moved.parent) continue
-  if (moved.x < peer.x + peer.width && peer.x < moved.x + moved.width &&
-      moved.y < peer.y + peer.height && peer.y < moved.y + moved.height) {
-   throw new Error('There is already a box at that position.')
-  }
- }
+ validateBoxPlacement(moved, boxes)
  expandCanvas(view)
  routeEdges(view, input, false, labels)
  expandCanvas(view, 0)
  return view
+}
+
+type BoxSize = Pick<Box, 'width' | 'height'>
+
+export function resizeLimits(
+ view: SharedView, key: string, content: { minWidth?: number; minHeight?: number } = {},
+) {
+ const boxes = boxesOf(view)
+ const box = boxes.find(candidate => boxKey(candidate) === key)
+ if (!box || interiorLocked(box.layout) || lockedParent(view, key)) return
+ const children = boxes.filter(child => child.parent === key)
+ const parent = boxes.find(candidate => boxKey(candidate) === box.parent)
+ const legacyLabels = ('element' in box ? box.labels : undefined) ?? []
+ return {
+  // A compact imported box may be kept at its current size, but cannot shrink past it.
+  minWidth: Math.max(Math.min(box.width, content.minWidth ?? 96),
+   ...children.map(child => child.x + child.width - box.x), ...legacyLabels.map(label => label.x)),
+  minHeight: Math.max(Math.min(box.height, content.minHeight ?? 48),
+   ...children.map(child => child.y + child.height - box.y), ...legacyLabels.map(label => label.y)),
+  maxWidth: parent ? parent.x + parent.width - box.x : undefined,
+  maxHeight: parent ? parent.y + parent.height - box.y : undefined,
+ }
+}
+
+export function resizeBox(
+ input: SharedView, key: string, size: BoxSize,
+ content?: Parameters<typeof resizeLimits>[2], labels?: ReadonlyMap<string, string>,
+): SharedView {
+ const limits = resizeLimits(input, key, content)
+ if (!limits) throw new Error('Unlock the box and its containing layout before resizing.')
+ const { width, height } = size
+ if (!Number.isFinite(width) || !Number.isFinite(height) || width < limits.minWidth || height < limits.minHeight) {
+  throw new Error(`The box needs at least ${limits.minWidth} × ${limits.minHeight} layout units for its content.`)
+ }
+ const original = boxesOf(input).find(box => boxKey(box) === key)!
+ if (width === original.width && height === original.height) return input
+ const view = structuredClone(input)
+ view.presentation = true
+ const boxes = boxesOf(view)
+ const box = boxes.find(candidate => boxKey(candidate) === key)!
+ box.width = width
+ box.height = height
+ validateBoxPlacement(box, boxes)
+ expandCanvas(view)
+ routeEdges(view, input, false, labels)
+ return view
+}
+
+function validateBoxPlacement(box: Box, boxes: ReturnType<typeof boxesOf>) {
+ const parent = boxes.find(candidate => boxKey(candidate) === box.parent)
+ if (parent && !fits(box, parent)) throw new Error('The box must stay inside its containing group.')
+ for (const peer of boxes) {
+  if (peer === box || (peer.parent ?? '') !== (box.parent ?? '')) continue
+  if (box.x < peer.x + peer.width && peer.x < box.x + box.width &&
+      box.y < peer.y + peer.height && peer.y < box.y + box.height) {
+   throw new Error('There is already a box at that position.')
+  }
+ }
 }
 
 export function fits(inner: Box, outer: Box): boolean {

@@ -109,8 +109,7 @@ func TestDetailedNativeNodeIsSharedWithSavedView(t *testing.T) {
 	}
 	c := Config{Version: 2, Styles: map[string]Style{"legacy": {Fill: "#ff0000"}}, Views: []View{{
 		ID: "comparison", Title: "Comparison", Owner: ".", Subject: "A", Width: 500, Height: 300, Presentation: true,
-		Nodes: []Node{{Element: "A", X: 30, Y: 40, Width: glyph.Width, Height: glyph.Height,
-			Shape: "cylinder", Style: "legacy", Labels: []Label{{Text: "Imported artwork", X: 40, Y: 40, Size: 13}}}},
+		Nodes: []Node{{Element: "A", X: 30, Y: 40, Width: glyph.Width, Height: glyph.Height, Style: "legacy"}},
 	}}}
 
 	raw, _ := json.Marshal(c)
@@ -122,8 +121,8 @@ func TestDetailedNativeNodeIsSharedWithSavedView(t *testing.T) {
 	if !strings.Contains(scene.SVG, glyph.SVG) {
 		t.Fatal("saved view used another native node template")
 	}
-	if strings.Contains(scene.SVG, "Imported artwork") || strings.Contains(scene.SVG, "#ff0000") {
-		t.Fatal("saved presentation bypassed native notation")
+	if strings.Contains(scene.SVG, "#ff0000") {
+		t.Fatal("legacy view style bypassed the native palette")
 	}
 	if strings.Contains(glyph.SVG, "<script>") {
 		t.Fatal("unsafe glyph")
