@@ -287,6 +287,11 @@ func (p *parser) parseDeclaration(parentID string) {
 		}
 	}
 
+	if p.derivationAnnotation(derivationMetadata) {
+		p.parseDerivation(parentID, startTok)
+		return
+	}
+
 	if p.cur().Kind != TokIdent {
 		// Unknown token; report once and skip it.
 		p.diag(SeverityWarning, fmt.Sprintf("Unexpected token %q", p.cur().Text), p.cur(), parentID)
@@ -927,6 +932,8 @@ func (p *parser) semantic() {
 	for _, e := range m.Elements {
 		p.resolveAnnotation(e)
 		switch e.Kind {
+		case "derivation":
+			p.resolveDerivation(e)
 		case "connection", "interface", "flow", "binding":
 			if e.Kind == "interface" && (e.IsDef || e.Source == "" && e.Target == "") {
 				continue

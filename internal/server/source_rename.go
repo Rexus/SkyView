@@ -1,6 +1,8 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -16,12 +18,12 @@ import (
 )
 
 type sourceRename struct {
-	Token    string       `json:"token"`
-	Name     string       `json:"name"`
-	Changes  []renameSite `json:"changes"`
-	edits    map[string][]renameSite
-	changed  map[string]string
-	views    []renamedViewFile
+	Token   string       `json:"token"`
+	Name    string       `json:"name"`
+	Changes []renameSite `json:"changes"`
+	edits   map[string][]renameSite
+	changed map[string]string
+	renameFiles
 	snapshot string
 	file     string
 	runner   *standards.Runner
@@ -41,12 +43,19 @@ func (s *Server) handleSourceRenamePreview(w http.ResponseWriter, r *http.Reques
 	var request struct {
 		Line, Column int
 		Name         string
+		ID           string
 	}
 	if err := decodeJSON(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
-	if request.Line < 1 || request.Column < 1 || len(request.Name) > 500 || !sysmlRenameName.MatchString(request.Name) {
+	if s.example != nil {
+		writeError(w, http.StatusForbidden, "This example is read-only. Duplicate it to make changes.", nil)
+		return
+	}
+	if (request.ID == "" && (request.Line < 1 || request.Column < 1) ||
+		request.ID != "" && (request.Line != 0 || request.Column != 0)) ||
+		len(request.Name) > 500 || !sysmlRenameName.MatchString(request.Name) {
 		writeError(w, http.StatusBadRequest, "Enter a SysML identifier or a single-quoted name.", nil)
 		return
 	}
@@ -60,24 +69,40 @@ func (s *Server) handleSourceRenamePreview(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusConflict, "The source has changed. Reopen it before renaming.", nil)
 		return
 	}
+	position, ok := renameCursor(files[file], request.Line, request.Column)
+	if request.ID != "" {
+		model := sysml.ParseProject(file, files[file], files)
+		element := model.Element(request.ID)
+		if element == nil || element.File != file || element.Kind == "root" || element.Implicit ||
+			element.Spans.Name.End <= element.Spans.Name.Start {
+			writeError(w, http.StatusUnprocessableEntity, "Select a named declaration owned by this model file.", nil)
+			return
+		}
+		position, ok = len(utf16.Encode([]rune(files[file][:element.Spans.Name.Start]))), true
+	}
+	if !ok {
+		writeError(w, http.StatusBadRequest, "The cursor is outside the saved source.", nil)
+		return
+	}
 	runner, err := s.projectRunner()
 	if err != nil {
 		writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
 		return
 	}
-	index, err := runner.IndexSource(r.Context(), files, file)
+	index, err := s.renameSourceIndex(r.Context(), runner, files, file)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
-		return
-	}
-	position, ok := renameCursor(files[file], request.Line, request.Column)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "The cursor is outside the saved source.", nil)
+		writeRenameCheckError(w, err)
 		return
 	}
 	plan, err := planSourceRename(files, index, file, position, request.Name)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), nil)
+		return
+	}
+	if request.ID != "" && !slices.ContainsFunc(plan.edits[file], func(site renameSite) bool {
+		return site.Declaration && site.From == position
+	}) {
+		writeError(w, http.StatusUnprocessableEntity, "The native checker could not identify the selected declaration.", nil)
 		return
 	}
 	plan.runner = runner
@@ -90,13 +115,13 @@ func (s *Server) handleSourceRenamePreview(w http.ResponseWriter, r *http.Reques
 	}
 	checked, after, err := runner.CheckSource(r.Context(), candidate, file)
 	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
+		writeRenameCheckError(w, err)
 		return
 	}
 	if checked.Status != "passed" {
 		original, err := runner.Check(r.Context(), files)
 		if err != nil {
-			writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
+			writeRenameCheckError(w, err)
 			return
 		}
 		if added := introducedRenameErrors(files, candidate, plan, original.Diagnostics, checked.Diagnostics); len(added) != 0 {
@@ -108,23 +133,58 @@ func (s *Server) handleSourceRenamePreview(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), nil)
 		return
 	}
-	if err := s.prepareRenamedViews(files, plan); err != nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, err := s.nativeSnapshotLocked(file, nil)
+	if err != nil || plan.snapshot != standards.SnapshotHash(current) {
+		writeError(w, http.StatusConflict, "The project source changed during the rename preview.", nil)
+		return
+	}
+	if err := s.prepareRenamedFiles(files, candidate, plan); err != nil {
 		writeError(w, http.StatusConflict, err.Error(), nil)
 		return
 	}
 	plan.Token = randomSuffix(24)
 	plan.expires = time.Now().Add(10 * time.Minute)
-	s.mu.Lock()
 	s.renamePreview = plan
-	s.mu.Unlock()
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, plan)
+}
+
+func (s *Server) renameSourceIndex(ctx context.Context, runner *standards.Runner, files map[string]string, file string) (standards.SourceIndex, error) {
+	key := sourceIndexKey{project: s, runner: runner, file: file, snapshot: sourceIndexSnapshot(files), renameFull: true}
+	var index standards.SourceIndex
+	// Keep the full native index across a busy validation retry. Editor indexes
+	// may normalize source offsets or include recovered references.
+	if payload := editorIndexes.lookup(key); payload != nil && json.Unmarshal(payload, &index) == nil {
+		return index, nil
+	}
+	index, err := runner.IndexSource(ctx, files, file)
+	if err == nil && !index.Truncated {
+		if payload, encodeErr := json.Marshal(index); encodeErr == nil {
+			editorIndexes.remember(key, payload, false)
+		}
+	}
+	return index, err
+}
+
+func writeRenameCheckError(w http.ResponseWriter, err error) {
+	if errors.Is(err, standards.ErrBusy) {
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, err.Error(), nil)
+		return
+	}
+	writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
 }
 
 func (s *Server) handleApplySourceRename(w http.ResponseWriter, r *http.Request) {
 	var request struct{ Token string }
 	if err := decodeJSON(r, &request); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	if s.example != nil {
+		writeError(w, http.StatusForbidden, "This example is read-only. Duplicate it to make changes.", nil)
 		return
 	}
 	s.mu.Lock()
@@ -140,17 +200,14 @@ func (s *Server) handleApplySourceRename(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusConflict, "The project source changed after the preview. Preview the rename again.", nil)
 		return
 	}
-	if err := s.applySourceRename(files, plan); err != nil {
+	if err := s.replaceRenameFiles(plan.renameFiles, false); err != nil {
 		writeError(w, http.StatusConflict, err.Error(), nil)
 		return
 	}
 	s.renamePreview = nil
 	s.invalidateSourceIndex()
-	content := files[plan.file]
-	if result, changed := plan.changed[plan.file]; changed {
-		content = result
-	}
-	writeJSON(w, http.StatusOK, s.makeFileResponse(plan.file, content))
+	receipt := s.rememberRename(plan)
+	s.writeRenameResponse(w, receipt, plan.file, false, files)
 }
 
 func renameCursor(source string, line, column int) (int, bool) {
@@ -296,7 +353,7 @@ func introducedRenameErrors(before, after map[string]string, plan *sourceRename,
 		offset              int
 	}
 	anchor := func(d standards.Diagnostic, files map[string]string) int {
-		if d.Range != nil {
+		if d.Range != nil && d.Range.Start >= 0 && d.Range.Start <= len(files[d.File]) {
 			return len(utf16.Encode([]rune(files[d.File][:d.Range.Start])))
 		}
 		offset, ok := renameCursor(files[d.File], d.Line, d.Column)

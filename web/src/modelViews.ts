@@ -83,10 +83,20 @@ export function useModelViews(file?: string, recoverDraft = false, revision?: nu
     void task.then(release, release)
     return task
   }, [])
+  const invalidate = useCallback((name: string) => {
+    published.current.delete(name)
+    draftRevisions.current.delete(name)
+    setState(current => {
+      const next = { ...current }
+      delete next[name]
+      return next
+    })
+  }, [])
   return {
     data: file ? state[file]?.data : undefined,
     error: file ? state[file]?.error : undefined,
     autosave,
+    invalidate,
     publish: (name: string, data: ModelViews) => {
       published.current.set(name, data)
       draftRevisions.current.set(name, { base: data.etag, etag: '' })

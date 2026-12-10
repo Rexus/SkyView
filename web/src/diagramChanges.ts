@@ -12,64 +12,105 @@ export type DiagramDraftProjection = { savedRevision: string; fileName: string }
 const authoredElements = (file: FileResponse) => file.model.elements.filter(element =>
   element.kind !== 'root' && !element.implicit && (!element.file || element.file === file.name),
 )
-const hasDeclaredName = (element: SysmlElement) => element.spans.name?.end > element.spans.name?.start
+const hasDeclaredName = (element: SysmlElement | undefined) => element && element.spans.name?.end > element.spans.name?.start
 const unchangedId = (id: string | undefined) => id
 
-function semanticProperties(element: SysmlElement, translate: (id: string | undefined) => string | undefined) {
+const within = (id: string | undefined, owner: string) => id === owner || id?.startsWith(`${owner}::`)
+
+function semanticProperties(element: SysmlElement, translate: (id: string | undefined) => string | undefined, renamed?: string) {
+  const spelling = (text: string | undefined, ...ids: (string | undefined)[]) =>
+    renamed && ids.some(id => within(id, renamed)) ? undefined : text
   // Source coordinates, child lists, and inherited documentation can change
-  // without an edit to this declaration. Compare only its authored properties
-  // and the resolved identities of its own references.
+  // without an edit to this declaration. A projected reference to a confirmed
+  // rename keeps its identity even when the editor rewrites its spelling.
   return JSON.stringify([
     element.kind, element.isDef, hasDeclaredName(element) ? element.name : undefined, element.shortName, translate(element.parentId),
-    element.type, translate(element.typeId), element.specializes, translate(element.specializesId), element.redefines,
+    spelling(element.type, element.typeId), element.type?.startsWith('~') ?? false, translate(element.typeId),
+    spelling(element.specializes, element.specializesId), translate(element.specializesId), element.redefines,
     element.doc, element.documentation?.map(doc => [doc.name, doc.shortName, doc.locale, doc.text]),
     element.annotation && [element.annotation.text, element.annotation.locale,
-      element.annotation.targets?.map(target => [target.reference, translate(target.id)])],
+      element.annotation.targets?.map(target => [spelling(target.reference, target.id), translate(target.id)])],
     element.value, element.expression, element.constraintRole, element.negated, element.multiplicity,
     element.ordered, element.nonunique, element.direction,
-    element.source, translate(element.sourceId), element.target, translate(element.targetId),
+    spelling(element.source, element.sourceId, element.sourceNodeId, element.sourcePortId, element.sourceOccurrenceId),
+    spelling(element.target, element.targetId, element.targetNodeId, element.targetPortId, element.targetOccurrenceId),
+    translate(element.sourceId), translate(element.targetId),
     translate(element.sourceNodeId), translate(element.targetNodeId),
     translate(element.sourcePortId), translate(element.targetPortId),
     translate(element.sourceOccurrenceId), translate(element.targetOccurrenceId),
-    element.requirement, translate(element.requirementId), element.satisfier, translate(element.satisfierId),
+    spelling(element.requirement, element.requirementId, element.targetNodeId), translate(element.requirementId),
+    spelling(element.satisfier, element.satisfierId, element.sourceNodeId), translate(element.satisfierId),
   ])
 }
 
-function isolatedRename(before: FileResponse, after: FileResponse) {
-  const diff = sourceDifference(before.content.replaceAll('\r\n', '\n'), after.content.replaceAll('\r\n', '\n'))
+function nameSubstitutions(before: string, after: string) {
+  const token = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\[^\n]|[^"\\\n])*"|'(?:\\[^\n]|[^'\\\n])*'|[\p{L}_$][\p{L}\p{Nd}_$]*|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/gu
+  const identifier = /^(?:[\p{L}_$]|')/u
+  const oldTokens = before.matchAll(token), newTokens = after.matchAll(token)
+  const changed: { before: Set<number>; after: Set<number> } = { before: new Set(), after: new Set() }
+  let oldEnd = 0, newEnd = 0
+  let oldName = '', newName = ''
+  for (const old of oldTokens) {
+    const next = newTokens.next().value
+    if (!next || before.slice(oldEnd, old.index) !== after.slice(newEnd, next.index)) return undefined
+    oldEnd = old.index + old[0].length
+    newEnd = next.index + next[0].length
+    if (old[0] === next[0]) continue
+    if (!identifier.test(old[0]) || !identifier.test(next[0]) ||
+        (oldName && (old[0] !== oldName || next[0] !== newName))) return undefined
+    oldName = old[0]
+    newName = next[0]
+    changed.before.add(old.index)
+    changed.after.add(next.index)
+  }
+  if (!newTokens.next().done || before.slice(oldEnd) !== after.slice(newEnd)) return undefined
+  return changed
+}
+
+function findRename(before: FileResponse, after: FileResponse, prior: Map<string, SysmlElement>, current: SysmlElement[]) {
+  const addedNames = new Map(current.filter(element => hasDeclaredName(element) && !prior.has(element.id))
+    .map(element => [element.id, element]))
+  if (!addedNames.size) return undefined
+  const currentIds = new Set(current.map(element => element.id))
+  const oldSource = before.content.replaceAll('\r\n', '\n'), newSource = after.content.replaceAll('\r\n', '\n')
+  const diff = sourceDifference(oldSource, newSource)
   if (!diff) return undefined
-  const old = sourceDeclarations(before).find(({ name }) => name.from <= diff.from && diff.to <= name.to)
-  const next = sourceDeclarations(after).find(({ name }) => name.from <= diff.from && diff.end <= name.to)
-  if (!old || !next || old.id === next.id) return undefined
-  const original = before.model.elements.find(element => element.id === old.id)
-  const renamed = after.model.elements.find(element => element.id === next.id)
-  if (!original?.name || !renamed?.name || original.name === renamed.name || original.kind !== renamed.kind ||
-      original.isDef !== renamed.isDef || original.parentId !== renamed.parentId ||
-      !hasDeclaredName(original) || !hasDeclaredName(renamed)) return undefined
-  return { from: old.id, to: next.id }
+  const removed = sourceDeclarations(before).filter(({ id }) => !currentIds.has(id) && hasDeclaredName(prior.get(id)))
+  const added = sourceDeclarations(after).filter(({ id }) => addedNames.has(id))
+  const old = removed.find(({ name }) => name.from <= diff.from && diff.to <= name.to)
+  const next = added.find(({ name }) => name.from <= diff.from && diff.end <= name.to)
+  // A file-wide rename can replace the same identifier at several disjoint
+  // locations. Match only a unique authored declaration on each side.
+  const substitutions = old && next ? undefined : nameSubstitutions(oldSource, newSource)
+  const originals = old ? [old] : removed.filter(({ name }) => substitutions?.before.has(name.from))
+  const replacements = next ? [next] : added.filter(({ name }) => substitutions?.after.has(name.from))
+  if (originals.length !== 1 || replacements.length !== 1) return undefined
+  const original = prior.get(originals[0].id)!, renamed = addedNames.get(replacements[0].id)!
+  if (original.name === renamed.name || original.kind !== renamed.kind ||
+      original.isDef !== renamed.isDef || original.parentId !== renamed.parentId) return undefined
+  return { from: original.id, to: renamed.id }
 }
 
 export function compareDiagramChanges(before: FileResponse, after: FileResponse): DiagramChange[] {
   if (before.name !== after.name || before.content === after.content) return []
   const prior = authoredElements(before), current = authoredElements(after)
   const previous = new Map(prior.map(element => [element.id, element]))
-  const rename = isolatedRename(before, after)
-  const translate = (id: string | undefined) => rename && id === rename.from ? rename.to
-    : rename && id?.startsWith(`${rename.from}::`) ? rename.to + id.slice(rename.from.length) : id
+  const rename = findRename(before, after, previous, current)
+  const translate = (id: string | undefined) => id && rename && within(id, rename.from) ? rename.to + id.slice(rename.from.length) : id
   const priorIDs = new Map(prior.map(element => [translate(element.id)!, element.id]))
   // Native declarations without an authored name can receive a different
   // generated ID when preceding lines move. Preserve an exact semantic match
   // before trying any position-derived IDs, including duplicate occurrences.
   const anonymousByMeaning = new Map<string, SysmlElement[]>()
   for (const element of prior.filter(element => !hasDeclaredName(element))) {
-    const key = semanticProperties(element, translate)
+    const key = semanticProperties(element, translate, rename?.from)
     const matching = anonymousByMeaning.get(key) ?? []
     matching.push(element)
     anonymousByMeaning.set(key, matching)
   }
   const anonymousMatches = new Map<string, SysmlElement>()
   for (const element of current.filter(element => !hasDeclaredName(element))) {
-    const candidates = anonymousByMeaning.get(semanticProperties(element, unchangedId))
+    const candidates = anonymousByMeaning.get(semanticProperties(element, unchangedId, rename?.to))
     if (!candidates?.length) continue
     const sameId = candidates.findIndex(candidate => translate(candidate.id) === element.id)
     const old = sameId < 0 ? candidates.pop() : candidates.splice(sameId, 1)[0]
@@ -84,7 +125,7 @@ export function compareDiagramChanges(before: FileResponse, after: FileResponse)
     if (!old) changes.push({ id: element.id, label, kind: 'added' })
     else {
       previous.delete(old.id)
-      if (semanticProperties(old, translate) !== semanticProperties(element, unchangedId)) {
+      if (semanticProperties(old, translate, rename?.from) !== semanticProperties(element, unchangedId, rename?.to)) {
         changes.push({ id: element.id, label, kind: 'modified', previousId: old.id })
       }
     }

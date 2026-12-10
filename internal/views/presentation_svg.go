@@ -124,6 +124,15 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		if e.Kind == "verify" {
 			label = "«verify»"
 		}
+		if e.Kind == "derivation" {
+			label = "«derivation» " + e.Name
+		}
+		if e.Kind == "message" {
+			if e.Spans.Name.Start == e.Spans.Name.End {
+				label = e.ShortName
+			}
+			label = strings.TrimSpace("«message» "+label) + " of " + e.Type
+		}
 		if e.Kind == "flow" && e.Type != "" {
 			label = strings.TrimSpace("«flow» "+label) + " of " + e.Type
 		}

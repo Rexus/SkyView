@@ -34,6 +34,12 @@ func RetargetRelationship(src string, before *Model, request RelationshipRetarge
 	if relation.Kind == "flow" {
 		return EditTypedFlowEndpoints(src, before, relation, request.SourceID, request.TargetID)
 	}
+	if relation.Kind == "message" {
+		return retargetNativeMessage(src, before, relation, owner, request.SourceID, request.TargetID)
+	}
+	if relation.Kind == "derivation" {
+		return retargetNativeDerivation(src, before, relation, owner, request.SourceID, request.TargetID)
+	}
 	if relation.Kind == "verify" {
 		return retargetVerification(src, before, relation, owner, request.SourceID, request.TargetID)
 	}

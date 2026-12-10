@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { eligibleRelationshipEndpoints, relationshipCommands, relationshipEditStart } from '../src/relationshipAuthoring.ts'
+import { eligibleRelationshipEndpoints, messageEvents, messagePayloads, relationshipCommands, relationshipEditStart } from '../src/relationshipAuthoring.ts'
 
 const declaration = (id, kind, parentId, options = {}) => ({
   id, qname: id, name: id.split('::').at(-1), kind, parentId, spans: { name: { start: 5, end: 9 } }, ...options,
@@ -68,6 +68,26 @@ test('resolved relationships prefill both roles for editing and keep contextual 
   assert.equal(relationshipEditStart(extended, relationship), undefined)
 })
 
+test('requirement derivation starts with the original usage and offers only sibling requirement usages', () => {
+  const original = declaration('Design::systemGoal', 'requirement', owner.id)
+  const derived = declaration('Design::moduleGoal', 'requirement', owner.id)
+  const definition = declaration('Design::Template', 'requirement', owner.id, { isDef: true })
+  const nested = declaration('Design::actuator::nestedGoal', 'requirement', actuator.id)
+  const relation = declaration('Design::derivation', 'derivation', owner.id, {
+    sourceId: original.id, targetId: derived.id, sourceNodeId: original.id, targetNodeId: derived.id,
+  })
+  const fixture = { ...file, model: { ...file.model, elements: [...file.model.elements, original, derived, definition, nested, relation] } }
+  assert.deepEqual(eligibleRelationshipEndpoints(fixture, owner, 'derivation', 'target', original), [derived])
+  assert.deepEqual(eligibleRelationshipEndpoints(fixture, actuator, 'derivation', 'target'), [])
+  const opened = []
+  relationshipCommands(fixture, owner, original, request => opened.push(request))
+    .find(item => item.label === 'Add requirement derivation…').run()
+  assert.deepEqual(opened, [{ kind: 'derivation', owner: owner.id, source: original.id, target: undefined }])
+  assert.deepEqual(relationshipEditStart(fixture, relation), {
+    kind: 'derivation', owner: owner.id, source: original.id, target: derived.id, edit: relation,
+  })
+})
+
 test('diagram interface options pair compatible native port occurrences', () => {
   const content = 'Plant sender receiver same api Signal'
   const named = (id, kind, parentId, options) => {
@@ -102,4 +122,36 @@ test('linear succession uses the shared picker only for sibling action usages', 
     .find(item => item.label === 'Add linear succession…').run()
   assert.deepEqual(opened, [{ kind: 'succession', owner: process.id, source: step.id, target: undefined }])
   assert.equal(relationshipCommands(extended, owner, system, () => {}).some(item => item.label === 'Add linear succession…'), false)
+})
+
+test('message picking uses explicit sibling events and item definitions', () => {
+  const scenario = declaration('Design::scenario', 'occurrence', owner.id)
+  const sender = declaration('Design::scenario::sender', 'part', scenario.id)
+  const receiver = declaration('Design::scenario::receiver', 'part', scenario.id)
+  const sent = declaration('Design::scenario::sender::sent', 'event occurrence', sender.id)
+  const arrived = declaration('Design::scenario::receiver::arrived', 'event occurrence', receiver.id)
+  const inherited = declaration('Design::scenario::receiver::inherited', 'event occurrence', receiver.id, { implicit: true })
+  const signal = declaration('Signals::Command', 'item', 'Signals', { isDef: true, file: 'Signals.sysml' })
+  const wrong = declaration('Signals::Wrong', 'attribute', 'Signals', { isDef: true, file: 'Signals.sysml' })
+  const message = declaration('Design::scenario::command', 'message', scenario.id, {
+    typeId: signal.id, sourceId: sent.id, sourceNodeId: sender.id, targetId: arrived.id, targetNodeId: receiver.id,
+  })
+  const fixture = { ...file, model: { elements: [owner, scenario, sender, receiver, sent, arrived, inherited, message],
+    external: [signal, wrong] } }
+  const opened = []
+  assert.deepEqual(messageEvents(fixture, scenario).map(endpoint => endpoint.name), ['receiver.arrived', 'sender.sent'])
+  assert.deepEqual(messagePayloads(fixture), [signal])
+  relationshipCommands(fixture, scenario, sender, selection => opened.push(selection))
+    .find(item => item.label === 'Add message…').run()
+  assert.deepEqual(opened, [{ kind: 'message', owner: scenario.id, source: sent.id }])
+  assert.deepEqual(relationshipEditStart(fixture, message), {
+    kind: 'message', owner: scenario.id, source: sent.id, target: arrived.id, edit: message,
+  })
+  message.spans.bodyOpen = 40
+  assert.equal(relationshipEditStart(fixture, message), undefined)
+  message.spans.bodyOpen = -1
+  message.targetId = inherited.id
+  assert.equal(relationshipEditStart(fixture, message), undefined)
+  fixture.model.elements = fixture.model.elements.filter(element => element !== arrived)
+  assert.equal(relationshipCommands(fixture, scenario, sender, () => {}).some(item => item.label === 'Add message…'), false)
 })

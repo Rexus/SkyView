@@ -15,7 +15,18 @@ export interface ViewMember {
 }
 
 export function isSavedRelationship(element: SysmlElement) {
- return !element.isDef && ['binding', 'connection', 'interface', 'flow', 'dependency', 'allocation', 'satisfy', 'verify'].includes(element.kind)
+ return !element.isDef && (['binding', 'connection', 'interface', 'flow', 'dependency', 'allocation', 'satisfy', 'verify', 'derivation'].includes(element.kind) ||
+  element.kind === 'message' && !!element.typeId && !!element.sourceId && !!element.targetId)
+}
+
+export function isDiagramRelationship(model: SysmlModel, relationship: SysmlElement) {
+ if (!isSavedRelationship(relationship)) return false
+ if (relationship.kind === 'derivation') return !!relationship.typeId && !!relationship.sourceId && !!relationship.targetId
+ if (relationship.kind !== 'message') return true
+ const payload = byId(model, relationship.typeId)
+ const source = byId(model, relationship.sourceId), target = byId(model, relationship.targetId)
+ return !!payload?.isDef && payload.kind === 'item' && source?.kind === 'event occurrence' && !source.isDef &&
+  target?.kind === 'event occurrence' && !target.isDef
 }
 
 export function relationshipEnds(element: SysmlElement) {
@@ -31,6 +42,8 @@ export function relationshipName(element: SysmlElement) {
  if (element.kind === 'interface') return ['«interface»', unnamed ? element.shortName : element.name].filter(Boolean).join(' ')
  if (element.kind === 'satisfy') return element.negated ? '«not satisfy»' : '«satisfy»'
  if (element.kind === 'verify') return '«verify»'
+ if (element.kind === 'derivation') return `«derivation» ${element.name}`
+ if (element.kind === 'message') return `«message» ${unnamed ? element.shortName ?? '' : element.name}`.trim() + ` of ${element.type}`
  return element.kind === 'allocation' ? ('«allocate» ' + name).trim() : name
 }
 

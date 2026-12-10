@@ -45,8 +45,11 @@ export function GlyphNode({ data, selected, annotation = false }: { data: Partia
   {!annotation && glyph.ports.map(port => {
    const change = data.portChanges?.get(port.id)
    return <span key={port.id}>
-   <Handle type="target" position={Position.Left} id={portHandle(port.id, 'target', 'left')} isConnectable={canConnect} title={`${port.name} : ${port.type}`} style={{top:port.y}} />
-   <Handle type="source" position={Position.Right} id={portHandle(port.id, 'source', 'right')} isConnectable={canConnect} title={`${port.name} : ${port.type}`} style={{top:port.y}} />
+   <Handle type="target" position={Position.Left} id={portHandle(port.id, 'target', 'left')} isConnectable={canConnect}
+    data-diagram-port={port.id} title={`${port.name} : ${port.type}`} style={{top:port.y}} />
+   <Handle type="source" position={Position.Right} id={portHandle(port.id, 'source', 'right')} isConnectable={canConnect}
+    data-diagram-port={port.id} tabIndex={0} aria-label={`Port ${port.name}`} aria-haspopup="menu"
+    title={`${port.name} : ${port.type}`} style={{top:port.y}} />
    <Handle type="source" position={Position.Left} id={portHandle(port.id, 'source', 'left')} isConnectable={false} className="generic-handle" style={{top:port.y}} />
    <Handle type="target" position={Position.Right} id={portHandle(port.id, 'target', 'right')} isConnectable={false} className="generic-handle" style={{top:port.y}} />
    {change && <ChangeBadge name={port.name} change={change} portY={port.y} />}

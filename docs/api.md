@@ -44,7 +44,10 @@ saved views and layout drafts before it writes. Resolve each blocker before retr
 Relationship creation takes `{kind, parent, sourceId, targetId}` and the saved revision in
 `If-Match`. It validates roles and scope and returns the new declaration's
 `addedElementId` with the updated file. Compound creation on `/element` accepts a
-compatible `linkTo` endpoint and returns `addedRelationshipId` alongside the new element.
+compatible local sibling `linkTo` endpoint and returns `addedRelationshipId` alongside the new
+element. `linkKind` defaults to `satisfy`. Use `allocation` for a new part linked from an action,
+`derivation` for a new derived requirement linked from the original requirement, or `verify` for a
+new requirement linked from a verification case with one explicit objective.
 For `kind: "interface"`, send `{kind, parent, from, to}`. Each end identifies its part
 and port as `{nodeId, portId}`.
 
@@ -53,6 +56,13 @@ For `kind: "flow"`, use the occurrence IDs from `GET /flow-endpoints?parent=…`
 includes directions and resolved payload types. An
 optional `relationship` query parameter also returns the selected endpoints and payload of an
 existing typed flow. Send the saved revision in `If-Match` when requesting the catalogue.
+
+For `kind: "message"`, send the explicit event IDs as `sourceId` and `targetId` and the
+item definition's ID as `payloadId`. The server verifies their participant roles and scope.
+
+For `kind: "derivation"`, send the original requirement usage as `sourceId` and the
+derived requirement usage as `targetId`. Both must be direct members of the selected
+writable package. SkyView writes the standard Requirement Derivation metadata and end roles.
 
 Endpoint edits send `{id, sourceId, targetId}` with `If-Match`. Port connections can instead
 use `{id, from, to}` with port feature paths. The write preserves the relationship ID and
@@ -219,11 +229,16 @@ return `429` with `Retry-After` while the shared native checker is busy.
 in the same read-only source format. The legacy `/api/files/{name}` namespace supports both project
 file routes.
 
-`POST /api/projects/{project}/files/{name}/rename-preview` accepts `{line, column, name}` and the
-active file revision in `If-Match`. The preview returns a token and the declaration and reference
-edits after native validation. `POST /api/projects/{project}/files/{name}/rename` accepts `{token}`
-and returns the active file after saving the previewed project changes. A changed project snapshot,
-changed saved view, or expired preview returns a conflict. The legacy file routes are also available.
+`POST /api/projects/{project}/files/{name}/rename-preview` accepts `{line, column, name}` or
+`{id, name}` for an owned declaration. Send the active file revision in `If-Match`. The preview
+returns a token and the declaration and reference edits after native validation. A busy native
+checker returns `429` with `Retry-After`.
+`POST /api/projects/{project}/files/{name}/rename` accepts `{token}` and returns the active file
+after saving previewed source and layout changes, with `renameUndoToken` and `renamedElementId`
+when applicable. `POST /api/projects/{project}/files/{name}/rename-replay` accepts
+`{token, direction}` with the undo token and `undo` or `redo`. Replays are kept in a bounded
+project history for the running service. A changed project snapshot, incompatible layout change,
+or expired receipt returns a conflict. The legacy file routes are also available.
 
 `GET /api/projects/{project}/standards` returns the effective `release`, `bundle` and its structured
 editions, the project pin, choices configured by the administrator, `lockSHA256`, `adapterSHA256`,

@@ -35,17 +35,37 @@ type ElementDeclaration struct {
 // AddCreatedSatisfaction requires two native usages owned by the selected
 // container. Its caller writes the new element and the relation together.
 func AddCreatedSatisfaction(src string, model *Model, parent, createdID, existingID string) (string, *Model, string, error) {
+	return AddCreatedRelationship(src, model, parent, createdID, existingID, "satisfy")
+}
+
+// AddCreatedRelationship completes the supported create-and-link operations in
+// memory so the caller can persist the new usage and its native relationship together.
+func AddCreatedRelationship(src string, model *Model, parent, createdID, existingID, kind string) (string, *Model, string, error) {
 	created, existing := model.Element(createdID), model.Element(existingID)
-	if created == nil || existing == nil || !model.Owns(existingID) ||
+	if created == nil || existing == nil || created == existing || !model.Owns(createdID) || !model.Owns(existingID) ||
+		created.IsDef || existing.IsDef || created.Implicit || existing.Implicit ||
 		created.ParentID != parent || existing.ParentID != parent {
 		return "", model, "", fmt.Errorf("select an authored sibling in the same model container")
 	}
-	source, target := created, existing
-	if created.Kind == "requirement" {
-		source, target = existing, created
+	source, target := existing, created
+	switch kind {
+	case "", "satisfy":
+		kind = "satisfy"
+		if created.Kind != "requirement" {
+			source, target = created, existing
+		}
+	case "allocation":
+		if existing.Kind != "action" || created.Kind != "part" {
+			return "", model, "", fmt.Errorf("select an action usage to allocate to a new part")
+		}
+	case "derivation", "verify":
+		// The native relationship editors check the original requirement or
+		// verification objective and the new requirement in their own scopes.
+	default:
+		return "", model, "", fmt.Errorf("unsupported create-and-link relationship %q", kind)
 	}
 	return AddRelationship(src, model, RelationshipDeclaration{
-		Kind: "satisfy", Parent: parent, SourceID: source.ID, TargetID: target.ID,
+		Kind: kind, Parent: parent, SourceID: source.ID, TargetID: target.ID,
 	})
 }
 

@@ -77,6 +77,9 @@ selection determine which groups appear. Expand **Structure**, **Requirements**,
 **Analysis**, or **Model organization** to choose a declaration. Use the arrow keys to navigate
 the canvas menu and Right Arrow or Enter to expand a group.
 
+Right-click a port's label or handle to work with that port. From the keyboard,
+focus its handle and press Shift+F10. Inherited ports open their declaration in Code.
+
 A **Definition** is a reusable type. A **Usage** can use that type. **Add part and new
 definition** creates both in one edit. An untyped part uses the SysML base type.
 
@@ -123,6 +126,18 @@ compatible input. The picker shows the feature path and payload type. After you 
 the source, the target list shows inputs that accept that payload. Trace the arrow
 from the sending feature to the receiving feature.
 
+Use **Add message** for a discrete item transfer between explicit events on sibling
+participants. Choose the payload item definition, sender event and receiver event.
+The named message remains linked to its events when placed in a saved diagram.
+
+Use **Add requirement derivation** to link an original requirement to a derived
+requirement in the same package. Choose two requirement usages in their respective
+roles. The diagram follows the original-to-derived direction.
+
+On an action, original requirement or verification case with one explicit objective,
+the creation menu can add a sibling declaration and its allocation, derivation or
+verification relationship in one undoable edit.
+
 Use **Add interface between ports** to connect two sibling parts through conjugate
 ports with the same resolved port definition. In an action scope, **Add linear
 succession** orders one action before another. Select two sibling actions that keep
@@ -153,7 +168,7 @@ in the diagram settings. Native comments and metadata live in the source file.
 
 ## Edit element properties
 
-Use **Element properties** to edit the selected element's Name, Type, Multiplicity or
+Use **Element properties** to edit the selected element's Type, Multiplicity or
 Documentation where available. Saving updates the SysML declaration. For a structural
 usage, enter a simple multiplicity such as `1`, `1..3` or `0..*` without brackets. Leave
 the field empty to clear the explicit bounds. Use Code to edit symbolic bounds.
@@ -164,8 +179,14 @@ change, including owned declarations it would remove. Resolve inbound references
 active selections from the listed saved views or layout drafts before confirming. You can
 also open the preview with **Delete element** in Properties.
 
-The **Model** sidebar's element details describe model metadata. To rename a symbol and
-its resolved references together, use **Rename symbol** from the Code context menu.
+To rename a declaration, choose **Rename symbol** beside its name in Properties, use the
+element's diagram menu, or open the Code context menu. Enter the new name, select **Preview
+changes**, and review the affected files before applying it. For a name with spaces, enter
+the quoted SysML name, such as `'Intake controller'`. Save or discard open diagram edits
+before applying a project rename. Workbench Undo and Redo replay the source and saved-view
+changes together while the file stays open and the project remains compatible with that change.
+
+The **Model** sidebar's element details describe model metadata.
 See [type references](#choose-a-sysml-type) for qualified names and suggestions.
 
 ## Choose a SysML type
@@ -183,9 +204,10 @@ declaration, package and imports, then [validate the project](#validate-the-mode
 
 Select **Review diagram changes** in the canvas controls. The review marks added and modified
 elements and lists removed declarations. **Saved since review baseline** compares the current
-file with its first open in this session. Use **Reset saved review baseline** to compare
-against the current saved version instead. Switching between Diagram and Split or opening
-another view of the same file preserves that comparison.
+file with the saved version from when it became active. Use **Reset saved review baseline**
+to compare against the current saved version instead. Switching between Diagram and Split or
+opening another view of the same file preserves that comparison. Opening a different file or
+reloading the app establishes a fresh baseline.
 
 In Split, **Unsaved Code changes** compares the editor draft with the latest saved file.
 New draft declarations appear in the list until saved. The diagram and ordinary SVG use

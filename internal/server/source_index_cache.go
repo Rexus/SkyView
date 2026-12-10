@@ -17,6 +17,7 @@ type sourceIndexKey struct {
 	file       string
 	snapshot   [sha256.Size]byte
 	singleFile bool // Distinguishes a saved-file job from the batch anchored at the same file.
+	renameFull bool // Exact native sites over the original bytes, without editor recovery.
 }
 
 func sourceIndexSnapshot(files map[string]string) [sha256.Size]byte {

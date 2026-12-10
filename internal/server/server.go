@@ -65,6 +65,7 @@ type Server struct {
 	indexJobsMu         sync.Mutex
 	indexJobs           map[sourceIndexKey]*projectSourceIndexJob
 	renamePreview       *sourceRename
+	renameReceipts      []renameReceipt
 }
 
 // New creates a server rooted at the given workspace directory. If the

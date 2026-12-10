@@ -39,9 +39,11 @@ test('Properties uses one edit history across fields and the rendered Markdown d
     const unrelated = { id: 'demo::Other', kind: 'part', isDef: true, name: 'Measure motor', parentId: 'demo' }
     let submitted
     let showInCode = false
+    let renameRequested = false
     const render = async (selection = element) => act(async () => root.render(createElement(Inspector, {
       element: selection, model: { elements: [selection, namespace, typeDefinition, unrelated], diagnostics: [] },
       onClose() {}, onSelect() {}, onDelete() {}, onShowInSource() { showInCode = true },
+      onRename() { renameRequested = true },
       async onPatch(id, patch) { submitted = { id, patch } },
     })))
     await render()
@@ -64,8 +66,11 @@ test('Properties uses one edit history across fields and the rendered Markdown d
       input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
     })
     assert.equal(host.querySelector('.element-doc strong').textContent, 'First draft')
-    await setField('Name', 'velocity')
+    assert.equal(field('Name').readOnly, true)
+    await act(async () => button('Rename symbol…').click())
+    assert.equal(renameRequested, true)
     await setField('Type', 'Real')
+    assert.equal(button('Rename symbol…').disabled, true, 'save or discard the element draft before renaming')
     await setField('Value', '2')
     await act(async () => button('Code').click())
     const editor = EditorView.findFromDOM(host.querySelector('.element-doc-editor .cm-editor'))
@@ -96,7 +101,7 @@ test('Properties uses one edit history across fields and the rendered Markdown d
     assert.equal(button('Revert').disabled, true)
     assert.equal(submitted, undefined, 'Revert only changes the Properties draft')
     await click('Undo')
-    assert.deepEqual(['Name', 'Type', 'Value'].map(label => field(label).value), ['velocity', 'Real', '2'])
+    assert.deepEqual(['Name', 'Type', 'Value'].map(label => field(label).value), ['speed', 'Real', '2'])
     assert.equal(host.querySelector('.element-doc h1').textContent, 'Updated')
     await click('Undo')
     assert.equal(button('Preview').getAttribute('aria-pressed'), 'true')
@@ -109,12 +114,10 @@ test('Properties uses one edit history across fields and the rendered Markdown d
     assert.equal(field('Value').value, '1')
     await click('Undo')
     assert.equal(field('Type').value, 'Integer')
-    await press(field('Name'))
     assert.equal(field('Name').value, 'speed')
     assert.equal(button('Save').disabled, true)
     await press(field('Name'), { shiftKey: true })
-    assert.equal(field('Name').value, 'velocity')
-    await click('Redo')
+    assert.equal(field('Type').value, 'Real')
     await click('Redo')
     await click('Redo')
     assert.equal(host.querySelector('.element-doc h1').textContent, 'Updated')
@@ -131,7 +134,7 @@ test('Properties uses one edit history across fields and the rendered Markdown d
     await click('Preview')
     assert.equal(button('Save').textContent.trim(), '')
     await act(async () => button('Save').click())
-    assert.deepEqual(submitted, { id: element.id, patch: { id: element.id, name: 'velocity', type: 'Real', value: '2', doc: draft } })
+    assert.deepEqual(submitted, { id: element.id, patch: { id: element.id, type: 'Real', value: '2', doc: draft } })
     await act(async () => button('Code').click())
     assert.equal(editor.state.doc.toString(), draft)
     await render({ ...element, id: 'demo::size', name: 'size', doc: 'Another element' })

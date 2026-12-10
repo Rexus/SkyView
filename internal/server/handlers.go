@@ -20,6 +20,8 @@ type FileResponse struct {
 	Revision            string             `json:"revision"`
 	AddedElementID      string             `json:"addedElementId,omitempty"`
 	AddedRelationshipID string             `json:"addedRelationshipId,omitempty"`
+	RenameUndoToken     string             `json:"renameUndoToken,omitempty"`
+	RenamedElementID    string             `json:"renamedElementId,omitempty"`
 }
 
 func (s *Server) makeFileResponse(name, content string) FileResponse {
@@ -218,12 +220,17 @@ func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var req struct {
-		Parent string `json:"parent"`
-		LinkTo string `json:"linkTo"`
+		Parent   string `json:"parent"`
+		LinkTo   string `json:"linkTo"`
+		LinkKind string `json:"linkKind"`
 		sysml.ElementDeclaration
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	if req.LinkKind != "" && req.LinkTo == "" {
+		writeError(w, http.StatusUnprocessableEntity, "select an existing element for the requested link", nil)
 		return
 	}
 	s.mu.Lock()
@@ -251,7 +258,7 @@ func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 	}
 	var relation string
 	if req.LinkTo != "" {
-		out, outModel, relation, err = sysml.AddCreatedSatisfaction(out, outModel, req.Parent, added, req.LinkTo)
+		out, outModel, relation, err = sysml.AddCreatedRelationship(out, outModel, req.Parent, added, req.LinkTo, req.LinkKind)
 		if err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error(), outModel.Diagnostics)
 			return

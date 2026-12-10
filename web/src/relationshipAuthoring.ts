@@ -7,12 +7,14 @@ const definitions = {
   connection: 'Connection between parts',
   interface: 'Interface between ports',
   flow: 'Typed flow',
+  message: 'Message',
   succession: 'Linear succession',
   dependency: 'Dependency',
   allocation: 'Allocation',
   binding: 'Attribute binding',
   satisfy: 'Satisfaction link',
   verify: 'Verification link',
+  derivation: 'Requirement derivation',
 }
 
 export type RelationshipKind = keyof typeof definitions
@@ -30,8 +32,33 @@ export type RelationshipStart = {
 
 const ownerKinds = ['root', 'package', 'part']
 const allocationKinds = ['part', 'item', 'action', 'state', 'occurrence']
-const relationshipKindsInModel = ['binding', 'connection', 'dependency', 'allocation', 'satisfy', 'verify',
+const relationshipKindsInModel = ['binding', 'connection', 'dependency', 'allocation', 'satisfy', 'verify', 'derivation',
   'flow', 'interface', 'message', 'succession', 'first']
+
+const named = (element: SysmlElement) => !!element.name && element.spans.name.end > element.spans.name.start
+
+export function messageEvents(file: FileResponse, owner: SysmlElement) {
+  if (owner.implicit || (owner.file && owner.file !== file.name) || !['part', 'occurrence'].includes(owner.kind)) return []
+  const participants = new Map(file.model.elements.filter(element => element.kind === 'part' &&
+    element.parentId === owner.id && !element.implicit && !element.isDef && named(element))
+    .map(element => [element.id, element]))
+  const events = file.model.elements.flatMap(event => {
+    const participant = participants.get(event.parentId)
+    if (!participant || event.kind !== 'event occurrence' || event.implicit || event.isDef || !named(event)) return []
+    return [{ event, participant, reference: event.qname, name: `${participant.name}.${event.name}` }]
+  })
+  const count = new Map<string, number>()
+  for (const endpoint of events) count.set(endpoint.reference, (count.get(endpoint.reference) ?? 0) + 1)
+  return events.filter(endpoint => count.get(endpoint.reference) === 1).sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export function messagePayloads(file: FileResponse) {
+  const items = [...file.model.elements, ...(file.model.external ?? [])]
+    .filter(element => element.kind === 'item' && element.isDef && !element.implicit && named(element))
+  const count = new Map<string, number>()
+  for (const item of items) count.set(item.qname, (count.get(item.qname) ?? 0) + 1)
+  return items.filter(item => count.get(item.qname) === 1).sort((a, b) => a.qname.localeCompare(b.qname))
+}
 
 export function editablePortChoices(file: FileResponse, owner: SysmlElement) {
   return connectionEndpoints(file, owner).flatMap(option => {
@@ -65,6 +92,13 @@ export function relationshipEditStart(file: FileResponse, relation: SysmlElement
   const start = { kind, owner: owner.id, source: relation.sourceId, target: relation.targetId, edit: relation }
   if (kind === 'flow') {
     return relation.typeId && relation.spans.name.end > relation.spans.name.start ? start : undefined
+  }
+  if (kind === 'message') {
+    if (!named(relation) || relation.spans.bodyOpen >= 0 || !messagePayloads(file).some(item => item.id === relation.typeId)) return
+    const events = messageEvents(file, owner)
+    const source = events.find(endpoint => endpoint.event.id === relation.sourceId && endpoint.participant.id === relation.sourceNodeId)
+    const target = events.find(endpoint => endpoint.event.id === relation.targetId && endpoint.participant.id === relation.targetNodeId)
+    return source && target && source.participant !== target.participant ? start : undefined
   }
   if (kind === 'connection' || kind === 'interface') {
     if (kind === 'interface' && relation.type) return
@@ -107,6 +141,7 @@ export function eligibleRelationshipEndpoints(file: FileResponse, owner: SysmlEl
       case 'connection': return !element.isDef && element.kind === 'part' && element.parentId === owner.id &&
         (!element.file || element.file === file.name)
       case 'flow': return false
+      case 'message': return false
       case 'interface': return false
       case 'succession': return !element.isDef && element.kind === 'action' && element.parentId === owner.id &&
         (!element.file || element.file === file.name)
@@ -114,6 +149,8 @@ export function eligibleRelationshipEndpoints(file: FileResponse, owner: SysmlEl
       case 'verify': return !element.isDef && (role === 'target' ? element.kind === 'requirement'
         : (!element.file || element.file === file.name) && ['verification', 'verification case'].includes(element.kind) &&
           caseObjectives.get(element.id) === 1)
+      case 'derivation': return owner.kind === 'package' && !element.isDef && element.kind === 'requirement' &&
+        element.parentId === owner.id && (!element.file || element.file === file.name)
     }
   })
   const references = new Map<string, number>()
@@ -149,7 +186,8 @@ export function relationshipCommands(file: FileResponse, scope: SysmlElement | u
   const localOwner = byId(file.model, selected?.parentId)
   return relationshipKinds.flatMap(kind => {
     const writableOwner = (element: SysmlElement | undefined): element is SysmlElement =>
-      !!element && (ownerKinds.includes(element.kind) || ['flow', 'succession'].includes(kind) && element.kind === 'action') &&
+      !!element && (ownerKinds.includes(element.kind) || ['flow', 'succession'].includes(kind) && element.kind === 'action' ||
+        kind === 'message' && element.kind === 'occurrence') &&
       !element.implicit && file.model.elements.includes(element)
     const owner = selected && writableOwner(localOwner) ? localOwner : scope
     if (!writableOwner(owner)) return []
@@ -160,6 +198,15 @@ export function relationshipCommands(file: FileResponse, scope: SysmlElement | u
       if (usages.length < 2 || selected && !usages.includes(selected)) return []
       return [{ label: 'Add typed flow…', description: `In ${displayName(owner)}`,
         run: () => open({ kind, owner: owner.id, source: selected?.id }) }]
+    }
+    if (kind === 'message') {
+      if (selected && (selected.isDef || selected.kind !== 'part')) return []
+      const events = messageEvents(file, owner)
+      if (new Set(events.map(endpoint => endpoint.participant.id)).size < 2 || !messagePayloads(file).length) return []
+      const sources = selected && events.filter(endpoint => endpoint.participant.id === selected.id)
+      if (sources && !sources.length) return []
+      return [{ label: 'Add message…', description: `In ${displayName(owner)}`,
+        run: () => open({ kind, owner: owner.id, source: sources && sources.length === 1 ? sources[0].event.id : undefined }) }]
     }
     if (kind === 'interface') {
       if (selected && (selected.isDef || selected.kind !== 'part')) return []

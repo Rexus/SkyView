@@ -30,6 +30,12 @@ func AddRelationship(src string, before *Model, request RelationshipDeclaration)
 	if request.Kind == "flow" {
 		return addTypedFlow(src, before, request)
 	}
+	if request.Kind == "message" {
+		return addNativeMessage(src, before, request)
+	}
+	if request.Kind == "derivation" {
+		return addNativeDerivation(src, before, request)
+	}
 	if request.Kind == "succession" {
 		return addLinearSuccession(src, before, request)
 	}

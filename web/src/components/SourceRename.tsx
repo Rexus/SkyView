@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
-import type { SourceRenamePreview, SourceRenameTarget } from '../sourceIntelligence'
+import type { SourceRenamePreview } from '../sourceIntelligence'
 import { plural } from '../utils'
 import Modal from './Modal'
 
 interface Props {
-  target: SourceRenameTarget
-  preview: (line: number, column: number, name: string, signal: AbortSignal) => Promise<SourceRenamePreview>
+  originalName: string
+  qualifiedName?: string
+  preview: (name: string, signal: AbortSignal) => Promise<SourceRenamePreview>
   apply: (token: string) => Promise<void>
   onClose: () => void
 }
 
-export default function SourceRename({ target, preview, apply, onClose }: Props) {
-  const [name, setName] = useState(target.symbol.name)
+export default function SourceRename({ originalName, qualifiedName, preview, apply, onClose }: Props) {
+  const [name, setName] = useState(originalName)
   const [plan, setPlan] = useState<SourceRenamePreview>()
   const [busy, setBusy] = useState<'preview' | 'apply'>()
   const [error, setError] = useState('')
@@ -19,14 +20,14 @@ export default function SourceRename({ target, preview, apply, onClose }: Props)
   useEffect(() => () => pending.current?.abort(), [])
 
   const prepare = async () => {
-    if (busy || !name.trim() || name.trim() === target.symbol.name) return
+    if (busy || !name.trim() || name.trim() === originalName) return
     const controller = new AbortController()
     pending.current = controller
     setError('')
     setPlan(undefined)
     setBusy('preview')
     try {
-      const next = await preview(target.line, target.column, name.trim(), controller.signal)
+      const next = await preview(name.trim(), controller.signal)
       if (!controller.signal.aborted) setPlan(next)
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure))
@@ -50,13 +51,13 @@ export default function SourceRename({ target, preview, apply, onClose }: Props)
   }
 
   const close = () => { if (busy !== 'apply') onClose() }
-  return <Modal title="Rename symbol" subtitle={target.symbol.qualifiedName ?? target.symbol.name} wide onClose={close}
+  return <Modal title="Rename symbol" subtitle={qualifiedName ?? originalName} wide onClose={close}
     footer={<>
       <button type="button" className="btn" onClick={close} disabled={busy === 'apply'}>Cancel</button>
       {plan ? <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={!!busy}>
         {busy === 'apply' ? 'Saving…' : 'Apply and save'}
       </button> : <button type="submit" form="source-rename-form" className="btn btn-primary"
-        disabled={!!busy || !name.trim() || name.trim() === target.symbol.name}>Preview changes</button>}
+        disabled={!!busy || !name.trim() || name.trim() === originalName}>Preview changes</button>}
     </>}>
     <form id="source-rename-form" onSubmit={event => { event.preventDefault(); void prepare() }}>
       <label className="field">New name

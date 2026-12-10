@@ -276,6 +276,9 @@ func (p *parser) collectReferences() {
 		for _, span := range []Span{e.RedefinitionSpan, e.Spans.Type, e.Spans.Specializes} {
 			p.referencePath(scope, span, e, true)
 		}
+		if e.Kind == "derivation" && e.TypeID == "" {
+			continue
+		}
 		for _, span := range []Span{e.SourceSpan, e.TargetSpan, e.RequirementSpan, e.SatisfierSpan} {
 			p.referencePath(scope, span, nil, e.Kind == "dependency")
 		}

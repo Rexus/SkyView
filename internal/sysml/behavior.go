@@ -11,7 +11,7 @@ func isRelationship(e *Element) bool {
 	switch e.Kind {
 	case "interface":
 		return !e.IsDef
-	case "flow", "connection", "binding", "allocation", "dependency", "satisfy", "verify", "message", "succession", "first":
+	case "flow", "connection", "binding", "allocation", "dependency", "satisfy", "verify", "derivation", "message", "succession", "first":
 		return true
 	}
 	return false

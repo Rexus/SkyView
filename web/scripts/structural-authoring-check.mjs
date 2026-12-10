@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { assertAuthoringNativeValidation } from './authoring-native-check.mjs'
 
 const name = 'StructuralAuthoring.sysml'
 const subject = 'StructureProbe::rig'
@@ -186,8 +187,83 @@ export async function verifyStructuralAuthoring(page, base) {
  await linkedCard.waitFor()
  await linkedEdge.waitFor({ state: 'attached' })
 
+ const openRelationshipDeletion = async (edge, relationship) => {
+  const impactURL = `${model}/element/delete-impact?id=${encodeURIComponent(relationship)}`
+  await edge.press('Shift+F10')
+  const [preview] = await Promise.all([
+   page.waitForResponse(item => item.url() === impactURL && item.request().method() === 'GET'),
+   page.getByRole('menuitem', { name: 'Delete from model…', exact: true }).click(),
+  ])
+  assert.ok(preview.ok(), await preview.text())
+  return {
+   impact: await preview.json(),
+   dialog: page.getByRole('dialog', { name: 'Delete element', exact: true }),
+  }
+ }
+ const blocked = await openRelationshipDeletion(linkedEdge, satisfies.id)
+ assert.equal(blocked.impact.ownedDeclarations, 0)
+ assert.ok(blocked.impact.blockers.some(reason => reason.includes(original.title)))
+ await blocked.dialog.getByRole('list', { name: 'Resolve before deleting' }).waitFor()
+ assert.equal(await blocked.dialog.getByRole('button', { name: 'Delete element', exact: true }).isEnabled(), false)
+ await blocked.dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+ assert.equal(await sourceText(), compound.content)
+
+ const retainedLayout = await (await page.request.get(`${model}/views`)).text()
+
  await views.selectOption('model')
  await page.getByLabel('Model scope').selectOption(subject)
+ await page.getByLabel('Diagram projection').selectOption({ label: 'Interconnection' })
+ await linkedEdge.waitFor({ state: 'attached' })
+ await diagram.locator('.react-flow__pane').click({ button: 'right', position: { x: 16, y: 16 } })
+ await openCanvasCategory('Requirements')
+ const localRequirement = await author(page.getByRole('menuitem', { name: 'Add requirement', exact: true }))
+ const ready = assertCreated(localRequirement, 'requirement', false, subject)
+ const localRequirementCard = diagram.locator(`[data-view-key="${ready.id}"]`)
+ await localRequirementCard.waitFor()
+ await localRequirementCard.click({ button: 'right' })
+ await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('Enter')
+ await page.getByRole('menuitem', { name: 'Satisfied by…', exact: true }).click()
+ const existingLinkDialog = page.getByRole('dialog', { name: 'Add satisfaction link', exact: true })
+ assert.equal(await existingLinkDialog.getByRole('combobox', { name: 'Requirement', exact: true }).inputValue(), ready.qname)
+ const existingSource = existingLinkDialog.getByRole('combobox', { name: 'Satisfied by', exact: true })
+ await existingSource.fill('device')
+ await existingSource.press('ArrowDown')
+ await existingSource.press('Enter')
+ assert.equal(await existingSource.inputValue(), device)
+ const [attachedExisting] = await Promise.all([
+  page.waitForResponse(item => item.url() === `${model}/relationship` && item.request().method() === 'POST'),
+  existingLinkDialog.getByRole('button', { name: 'Create relationship', exact: true }).click(),
+ ])
+ assert.ok(attachedExisting.ok(), await attachedExisting.text())
+ const withExisting = await attachedExisting.json()
+ const existing = withExisting.model.elements.find(element => element.id === withExisting.addedElementId)
+ assert.deepEqual([existing.kind, existing.parentId, existing.satisfierId, existing.requirementId],
+  ['satisfy', subject, device, ready.id])
+ const existingEdge = diagram.locator(`.react-flow__edge[data-id="${existing.id}"]`)
+ await existingEdge.waitFor({ state: 'attached' })
+ await assertAuthoringNativeValidation(page, model, [name])
+
+ const allowed = await openRelationshipDeletion(existingEdge, existing.id)
+ assert.deepEqual(allowed.impact, { ownedDeclarations: 0, blockers: [] })
+ const [removedRelationship] = await Promise.all([
+  page.waitForResponse(item => item.url() === `${model}/element?id=${encodeURIComponent(existing.id)}` &&
+   item.request().method() === 'DELETE'),
+  allowed.dialog.getByRole('button', { name: 'Delete element', exact: true }).click(),
+ ])
+ assert.ok(removedRelationship.ok(), await removedRelationship.text())
+ const removed = await removedRelationship.json()
+ assert.ok(!removed.model.elements.some(element => element.id === existing.id))
+ assert.ok(removed.model.elements.some(element => element.id === satisfies.id))
+ assert.ok(removed.model.elements.some(element => element.id === linked.id))
+ assert.equal(await sourceText(), localRequirement.content,
+  'deleting the relationship removes exactly its own declaration')
+ assert.equal(await (await page.request.get(`${model}/views`)).text(), retainedLayout)
+ await existingEdge.waitFor({ state: 'detached' })
+ await assertAuthoringNativeValidation(page, model, [name])
+ await restore(undo, withExisting.content)
+ await existingEdge.waitFor({ state: 'attached' })
+ assert.equal(await (await page.request.get(`${model}/views`)).text(), retainedLayout)
+
  await page.getByLabel('Diagram projection').selectOption({ label: 'Containment' })
  await diagram.locator(`.react-flow__node[data-id="${savedItem.id}"]`).click()
  if (!await properties.isVisible()) await toggleProperties.click()
@@ -197,7 +273,7 @@ export async function verifyStructuralAuthoring(page, base) {
  await page.getByRole('dialog').getByRole('button', { name: 'Delete element', exact: true }).click()
  assert.ok((await deleting).ok())
  assert.doesNotMatch(await sourceText(), new RegExp(`\\bitem ${savedItem.name}\\b`))
- await restore(undo, compound.content)
+ await restore(undo, withExisting.content)
 
  await readyToolbar.waitFor()
  const drop = page.waitForResponse(item => item.url() === `${model}/element` && item.request().method() === 'POST')

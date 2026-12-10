@@ -58,6 +58,7 @@ interface Props {
   onClose: () => void
   onPatch: (id: string, patch: ElementPatch) => Promise<boolean | void>
   onDelete: (id: string) => void
+  onRename?: () => void
   onEditRelationship?: () => void
   onShowInSource: () => void
   onShowDiagnostic?: (diagnostic: Diagnostic) => void
@@ -76,6 +77,7 @@ export default function Inspector({
   onClose,
   onPatch,
   onDelete,
+  onRename,
   onEditRelationship,
   onShowInSource,
   onShowDiagnostic,
@@ -90,16 +92,15 @@ export default function Inspector({
   const savedType = useMemo(() => typeText(element, source?.content),
     [element.type, typeSpan?.start, typeSpan?.end, source?.content])
   const saved = useMemo(() => ({
-    name: element.name,
     type: savedType,
     multiplicity: element.multiplicity ?? '',
     value: element.value ?? '',
     doc: element.doc ?? '',
     commentText: element.annotation?.text ?? '',
-  }), [element.id, element.name, savedType, element.multiplicity, element.value, element.doc, element.annotation?.text])
+  }), [element.id, savedType, element.multiplicity, element.value, element.doc, element.annotation?.text])
   const history = useDraftHistory(saved, saving)
   const { edit } = history
-  const { name, type, multiplicity, value, doc, commentText } = history.draft
+  const { type, multiplicity, value, doc, commentText } = history.draft
   const editField = useCallback((field: keyof typeof saved, text: string) => {
     edit(field, draft => draft[field] === text ? draft : { ...draft, [field]: text })
   }, [edit])
@@ -136,7 +137,6 @@ export default function Inspector({
   )
 
   const dirty =
-    (canName && name !== element.name) ||
     (canType && type !== saved.type) ||
     (canMultiplicity && multiplicity !== saved.multiplicity) ||
     (canValue && value !== (element.value ?? '')) ||
@@ -146,7 +146,6 @@ export default function Inspector({
   const save = async () => {
     if (!dirty || saving) return
     const patch: ElementPatch = { id: element.id }
-    if (canName && name !== element.name) patch.name = name
     if (canType && type !== saved.type) patch.type = type
     if (canMultiplicity && multiplicity !== saved.multiplicity) patch.multiplicity = multiplicity
     if (canValue && value !== (element.value ?? '')) patch.value = value
@@ -238,16 +237,10 @@ export default function Inspector({
         {canName && (
           <div className="field">
             <HelpLabel label="Name" htmlFor={nameId} topic="edit-element-properties" />
-            <input
-              id={nameId}
-              className="input"
-              data-element-name
-              value={name}
-              disabled={saving}
-              onChange={event => editField('name', event.target.value)}
-              spellCheck={false}
-              placeholder="SysML identifier"
-            />
+            <input id={nameId} className="input" value={element.name} readOnly />
+            {onRename && <button className="btn btn-xs" type="button" disabled={dirty || saving} onClick={onRename}>
+              Rename symbol…
+            </button>}
           </div>
         )}
 
@@ -291,6 +284,14 @@ export default function Inspector({
             <EndpointChip id={element.requirementId} label={element.requirement} model={model} onSelect={onSelect} />
           </div>
         )}
+        {element.kind === 'derivation' && <>
+          <div className="field"><span className="field-label">Original requirement</span>
+            <EndpointChip id={element.sourceId} label={element.source} model={model} onSelect={onSelect} />
+          </div>
+          <div className="field"><span className="field-label">Derived requirement</span>
+            <EndpointChip id={element.targetId} label={element.target} model={model} onSelect={onSelect} />
+          </div>
+        </>}
         {element.valueId && (
           <div className="field"><span className="field-label">Bound element</span>
             <EndpointChip id={element.valueId} label={element.value} model={model} onSelect={onSelect} />

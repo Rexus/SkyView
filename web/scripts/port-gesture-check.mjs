@@ -8,12 +8,14 @@ export async function verifyPortGestureAuthoring(page, base) {
  const receiver = `${subject}::receiver`
  const output = `${sender}::output`
  const input = `${receiver}::input`
+ const observer = 'PortGesture::Receiver::observer'
  const source = `package PortGesture {
     item def Sample;
     port def Channel { inout item sample : Sample; }
+    part def Receiver { port observer : Channel; }
     part rig {
         part sender { port output : Channel; }
-        part receiver { port input : Channel; }
+        part receiver : Receiver { port input : Channel; }
     }
 }
 `
@@ -48,6 +50,27 @@ export async function verifyPortGestureAuthoring(page, base) {
  const diagram = page.getByLabel('Interactive SysML diagram')
  const sourceHandle = diagram.locator(`[data-view-key="${sender}"] [data-handleid="${output}-out"].connectable`)
  const targetHandle = diagram.locator(`[data-view-key="${receiver}"] [data-handleid="${input}-in"].connectable`)
+ const menu = page.getByRole('menu', { name: 'Diagram actions' })
+ const verifyLocalPort = async () => {
+  await menu.getByRole('menuitem', { name: 'Rename…', exact: true }).click()
+  const rename = page.getByRole('dialog', { name: 'Rename symbol', exact: true })
+  assert.equal(await rename.getByRole('textbox', { name: 'New name', exact: true }).inputValue(), 'output')
+  await rename.getByRole('button', { name: 'Cancel', exact: true }).click()
+ }
+ await sourceHandle.click({ button: 'right' })
+ await verifyLocalPort()
+ await sourceHandle.press('Shift+F10')
+ await verifyLocalPort()
+ await diagram.locator(`[data-view-key="${sender}"] text[data-diagram-port="${output}"]`).click({ button: 'right' })
+ await verifyLocalPort()
+ const inheritedHandle = diagram.locator(`[data-view-key="${receiver}"] [data-handleid="${observer}-out"]`)
+ await inheritedHandle.click({ button: 'right' })
+ await menu.getByRole('menuitem', { name: 'Show in Code', exact: true }).waitFor()
+ assert.equal(await menu.getByRole('menuitem').count(), 1, 'inherited port must only offer source navigation on the usage')
+ await page.keyboard.press('Escape')
+ await diagram.locator(`[data-view-key="${sender}"]`).click({ button: 'right' })
+ await menu.getByRole('menuitem', { name: 'Remove from this view', exact: true }).waitFor()
+ await page.keyboard.press('Escape')
  const preview = diagram.locator('path.react-flow__connection-path')
  const connector = diagram.locator('.diagram-relationship[data-kind="connection"] .relationship-line')
  const connectURL = `${model}/connection`

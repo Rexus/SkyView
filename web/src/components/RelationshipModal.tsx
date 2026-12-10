@@ -11,6 +11,7 @@ import { byId, displayName } from '../utils'
 import Modal from './Modal'
 import ReferenceField from './ReferenceField'
 import TypedFlowModal from './TypedFlowModal'
+import MessageRelationshipModal from './MessageRelationshipModal'
 
 export type RelationshipModalProps = {
   file: FileResponse
@@ -20,6 +21,7 @@ export type RelationshipModalProps = {
 }
 
 export default function RelationshipModal(props: RelationshipModalProps) {
+  if (props.start.kind === 'message') return <MessageRelationshipModal {...props} />
   return props.start.kind === 'flow' ? <TypedFlowModal {...props} /> : <ReferenceRelationshipModal {...props} />
 }
 
@@ -52,6 +54,10 @@ function ReferenceRelationshipModal({ file, start, onClose, onCreate }: Relation
   const changed = !editing || (start.portConnection ? source !== start.source || target !== start.target
     : selected?.sourceId !== start.source || selected?.targetId !== start.target)
   const emptyMessage = 'No compatible declarations match this selection.'
+  const sourceLabel = kind === 'satisfy' ? 'Satisfied by' : kind === 'verify' ? 'Verification case'
+    : kind === 'derivation' ? 'Original requirement' : start.portConnection ? 'Source port' : 'Source'
+  const targetLabel = kind === 'satisfy' || kind === 'verify' ? 'Requirement'
+    : kind === 'derivation' ? 'Derived requirement' : start.portConnection ? 'Target port' : 'Target'
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault()
@@ -77,12 +83,12 @@ function ReferenceRelationshipModal({ file, start, onClose, onCreate }: Relation
     </>}>
     <form onSubmit={event => void submit(event)}>
       <div className="modal-grid">
-        <ReferenceField label={kind === 'satisfy' ? 'Satisfied by' : kind === 'verify' ? 'Verification case' : start.portConnection ? 'Source port' : 'Source'} listLabel="Source candidates"
+        <ReferenceField label={sourceLabel} listLabel={kind === 'derivation' ? 'Original requirements' : 'Source candidates'}
           value={source} onChange={setSource} placeholder="Search by name" emptyMessage={emptyMessage}
           candidates={start.portConnection ? ports.filter(endpoint => endpoint.reference !== target &&
             (!to || kind !== 'interface' || interfacePortsMatch(endpoint, to))) : relationshipOptions(sources)}
           disabled={busy || editing && kind === 'verify'} />
-        <ReferenceField label={kind === 'satisfy' || kind === 'verify' ? 'Requirement' : start.portConnection ? 'Target port' : 'Target'} listLabel="Target candidates"
+        <ReferenceField label={targetLabel} listLabel={kind === 'derivation' ? 'Derived requirements' : 'Target candidates'}
           value={target} onChange={setTarget} placeholder="Search by name" emptyMessage={emptyMessage}
           candidates={start.portConnection ? ports.filter(endpoint => endpoint.reference !== source &&
             (!from || kind !== 'interface' || interfacePortsMatch(from, endpoint))) : relationshipOptions(targets)} disabled={busy} />

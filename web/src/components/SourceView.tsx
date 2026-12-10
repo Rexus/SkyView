@@ -784,7 +784,8 @@ export default function SourceView({
         evaluate={(name, args, signal) => onEvaluateCalculation(draft, name, args, signal)}
         onClose={() => setEvaluatingCalculation(false)} />, document.body)}
       {renameTarget && onPreviewRename && onApplyRename && createPortal(
-        <SourceRename target={renameTarget} preview={onPreviewRename}
+        <SourceRename originalName={renameTarget.symbol.name} qualifiedName={renameTarget.symbol.qualifiedName}
+          preview={(name, signal) => onPreviewRename(renameTarget.line, renameTarget.column, name, signal)}
           apply={token => onApplyRename(token, renameTarget.line, renameTarget.column)}
           onClose={() => setRenameTarget(undefined)} />, document.body,
       )}

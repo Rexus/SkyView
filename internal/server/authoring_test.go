@@ -210,3 +210,77 @@ func TestCreateElementAndSatisfactionAreOneSourceMutation(t *testing.T) {
 		t.Fatalf("each compound operation must create one history entry: %v, %v", history, err)
 	}
 }
+
+func TestCreateElementAndLinkAreOneSourceMutation(t *testing.T) {
+	const file = "Compound.sysml"
+	const source = `package Compound {
+    action assemble;
+    requirement originalGoal;
+    verification check { objective { doc /* Verify the design. */ } }
+    verification incomplete;
+    package elsewhere { requirement otherGoal; }
+}`
+	for _, step := range []struct {
+		link, kind, existing, wrong string
+	}{
+		{link: "allocation", kind: "part", existing: "assemble", wrong: "originalGoal"},
+		{link: "derivation", kind: "requirement", existing: "originalGoal", wrong: "elsewhere::otherGoal"},
+		{link: "verify", kind: "requirement", existing: "check", wrong: "incomplete"},
+	} {
+		t.Run(step.link, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, file), []byte(source), 0600); err != nil {
+				t.Fatal(err)
+			}
+			server := New(root)
+			handler := server.Handler()
+			create := func(revision, existing string, want int) FileResponse {
+				t.Helper()
+				payload, err := json.Marshal(map[string]string{
+					"parent": "Compound", "kind": step.kind, "linkKind": step.link, "linkTo": existing,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest("POST", "/api/files/"+file+"/element", strings.NewReader(string(payload)))
+				req.Header.Set("If-Match", revision)
+				recorder := httptest.NewRecorder()
+				handler.ServeHTTP(recorder, req)
+				if recorder.Code != want {
+					t.Fatalf("got %d want %d: %s", recorder.Code, want, recorder.Body)
+				}
+				var response FileResponse
+				if want == 200 {
+					if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return response
+			}
+			revision := revisionOf(source)
+			create(revision, "", 422)
+			create("stale", "Compound::"+step.existing, 409)
+			create(revision, "Compound::"+step.wrong, 422)
+			if actual, err := server.readFile(file); err != nil || actual != source {
+				t.Fatalf("a refused compound edit changed the source: %q, %v", actual, err)
+			}
+			if history, err := server.listHistory(file); err != nil || len(history) != 0 {
+				t.Fatalf("a refused compound edit created history: %v, %v", history, err)
+			}
+			response := create(revision, "Compound::"+step.existing, 200)
+			var found bool
+			for _, element := range response.Model.Elements {
+				if element.ID == response.AddedRelationshipID && element.Kind == step.link &&
+					element.SourceID == "Compound::"+step.existing && element.TargetID == response.AddedElementID {
+					found = true
+				}
+			}
+			if !found || response.AddedElementID == "" {
+				t.Fatalf("the response has no resolved %s or its authored target: %+v", step.link, response)
+			}
+			if history, err := server.listHistory(file); err != nil || len(history) != 1 {
+				t.Fatalf("expected one source history entry for the compound edit: %v, %v", history, err)
+			}
+		})
+	}
+}

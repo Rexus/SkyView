@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { Boxes } from 'lucide-react'
-import { addViewConnection, addViewElement, addViewMember, isSavedRelationship, relationshipEnds, viewKeyFor, viewReference, type ViewMember } from '../viewSelection'
+import { addViewConnection, addViewElement, addViewMember, isDiagramRelationship, relationshipEnds, viewKeyFor, viewReference, type ViewMember } from '../viewSelection'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
 import { API_BASE, PALETTE_PREVIEW_HEADER, type NewElement } from '../api'
 import type { FileResponse, SysmlElement } from '../types'
@@ -148,7 +148,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   if (previewView?.id !== selected) setSvg('')
   const headers = { 'Content-Type': 'application/json', 'If-Match': file.revision,
    ...(palettePreview && { [PALETTE_PREVIEW_HEADER]: palettePreview }) }
-  const timer = setTimeout(() => {
+  const render = () => {
    fetch(`${base}/preview?format=scene&view=${encodeURIComponent(selected)}`, { method: 'POST', signal: stop.signal, headers, body: JSON.stringify(config) })
     .then(async r => { if (!r.ok) { const d = await r.json(); throw new Error(d.error || 'This layout cannot be rendered.') }; return r.json() })
     .then((drawing: DiagramScene) => {
@@ -161,9 +161,12 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
      }
     })
     .catch(e => { if (!stop.signal.aborted) { setError(e.message); setSvg('') } })
-  }, 120)
+  }
+  // Open saved views immediately. Debounce only interactive layout and palette previews.
+  const timer = !automatic && (dirty || palettePreview) ? setTimeout(render, 120) : undefined
+  if (timer === undefined) render()
   return () => { clearTimeout(timer); stop.abort() }
- }, [base, config, selected, file.name, file.revision, palettePreview, paletteVersion, view])
+ }, [automatic, base, config, dirty, selected, file.name, file.revision, palettePreview, paletteVersion, view])
  const applyView = (next: SharedView, refit = false) => {
   if (refit) fitAfterPreview.current = next.id
   setConfig(current => current && (saved && sameLayout(next, savedView)
@@ -284,7 +287,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   if (!view || !previewReady || connectionPending.current || savingNow.current) return
   const counterpart = declaration.linkTo && currentScene?.nodes.find(node => node.elementId === declaration.linkTo)
   if (counterpart && lockedParent(view, counterpart.key)) {
-   setError('Unlock the group before creating an element and its satisfaction link.')
+   setError('Unlock the group before creating an element and its relationship.')
    return
   }
   void authoring?.create?.(declaration, ({ file: result, element }) => {
@@ -306,7 +309,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   ...authoring,
   relationshipCommands: (owner, element) => authoring.relationshipCommands?.(owner, element, ({ file: result, element: relation }) => {
    const before = currentView.current
-   if (!view || !before || before.id !== view.id || before !== view || !currentScene || !isSavedRelationship(relation)) return
+   if (!view || !before || before.id !== view.id || before !== view || !currentScene || !isDiagramRelationship(result.model, relation)) return
    const selected = new Set(currentScene.nodes.map(node => node.elementId))
    if (!relationshipEnds(relation).every(id => id && selected.has(id))) return
    const after = includeViewRelationship(before, currentScene, result.model, relation)
@@ -545,7 +548,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   const ids = new Set(nodes.map(n => n.id))
   const next: SharedView = { id: `view-${crypto.randomUUID()}`, title: `${owner.name} | Design`, owner: '.', subject: owner.shortName || owner.qname, width: 800, height: 600, presentation: true, layout: { pattern: 'flow', gap: 54 },
    nodes: nodes.map((n, i) => ({ element: key(n.id), x: 40 + i * 240, y: 80, width: glyphs[n.id]?.width || 224, height: glyphs[n.id]?.height || 160 })),
-   edges: file.model.elements.filter(isSavedRelationship).flatMap(e => {
+   edges: file.model.elements.filter(e => isDiagramRelationship(file.model, e)).flatMap(e => {
     const [from, to] = relationshipEnds(e)
     return from && to && ids.has(from) && ids.has(to)
      ? [{ element: key(e.id), from: key(from), to: key(to), points: [], label: [0, 0] }] : []

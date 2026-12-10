@@ -115,7 +115,7 @@ export function evaluateCalculation(file: string, content: string | undefined, n
 
 
 export function getSourceIndex(name: string, content: string, signal: AbortSignal): Promise<SourceIndex> {
-  return retrySourceIndex(() => request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
+  return retryNativeBusy(() => request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
     method: 'POST', body: JSON.stringify({ content }), signal,
   }), signal)
 }
@@ -137,7 +137,7 @@ export async function getLibraryCatalog(signal: AbortSignal): Promise<LibraryCat
 }
 
 export function getLibrarySourceIndex(file: string, signal: AbortSignal): Promise<SourceIndex> {
-  return retrySourceIndex(async () => {
+  return retryNativeBusy(async () => {
     const response = await fetch(`${PROJECT_ID ? API_BASE : api}/standards/library-index?file=${encodeURIComponent(file)}`, { signal })
     const body = await response.json()
     if (!response.ok) throw new ApiError(body.error ?? 'Library references are unavailable.', response.status)
@@ -145,8 +145,7 @@ export function getLibrarySourceIndex(file: string, signal: AbortSignal): Promis
   }, signal)
 }
 
-async function retrySourceIndex(load: () => Promise<SourceIndex>, signal: AbortSignal) {
-  // A saved index may still be running after the original editor was closed.
+async function retryNativeBusy<T>(load: () => Promise<T>, signal: AbortSignal): Promise<T> {
   const retryUntil = Date.now() + 120_000
   for (;;) {
     signal.throwIfAborted()
@@ -167,14 +166,21 @@ async function retrySourceIndex(load: () => Promise<SourceIndex>, signal: AbortS
   }
 }
 
-export function previewSourceRename(file: string, revision: string, line: number, column: number, name: string, signal: AbortSignal) {
-  return request<SourceRenamePreview>(`/files/${encodeURIComponent(file)}/rename-preview`, {
-    method: 'POST', headers: { 'If-Match': revision }, body: JSON.stringify({ line, column, name }), signal,
-  })
+export function previewSourceRename(file: string, revision: string, target: { line: number; column: number } | { id: string },
+  name: string, signal: AbortSignal) {
+  return retryNativeBusy(() => request<SourceRenamePreview>(`/files/${encodeURIComponent(file)}/rename-preview`, {
+    method: 'POST', headers: { 'If-Match': revision }, body: JSON.stringify({ ...target, name }), signal,
+  }), signal)
 }
 
 export function applySourceRename(file: string, token: string) {
   return request<FileResponse>(`/files/${encodeURIComponent(file)}/rename`, { method: 'POST', body: JSON.stringify({ token }) })
+}
+
+export function replaySourceRename(file: string, token: string, direction: 'undo' | 'redo') {
+  return request<FileResponse>(`/files/${encodeURIComponent(file)}/rename-replay`, {
+    method: 'POST', body: JSON.stringify({ token, direction }),
+  })
 }
 
 export async function readReferenceSource(location: SourceLocation, signal: AbortSignal): Promise<string> {
@@ -233,6 +239,7 @@ export interface NewElement {
   kind: string
   isDef: boolean
   linkTo?: string
+  linkKind?: 'satisfy' | 'allocation' | 'derivation' | 'verify'
   about?: string
   commentText?: string
   name?: string

@@ -185,7 +185,7 @@ func SetDoc(src string, m *Model, id, doc string) (string, error) {
 	if e == nil {
 		return "", fmt.Errorf("element not found")
 	}
-	if e.Implicit || e.Kind == "first" || e.Kind == "succession" || e.Kind == "verify" || e.Kind == "entry" || e.Kind == "dependency" {
+	if e.Implicit || e.Kind == "first" || e.Kind == "succession" || e.Kind == "verify" || e.Kind == "derivation" || e.Kind == "entry" || e.Kind == "dependency" {
 		return "", fmt.Errorf("edit this behavior declaration in source")
 	}
 	if e.Kind == "comment" || e.Kind == "metadata" && !e.IsDef {

@@ -88,6 +88,25 @@ test('a port owner permits nested definitions and non-composite features', () =>
   assert.deepEqual(created, [{ parent: port.id, kind: 'port', isDef: false }])
 })
 
+test('a port context targets the native port and keeps a projected inherited port read-only', () => {
+  const invoked = []
+  const actions = {
+    rename: id => invoked.push(['rename', id]),
+    showInCode: selected => invoked.push(['source', selected.id]),
+    openProperties: id => invoked.push(['properties', id]),
+    deleteElement: id => invoked.push(['delete', id]),
+  }
+  const creation = diagramCreation({ file, owner, actions, create: request => invoked.push(['create', request.parent]) })
+  const local = creation.menu({ element: port, point })
+  for (const label of ['Add attribute', 'Properties', 'Rename…', 'Delete from model…']) {
+    local.find(item => item.label === label).run()
+  }
+  const inherited = creation.menu({ element: port, point, readOnly: true })
+  assert.deepEqual(inherited.map(item => item.label), ['Show in Code'])
+  inherited[0].run()
+  assert.deepEqual(invoked, [['create', port.id], ['properties', port.id], ['rename', port.id], ['delete', port.id], ['source', port.id]])
+})
+
 test('relationship commands join the shared palette and owned declarations get context actions', () => {
   const invoked = []
   const actions = {
@@ -153,6 +172,29 @@ test('create and satisfy works in both directions from an owned usage', () => {
     { parent: owner.id, kind: 'part', isDef: false, linkTo: requirement.id },
   ])
   assert.ok(!creation.menu({ element: definition, point }).some(item => item.label.includes('satisfied by')))
+})
+
+test('create and link offers only supported local relationship roles in both menus', () => {
+  const action = element('Assembly::balance', 'balance', 'action', owner.id)
+  const requirement = element('Assembly::expected', 'expected', 'requirement', owner.id)
+  const verification = element('Assembly::inspect', 'inspect', 'verification', owner.id)
+  const objective = element('Assembly::inspect::objective', 'objective', 'objective', verification.id)
+  const incompleteCase = element('Assembly::plan', 'plan', 'verification', owner.id)
+  const elements = [...file.model.elements, action, requirement, verification, objective, incompleteCase]
+  const created = []
+  const creation = diagramCreation({ owner, file: { ...file, model: { ...file.model, elements } },
+    create: request => created.push(request) })
+  for (const [local, label, kind, linkKind] of [
+    [action, 'Create part allocated from this action', 'part', 'allocation'],
+    [requirement, 'Create derived requirement', 'requirement', 'derivation'],
+    [verification, 'Create requirement verified by this case', 'requirement', 'verify'],
+  ]) {
+    creation.commands(local).find(item => item.label === label).run()
+    creation.menu({ element: local, point }).find(item => item.label === label).run()
+    const expected = { parent: owner.id, kind, isDef: false, linkTo: local.id, linkKind }
+    assert.deepEqual(created.splice(0), [expected, expected])
+  }
+  assert.ok(!creation.commands(incompleteCase).some(item => item.label.includes('verified by')))
 })
 
 test('native annotations use the selected owner and well-scoped marker definitions', () => {

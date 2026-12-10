@@ -3,12 +3,15 @@ import test from 'node:test'
 import { compareDiagramChanges, diagramChangeMarks } from '../src/diagramChanges.ts'
 
 const document = (content, definitions, name = 'Probe.sysml') => ({
-  name, content, model: { elements: definitions.map(([id, kind, props = {}]) => {
+  name, content, model: { elements: definitions.map(([id, kind, { nameOffset = 0, ...props } = {}]) => {
     const simpleName = id.split('::').at(-1)
-    const nameStart = Buffer.byteLength(content.slice(0, content.indexOf(simpleName)))
+    const spelling = content.includes(`'${simpleName}'`) ? `'${simpleName}'` : simpleName
+    const offset = content.indexOf(spelling, nameOffset)
+    const nameStart = offset < 0 ? 0 : Buffer.byteLength(content.slice(0, offset))
+    const nameEnd = offset < 0 ? 0 : nameStart + Buffer.byteLength(spelling)
     const end = Buffer.byteLength(content)
     return { id, qname: id, kind, name: simpleName, parentId: 'Probe', spans: {
-      name: { start: nameStart, end: nameStart + Buffer.byteLength(simpleName) }, decl: { start: 0, end },
+      name: { start: nameStart, end: nameEnd }, decl: { start: 0, end },
     }, ...props }
   }) },
 })
@@ -30,6 +33,26 @@ test('diagram review distinguishes additions, removals and changed semantic fiel
   assert.deepEqual(compareDiagramChanges(old, structuredClone(old)), [], 'restoring source clears review marks')
 })
 
+test('added parts, definitions, ports and relationships are marked and deleted ones stay off the canvas', () => {
+  const peer = ['Probe::peer', 'part']
+  const before = document('package Probe { part peer; part retired; dependency oldRoute from retired to peer; }', [
+    peer, ['Probe::retired', 'part'], ['Probe::oldRoute', 'dependency', { sourceId: 'Probe::retired', targetId: 'Probe::peer' }],
+  ])
+  const after = document('package Probe { part peer; part def Replacement; part incoming : Replacement { port inlet; } dependency newRoute from incoming to peer; }', [
+    peer, ['Probe::Replacement', 'part', { isDef: true }], ['Probe::incoming', 'part', { typeId: 'Probe::Replacement' }],
+    ['Probe::incoming::inlet', 'port', { parentId: 'Probe::incoming' }],
+    ['Probe::newRoute', 'dependency', { sourceId: 'Probe::incoming', targetId: 'Probe::peer' }],
+  ])
+  const changes = compareDiagramChanges(before, after)
+  assert.deepEqual(changes.map(({ id, kind }) => [id, kind]), [
+    ['Probe::Replacement', 'added'], ['Probe::incoming', 'added'], ['Probe::incoming::inlet', 'added'], ['Probe::newRoute', 'added'],
+    ['Probe::retired', 'deleted'], ['Probe::oldRoute', 'deleted'],
+  ])
+  assert.deepEqual([...diagramChangeMarks(changes, []).keys()], [
+    'Probe::Replacement', 'Probe::incoming', 'Probe::incoming::inlet', 'Probe::newRoute',
+  ])
+})
+
 test('an isolated rename is matched through Unicode and CRLF spans, preserving descendant identities', () => {
   const old = document("package Probe {\r\n  // æ 🌱\r\n  part 'oldName' { port conduit; }\r\n}", [
     ['Probe::oldName', 'part'], ['Probe::oldName::conduit', 'port', { parentId: 'Probe::oldName' }],
@@ -40,6 +63,47 @@ test('an isolated rename is matched through Unicode and CRLF spans, preserving d
   const changes = compareDiagramChanges(old, next)
   assert.deepEqual(changes, [{ id: 'Probe::newName', previousId: 'Probe::oldName', label: 'Probe::newName', kind: 'modified' }])
   assert.deepEqual([...diagramChangeMarks([], changes)], [['Probe::oldName', { kind: 'modified', draft: true }]])
+})
+
+test('a rename updates relationship references without marking the relationship or owned port as edited', () => {
+  const fixture = (sourceName, name) => {
+    const content = `package Probe {\r\n  // æ 🌱\r\n  connection linkToPeer connect ${sourceName}.conduit to rightNode;\r\n  part ${sourceName} { port conduit; } part rightNode;\r\n}`
+    const partId = `Probe::${name}`
+    return document(content, [
+      [partId, 'part', { nameOffset: content.indexOf(`part ${sourceName}`) }],
+      [`${partId}::conduit`, 'port', { parentId: partId }],
+      ['Probe::rightNode', 'part', { nameOffset: content.indexOf('part rightNode') }],
+      ['Probe::linkToPeer', 'connection', { source: `${name}.conduit`, target: 'rightNode',
+        sourceId: `${partId}::conduit`, sourceNodeId: partId, targetId: 'Probe::rightNode' }],
+    ])
+  }
+  const before = fixture("'left node'", 'left node')
+  const after = fixture('renamedNode', 'renamedNode')
+  const changes = compareDiagramChanges(before, after)
+  assert.deepEqual(changes, [{ id: 'Probe::renamedNode', previousId: 'Probe::left node', label: 'Probe::renamedNode', kind: 'modified' }])
+  assert.deepEqual([...diagramChangeMarks([], changes)], [['Probe::left node', { kind: 'modified', draft: true }]])
+  assert.deepEqual([...diagramChangeMarks(changes, [])], [['Probe::renamedNode', { kind: 'modified' }]])
+})
+
+test('renaming a definition preserves the resolved type of its usages', () => {
+  const fixture = name => document(`package Probe { port def ${name}; part node { port socket : ~${name}; } }`, [
+    [`Probe::${name}`, 'port', { isDef: true }],
+    ['Probe::node', 'part'],
+    ['Probe::node::socket', 'port', { type: `~${name}`, typeId: `Probe::${name}`, parentId: 'Probe::node' }],
+  ])
+  assert.deepEqual(compareDiagramChanges(fixture('OldType'), fixture('NewType')), [
+    { id: 'Probe::NewType', previousId: 'Probe::OldType', label: 'Probe::NewType', kind: 'modified' },
+  ])
+})
+
+test('retargeting a path with the same projected definitions still marks the relationship', () => {
+  const fixture = path => document(`connection linkToPeer connect assembly.${path}.outlet to rightNode;`, [
+    ['Probe::linkToPeer', 'connection', { source: `assembly.${path}.outlet`, target: 'rightNode',
+      sourceId: 'Probe::Device::outlet', sourceNodeId: 'Probe::assembly', targetId: 'Probe::rightNode' }],
+  ])
+  assert.deepEqual(compareDiagramChanges(fixture('first'), fixture('other')).map(({ id, kind }) => [id, kind]), [
+    ['Probe::linkToPeer', 'modified'],
+  ])
 })
 
 test('draft-only additions and removals stay in the review list instead of the saved canvas', () => {

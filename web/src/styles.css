@@ -2620,6 +2620,7 @@ button.diag-item:hover, button.diag-item:focus-visible { background: var(--bg-ho
 .native-diagram-node.selected:hover { outline-color: var(--focus); }
 .node-glyph { width: 100%; height: 100%; pointer-events: none; }
 .node-glyph svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.node-glyph [data-diagram-port] { pointer-events: visiblePainted; }
 .native-diagram-node .react-flow__handle { width: 9px; height: 9px; background: var(--accent); border: 1px solid var(--diagram-ink); opacity: .25; }
 .native-diagram-node:hover .react-flow__handle, .native-diagram-node.selected .react-flow__handle { opacity: 1; }
 .native-diagram-node .generic-handle { opacity: 0 !important; width: 1px; height: 1px; pointer-events: none; }

@@ -2,7 +2,7 @@ import type { NewElement } from './api'
 import type { DropPosition } from './elementDrag'
 import type { SharedView } from './sharedViews'
 import type { FileResponse, SysmlElement } from './types'
-import { byId, editCapabilities, portsOf } from './utils.ts'
+import { byId, childrenOf, editCapabilities, portsOf } from './utils.ts'
 
 export type CreatedElement = { file: FileResponse; element: SysmlElement }
 export type ViewPlacement = { before: SharedView; after: SharedView }
@@ -27,7 +27,7 @@ export type DiagramAuthoring = {
 }
 
 export type MenuItem = { label: string; group?: string; shortcut?: string; disabled?: boolean; description?: string; run: () => void }
-export type DiagramMenuTarget = { element?: SysmlElement; nodeKey?: string; edgeKey?: string; point: DropPosition }
+export type DiagramMenuTarget = { element?: SysmlElement; nodeKey?: string; edgeKey?: string; point: DropPosition; readOnly?: boolean }
 export type DiagramCreation = {
   menu: (target: DiagramMenuTarget) => MenuItem[]
   commands: (element?: SysmlElement) => MenuItem[]
@@ -168,12 +168,23 @@ export function diagramCreation({ file, owner, actions, create, openConnection }
           if (type) add('Annotations', `Apply metadata: ${definition.name}`, container, 'metadata', { type, about: element.id })
         }
       }
-      if (!element.isDef && element.name && writable(container) && connectionOwners.includes(container.kind)) {
+      if (!element.isDef && element.name && element.spans.name.end > element.spans.name.start &&
+          writable(container) && connectionOwners.includes(container.kind)) {
         if (element.kind === 'part' && allowsCreation(container, 'requirement', false)) {
           add('Requirements', 'Create requirement satisfied by this part', container, 'requirement', { linkTo: element.id })
         }
         if (element.kind === 'requirement' && allowsCreation(container, 'part', false)) {
           add('Requirements', 'Create satisfying part', container, 'part', { linkTo: element.id })
+        }
+        if (element.kind === 'action' && allowsCreation(container, 'part', false)) {
+          add('Behavior', 'Create part allocated from this action', container, 'part', { linkTo: element.id, linkKind: 'allocation' })
+        }
+        if (element.kind === 'requirement' && container.kind === 'package') {
+          add('Requirements', 'Create derived requirement', container, 'requirement', { linkTo: element.id, linkKind: 'derivation' })
+        }
+        if (['verification', 'verification case'].includes(element.kind) && allowsCreation(container, 'requirement', false) &&
+            childrenOf(file.model, element.id).filter(child => child.kind === 'objective' && !child.isDef && !child.implicit).length === 1) {
+          add('Requirements', 'Create requirement verified by this case', container, 'requirement', { linkTo: element.id, linkKind: 'verify' })
         }
       }
       if (element.isDef && entry && !entry.definitionOnly && writable(container) && allowsCreation(container, element.kind, false)) {
@@ -191,7 +202,8 @@ export function diagramCreation({ file, owner, actions, create, openConnection }
       if (element && !items.length) return [...creationCommands(), ...relationshipCommands(undefined, true)]
       return [...items, ...relationshipCommands(element, true)]
     },
-    menu: ({ element, point }) => {
+    menu: ({ element, point, readOnly }) => {
+      if (readOnly) return actions && element ? [{ label: 'Show in Code', run: () => actions.showInCode(element) }] : []
       const items = creationCommands(element, element ? undefined : point)
       items.push(...relationshipCommands(element))
       if (actions && element) {

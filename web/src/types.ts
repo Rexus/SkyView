@@ -104,6 +104,8 @@ export interface SysmlModel {
 export interface FileResponse {
   addedElementId?: string
   addedRelationshipId?: string
+  renamedElementId?: string
+  renameUndoToken?: string
   name: string
   content: string
   model: SysmlModel

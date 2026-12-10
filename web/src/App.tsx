@@ -60,6 +60,7 @@ import {
   patchElement,
   previewSourceRename,
   readReferenceSource,
+  replaySourceRename,
   restoreRevision,
   retryProjectSourceIndex,
   retargetRelationship,
@@ -112,6 +113,7 @@ import RelationshipModal from './components/RelationshipModal'
 import { declarationMember, relationshipEnds, viewReference } from './viewSelection'
 import RequirementsView from './components/RequirementsView'
 import SourceView from './components/SourceView'
+import SourceRename from './components/SourceRename'
 import SourceReferenceDocument from './components/SourceReferenceDocument'
 import type { ReferenceSelection } from './components/SourceReferences'
 import { VersionHistoryMenu, VersionHistoryModal } from './components/VersionHistory'
@@ -144,6 +146,7 @@ type Snapshot = {
   selectedId: string | null
   order: number
   placement?: ViewPlacement
+  renameUndoToken?: string
 }
 
 const MAX_UNDO = 50
@@ -166,6 +169,7 @@ type ModalState =
   | { type: 'add-element'; parent?: string; kind?: string; isDef?: boolean }
   | { type: 'add-connection'; parent?: string; sourcePart?: string }
   | { type: 'add-relationship'; start: RelationshipStart; file: string; revision: string; place?: PlaceRelationship }
+  | { type: 'rename-element'; id: string; name: string; qualifiedName: string; file: string; revision: string }
   | { type: 'add-satisfy'; requirement?: string; parent?: string }
   | ({ type: 'confirm-delete-element' } & ElementDeletionSelection)
   | { type: 'confirm-delete-file'; name: string }
@@ -261,6 +265,7 @@ export default function App() {
   const [layoutSaving, setLayoutSaving] = useState(false)
   const [sourceEditorRevision, setSourceEditorRevision] = useState(0)
   const modelViews = useModelViews(file?.name, true, sourceEditorRevision)
+  const invalidateModelViews = modelViews.invalidate
   const currentLayout = file ? layoutDrafts[file.name] : undefined
   const diagramChoices = currentLayout?.config.views ?? modelViews.data?.config.views
   useEffect(() => {
@@ -583,8 +588,8 @@ export default function App() {
     }
   }
 
-  const recordUndo = useCallback((content: string, selected: string | null, placement?: ViewPlacement) => {
-    const snapshot = { content, selectedId: selected, order: performance.now(), placement }
+  const recordUndo = useCallback((content: string, selected: string | null, details?: Pick<Snapshot, 'placement' | 'renameUndoToken'>) => {
+    const snapshot = { content, selectedId: selected, order: performance.now(), ...details }
     setUndoStack((current) => [...current.slice(-(MAX_UNDO - 1)), snapshot])
     setRedoStack([])
   }, [])
@@ -962,13 +967,13 @@ export default function App() {
       if (created) try { placement = place?.(created) } catch (error) {
         pushToast('error', `The element is saved in SysML. ${error instanceof Error ? error.message : String(error)}`)
       }
-      recordUndo(before.content, activeDraft.current.selectedId, placement)
+      recordUndo(before.content, activeDraft.current.selectedId, { placement })
       if (placement) applyAuthoredPlacement(placement.after, result.revision)
       setFile(result)
       if (element) selectElement(element.id)
       void refreshFiles()
       pushToast('success', element
-        ? `Added ${displayName(element)}${result.addedRelationshipId ? ' and satisfaction link' : ''}` : 'Element added')
+        ? `Added ${displayName(element)}${result.addedRelationshipId ? ' and its relationship' : ''}` : 'Element added')
       return created
     } finally {
       authoringPending.current = false
@@ -1038,7 +1043,7 @@ export default function App() {
       if (created) try { placement = place?.({ file: result, element: created }) } catch (reason) {
         pushToast('error', `Relationship saved in SysML. ${reason instanceof Error ? reason.message : String(reason)}`)
       }
-      recordUndo(before.content, activeDraft.current.selectedId, placement)
+      recordUndo(before.content, activeDraft.current.selectedId, { placement })
       if (placement) applyAuthoredPlacement(placement.after, result.revision)
       setFile(result)
       if (created) selectElement(created.id)
@@ -1154,26 +1159,48 @@ export default function App() {
     [file, selectedId, pushToast, refreshFiles, recordUndo],
   )
 
-  const handleSourceRename = async (token: string, line: number, column: number) => {
-    if (!file || activeDraft.current.sourceDirty || activeDraft.current.saving) {
+  const checkProjectRename = (name: string, revision: string) => {
+    const before = currentFile.current
+    if (!before || before.name !== name || before.revision !== revision ||
+        activeDraft.current.sourceDirty || activeDraft.current.viewDirty || activeDraft.current.saving ||
+        layoutSaving || authoringPending.current || pendingConnection.current) {
       throw new Error('Save or revert other edits before applying the project rename.')
     }
+    return before
+  }
+
+  const applyProjectRename = async (name: string, revision: string, token: string, location?: { line: number; column: number }) => {
+    const before = checkProjectRename(name, revision)
+    authoringPending.current = true
     setSaving(true)
     try {
-      const renamed = await applySourceRename(file.name, token)
+      const renamed = await applySourceRename(name, token)
+      if (renamed.renameUndoToken) recordUndo(before.content, activeDraft.current.selectedId, { renameUndoToken: renamed.renameUndoToken })
+      else { setUndoStack([]); setRedoStack([]) }
+      invalidateModelViews(name)
       setFile(renamed)
-      selectElement(null)
-      setJumpLine(line)
-      setJumpColumn(column)
-      setJumpNonce(nonce => nonce + 1)
-      setUndoStack([])
-      setRedoStack([])
+      selectElement(renamed.renamedElementId ?? null)
+      if (location) {
+        setJumpLine(location.line)
+        setJumpColumn(location.column)
+        setJumpNonce(nonce => nonce + 1)
+      }
       setSourceEditorRevision(revision => revision + 1)
       void refreshFiles()
       pushToast('success', 'Renamed symbol across the project')
     } finally {
+      authoringPending.current = false
       setSaving(false)
     }
+  }
+
+  const openProjectRename = (id: string) => {
+    if (!file || EXAMPLE_PROJECT || sourceBusy()) return
+    const element = file.model.elements.find(item => item.id === id && !item.implicit && (!item.file || item.file === file.name))
+    if (!element || element.spans.name.end <= element.spans.name.start) return
+    const { start, end } = element.spans.name
+    const name = new TextDecoder().decode(new TextEncoder().encode(file.content).subarray(start, end))
+    setModal({ type: 'rename-element', id, name, qualifiedName: element.qname, file: file.name, revision: file.revision })
   }
 
   const handleValidate = useCallback(
@@ -1223,7 +1250,14 @@ export default function App() {
     const current: Snapshot = { ...snapshot, content: file.content, selectedId }
     setSaving(true)
     try {
-      const resp = await saveFile(file.name, snapshot.content, file.revision)
+      if (snapshot.renameUndoToken && activeDraft.current.viewDirty) throw new Error('Save or discard diagram edits before undoing the project rename.')
+      const resp = snapshot.renameUndoToken
+        ? await replaySourceRename(file.name, snapshot.renameUndoToken, 'undo')
+        : await saveFile(file.name, snapshot.content, file.revision)
+      if (snapshot.renameUndoToken) {
+        invalidateModelViews(file.name)
+        setSourceEditorRevision(revision => revision + 1)
+      }
       if (snapshot.placement) applyAuthoredPlacement(snapshot.placement.before, resp.revision)
       setRedoStack((prev) => [...prev.slice(-(MAX_UNDO - 1)), current])
       setUndoStack((prev) => prev.slice(0, -1))
@@ -1238,7 +1272,7 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [file, selectedId, undoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, undoMove, selectElement, applyAuthoredPlacement])
+  }, [file, selectedId, undoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, undoMove, selectElement, applyAuthoredPlacement, invalidateModelViews])
 
   const redo = useCallback(async () => {
     if (layoutSaving) return
@@ -1252,7 +1286,14 @@ export default function App() {
     const current: Snapshot = { ...snapshot, content: file.content, selectedId }
     setSaving(true)
     try {
-      const resp = await saveFile(file.name, snapshot.content, file.revision)
+      if (snapshot.renameUndoToken && activeDraft.current.viewDirty) throw new Error('Save or discard diagram edits before redoing the project rename.')
+      const resp = snapshot.renameUndoToken
+        ? await replaySourceRename(file.name, snapshot.renameUndoToken, 'redo')
+        : await saveFile(file.name, snapshot.content, file.revision)
+      if (snapshot.renameUndoToken) {
+        invalidateModelViews(file.name)
+        setSourceEditorRevision(revision => revision + 1)
+      }
       if (snapshot.placement) applyAuthoredPlacement(snapshot.placement.after, resp.revision)
       setUndoStack((prev) => [...prev.slice(-(MAX_UNDO - 1)), current])
       setRedoStack((prev) => prev.slice(0, -1))
@@ -1267,7 +1308,7 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [file, selectedId, redoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, redoMove, selectElement, applyAuthoredPlacement])
+  }, [file, selectedId, redoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, redoMove, selectElement, applyAuthoredPlacement, invalidateModelViews])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1343,15 +1384,7 @@ export default function App() {
       selectElement(id)
       setInspectorOpen(true)
     },
-    rename: id => {
-      selectElement(id)
-      setInspectorOpen(true)
-      requestAnimationFrame(() => {
-        const name = document.querySelector<HTMLInputElement>('.inspector input[data-element-name]')
-        name?.focus()
-        name?.select()
-      })
-    },
+    rename: openProjectRename,
     showInCode: element => {
       selectElement(element.id, false)
       showDeclaration(element)
@@ -1867,8 +1900,11 @@ export default function App() {
                       onEvaluateCalculation={(content, name, args, signal) => evaluateCalculation(file.name, content, name, args, signal)}
                       referencesPending={standards === undefined}
                       waitForReferences={waitForReferences} onWaitForReferences={setWaitForReferences}
-                      onPreviewRename={EXAMPLE_PROJECT ? undefined : (line, column, name, signal) => previewSourceRename(file.name, file.revision, line, column, name, signal)}
-                      onApplyRename={handleSourceRename}
+                      onPreviewRename={EXAMPLE_PROJECT ? undefined : (line, column, name, signal) => {
+                        checkProjectRename(file.name, file.revision)
+                        return previewSourceRename(file.name, file.revision, { line, column }, name, signal)
+                      }}
+                      onApplyRename={(token, line, column) => applyProjectRename(file.name, file.revision, token, { line, column })}
                       sourceIndexVersion={`${file.revision}:${standards?.lockSHA256 ?? ''}:${projectSourceRevision ?? ''}`}
                       projectIndex={projectIndex}
                       onRetryProjectIndex={retryIndex}
@@ -1885,7 +1921,7 @@ export default function App() {
                   diagram={showsDiagram(tab) && (
                     <DiagramChangeReviewContext.Provider value={EXAMPLE_PROJECT ? undefined : diagramChangeReview}>
                     <DiagramWorkspace readOnly={EXAMPLE_PROJECT}
-                      key={file.name} file={file} historyControls={historyControls} view={diagramView} split={tab === 'split'}
+                      key={JSON.stringify([file.name, sourceEditorRevision])} file={file} historyControls={historyControls} view={diagramView} split={tab === 'split'}
                       propertiesControl={propertiesControl}
                       catalog={modelViews.data} catalogError={modelViews.error} layoutDraft={currentLayout}
                       empty={!diagramVisible} onElementsInView={setDiagramElementIds}
@@ -1938,6 +1974,7 @@ export default function App() {
         }}
         onPatch={handlePatch}
         onDelete={openDeleteElement}
+        onRename={() => openProjectRename(selectedElement.id)}
         onEditRelationship={selectedRelationshipEdit && !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving
           ? () => openRelationshipEdit(selectedRelationshipEdit) : undefined}
         onShowInSource={() => showDeclaration(selectedElement)}
@@ -2017,6 +2054,15 @@ export default function App() {
         <RelationshipModal file={file} start={modal.start} onClose={() => setModal(null)}
           onCreate={change => modal.start.edit ? handleRetargetRelationship(change, modal.start.edit, modal.file, modal.revision)
             : handleAddRelationship(change, modal.file, modal.revision, modal.place)} />
+      )}
+      {modal?.type === 'rename-element' && file?.name === modal.file && file.revision === modal.revision && createPortal(
+        <SourceRename originalName={modal.name} qualifiedName={modal.qualifiedName}
+          preview={(name, signal) => {
+            checkProjectRename(modal.file, modal.revision)
+            return previewSourceRename(modal.file, modal.revision, { id: modal.id }, name, signal)
+          }}
+          apply={token => applyProjectRename(modal.file, modal.revision, token)}
+          onClose={() => setModal(null)} />, document.body,
       )}
       {modal?.type === 'add-satisfy' && file && (
         <AddSatisfyModal

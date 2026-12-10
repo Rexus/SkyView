@@ -315,7 +315,7 @@ export function elementDiagnostics(model: SysmlModel, elementId: string) {
 }
 
 export function isRelationship(el: SysmlElement): boolean {
-  return (['allocation', 'interface'].includes(el.kind) && !el.isDef) || ['binding', 'connection', 'dependency', 'flow', 'satisfy', 'verify', 'message', 'succession', 'first'].includes(el.kind)
+  return (['allocation', 'interface'].includes(el.kind) && !el.isDef) || ['binding', 'connection', 'dependency', 'flow', 'satisfy', 'verify', 'derivation', 'message', 'succession', 'first'].includes(el.kind)
 }
 
 // Keep UI affordances aligned with the source editor's supported operations.
@@ -328,7 +328,7 @@ export function editCapabilities(el: SysmlElement) {
     name: el.kind !== 'root' && !el.implicit && el.spans.name.end > el.spans.name.start,
     type,
     value: type && el.kind !== 'metadata' && (el.kind === 'attribute' || el.value !== undefined),
-    doc: !el.implicit && !['root', 'first', 'succession', 'verify', 'entry', 'dependency', 'comment'].includes(el.kind) &&
+    doc: !el.implicit && !['root', 'first', 'succession', 'verify', 'derivation', 'entry', 'dependency', 'comment'].includes(el.kind) &&
       (el.kind !== 'metadata' || el.isDef),
     delete: el.kind !== 'root' && !el.implicit,
   }

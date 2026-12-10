@@ -23,6 +23,9 @@ import { verifyTypedFlowAuthoring } from './typed-flow-authoring-check.mjs'
 import { verifyAnnotationAuthoring } from './annotation-authoring-check.mjs'
 import { verifyPortGestureAuthoring } from './port-gesture-check.mjs'
 import { verifyInterfaceAndSuccession } from './core-relationship-check.mjs'
+import { verifyMessageAuthoring } from './message-authoring-check.mjs'
+import { verifyDerivationAuthoring } from './derivation-authoring-check.mjs'
+import { verifyPropertiesProjectRename } from './properties-rename-check.mjs'
 import { verifyDiagramChangeReview } from './diagram-change-review-check.mjs'
 
 const [binary, directory] = process.argv.slice(2)
@@ -158,7 +161,8 @@ try {
     await verifyRelationshipAuthoring(relationshipsPage, base)
     assert.deepEqual(errors, [], 'expected no browser errors during cross-file relationship authoring')
     await relationshipsPage.close()
-    for (const check of [verifyTypedFlowAuthoring, verifyAnnotationAuthoring, verifyPortGestureAuthoring, verifyInterfaceAndSuccession]) {
+    for (const check of [verifyTypedFlowAuthoring, verifyAnnotationAuthoring, verifyPortGestureAuthoring,
+      verifyInterfaceAndSuccession, verifyMessageAuthoring, verifyDerivationAuthoring, verifyPropertiesProjectRename]) {
       const authoringPage = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
       authoringPage.on('pageerror', error => errors.push(error.message))
       await check(authoringPage, base)

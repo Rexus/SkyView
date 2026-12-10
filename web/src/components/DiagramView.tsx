@@ -9,7 +9,7 @@ import {
 import { layoutArrangement, type LayoutChoice } from '../flowLayout'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
 import { visibleOwner } from '../sourceNavigation'
-import { isSavedRelationship, relationshipEnds, relationshipName } from '../viewSelection'
+import { isDiagramRelationship, isSavedRelationship, relationshipEnds, relationshipName } from '../viewSelection'
 import { routeModelEdges } from '../modelDiagramRouting'
 import { routeMidpoint } from '../relationshipLabels'
 import { attachmentSide, clearConnector, samePoint, type RouteEdits } from '../connectorRoutes'
@@ -153,7 +153,7 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
     for (const child of childrenOf(model, scope.id)) {
       if (isDiagramNode(child)) nodeEls.push(child)
     }
-    edgeEls.push(...childrenOf(model, scope.id).filter(element => isSavedRelationship(element) ||
+    edgeEls.push(...childrenOf(model, scope.id).filter(element => isDiagramRelationship(model, element) ||
       scope.kind === 'action' && element.kind === 'succession' && !element.implicit && element.spans.bodyOpen < 0 &&
       element.spans.name.end > element.spans.name.start))
     const cases = new Set(nodeEls.filter(element => element.kind === 'verification' || element.kind === 'verification case')
@@ -308,7 +308,7 @@ export default function DiagramView({
   const defaultProjection = useMemo(() => {
     if (!scope) return 'containment'
     const children = childrenOf(model, scope.id)
-    return children.some(item => isSavedRelationship(item) ||
+    return children.some(item => isDiagramRelationship(model, item) ||
       (scope.kind === 'package' && isDiagramNode(item))) ? 'interconnection' : 'containment'
   }, [model, scope])
   const mode = projection?.scope === scopeId ? projection.mode : rememberedProjection ?? defaultProjection

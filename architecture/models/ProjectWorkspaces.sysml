@@ -54,10 +54,13 @@ package ProjectWorkspaces {
             file and can resolve supported references against sibling models in the same project.
             The shared graphical command catalogue creates supported native declarations and
             resolves compatible relationship ends in an authorized project. A typed flow transfers
-            a selected item type between resolved output and input features. Endpoint edits
+            a selected item type between resolved output and input features. A named message
+            transfers an item between explicit sender and receiver events. A requirement
+            derivation links original and derived usages using standard end roles. Endpoint edits
             retain the native relationship identity and check its active saved selections.
             Contextual property edits, named comments and marker metadata apply to the
-            selected source revision. Deletion
+            selected source revision. Native rename previews resolved references and commits
+            source and saved selections together, with guarded undo and redo. Deletion
             previews owned declarations and blocks inbound references and active saved selections.
             Removing a selection from a saved view changes only the presentation. */
     }

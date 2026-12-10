@@ -197,7 +197,7 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
   const [guides, setGuides] = useState<PlacementGuide[]>([])
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; focus: HTMLElement | SVGElement }>()
   const dismissMenu = useCallback(() => setMenu(undefined), [])
-  const canvasItem = '.react-flow__node, .react-flow__edge, .connector-label-editable'
+  const canvasItem = '.react-flow__node, .react-flow__edge, .connector-label-editable, [data-diagram-port]'
   const openMenu = (target: Element, anchor: HTMLElement | SVGElement, x: number, y: number) => {
     const flow = instance.current
     if (!creation || !flow || hand) return false
@@ -206,15 +206,22 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
     const edge = edgeId ? flow.getEdge(edgeId) : undefined
     const node = nodeId ? flow.getNode(nodeId)?.data as Partial<SysmlNodeData> | undefined : undefined
     const relation = edge?.data?.elementId
-    const element = nodeId ? node?.element
-      : typeof relation === 'string' ? nativeElement?.(relation) : undefined
-    const nodeKey = typeof node?.viewKey === 'string' ? node.viewKey : undefined
+    const portId = target.closest('[data-diagram-port]')?.getAttribute('data-diagram-port')
+    const port = portId && node?.glyph?.ports.some(item => item.id === portId) ? nativeElement?.(portId) : undefined
+    if (portId && port?.kind !== 'port') return false
+    const element = port ?? (nodeId ? node?.element : typeof relation === 'string' ? nativeElement?.(relation) : undefined)
+    const nodeKey = port?.id ?? (typeof node?.viewKey === 'string' ? node.viewKey : undefined)
     const edgeKey = typeof edge?.data?.viewKey === 'string' ? edge.data.viewKey : undefined
     if ((nodeId || edgeId) && !element && !nodeKey && !edgeKey) return false
     const point = flow.screenToFlowPosition({ x, y }, { snapToGrid: false })
-    const items = creation.menu({ element, nodeKey, edgeKey, point })
+    const readOnly = !!port && (port.parentId !== node?.element?.id || !!node?.glyph?.declarationId)
+    const items = creation.menu({ element, nodeKey, edgeKey, point, readOnly })
     if (!items.length) return false
-    setMenu({ x, y, items, focus: anchor })
+    const focus = port && anchor.getAttribute('tabindex') === null
+      ? target.closest<HTMLElement>('.react-flow__node')?.querySelector<HTMLElement>(
+        `[data-diagram-port="${CSS.escape(port.id)}"][tabindex="0"]`) ?? anchor
+      : anchor
+    setMenu({ x, y, items, focus })
     return true
   }
   const reportedElements = useRef<ReadonlySet<string> | undefined>(undefined)

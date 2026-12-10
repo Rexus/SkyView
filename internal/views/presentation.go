@@ -221,6 +221,17 @@ func (v View) validatePresentation(m *sysml.Model) error {
 		}
 		switch e.Kind {
 		case "dependency", "binding", "connection", "interface", "flow", "allocation", "satisfy", "verify":
+		case "derivation":
+			if e.TypeID == "" || e.SourceID == "" || e.TargetID == "" {
+				return fmt.Errorf("derivation %q needs a resolved original and derived requirement", edge.Element)
+			}
+		case "message":
+			payload := m.Element(e.TypeID)
+			source, target := m.Element(e.SourceID), m.Element(e.TargetID)
+			if payload == nil || payload.Kind != "item" || !payload.IsDef || source == nil || target == nil ||
+				source.Kind != "event occurrence" || source.IsDef || target.Kind != "event occurrence" || target.IsDef {
+				return fmt.Errorf("message %q needs a resolved item definition and two event endpoints", edge.Element)
+			}
 		case "succession":
 			if v.Projection != ActionFlowProjection {
 				return fmt.Errorf("successions require an Action flow view")
