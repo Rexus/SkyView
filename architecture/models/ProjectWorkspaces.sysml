@@ -61,11 +61,13 @@ package ProjectWorkspaces {
             a selected item type between resolved output and input features. A named message
             transfers an item between explicit sender and receiver events. A requirement
             derivation links original and derived usages using standard end roles. Endpoint edits
-            retain the native relationship identity and check its active saved selections.
+            retain the native relationship identity and update compatible saved selections.
             Contextual property edits, named comments and marker metadata apply to the
             selected source revision. Native rename previews resolved references and commits
             source and saved selections together, with guarded undo and redo. Deletion
             previews owned declarations and blocks inbound references and active saved selections.
+            Relationship deletion removes its saved omissions. These relationship edits retain
+            exact source and presentation preimages for guarded undo and redo.
             Removing a selection from a saved view changes only the presentation. Saved model
             projections are reusable within the exact project source snapshot. Drafts are evaluated
             independently and external source changes invalidate a cached projection. */

@@ -61,7 +61,15 @@ func (s *Server) handleRetargetRelationship(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusConflict, "source changed; reopen the model before editing relationship endpoints", nil)
 		return
 	}
-	before := s.projectModel(name, src)
+	files, err := s.nativeSnapshotLocked(name, nil)
+	if err != nil || files[name] != src {
+		writeError(w, http.StatusConflict, "could not verify the current project sources before editing relationship endpoints", nil)
+		return
+	}
+	before := sysml.Parse(src)
+	if s.recursive {
+		before = sysml.ParseProject(name, src, files)
+	}
 	if relationship := before.Element(req.ID); s.recursive && relationship != nil && relationship.File != name {
 		writeError(w, http.StatusUnprocessableEntity, "could not verify the relationship's owning project file", nil)
 		return
@@ -71,19 +79,16 @@ func (s *Server) handleRetargetRelationship(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), model.Diagnostics)
 		return
 	}
-	if out != src {
-		if err := s.relationshipRetargetViewBlocker(name, before, model, req.ID); err != nil {
-			writeError(w, http.StatusUnprocessableEntity, err.Error(), nil)
-			return
-		}
-		if current, err := s.readFile(name); err != nil || current != src {
-			writeError(w, http.StatusConflict, "source changed while checking relationship endpoints", nil)
-			return
-		}
-		if err := s.writeFile(name, out); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error(), nil)
-			return
-		}
+	if out == src {
+		writeJSON(w, http.StatusOK, s.makeFileResponse(name, src))
+		return
 	}
-	writeJSON(w, http.StatusOK, s.makeFileResponse(name, out))
+	plan, err := s.prepareProjectEdit(name, files, out, s.relationshipViewRetargeter(name, out, req.ID, files, before, model))
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error(), nil)
+		return
+	}
+	if err := s.applyProjectEdit(w, plan); err != nil {
+		writeError(w, http.StatusConflict, err.Error(), nil)
+	}
 }

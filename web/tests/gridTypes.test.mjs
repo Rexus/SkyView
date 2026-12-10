@@ -13,14 +13,19 @@ test('Grid type suggestions save a qualified type once and preserve free typing 
     Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
   }
   const previousAct = globalThis.IS_REACT_ACT_ENVIRONMENT
+  const originalFetch = globalThis.fetch
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   const directory = await mkdtemp(fileURLToPath(new URL('./.grid-types-', import.meta.url)))
   let root, act
   try {
     const output = directory + '/grid.mjs'
     await build({
-      entryPoints: [fileURLToPath(new URL('../src/components/GridEditor.tsx', import.meta.url))],
-      outfile: output, bundle: true, packages: 'external', format: 'esm', platform: 'node', jsx: 'automatic',
+      entryPoints: {
+        grid: fileURLToPath(new URL('../src/components/GridEditor.tsx', import.meta.url)),
+        typeReference: fileURLToPath(new URL('../src/components/TypeReferenceField.tsx', import.meta.url)),
+      },
+      outdir: directory, outExtension: { '.js': '.mjs' },
+      bundle: true, packages: 'external', format: 'esm', platform: 'node', jsx: 'automatic',
     })
     const react = await import('react')
     act = react.act
@@ -81,11 +86,49 @@ test('Grid type suggestions save a qualified type once and preserve free typing 
     await act(async () => input.blur())
     assert.equal(patches.length, 3)
     assert.equal(patches[2].patch.type, "Imported::'Motor type'")
+
+    const { default: TypeReferenceField } = await import(pathToFileURL(directory + '/typeReference.mjs').href)
+    const attribute = element('Plant::setting', 'setting', 'attribute', 'Plant')
+    const library = 'Kernel Libraries/ScalarValues.kerml'
+    const index = (name, qualifiedName, file, library = false) => ({
+      symbols: [{ id: 1, name, qualifiedName, kind: 'DataType', location: { file, library } }],
+      scopes: [{ from: 0, to: 100, symbols: [1] }], sites: [], truncated: false,
+    })
+    let edition = 'First'
+    const responses = []
+    globalThis.fetch = async (url, init) => {
+      if (url.endsWith('/standards/libraries')) return Response.json({ files: [library] })
+      const standard = url.includes('/standards/library-index?')
+      const content = standard ? edition : JSON.parse(init.body).content
+      const name = standard ? content + 'Number' : content + 'Value'
+      const response = Response.json(index(name, (standard ? 'ScalarValues::' : 'Visible::') + name,
+        standard ? library : 'Model.sysml', standard))
+      if (edition === 'Second') await new Promise(resolve => responses.push(resolve))
+      return response
+    }
+    const renderTypes = content => act(async () => root.render(react.createElement(TypeReferenceField, {
+      model, element: attribute, source: { name: 'Model.sysml', content, revision: content },
+      standardsVersion: edition, value: '', onChange: () => {},
+    })))
+    await renderTypes('First')
+    await act(async () => host.querySelector('input[role="combobox"]').focus())
+    assert.deepEqual(options().map(option => option.title), [
+      'Visible::FirstValue — Model.sysml', 'ScalarValues::FirstNumber — ' + library,
+    ])
+    edition = 'Second'
+    await renderTypes('Second')
+    assert.equal(options().length, 0, 'previous source and library types disappear while the new lookup runs')
+    assert.equal(responses.length, 2, 'both indexes are refreshed after the standards bundle changes')
+    await act(async () => responses.forEach(resolve => resolve()))
+    assert.deepEqual(options().map(option => option.title), [
+      'Visible::SecondValue — Model.sysml', 'ScalarValues::SecondNumber — ' + library,
+    ])
   } finally {
     if (root) await act(async () => root.unmount())
     dom.window.close()
     await rm(directory, { recursive: true, force: true })
     globalThis.IS_REACT_ACT_ENVIRONMENT = previousAct
+    globalThis.fetch = originalFetch
     for (const [key, descriptor] of globals) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor)
       else delete globalThis[key]

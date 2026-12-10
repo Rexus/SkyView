@@ -15,6 +15,33 @@ const messageFixture = `package Signals {
     }
 }`
 
+func TestAuthorMessageEventUsesNativeOwnerAndFirstFreeName(t *testing.T) {
+	const owner = "Signals::Scenario::sender"
+	source := strings.Replace(messageFixture, "event occurrence sent;", "event occurrence myEvent1;", 1)
+	before := Parse(source)
+	request := ElementDeclaration{Kind: "event occurrence"}
+	edited, after, id, err := CreateElement(source, before, owner, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := after.Element(id)
+	if !strings.Contains(edited, "event occurrence myEvent2;") || event == nil ||
+		event.Kind != "event occurrence" || event.ParentID != owner || event.IsDef {
+		t.Fatalf("generated declaration did not preserve the owned event usage: %+v\n%s", event, edited)
+	}
+	if next, _, _, err := CreateElement(source, before, "Signals", request); err == nil || next != "" {
+		t.Fatalf("a package accepted this bounded part event command: %v", err)
+	}
+	request.IsDef = true
+	if next, _, _, err := CreateElement(source, before, owner, request); err == nil || next != "" {
+		t.Fatalf("an event definition was authored: %v", err)
+	}
+	request.IsDef, request.Type = false, "Signals::Command"
+	if next, _, _, err := CreateElement(source, before, owner, request); err == nil || next != "" {
+		t.Fatalf("the simple event command accepted an explicit type: %v", err)
+	}
+}
+
 func TestAuthorAndRetargetNativeMessage(t *testing.T) {
 	const owner = "Signals::Scenario"
 	request := RelationshipDeclaration{Kind: "message", Parent: owner, PayloadID: "Signals::Command",

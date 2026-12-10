@@ -22,6 +22,8 @@ type FileResponse struct {
 	AddedRelationshipID string             `json:"addedRelationshipId,omitempty"`
 	RenameUndoToken     string             `json:"renameUndoToken,omitempty"`
 	RenamedElementID    string             `json:"renamedElementId,omitempty"`
+	ProjectEditToken    string             `json:"projectEditToken,omitempty"`
+	AffectedViewFiles   []string           `json:"affectedViewFiles,omitempty"`
 }
 
 func (s *Server) makeFileResponse(name, content string) FileResponse {
@@ -168,7 +170,9 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	s.mu.Lock()
 	content, err := s.readFile(name)
+	s.mu.Unlock()
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return

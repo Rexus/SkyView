@@ -17,10 +17,17 @@ type renameReceipt struct {
 	files       renameFiles
 	runner      *standards.Runner
 	applied     bool
+	edit        bool
+	viewFiles   []string
 }
 
 func (s *Server) rememberRename(plan *sourceRename) *renameReceipt {
-	receipt := renameReceipt{randomSuffix(24), plan.file, plan.renameFiles, plan.runner, true}
+	return s.rememberProjectChange(renameReceipt{file: plan.file, files: plan.renameFiles, runner: plan.runner})
+}
+
+func (s *Server) rememberProjectChange(receipt renameReceipt) *renameReceipt {
+	receipt.token = randomSuffix(24)
+	receipt.applied = true
 	total := receipt.files.retainedBytes
 	keep := 0
 	for _, entry := range slices.Backward(s.renameReceipts) {
@@ -36,6 +43,18 @@ func (s *Server) rememberRename(plan *sourceRename) *renameReceipt {
 }
 
 func (s *Server) handleReplaySourceRename(w http.ResponseWriter, r *http.Request) {
+	s.replayProjectChange(w, r, false)
+}
+
+func (s *Server) handleReplayProjectEdit(w http.ResponseWriter, r *http.Request) {
+	s.replayProjectChange(w, r, true)
+}
+
+func (s *Server) replayProjectChange(w http.ResponseWriter, r *http.Request, edit bool) {
+	change := "project rename"
+	if edit {
+		change = "project edit"
+	}
 	var request struct {
 		Token, Direction string
 	}
@@ -49,17 +68,17 @@ func (s *Server) handleReplaySourceRename(w http.ResponseWriter, r *http.Request
 	}
 	reverse := request.Direction == "undo"
 	if request.Token == "" || !reverse && request.Direction != "redo" {
-		writeError(w, http.StatusBadRequest, "Choose undo or redo for a project rename.", nil)
+		writeError(w, http.StatusBadRequest, "Choose undo or redo for a "+change+".", nil)
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	name := r.PathValue("name")
 	index := slices.IndexFunc(s.renameReceipts, func(entry renameReceipt) bool {
-		return entry.token == request.Token && entry.file == name
+		return entry.token == request.Token && entry.file == name && entry.edit == edit
 	})
 	if index < 0 {
-		writeError(w, http.StatusConflict, "This project rename is no longer available to undo or redo.", nil)
+		writeError(w, http.StatusConflict, "This "+change+" is no longer available to undo or redo.", nil)
 		return
 	}
 	receipt := &s.renameReceipts[index]
@@ -71,7 +90,7 @@ func (s *Server) handleReplaySourceRename(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if receipt.applied != reverse {
-		writeError(w, http.StatusConflict, "The project rename is already in that state.", nil)
+		writeError(w, http.StatusConflict, "The "+change+" is already in that state.", nil)
 		return
 	}
 	expected := receipt.files.before
@@ -80,7 +99,7 @@ func (s *Server) handleReplaySourceRename(w http.ResponseWriter, r *http.Request
 	}
 	files, err := s.nativeSnapshotLocked(name, nil)
 	if err != nil || standards.SnapshotHash(files) != expected {
-		writeError(w, http.StatusConflict, "Project source changed after the rename. Undo the intervening changes first.", nil)
+		writeError(w, http.StatusConflict, "Project source changed after the "+change+". Undo the intervening changes first.", nil)
 		return
 	}
 	if err := s.replaceRenameFiles(receipt.files, reverse); err != nil {
@@ -105,10 +124,15 @@ func (s *Server) writeRenameResponse(w http.ResponseWriter, receipt *renameRecei
 		}
 	}
 	result := s.makeFileResponse(name, content)
-	result.RenameUndoToken = receipt.token
-	result.RenamedElementID = receipt.files.newElementID
-	if reverse {
-		result.RenamedElementID = receipt.files.oldElementID
+	if receipt.edit {
+		result.ProjectEditToken = receipt.token
+		result.AffectedViewFiles = receipt.viewFiles
+	} else {
+		result.RenameUndoToken = receipt.token
+		result.RenamedElementID = receipt.files.newElementID
+		if reverse {
+			result.RenamedElementID = receipt.files.oldElementID
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, result)

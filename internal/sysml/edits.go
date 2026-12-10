@@ -266,8 +266,11 @@ func AddElement(src string, m *Model, parentID, kind string, isDef bool, name, t
 	if kind == "" {
 		return "", fmt.Errorf("element kind is required")
 	}
-	if !identRe.MatchString(kind) && kind != "use case" && kind != "analysis case" && kind != "verification case" {
+	if !identRe.MatchString(kind) && kind != "use case" && kind != "analysis case" && kind != "verification case" && kind != "event occurrence" {
 		return "", fmt.Errorf("invalid element kind %q", kind)
+	}
+	if kind == "event occurrence" && (!canCreateDeclaration(parent, kind, isDef) || strings.TrimSpace(typ) != "" || strings.TrimSpace(value) != "") {
+		return "", fmt.Errorf("add a simple event occurrence to a part usage; edit event types and values in Code")
 	}
 	if kind == "connection" || kind == "satisfy" {
 		return "", fmt.Errorf("use the connection or satisfy endpoints for %s", kind)

@@ -30,6 +30,9 @@ export default function ElementDeletionDialog({ selection, onClose, onDelete }: 
       {impact && impact.ownedDeclarations > 0 && <p>
         This also deletes {impact.ownedDeclarations} owned {impact.ownedDeclarations === 1 ? 'declaration' : 'declarations'}.
       </p>}
+      {!!impact?.omittedEntries && <p>
+        This also clears {impact.omittedEntries} saved-view {impact.omittedEntries === 1 ? 'omission' : 'omissions'} for this relationship.
+      </p>}
       {impact && impact.blockers.length > 0 && <ul aria-label="Resolve before deleting">
         {impact.blockers.map(reason => <li key={reason}>{reason}</li>)}
       </ul>}

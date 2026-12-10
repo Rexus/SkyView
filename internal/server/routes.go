@@ -29,6 +29,7 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		{"POST", "/files/{name}/rename-preview", (*Server).handleSourceRenamePreview},
 		{"POST", "/files/{name}/rename", (*Server).handleApplySourceRename},
 		{"POST", "/files/{name}/rename-replay", (*Server).handleReplaySourceRename},
+		{"POST", "/files/{name}/project-edit/replay", (*Server).handleReplayProjectEdit},
 		{"GET", "/files/{name}/readonly-source", (*Server).handleReadProjectKerML},
 		{"POST", "/files/{name}/element", (*Server).handleAddElement},
 		{"POST", "/files/{name}/element-name", (*Server).handleElementName},

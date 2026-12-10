@@ -88,6 +88,22 @@ test('a port owner permits nested definitions and non-composite features', () =>
   assert.deepEqual(created, [{ parent: port.id, kind: 'port', isDef: false }])
 })
 
+test('a writable part usage exposes simple native event creation in both menu paths', () => {
+  const created = []
+  const creation = diagramCreation({ file, owner, create: request => created.push(request) })
+  const label = 'Add event occurrence'
+  for (const commands of [creation.commands(part), creation.menu({ element: part, point })]) {
+    const command = commands.find(item => item.label === label)
+    assert.equal(command?.group, 'Behavior')
+    command.run()
+  }
+  assert.deepEqual(created, [part, part].map(parent => ({ parent: parent.id, kind: 'event occurrence', isDef: false })))
+  for (const element of [undefined, definition, projected, external, port]) {
+    assert.equal(creation.menu({ element, point }).some(item => item.label === label), false)
+  }
+  assert.equal(creation.menu({ element: part, point, readOnly: true }).some(item => item.label === label), false)
+})
+
 test('a port context targets the native port and keeps a projected inherited port read-only', () => {
   const invoked = []
   const actions = {

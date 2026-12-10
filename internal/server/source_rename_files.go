@@ -68,7 +68,7 @@ func (files *renameFiles) addMetadata(path, label string, limit int64, before, a
 func (files *renameFiles) addWrite(write renameWrite) error {
 	files.retainedBytes += len(write.before) + len(write.after)
 	if files.retainedBytes > maxRenameBytes {
-		return fmt.Errorf("This rename is too large to retain a complete undo.")
+		return fmt.Errorf("This project edit is too large to retain a complete undo.")
 	}
 	files.writes = append(files.writes, write)
 	return nil
@@ -305,7 +305,7 @@ func rebaseViewConfig(raw []byte, models func(views.View) (*sysml.Model, *sysml.
 				if oldActionScope != nil && newActionScope != nil {
 					for _, end := range []string{"::start", "::done"} {
 						if *key == "builtin:"+oldActionScope.ID+end {
-							next := "builtin:"+newActionScope.ID+end
+							next := "builtin:" + newActionScope.ID + end
 							changed = changed || next != *key
 							*key = next
 							return nil
@@ -375,7 +375,7 @@ func (s *Server) replaceRenameFiles(files renameFiles, reverse bool) error {
 		}
 		raw, err := s.renameFileBytes(check.path, check.limit)
 		if err != nil || fingerprintRenameFile(raw) != expected {
-			return fmt.Errorf("The %s changed after the project rename was checked.", check.label)
+			return fmt.Errorf("The %s changed after the project edit was checked.", check.label)
 		}
 	}
 	var changes []renameWrite
@@ -385,7 +385,7 @@ func (s *Server) replaceRenameFiles(files renameFiles, reverse bool) error {
 		}
 		raw, err := s.renameFileBytes(file.path, int64(max(len(file.before), len(file.after))))
 		if err != nil || fingerprintRenameFile(raw) != fingerprintRenameFile(file.before) {
-			return fmt.Errorf("A project file changed while checking the rename.")
+			return fmt.Errorf("A project file changed while checking the edit.")
 		}
 		if file.source != "" {
 			path := filepath.Join(s.historyDir(file.source), newHistoryRevision())
@@ -420,7 +420,7 @@ func commitRenameWrites(changes []renameWrite, read func(string, int64) ([]byte,
 		switch {
 		case err != nil:
 		case fingerprintRenameFile(raw) != fingerprintRenameFile(change.before):
-			err = fmt.Errorf("a project file changed during the rename")
+			err = fmt.Errorf("a project file changed during the edit")
 		default:
 			err = apply(change.path, change.after)
 		}
@@ -439,7 +439,7 @@ func commitRenameWrites(changes []renameWrite, read func(string, int64) ([]byte,
 					rollback = append(rollback, failure)
 				}
 			}
-			return joinRenameErrors("Could not save the project rename", err, rollback)
+			return joinRenameErrors("Could not save the project edit", err, rollback)
 		}
 	}
 	return nil

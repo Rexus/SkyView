@@ -153,7 +153,9 @@ func (s *Server) handleProjectArtifact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 404, "Project file is unavailable", nil)
 		return
 	}
+	project.mu.Lock()
 	data, err := project.readProjectFile(name, maxFileSize)
+	project.mu.Unlock()
 	if err != nil {
 		writeError(w, 404, "Project file is unavailable or exceeds the read limit", nil)
 		return

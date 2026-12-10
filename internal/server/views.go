@@ -41,7 +41,9 @@ func (s *Server) readViews(name string) ([]byte, error) {
 	return b, err
 }
 func (s *Server) handleViews(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
 	b, err := s.readViews(r.PathValue("name"))
+	s.mu.Unlock()
 	if err != nil {
 		writeError(w, 404, "no shared views for this model", nil)
 		return

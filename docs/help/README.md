@@ -128,7 +128,9 @@ from the sending feature to the receiving feature.
 
 Use **Add message** for a discrete item transfer between explicit events on sibling
 participants. Choose the payload item definition, sender event and receiver event.
-The named message remains linked to its events when placed in a saved diagram.
+Use **Add event occurrence** under **Behavior** on each participant part to create
+the events from the diagram. The named message remains linked to its events when
+placed in a saved diagram.
 
 Use **Add requirement derivation** to link an original requirement to a derived
 requirement in the same package. Choose two requirement usages in their respective
@@ -148,12 +150,14 @@ the action sequence linear. The **Action Flow** projection shows the resulting o
 Select an editable relationship and choose **Edit endpoints** in Properties, or open
 the same action from its diagram context menu. Pick new ends and select **Apply
 endpoints**. SkyView checks the endpoint roles against the current source revision.
-Undo restores the previous endpoints. For a relationship that is outside the current
-diagram, select its row in **Grid** and open Properties there.
+SkyView saves the new connection in each affected saved view and keeps moved labels
+relative to the route. Undo and redo restore the source and saved diagrams together.
+For a relationship outside the current diagram, select its row in **Grid** and open
+Properties there.
 
-If a saved view would lose its connector selection, SkyView names that view before
-applying the edit. Omit the connector from that view, save it, and retry the endpoint edit.
-Use **Add existing relationship** to include the edited relationship with its new ends.
+If a named saved view needs the new endpoint on its canvas, add the endpoint to that
+view, save it, and retry. You can also omit the connector from that view before
+retrying. Save or discard any affected diagram draft when prompted.
 
 ## Annotate the model
 
@@ -176,8 +180,9 @@ the field empty to clear the explicit bounds. Use Code to edit symbolic bounds.
 Use the diagram toolbar for placement, locks and connector routing. Removing an element
 from a saved view changes that view. **Delete from model** opens a preview of the source
 change, including owned declarations it would remove. Resolve inbound references and remove
-active selections from the listed saved views or layout drafts before confirming. You can
-also open the preview with **Delete element** in Properties.
+active selections from the listed saved views or layout drafts before confirming. Deleting a
+relationship also clears its saved omissions. Undo restores those omissions with the source.
+You can also open the preview with **Delete element** in Properties.
 
 To rename a declaration, choose **Rename symbol** beside its name in Properties, use the
 element's diagram menu, or open the Code context menu. Enter the new name, select **Preview

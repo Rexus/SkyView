@@ -61,6 +61,7 @@ import {
   patchElement,
   previewSourceRename,
   readReferenceSource,
+  replayProjectEdit,
   replaySourceRename,
   restoreRevision,
   retryProjectSourceIndex,
@@ -86,6 +87,7 @@ import {
   diagramScopes,
   displayName,
   isContainer,
+  isRelationship,
   kindColor,
   plural,
   safeImportName,
@@ -111,7 +113,6 @@ import type { CreateDiagramElement, DiagramAuthoring, LibraryTypeRequest, PlaceR
 import LibraryTypeDialog from './components/LibraryTypeDialog'
 import { relationshipCommands, relationshipEditStart, type RelationshipStart } from './relationshipAuthoring'
 import RelationshipModal from './components/RelationshipModal'
-import { declarationMember, relationshipEnds, viewReference } from './viewSelection'
 import RequirementsView from './components/RequirementsView'
 import SourceView from './components/SourceView'
 import SourceRename from './components/SourceRename'
@@ -147,7 +148,7 @@ type Snapshot = {
   selectedId: string | null
   order: number
   placement?: ViewPlacement
-  renameUndoToken?: string
+  replay?: { kind: 'rename' | 'project-edit'; token: string }
 }
 
 const MAX_UNDO = 50
@@ -279,6 +280,7 @@ export default function App() {
   const [sourceEditorRevision, setSourceEditorRevision] = useState(0)
   const modelViews = useModelViews(file?.name, true, sourceEditorRevision)
   const invalidateModelViews = modelViews.invalidate
+  const waitForViewDrafts = modelViews.waitForDrafts
   const currentLayout = file ? layoutDrafts[file.name] : undefined
   const diagramChoices = currentLayout?.config.views ?? modelViews.data?.config.views
   useEffect(() => {
@@ -615,7 +617,20 @@ export default function App() {
     }
   }
 
-  const recordUndo = useCallback((content: string, selected: string | null, details?: Pick<Snapshot, 'placement' | 'renameUndoToken'>) => {
+  const invalidateEditedViews = useCallback((owners: string[] | undefined) => {
+    if (!owners?.length) return
+    for (const owner of owners) {
+      invalidateModelViews(owner)
+      checkedAutosaves.current.delete(owner)
+    }
+    setLayoutHistories(current => {
+      const next = { ...current }
+      for (const owner of owners) delete next[owner]
+      return next
+    })
+  }, [invalidateModelViews])
+
+  const recordUndo = useCallback((content: string, selected: string | null, details?: Pick<Snapshot, 'placement' | 'replay'>) => {
     const snapshot = { content, selectedId: selected, order: performance.now(), ...details }
     setUndoStack((current) => [...current.slice(-(MAX_UNDO - 1)), snapshot])
     setRedoStack([])
@@ -1099,25 +1114,23 @@ export default function App() {
         authoringPending.current || pendingConnection.current) {
       throw new Error('The active model changed. Reopen this relationship form before saving.')
     }
-    const beforeNodes = relationshipEnds(relation)
-    const nextNodes = [change.from?.nodeId ?? change.sourceNodeId ?? change.sourceId,
-      change.to?.nodeId ?? change.targetNodeId ?? change.targetId]
-    const topologyChanges = nextNodes.some((id, index) => id !== beforeNodes[index])
-    if (topologyChanges) {
-      const keys = new Set([relation.id, relation.qname, declarationMember(relation).key, viewReference(before.model, relation)])
-      const affected = layoutDrafts[before.name]?.config.views.find(view => view.edges.some(edge => keys.has(edge.element)))
-      if (affected) throw new Error(`Omit this relationship from the layout of “${affected.title}” and save the view before changing its endpoint boxes.`)
+    if (activeDraft.current.viewDirty) {
+      throw new Error('Save or discard diagram edits before changing relationship endpoints.')
     }
     authoringPending.current = true
     setSaving(true)
     try {
+      await waitForViewDrafts()
       const result = await retargetRelationship(before.name, relation.id, change, before.revision)
       if (result.revision === before.revision) return
-      recordUndo(before.content, activeDraft.current.selectedId)
+      recordUndo(before.content, activeDraft.current.selectedId, result.projectEditToken
+        ? { replay: { kind: 'project-edit', token: result.projectEditToken } } : undefined)
+      invalidateEditedViews(result.affectedViewFiles)
       setFile(result)
       selectElement(relation.id)
       void refreshFiles()
-      pushToast('success', 'Relationship endpoints saved in SysML')
+      pushToast('success', result.affectedViewFiles?.length
+        ? 'Relationship endpoints and saved diagrams updated' : 'Relationship endpoints saved in SysML')
     } finally {
       authoringPending.current = false
       setSaving(false)
@@ -1151,13 +1164,21 @@ export default function App() {
       if (authoringPending.current || activeDraft.current.sourceDirty || activeDraft.current.saving) {
         throw new Error('Save or revert the source draft before changing the saved model.')
       }
+      const target = byId(file.model, id)
+      const deletingRelationship = !!target && isRelationship(target)
+      if (deletingRelationship && activeDraft.current.viewDirty) {
+        throw new Error('Save or discard diagram edits before deleting the relationship.')
+      }
       const oldContent = file.content
       const oldSelected = selectedId
       authoringPending.current = true
       setSaving(true)
       try {
+        if (deletingRelationship) await waitForViewDrafts()
         const resp = await deleteElement(file.name, id, file.revision)
-        recordUndo(oldContent, oldSelected)
+        recordUndo(oldContent, oldSelected, resp.projectEditToken
+          ? { replay: { kind: 'project-edit', token: resp.projectEditToken } } : undefined)
+        invalidateEditedViews(resp.affectedViewFiles)
         setFile(resp)
         selectElement(null)
         await refreshFiles()
@@ -1167,7 +1188,7 @@ export default function App() {
         setSaving(false)
       }
     },
-    [file, selectedId, pushToast, refreshFiles, recordUndo, selectElement],
+    [file, selectedId, pushToast, refreshFiles, recordUndo, selectElement, waitForViewDrafts, invalidateEditedViews],
   )
 
   const handleSaveSource = useCallback(
@@ -1213,7 +1234,9 @@ export default function App() {
     setSaving(true)
     try {
       const renamed = await applySourceRename(name, token)
-      if (renamed.renameUndoToken) recordUndo(before.content, activeDraft.current.selectedId, { renameUndoToken: renamed.renameUndoToken })
+      if (renamed.renameUndoToken) recordUndo(before.content, activeDraft.current.selectedId, {
+        replay: { kind: 'rename', token: renamed.renameUndoToken },
+      })
       else { setUndoStack([]); setRedoStack([]) }
       invalidateModelViews(name)
       setFile(renamed)
@@ -1276,6 +1299,23 @@ export default function App() {
   const undoSnapshot = undoStack.at(-1), redoSnapshot = redoStack.at(-1)
   const undoMove = !undoSnapshot || (viewActions?.undoOrder ?? 0) > undoSnapshot.order ? viewActions?.undoMove : undefined
   const redoMove = !redoSnapshot || (viewActions?.redoOrder ?? Infinity) < redoSnapshot.order ? viewActions?.redoMove : undefined
+  const restoreSnapshot = useCallback(async (file: FileResponse, snapshot: Snapshot, direction: 'undo' | 'redo') => {
+    if (!snapshot.replay) return saveFile(file.name, snapshot.content, file.revision)
+    if (activeDraft.current.viewDirty) {
+      throw new Error(`Save or discard diagram edits before you ${direction} this project edit.`)
+    }
+    const { kind, token } = snapshot.replay
+    await waitForViewDrafts()
+    if (kind === 'rename') {
+      const result = await replaySourceRename(file.name, token, direction)
+      invalidateModelViews(file.name)
+      setSourceEditorRevision(revision => revision + 1)
+      return result
+    }
+    const result = await replayProjectEdit(file.name, token, direction)
+    invalidateEditedViews(result.affectedViewFiles)
+    return result
+  }, [invalidateEditedViews, invalidateModelViews, waitForViewDrafts])
   const undo = useCallback(async () => {
     if (layoutSaving) return
     if (undoMove) { await undoMove(); return }
@@ -1288,14 +1328,7 @@ export default function App() {
     const current: Snapshot = { ...snapshot, content: file.content, selectedId }
     setSaving(true)
     try {
-      if (snapshot.renameUndoToken && activeDraft.current.viewDirty) throw new Error('Save or discard diagram edits before undoing the project rename.')
-      const resp = snapshot.renameUndoToken
-        ? await replaySourceRename(file.name, snapshot.renameUndoToken, 'undo')
-        : await saveFile(file.name, snapshot.content, file.revision)
-      if (snapshot.renameUndoToken) {
-        invalidateModelViews(file.name)
-        setSourceEditorRevision(revision => revision + 1)
-      }
+      const resp = await restoreSnapshot(file, snapshot, 'undo')
       if (snapshot.placement) applyAuthoredPlacement(snapshot.placement.before, resp.revision)
       setRedoStack((prev) => [...prev.slice(-(MAX_UNDO - 1)), current])
       setUndoStack((prev) => prev.slice(0, -1))
@@ -1310,7 +1343,7 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [file, selectedId, undoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, undoMove, selectElement, applyAuthoredPlacement, invalidateModelViews])
+  }, [file, selectedId, undoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, undoMove, selectElement, applyAuthoredPlacement, restoreSnapshot])
 
   const redo = useCallback(async () => {
     if (layoutSaving) return
@@ -1324,14 +1357,7 @@ export default function App() {
     const current: Snapshot = { ...snapshot, content: file.content, selectedId }
     setSaving(true)
     try {
-      if (snapshot.renameUndoToken && activeDraft.current.viewDirty) throw new Error('Save or discard diagram edits before redoing the project rename.')
-      const resp = snapshot.renameUndoToken
-        ? await replaySourceRename(file.name, snapshot.renameUndoToken, 'redo')
-        : await saveFile(file.name, snapshot.content, file.revision)
-      if (snapshot.renameUndoToken) {
-        invalidateModelViews(file.name)
-        setSourceEditorRevision(revision => revision + 1)
-      }
+      const resp = await restoreSnapshot(file, snapshot, 'redo')
       if (snapshot.placement) applyAuthoredPlacement(snapshot.placement.after, resp.revision)
       setUndoStack((prev) => [...prev.slice(-(MAX_UNDO - 1)), current])
       setRedoStack((prev) => prev.slice(0, -1))
@@ -1346,7 +1372,7 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [file, selectedId, redoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, redoMove, selectElement, applyAuthoredPlacement, invalidateModelViews])
+  }, [file, selectedId, redoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, redoMove, selectElement, applyAuthoredPlacement, restoreSnapshot])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

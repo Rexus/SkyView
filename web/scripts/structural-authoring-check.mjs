@@ -129,8 +129,9 @@ export async function verifyStructuralAuthoring(page, base) {
  const diagramTools = page.locator('.diagram-toolbar')
  const undo = diagramTools.getByRole('button', { name: 'Undo', exact: true })
  const redo = diagramTools.getByRole('button', { name: 'Redo', exact: true })
- const restore = async (button, expected) => {
-  const response = page.waitForResponse(item => item.url() === model && item.request().method() === 'PUT')
+ const restore = async (button, expected, projectEdit = false) => {
+  const response = page.waitForResponse(item => item.url() === (projectEdit ? `${model}/project-edit/replay` : model) &&
+   item.request().method() === (projectEdit ? 'POST' : 'PUT'))
   await button.click()
   assert.ok((await response).ok())
   assert.equal(await sourceText(), expected)
@@ -260,7 +261,7 @@ export async function verifyStructuralAuthoring(page, base) {
  assert.equal(await (await page.request.get(`${model}/views`)).text(), retainedLayout)
  await existingEdge.waitFor({ state: 'detached' })
  await assertAuthoringNativeValidation(page, model, [name])
- await restore(undo, withExisting.content)
+ await restore(undo, withExisting.content, true)
  await existingEdge.waitFor({ state: 'attached' })
  assert.equal(await (await page.request.get(`${model}/views`)).text(), retainedLayout)
 

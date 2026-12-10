@@ -76,7 +76,7 @@ var authoredKinds = map[string]string{
 	"view": "View", "viewpoint": "Viewpoint", "comment": "Comment", "metadata": "Metadata",
 	"constraint": "Constraint", "calc": "Calc", "use case": "UseCase",
 	"analysis": "Analysis", "verification": "Verification",
-	"occurrence": "Occurrence", "connection": "Connection",
+	"occurrence": "Occurrence", "event occurrence": "Event", "connection": "Connection",
 }
 
 func structuralKind(kind string) bool {
@@ -91,6 +91,9 @@ func structuralKind(kind string) bool {
 func canCreateDeclaration(owner *Element, kind string, definition bool) bool {
 	if owner.Implicit || isRelationship(owner) || owner.Kind == "constraint" || owner.Kind == "entry" {
 		return false
+	}
+	if kind == "event occurrence" {
+		return !definition && owner.Kind == "part" && !owner.IsDef
 	}
 	if owner.Kind == "root" || owner.Kind == "package" {
 		return true

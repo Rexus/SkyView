@@ -8,6 +8,7 @@ export async function verifyRelationshipAuthoring(page, base) {
  const { id } = await project.json()
  const files = `${projects}/${id}/files`
  const model = `${files}/Assembly.sysml`
+ const needs = `${files}/Needs.sysml`
  const source = 'package Assembly {\n    part rig { part controller; part backup; }\n}\n'
  for (const [name, content] of [['Assembly.sysml', source], ['Needs.sysml', 'package Needs { requirement ready; }\n']]) {
   const created = await page.request.post(files, { data: { name, content } })
@@ -36,7 +37,8 @@ export async function verifyRelationshipAuthoring(page, base) {
  address.search = new URLSearchParams({ project: id, file: 'Assembly.sysml' })
  await page.goto(address.href)
  await page.getByRole('button', { name: 'Skip', exact: true }).click()
- await page.getByLabel('Diagram view', { exact: true }).selectOption({ label: view.title })
+ const viewPicker = page.getByLabel('Diagram view', { exact: true })
+ await viewPicker.selectOption({ label: view.title })
  const diagram = page.getByLabel('Interactive SysML diagram')
  const node = diagram.locator(`[data-view-key="${part}"]`)
  await node.waitFor()
@@ -106,28 +108,63 @@ export async function verifyRelationshipAuthoring(page, base) {
   assert.equal(await field.inputValue(), backup)
  }
  const saveEndpoints = editor => editor.getByRole('button', { name: 'Apply endpoints', exact: true }).click()
+ const selection = async file => {
+  const response = await page.request.get(`${file}/views`)
+  assert.ok(response.ok())
+  return response.text()
+ }
+ const readSource = async () => (await page.request.get(`${model}/download`)).text()
+ const snapshot = async () => Promise.all([readSource(), selection(model), selection(needs)])
+ const updateViews = async (file, config) => {
+  const { revision: currentRevision } = await (await page.request.get(file)).json()
+  const response = await page.request.put(`${file}/views`, { data: config, headers: { 'If-Match': currentRevision } })
+  assert.ok(response.ok(), await response.text())
+ }
+ const replay = async (direction, expected, toolbar = '.diagram-toolbar') => {
+  const button = page.locator(toolbar).getByRole('button', { name: direction === 'undo' ? 'Undo' : 'Redo', exact: true })
+  const [response] = await Promise.all([
+   page.waitForResponse(item => item.url() === `${model}/project-edit/replay` && item.request().method() === 'POST'),
+   button.click(),
+  ])
+  assert.ok(response.ok(), await response.text())
+  assert.equal(response.request().postDataJSON().direction, direction)
+  assert.deepEqual((await response.json()).affectedViewFiles.sort(), ['Assembly.sysml', 'Needs.sysml'])
+  assert.deepEqual(await snapshot(), expected, `one ${direction} restores source and both saved view files exactly`)
+ }
+ const exportViews = async () => {
+  const output = []
+  for (const address of [`${model}/views/${view.id}`, `${needs}/views/second-evidence`]) {
+   const response = await page.request.get(address)
+   assert.ok(response.ok(), await response.text())
+   output.push(await response.text())
+  }
+  return output
+ }
+ const drawsSatisfaction = svg => /<g\b[^>]*\bdata-kind="satisfy"/.test(svg)
+
+ const primary = JSON.parse(await selection(model))
+ const savedEdge = primary.views[0].edges[0]
+ const manualEdge = {
+  ...savedEdge, routeMoved: true, labelMoved: true,
+  points: [[345, 225], [402, 225], [402, 198], [520, 198]], label: [425, 235],
+ }
+ const second = { ...view, id: 'second-evidence', title: 'Second saved diagram', subject: 'Needs',
+  nodes: view.nodes.filter(node => node.element !== backup), edges: [manualEdge] }
+ await updateViews(needs, { version: 2, views: [second] })
+ const blockedBaseline = await snapshot()
 
  let retarget = await editEndpoints()
  await setSatisfier(retarget)
  await saveEndpoints(retarget)
- await retarget.getByRole('alert').filter({ hasText: /omit.*view|remove.*view/i }).waitFor()
- assert.equal(await (await page.request.get(`${model}/download`)).text(), savedSource, 'blocked retarget does not change source')
+ await retarget.getByRole('alert').filter({ hasText: 'Second saved diagram' }).waitFor()
+ assert.deepEqual(await snapshot(), blockedBaseline, 'one incompatible saved view blocks the entire retarget')
  await retarget.getByRole('button', { name: 'Cancel', exact: true }).click()
- await edge.press('Shift+F10')
- await page.getByRole('menuitem', { name: 'Omit from this view', exact: true }).click()
- await edge.waitFor({ state: 'detached' })
- const [omitted] = await Promise.all([
-  page.waitForResponse(item => item.url() === `${model}/views` && item.request().method() === 'PUT'),
-  page.getByRole('button', { name: 'Save views', exact: true }).click(),
- ])
- assert.ok(omitted.ok(), await omitted.text())
 
- await page.getByRole('button', { name: 'Grid', exact: true }).click()
- await page.getByRole('row').filter({ hasText: 'Needs::ready by controller' }).click()
- const properties = page.getByRole('complementary', { name: 'Element properties', exact: true })
- if (!await properties.isVisible()) await page.getByRole('button', { name: 'Element properties', exact: true }).click()
- await properties.getByRole('button', { name: 'Edit endpoints…', exact: true }).click()
- retarget = page.getByRole('dialog', { name: 'Edit relationship endpoints', exact: true })
+ await updateViews(needs, { version: 2, views: [{ ...second, nodes: view.nodes }] })
+ const retargetBaseline = await snapshot()
+ const originalSVGs = await exportViews()
+ const originalRoute = await line.getAttribute('d')
+ retarget = await editEndpoints()
  await setSatisfier(retarget)
  const [retargeted] = await Promise.all([
   page.waitForResponse(item => item.url().startsWith(`${model}/relationship`) && item.request().method() === 'PATCH'),
@@ -137,12 +174,80 @@ export async function verifyRelationshipAuthoring(page, base) {
  const changed = await retargeted.json()
  assert.equal(changed.model.elements.find(item => item.id === relation.id).satisfierId, backup)
  assert.equal(changed.content, savedSource.replace('satisfy Needs::ready by controller;', 'satisfy Needs::ready by backup;'))
- const [undone] = await Promise.all([
-  page.waitForResponse(item => item.url() === model && item.request().method() === 'PUT'),
-  page.getByRole('group', { name: 'Grid controls', exact: true }).getByRole('button', { name: 'Undo', exact: true }).click(),
- ])
- assert.ok(undone.ok(), await undone.text())
- assert.equal(await (await page.request.get(`${model}/download`)).text(), savedSource, 'one undo restores the exact source')
-
+ assert.ok(changed.projectEditToken)
+ assert.deepEqual(changed.affectedViewFiles.sort(), ['Assembly.sysml', 'Needs.sysml'])
+ await assertConnector()
+ await page.waitForFunction(previous => {
+  const route = document.querySelector('.react-flow__edge path.relationship-line')?.getAttribute('d')
+  return route && route !== previous
+ }, originalRoute)
+ const retargetedRoute = await line.getAttribute('d')
+ const retargetResult = await snapshot()
+ assert.equal(JSON.parse(retargetResult[1]).views[0].edges[0].from, backup)
+ const changedManual = JSON.parse(retargetResult[2]).views[0].edges[0]
+ assert.equal(changedManual.from, backup)
+ assert.equal(changedManual.to, requirement)
+ assert.deepEqual(changedManual.points, [[345, 382.5], [402, 382.5], [402, 198], [520, 198]])
+ assert.deepEqual(changedManual.label, [408, 296.75])
+ assert.equal(changedManual.routeMoved && changedManual.labelMoved, true)
+ const retargetSVGs = await exportViews()
+ assert.ok(retargetSVGs.every((svg, index) => drawsSatisfaction(svg) && svg !== originalSVGs[index]))
+ await replay('undo', retargetBaseline)
+ await page.waitForFunction(expected => document.querySelector('.react-flow__edge path.relationship-line')?.getAttribute('d') === expected, originalRoute)
+ assert.deepEqual(await exportViews(), originalSVGs)
+ await replay('redo', retargetResult)
+ await page.waitForFunction(expected => document.querySelector('.react-flow__edge path.relationship-line')?.getAttribute('d') === expected, retargetedRoute)
+ assert.deepEqual(await exportViews(), retargetSVGs)
+ await page.reload()
+ await assertConnector()
+ assert.deepEqual(await exportViews(), retargetSVGs, 'reopened diagrams export the retargeted layouts')
  await assertAuthoringNativeValidation(page, model, ['Assembly.sysml', 'Needs.sysml'])
+
+ await edge.press('Shift+F10')
+ await page.getByRole('menuitem', { name: 'Omit from this view', exact: true }).click()
+ await edge.waitFor({ state: 'detached' })
+ const [omitted] = await Promise.all([
+  page.waitForResponse(item => item.url() === `${model}/views` && item.request().method() === 'PUT'),
+  page.getByRole('button', { name: 'Save views', exact: true }).click(),
+ ])
+ assert.ok(omitted.ok(), await omitted.text())
+ const secondOmission = JSON.parse(retargetResult[2])
+ secondOmission.views[0].omittedEdges = secondOmission.views[0].edges
+ secondOmission.views[0].edges = []
+ await updateViews(needs, secondOmission)
+ const deleteBaseline = await snapshot()
+ assert.ok(deleteBaseline.slice(1).every(bytes => JSON.parse(bytes).views[0].omittedEdges.length === 1))
+ const omittedSVGs = await exportViews()
+ assert.ok(omittedSVGs.every(svg => !drawsSatisfaction(svg)))
+
+ await page.getByRole('button', { name: 'Grid', exact: true }).click()
+ const relationshipRow = page.getByRole('row').filter({ hasText: 'Needs::ready by backup' })
+ await relationshipRow.hover()
+ await relationshipRow.getByRole('button', { name: 'Delete element', exact: true }).click()
+ const confirmDelete = page.getByRole('dialog', { name: 'Delete element', exact: true })
+ await confirmDelete.getByText('This also clears 2 saved-view omissions for this relationship.', { exact: true }).waitFor()
+ const [deleted] = await Promise.all([
+  page.waitForResponse(item => item.url() === `${model}/element?id=${encodeURIComponent(relation.id)}` && item.request().method() === 'DELETE'),
+  confirmDelete.getByRole('button', { name: 'Delete element', exact: true }).click(),
+ ])
+ assert.ok(deleted.ok(), await deleted.text())
+ const removed = await deleted.json()
+ assert.ok(removed.projectEditToken)
+ assert.deepEqual(removed.affectedViewFiles.sort(), ['Assembly.sysml', 'Needs.sysml'])
+ assert.ok(!removed.model.elements.some(item => item.id === relation.id))
+ await relationshipRow.waitFor({ state: 'detached' })
+ const deleteResult = await snapshot()
+ assert.ok(deleteResult.slice(1).every(bytes => !JSON.parse(bytes).views[0].omittedEdges?.length))
+ await replay('undo', deleteBaseline, '.grid-toolbar')
+ await relationshipRow.waitFor()
+ assert.deepEqual(await exportViews(), omittedSVGs, 'undo restores the originally omitted presentation')
+ await replay('redo', deleteResult, '.grid-toolbar')
+ await relationshipRow.waitFor({ state: 'detached' })
+ await page.reload()
+ await page.getByRole('button', { name: 'Diagram', exact: true }).click()
+ await viewPicker.selectOption({ label: view.title })
+ await node.waitFor()
+ await edge.waitFor({ state: 'detached' })
+ assert.deepEqual(await snapshot(), deleteResult)
+ assert.ok((await exportViews()).every(svg => !drawsSatisfaction(svg)), 'reopened SVGs omit the deleted relationship')
 }

@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/Rexus/SkyView/internal/sysml"
 	"github.com/Rexus/SkyView/internal/views"
@@ -11,6 +12,7 @@ import (
 type elementDeletionImpact struct {
 	OwnedDeclarations int      `json:"ownedDeclarations"`
 	Blockers          []string `json:"blockers"`
+	OmittedEntries    int      `json:"omittedEntries,omitempty"`
 }
 
 func (s *Server) handleElementDeletionImpact(w http.ResponseWriter, r *http.Request) {
@@ -57,7 +59,31 @@ func (s *Server) deleteModelElement(w http.ResponseWriter, r *http.Request, prev
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), model.Diagnostics)
 		return
 	}
+	var files map[string]string
+	if !target.IsDef && target.IsRelationship() {
+		files, err = s.nativeSnapshotLocked(name, nil)
+		if err != nil || files[name] != source {
+			writeError(w, http.StatusConflict, "Project sources changed or could not be read before checking deletion.", nil)
+			return
+		}
+		project := sysml.ParseProject(name, source, files)
+		match := slices.IndexFunc(project.Elements, func(element *sysml.Element) bool {
+			return element.File == name && element.Kind == target.Kind && element.Spans.Decl == target.Spans.Decl
+		})
+		if match < 0 {
+			writeError(w, http.StatusUnprocessableEntity, "The selected relationship could not be matched to the project source.", nil)
+			return
+		}
+		model, target = project, project.Elements[match]
+	}
 	impact := s.elementDeletionImpact(name, model, target)
+	var plan *projectEdit
+	if files != nil && len(impact.Blockers) == 0 {
+		plan, impact.OmittedEntries, err = s.prepareRelationshipDeletion(name, files, candidate, model, target)
+		if err != nil {
+			impact.Blockers = append(impact.Blockers, err.Error())
+		}
+	}
 	if preview {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, impact)
@@ -77,11 +103,51 @@ func (s *Server) deleteModelElement(w http.ResponseWriter, r *http.Request, prev
 		writeError(w, http.StatusConflict, "Source changed during the deletion check. Reopen the model.", nil)
 		return
 	}
+	if plan != nil {
+		if err := s.applyProjectEdit(w, plan); err != nil {
+			writeError(w, http.StatusConflict, err.Error(), nil)
+		}
+		return
+	}
 	if err := s.writeFile(name, candidate); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
 	writeJSON(w, http.StatusOK, s.makeFileResponse(name, candidate))
+}
+
+// A saved omission is only removed when its model selector resolves to the
+// relationship being deleted. Its endpoint selectors identify other elements.
+func (s *Server) prepareRelationshipDeletion(name string, files map[string]string, candidate string, model *sysml.Model, target *sysml.Element) (*projectEdit, int, error) {
+	omitted := 0
+	selectors := map[string]bool{"": false}
+	selectsRelationship := func(key string) bool {
+		if selected, seen := selectors[key]; seen {
+			return selected
+		}
+		element, err := model.Select(key)
+		selected := err == nil && (element.ID == target.ID || element.DeclarationID == target.ID)
+		selectors[key] = selected
+		return selected
+	}
+	plan, err := s.prepareProjectEdit(name, files, candidate, func(_ string, v views.View) (views.View, bool, error) {
+		if viewSelectsDeletedElement(v, selectsRelationship) {
+			return v, false, fmt.Errorf("Remove the displayed relationship from this view before deleting it.")
+		}
+		if !slices.ContainsFunc(v.OmittedEdges, func(edge views.Edge) bool { return selectsRelationship(edge.Element) }) {
+			return v, false, nil
+		}
+		before := len(v.OmittedEdges)
+		v.OmittedEdges = slices.DeleteFunc(slices.Clone(v.OmittedEdges), func(edge views.Edge) bool {
+			return selectsRelationship(edge.Element)
+		})
+		omitted += before - len(v.OmittedEdges)
+		return v, true, nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return plan, omitted, nil
 }
 
 func (s *Server) elementDeletionImpact(name string, model *sysml.Model, target *sysml.Element) elementDeletionImpact {

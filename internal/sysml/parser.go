@@ -28,6 +28,8 @@ type parser struct {
 	idCounts       map[string]int
 	previous       map[string]endpoint
 	imports        []scopedImport
+	aliasTargets   []scopedAliasTarget
+	aliasLookup    bool
 	rootMembers    map[string][]*Element
 	documents      map[string]*parser
 	linkedElements map[*Element]bool
@@ -433,25 +435,17 @@ func (p *parser) parseDeclaration(parentID string) {
 			p.skipDeclaration()
 			return
 		}
-	case "alias", "rendering":
+	case "alias":
 		p.unsupported(startTok, "not yet projected by SkyView")
-		if keyword != "comment" {
-			p.next()
-			p.accept("def")
-			shortName := p.shortName()
-			if p.model.unprojectedNames == nil {
-				p.model.unprojectedNames = make(map[string][]string)
-			}
-			names := p.model.unprojectedNames[parentID]
-			if shortName != "" {
-				names = append(names, shortName)
-			}
-			if token := p.cur(); token.Kind == TokIdent &&
-				(token.Quoted || token.Text != "for" && token.Text != "about") {
-				names = append(names, token.Text)
-			}
-			p.model.unprojectedNames[parentID] = names
-		}
+		p.next()
+		p.recordAliasTarget(parentID)
+		p.skipDeclaration()
+		return
+	case "rendering":
+		p.unsupported(startTok, "not yet projected by SkyView")
+		p.next()
+		p.accept("def")
+		p.recordUnprojectedName(parentID)
 		p.skipDeclaration()
 		return
 	}

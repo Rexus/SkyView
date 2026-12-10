@@ -29,19 +29,20 @@ async function loadDraft(file: string, signal: AbortSignal) {
 
 export function useModelViews(file?: string, recoverDraft = false, revision?: number) {
   const [state, setState] = useState<Record<string, { data?: ModelViews; error?: string }>>({})
-  const published = useRef(new Map<string, ModelViews>())
+  const [reload, setReload] = useState(0)
+  const generations = useRef(new Map<string, number>())
   const draftRevisions = useRef(new Map<string, { base: string; etag: string }>())
   const pendingDrafts = useRef(new Map<string, Promise<void>>())
   useEffect(() => {
     if (!file) return
     const request = new AbortController()
-    const previous = published.current.get(file)
+    const generation = generations.current.get(file)
     const autosave = recoverDraft
       ? loadDraft(file, request.signal).then(draft => ({ draft, error: '' }))
         .catch(error => ({ draft: undefined, error: String(error.message ?? error) }))
       : undefined
     Promise.all([loadModelViews(file, request.signal), autosave]).then(([catalog, recovery]) => {
-      if (request.signal.aborted || published.current.get(file) !== previous) return
+      if (request.signal.aborted || generations.current.get(file) !== generation) return
       const candidate = recovery?.draft
       const recovered = candidate?.base === catalog.etag ? candidate : undefined
       if (recoverDraft && draftRevisions.current.get(file)?.base !== catalog.etag) {
@@ -50,18 +51,18 @@ export function useModelViews(file?: string, recoverDraft = false, revision?: nu
       const data = { ...catalog, draft: recovered?.config, draftError: recovery?.error }
       setState(current => ({ ...current, [file]: { data } }))
     }).catch(error => {
-      if (!request.signal.aborted && published.current.get(file) === previous) {
+      if (!request.signal.aborted && generations.current.get(file) === generation) {
         setState(current => ({ ...current, [file]: { ...current[file], error: String(error.message ?? error) } }))
       }
     })
     return () => request.abort()
-  }, [file, recoverDraft, revision])
+  }, [file, recoverDraft, revision, reload])
   const autosave = useCallback((name: string, revision: string, base: string, config?: ViewConfig) => {
-    const publication = published.current.get(name)
+    const generation = generations.current.get(name)
     const previous = pendingDrafts.current.get(name)
     const task = (previous?.catch(() => {}) ?? Promise.resolve()).then(async () => {
       const current = draftRevisions.current.get(name)
-      if (published.current.get(name) !== publication || current && current.base !== base) return
+      if (generations.current.get(name) !== generation || current && current.base !== base) return
       if (!config && !current?.etag) return
       const response = await fetch(draftPath(name), {
         method: config ? 'PUT' : 'DELETE',
@@ -69,7 +70,7 @@ export function useModelViews(file?: string, recoverDraft = false, revision?: nu
           'If-View-Match': base, 'If-Draft-Match': current?.etag ?? '' },
         body: config ? JSON.stringify(config) : undefined,
       })
-      if (published.current.get(name) !== publication || !config && response.status === 404) return
+      if (generations.current.get(name) !== generation || !config && response.status === 404) return
       if (!response.ok) {
         const body = await response.json().catch(() => ({}))
         throw new Error(body.error || 'Diagram autosave could not be updated.')
@@ -83,22 +84,27 @@ export function useModelViews(file?: string, recoverDraft = false, revision?: nu
     void task.then(release, release)
     return task
   }, [])
+  const waitForDrafts = useCallback(async () => {
+    await Promise.allSettled(pendingDrafts.current.values())
+  }, [])
   const invalidate = useCallback((name: string) => {
-    published.current.delete(name)
+    generations.current.set(name, (generations.current.get(name) ?? 0) + 1)
     draftRevisions.current.delete(name)
     setState(current => {
       const next = { ...current }
       delete next[name]
       return next
     })
+    setReload(current => current + 1)
   }, [])
   return {
     data: file ? state[file]?.data : undefined,
     error: file ? state[file]?.error : undefined,
     autosave,
+    waitForDrafts,
     invalidate,
     publish: (name: string, data: ModelViews) => {
-      published.current.set(name, data)
+      generations.current.set(name, (generations.current.get(name) ?? 0) + 1)
       draftRevisions.current.set(name, { base: data.etag, etag: '' })
       setState(current => ({ ...current, [name]: { data } }))
     },

@@ -183,6 +183,12 @@ export function replaySourceRename(file: string, token: string, direction: 'undo
   })
 }
 
+export function replayProjectEdit(file: string, token: string, direction: 'undo' | 'redo') {
+  return request<FileResponse>(`/files/${encodeURIComponent(file)}/project-edit/replay`, {
+    method: 'POST', body: JSON.stringify({ token, direction }),
+  })
+}
+
 export async function readReferenceSource(location: SourceLocation, signal: AbortSignal): Promise<string> {
   if (location.artifact) {
     return (await request<{ content: string }>('/artifact?' + new URLSearchParams({ path: location.file }), { signal })).content
@@ -272,7 +278,7 @@ export function deleteElement(name: string, id: string, revision: string): Promi
   )
 }
 
-export type ElementDeletionImpact = { ownedDeclarations: number; blockers: string[] }
+export type ElementDeletionImpact = { ownedDeclarations: number; blockers: string[]; omittedEntries?: number }
 
 export function getElementDeletionImpact(name: string, id: string, revision: string, signal: AbortSignal) {
   return request<ElementDeletionImpact>(

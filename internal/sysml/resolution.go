@@ -51,11 +51,23 @@ func (m memberMatch) merge(next memberMatch) memberMatch {
 }
 
 func (p *parser) directMember(owner *Element, name string, omit *Element) memberMatch {
+	if p.aliasLookup && p.opaqueMember(owner, name) {
+		return memberMatch{ambiguous: true}
+	}
 	if owner.Kind == "root" && p.rootMembers != nil {
 		var found memberMatch
 		for _, child := range p.rootMembers[name] {
 			if child != omit {
 				found = found.merge(memberMatch{element: child})
+			}
+		}
+		if p.aliasLookup {
+			for _, document := range p.documents {
+				for _, id := range document.model.Elements[0].Children {
+					if child := p.model.ByID[id]; child != nil && child != omit && child.ShortName == name {
+						found = found.merge(memberMatch{element: child})
+					}
+				}
 			}
 		}
 		return found
@@ -66,7 +78,7 @@ func (p *parser) directMember(owner *Element, name string, omit *Element) member
 		if child == nil || child == omit {
 			continue
 		}
-		if child.Name == name || child.Name == "" && child.Redefines != "" && p.redefinedName(child) == name {
+		if child.Name == name || p.aliasLookup && child.ShortName == name || child.Name == "" && child.Redefines != "" && p.redefinedName(child) == name {
 			found = found.merge(memberMatch{element: child})
 		}
 	}
@@ -288,6 +300,7 @@ func (p *parser) collectReferences() {
 			}
 		}
 	}
+	p.collectAliasReferences()
 }
 
 func (p *parser) referencePath(scope *Element, span Span, omit *Element, qualifiedOnly bool) {
@@ -298,11 +311,17 @@ func (p *parser) referencePath(scope *Element, span Span, omit *Element, qualifi
 }
 
 func (p *parser) referenceTokens(scope *Element, tokens []Token, offset int, omit *Element, qualifiedOnly bool) {
+	p.referenceTokensUsing(tokens, offset, func(prefix []Token) *Element {
+		return p.resolvePath(scope, prefix, qualifiedOnly, omit, true).element
+	})
+}
+
+func (p *parser) referenceTokensUsing(tokens []Token, offset int, resolve func([]Token) *Element) {
 	for i, t := range tokens {
 		if t.Kind != TokIdent {
 			continue
 		}
-		if ref := p.resolvePath(scope, tokens[:i+1], qualifiedOnly, omit, true).element; ref != nil {
+		if ref := resolve(tokens[:i+1]); ref != nil {
 			p.model.References = append(p.model.References, Reference{Span{offset + t.Start, offset + t.End}, ref.ID})
 		}
 	}

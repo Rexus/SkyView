@@ -147,6 +147,9 @@ export function diagramCreation({ file, owner, actions, create, openConnection }
             }) })
         }
       }
+      if (parent.kind === 'part' && !parent.isDef) {
+        add('Behavior', 'Add event occurrence', parent, 'event occurrence', {}, point)
+      }
       if (annotationOwners.includes(parent.kind)) {
         add('Annotations', element ? 'Add owned SysML comment' : 'Add SysML comment', parent, 'comment', {}, point)
       }

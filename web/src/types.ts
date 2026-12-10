@@ -106,6 +106,8 @@ export interface FileResponse {
   addedRelationshipId?: string
   renamedElementId?: string
   renameUndoToken?: string
+  projectEditToken?: string
+  affectedViewFiles?: string[]
   name: string
   content: string
   model: SysmlModel

@@ -7,6 +7,9 @@ type endpoint struct {
 	span Span
 }
 
+// IsRelationship reports whether the declaration uses relationship syntax.
+func (e *Element) IsRelationship() bool { return isRelationship(e) }
+
 func isRelationship(e *Element) bool {
 	switch e.Kind {
 	case "interface":

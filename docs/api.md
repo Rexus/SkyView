@@ -30,6 +30,7 @@ and [the frontend client](../web/src/api.ts).
 | GET | `/api/files/{name}/flow-endpoints?parent=` | List resolved streaming endpoints in an owning scope |
 | POST | `/api/files/{name}/relationship` | Add a supported native relationship by endpoint IDs |
 | PATCH | `/api/files/{name}/relationship` | Change the endpoints of an existing native relationship |
+| POST | `/api/files/{name}/project-edit/replay` | Undo or redo a relationship edit with its saved diagrams |
 | POST | `/api/files/{name}/satisfy` | Add a satisfaction link |
 | GET/PUT | `/api/files/{name}/layout` | Read diagram layout and scope arrangements, or save layout geometry and notes |
 | PATCH | `/api/files/{name}/layout` | Remember a Model diagram arrangement for one scope |
@@ -38,8 +39,9 @@ and [the frontend client](../web/src/api.ts).
 | POST | `/api/files/{name}/validate` | Parse submitted source and return diagnostics |
 
 Deletion impact takes the saved source revision in `If-Match` and returns
-`{ownedDeclarations, blockers}`. Deletion rechecks resolved inbound references, selections in
-saved views and layout drafts before it writes. Resolve each blocker before retrying.
+`{ownedDeclarations, blockers}`. The impact includes `omittedEntries` when confirming would clear
+saved omissions. Deletion rechecks resolved inbound references, selections in saved views and
+layout drafts before it writes. Resolve each blocker before retrying.
 
 Relationship creation takes `{kind, parent, sourceId, targetId}` and the saved revision in
 `If-Match`. It validates roles and scope and returns the new declaration's
@@ -66,8 +68,15 @@ writable package. SkyView writes the standard Requirement Derivation metadata an
 
 Endpoint edits send `{id, sourceId, targetId}` with `If-Match`. Port connections can instead
 use `{id, from, to}` with port feature paths. The write preserves the relationship ID and
-payload type. If the endpoints would invalidate a saved selection or current draft, the request
-returns a diagnostic naming the affected view before any source is written.
+payload type. Saved connectors that can be attached to the new ends are updated along with the
+source. When a saved view cannot accommodate the edit or a current draft would be affected, the
+request identifies the view or file before writing.
+
+Endpoint edits and relationship deletion return `projectEditToken`. When saved presentation
+files change, `affectedViewFiles` lists their owning source paths. Send `{token, direction}` to
+the replay route, with `direction` set to `"undo"` or `"redo"`. Replay restores the exact source
+and saved presentation bytes within the current server session. Conflicting intervening changes
+return HTTP 409.
 
 To create a named comment, send `{kind: "comment", parent, about, commentText}` to
 `POST /element`. To create a marker application, send `{kind: "metadata", parent, about, type}`
