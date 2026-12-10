@@ -31,10 +31,20 @@ func ModelNodes(m *sysml.Model, palette Palette) map[string]SceneNode {
 		result[e.ID] = nativeNode(m, e, palette, 224, 0, 0, compartmentModes{})
 	}
 	for _, relation := range m.Elements {
-		if relation.Kind != "allocation" || relation.IsDef {
+		if relation.IsDef {
 			continue
 		}
-		for _, id := range []string{relation.SourceID, relation.TargetID, relation.SourceOccurrenceID, relation.TargetOccurrenceID} {
+		var endpoints []string
+		switch relation.Kind {
+		case "allocation":
+			endpoints = []string{relation.SourceID, relation.TargetID, relation.SourceOccurrenceID, relation.TargetOccurrenceID}
+		case "satisfy", "verify":
+			source, target := relationshipEndpoints(relation)
+			endpoints = []string{source, target}
+		default:
+			continue
+		}
+		for _, id := range endpoints {
 			if _, drawn := result[id]; drawn {
 				continue
 			}

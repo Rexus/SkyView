@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { assertAuthoringNativeValidation } from './authoring-native-check.mjs'
 
 export async function verifyFirstModelDiagram(page, base) {
   const project = await page.request.post(new URL('/api/projects', base).href, {
@@ -154,5 +156,141 @@ export async function verifyFirstModelDiagram(page, base) {
   for (const [name, content] of Object.entries(sources)) {
     const response = await page.request.get(`${files}/${name}`)
     assert.equal((await response.json()).content, content, `${name} keeps its native source`)
+  }
+}
+
+export async function verifyModelDiagramRelationships(page, base) {
+  const project = await page.request.post(new URL('/api/projects', base).href, {
+    data: { name: 'Model diagram cross-file relationships' },
+  })
+  assert.equal(project.status(), 201, await project.text())
+  const { id } = await project.json()
+  const files = new URL(`/api/projects/${id}/files`, base).href
+  const model = `${files}/Assembly.sysml`
+  const sources = {
+    'Needs.sysml': `package Needs {
+    requirement stabilize;
+    requirement report;
+    requirement unrelated;
+}`,
+    'Placement.sysml': 'package Placement { part rack; part unusedRack; }',
+    'Assembly.sysml': `package Assembly {
+    part def Rig;
+    part rig : Rig;
+    part runtime;
+    satisfy Needs::stabilize by rig;
+    verification benchCheck {
+        subject unit : Rig;
+        objective {
+            verify Needs::report;
+        }
+    }
+    allocation deploy allocate runtime to Placement::rack;
+}`,
+  }
+  for (const [name, content] of Object.entries(sources)) {
+    const response = await page.request.post(files, { data: { name, content } })
+    assert.equal(response.status(), 201, await response.text())
+  }
+
+  const native = await page.request.get(model)
+  assert.ok(native.ok(), await native.text())
+  const file = await native.json()
+  const pairs = [
+    { kind: 'satisfy', from: 'Assembly::rig', to: 'Needs::stabilize', statement: 'satisfy Needs::stabilize by rig;' },
+    { kind: 'verify', from: 'Assembly::benchCheck', to: 'Needs::report', statement: 'verify Needs::report;' },
+    { kind: 'allocation', from: 'Assembly::runtime', to: 'Placement::rack', statement: 'allocation deploy allocate runtime to Placement::rack;' },
+  ]
+  const relationships = pairs.map(pair => {
+    const declarations = file.model.elements.filter(element => element.kind === pair.kind && !element.implicit)
+    assert.equal(declarations.length, 1, pair.kind)
+    const relation = declarations[0]
+    assert.deepEqual([relation.sourceId, relation.targetId], [pair.from, pair.to], pair.kind)
+    return { ...pair, id: relation.id }
+  })
+
+  const address = new URL(base)
+  address.search = new URLSearchParams({ project: id, file: 'Assembly.sysml' })
+  await page.goto(address.href)
+  await page.getByRole('button', { name: 'Skip', exact: true }).click()
+  const diagram = page.getByLabel('Interactive SysML diagram')
+  const card = key => diagram.locator(`.react-flow__node[data-id="${key}"]`)
+  const edge = key => diagram.locator(`.react-flow__edge[data-id="${key}"]`)
+  const view = page.getByLabel('Diagram view', { exact: true })
+
+  const showSource = async (item, filename, content) => {
+    await item.press('Shift+F10')
+    await page.getByRole('menuitem', { name: 'Show in Code', exact: true }).click()
+    await page.locator(`.project-model button[data-active="true"][title="${filename}"]`).waitFor()
+    await page.locator('.cm-activeLine.cm-line').filter({ hasText: content }).waitFor()
+  }
+  const openAssemblyDiagram = async () => {
+    await page.locator('.project-model').getByRole('button', { name: 'Assembly.sysml', exact: true }).click()
+    await page.getByRole('button', { name: 'Diagram', exact: true }).click()
+    await edge(relationships[0].id).waitFor({ state: 'attached' })
+  }
+
+  await diagram.locator('.diagram-scope-frame span').getByText('Assembly', { exact: true }).waitFor()
+  assert.equal(await view.inputValue(), 'model')
+  assert.equal(await page.getByLabel('Diagram projection').inputValue(), 'interconnection')
+  for (const { id, kind, from, to } of relationships) {
+    await card(from).locator('.node-glyph svg').waitFor()
+    await card(to).locator('.node-glyph svg').getByText(to.split('::').at(-1), { exact: true }).waitFor()
+    const connector = edge(id)
+    const path = connector.locator(`g.diagram-relationship[data-kind="${kind}"] path.relationship-line`)
+    await path.waitFor({ state: 'attached' })
+    assert.equal(await connector.getAttribute('aria-label'), `Edge from ${from} to ${to}`)
+    const [drawing, stroke, arrow] = await path.evaluate(path => {
+      const style = getComputedStyle(path)
+      return [path.getAttribute('d'), style.stroke, style.markerEnd]
+    })
+    assert.match(drawing, /^M.* L/)
+    assert.notEqual(stroke, 'none')
+    assert.match(arrow, /^url\(.+-dependency["']?\)$/)
+  }
+  for (const unrelated of ['Needs::unrelated', 'Placement::unusedRack']) assert.equal(await card(unrelated).count(), 0)
+
+  await showSource(card('Needs::stabilize'), 'Needs.sysml', 'requirement stabilize;')
+  await openAssemblyDiagram()
+  await showSource(card('Needs::report'), 'Needs.sysml', 'requirement report;')
+  for (const relation of relationships) {
+    await openAssemblyDiagram()
+    await showSource(edge(relation.id), 'Assembly.sysml', relation.statement)
+  }
+
+  const saved = { id: 'release-links', title: 'Release links', owner: '.', subject: 'Assembly',
+    width: 900, height: 560, presentation: true, nodes: [], edges: [] }
+  for (const [index, relation] of relationships.entries()) {
+    const y = 55 + index * 155
+    saved.nodes.push({ element: relation.from, x: 100, y, width: 220, height: 105 },
+      { element: relation.to, x: 550, y, width: 220, height: 105 })
+    saved.edges.push({ element: relation.id, from: relation.from, to: relation.to,
+      points: [[320, y + 50], [550, y + 50]], label: [435, y + 44] })
+  }
+  const published = await page.request.put(`${model}/views`, {
+    data: { version: 2, views: [saved] }, headers: { 'If-Match': file.revision },
+  })
+  assert.ok(published.ok(), await published.text())
+  await page.reload()
+  await page.getByRole('button', { name: 'Diagram', exact: true }).click()
+  await view.selectOption({ label: saved.title })
+  await page.getByLabel('Diagram actions', { exact: true }).click()
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download SVG', exact: true }).click(),
+  ])
+  assert.equal(download.suggestedFilename(), `${saved.id}.svg`)
+  const exported = await readFile(await download.path(), 'utf8')
+  const exportedEdges = await page.evaluate(svg => {
+    const drawing = new DOMParser().parseFromString(svg, 'image/svg+xml')
+    return [...drawing.querySelectorAll('g.diagram-relationship[data-relation]')].map(edge => [
+      edge.getAttribute('data-relation'), edge.getAttribute('data-kind'),
+      edge.getAttribute('data-from'), edge.getAttribute('data-to'),
+    ])
+  }, exported)
+  assert.deepEqual(exportedEdges, relationships.map(({ id, kind, from, to }) => [id, kind, from, to]))
+  await assertAuthoringNativeValidation(page, model, Object.keys(sources))
+  for (const [name, content] of Object.entries(sources)) {
+    assert.equal(await (await page.request.get(`${files}/${name}/download`)).text(), content)
   }
 }

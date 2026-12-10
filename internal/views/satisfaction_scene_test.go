@@ -8,6 +8,43 @@ import (
 	"github.com/Rexus/SkyView/internal/sysml"
 )
 
+func TestModelNodesIncludeResolvedCrossFileRelationshipEndpoints(t *testing.T) {
+	const active = "Assembly.sysml"
+	files := map[string]string{
+		active: `package Assembly {
+			part controller;
+			satisfy Needs::ready by controller;
+			verification check { objective { verify Needs::tested; } }
+			allocate controller to Needs::equipment;
+			satisfy Needs::missing by controller;
+		}`,
+		"Needs.sysml": "package Needs { requirement ready; requirement tested; part equipment; requirement unrelated; }",
+	}
+	model := sysml.ParseProject(active, files[active], files)
+	glyphs := ModelNodes(model, DefaultPalette())
+	for _, id := range []string{"Assembly::controller", "Assembly::check", "Needs::ready", "Needs::tested", "Needs::equipment"} {
+		element, err := model.Select(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		node, ok := glyphs[element.ID]
+		if !ok || node.ElementID != element.ID || node.Width <= 0 || node.Height <= 0 ||
+			!strings.Contains(node.SVG, "<title>"+id+"</title>") {
+			t.Errorf("missing native glyph for %s: %+v", id, node)
+		}
+	}
+	unrelated, err := model.Select("Needs::unrelated")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := glyphs[unrelated.ID]; ok {
+		t.Fatal("an unrelated external requirement was added to the diagram")
+	}
+	if _, ok := glyphs[""]; ok {
+		t.Fatal("an unresolved endpoint was added to the diagram")
+	}
+}
+
 func TestGraphicalRelationshipCaseAndSatisfactionSceneAndSVG(t *testing.T) {
 	for _, test := range []struct{ kind, declaration, label string }{
 		{"satisfy", "part system; requirement ready; satisfy ready by system;", "«satisfy»"},

@@ -835,11 +835,15 @@ export default function App() {
   const openProjectFile = (file: string, line = 1) =>
     requestSourceLocation({ file, artifact: !file.endsWith('.sysml'), library: false, line, column: 1 })
 
+  const openExternalDeclaration = (element: SysmlElement) => {
+    if (!element.file || element.file === file?.name) return false
+    requestSourceLocation({ file: element.file, library: false, line: element.line, column: element.col })
+    return true
+  }
+
   const selectRelatedElement = (id: string) => {
     const element = file && byId(file.model, id)
-    if (element && element.file && element.file !== file?.name) {
-      requestSourceLocation({ file: element.file, library: false, line: element.line, column: element.col })
-    } else selectElement(id)
+    if (!element || !openExternalDeclaration(element)) selectElement(id)
   }
 
   const openElementDiagram = (id: string) => {
@@ -1424,6 +1428,7 @@ export default function App() {
   }
 
   const showDeclaration = (element: SysmlElement) => {
+    if (openExternalDeclaration(element)) return
     const span = element.spans?.decl
     if (element.implicit || !span || span.end <= span.start || sourceDirty) {
       handleShowInSource(element.line)
@@ -1999,9 +2004,7 @@ export default function App() {
                       layoutSettingsVisible={sidebarVisible && sidebarTab === 'settings' && settingsPage === 'layout'}
                       onOpenSettings={openViewSettings} onActions={setCustomActions} selectedId={selectedId} onSelectElement={selectElement}
                       onShowInSource={element => {
-                        if (element.file && element.file !== file.name) {
-                          requestSourceLocation({ file: element.file, library: false, line: element.line, column: element.col })
-                        } else handleShowInSource(element.line, element.col)
+                        if (!openExternalDeclaration(element)) handleShowInSource(element.line, element.col)
                       }}
                       onOpenElementDiagram={openElementDiagram} authoring={diagramAuthoring}
                       onAddConnection={connectFromDiagram} onOpenAddConnection={openAddConnection}>

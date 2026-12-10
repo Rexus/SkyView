@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { verifyArchitectureJourney } from './architecture-check.mjs'
 import { verifyHelpJourney } from './help-check.mjs'
-import { verifyFirstModelDiagram } from './model-diagram-check.mjs'
+import { verifyFirstModelDiagram, verifyModelDiagramRelationships } from './model-diagram-check.mjs'
 import { verifyActionFlowJourney } from './action-flow-check.mjs'
 import { verifyCompartmentVisibility } from './compartment-visibility-check.mjs'
 import { verifyLayoutResize } from './layout-resize-check.mjs'
@@ -125,11 +125,13 @@ try {
     await verifyHelpJourney(help, base, build.version)
     assert.deepEqual(errors, [], 'expected no browser errors during the Help checks')
     await help.close()
-    const modelDiagram = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
-    modelDiagram.on('pageerror', error => errors.push(error.message))
-    await verifyFirstModelDiagram(modelDiagram, base)
-    assert.deepEqual(errors, [], 'expected no browser errors during first-open Model diagram checks')
-    await modelDiagram.close()
+    for (const check of [verifyFirstModelDiagram, verifyModelDiagramRelationships]) {
+      const modelDiagram = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+      modelDiagram.on('pageerror', error => errors.push(error.message))
+      await check(modelDiagram, base)
+      assert.deepEqual(errors, [], `expected no browser errors during ${check.name}`)
+      await modelDiagram.close()
+    }
     const actionFlow = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
     actionFlow.on('pageerror', error => errors.push(error.message))
     await verifyActionFlowJourney(actionFlow, base)

@@ -56,6 +56,8 @@ package ProjectWorkspaces {
         doc /* All source, view, layout, history and download calls carry project identity.
             The project tree shows relative folders and files. A diagram retains its owning model
             file and can resolve supported references against sibling models in the same project.
+            Model interconnections include external endpoints of resolved satisfaction and
+            verification relationships. Code navigation opens the endpoint's owning file.
             The shared graphical command catalogue creates supported native declarations and
             resolves compatible relationship ends in an authorized project. A typed flow transfers
             a selected item type between resolved output and input features. A named message
