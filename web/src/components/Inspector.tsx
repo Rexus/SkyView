@@ -82,6 +82,7 @@ export default function Inspector({
   onOpenProjectFile,
 }: Props) {
   const nameId = useId()
+  const multiplicityId = useId()
   const [saving, setSaving] = useState(false)
   const typeSpan = element.spans.type
   const savedType = useMemo(() => typeText(element, source?.content),
@@ -89,12 +90,13 @@ export default function Inspector({
   const saved = useMemo(() => ({
     name: element.name,
     type: savedType,
+    multiplicity: element.multiplicity ?? '',
     value: element.value ?? '',
     doc: element.doc ?? '',
-  }), [element.id, element.name, savedType, element.value, element.doc])
+  }), [element.id, element.name, savedType, element.multiplicity, element.value, element.doc])
   const history = useDraftHistory(saved, saving)
   const { edit } = history
-  const { name, type, value, doc } = history.draft
+  const { name, type, multiplicity, value, doc } = history.draft
   const editField = useCallback((field: keyof typeof saved, text: string) => {
     edit(field, draft => draft[field] === text ? draft : { ...draft, [field]: text })
   }, [edit])
@@ -108,12 +110,15 @@ export default function Inspector({
   const canValue = capabilities.value && !readOnly
   const canDoc = capabilities.doc
   const canType = capabilities.type && !element.isDef && !readOnly
+  const canMultiplicity = canName && !element.isDef && ['part', 'item', 'attribute', 'port'].includes(element.kind) &&
+    (!saved.multiplicity || /^(?:\*|\d+(?:\s*\.\.\s*(?:\*|\d+))?)$/.test(saved.multiplicity.trim()))
   const typeDocumentation = byId(model, element.typeId)?.doc
   const constraints = isRequirement ? requirementConstraints(model, element) : []
   const verifications = isRequirement ? verificationCasesFor(model, element) : []
   const hasEndpoints = ['binding', 'connection', 'dependency', 'flow', 'allocation', 'message', 'succession', 'first'].includes(element.kind) && !element.isDef
   const endpointsLabel = endpointLabels[element.kind] ?? 'Order / endpoints'
-  const multiplicity = multiplicityLabel(element)
+  const displayMultiplicity = multiplicityLabel(element)
+  const multiplicityModifiers = [element.ordered && 'ordered', element.nonunique && 'nonunique'].filter(Boolean).join(' ')
   const issues = elementDiagnostics(model, element.id)
   const parent = byId(model, element.parentId)
   const satisfies = useMemo(
@@ -124,6 +129,7 @@ export default function Inspector({
   const dirty =
     (canName && name !== element.name) ||
     (canType && type !== saved.type) ||
+    (canMultiplicity && multiplicity !== saved.multiplicity) ||
     (canValue && value !== (element.value ?? '')) ||
     (canDoc && doc !== (element.doc ?? ''))
 
@@ -132,6 +138,7 @@ export default function Inspector({
     const patch: ElementPatch = { id: element.id }
     if (canName && name !== element.name) patch.name = name
     if (canType && type !== saved.type) patch.type = type
+    if (canMultiplicity && multiplicity !== saved.multiplicity) patch.multiplicity = multiplicity
     if (canValue && value !== (element.value ?? '')) patch.value = value
     if (canDoc && doc !== (element.doc ?? '')) patch.doc = doc
     setSaving(true)
@@ -235,9 +242,14 @@ export default function Inspector({
             <EndpointChip id={element.typeId} label={element.type} model={model} onSelect={onSelect} />
           </div>
         )}
-        {multiplicity && <div className="field">
+        {canMultiplicity ? <div className="field">
+          <HelpLabel label="Multiplicity" htmlFor={multiplicityId} topic="edit-element-properties" />
+          <input id={multiplicityId} className="input mono" value={multiplicity} disabled={saving}
+            onChange={event => editField('multiplicity', event.target.value)} spellCheck={false} placeholder="e.g. 0..*" />
+          {multiplicityModifiers && <div className="field-value mono">{multiplicityModifiers}</div>}
+        </div> : displayMultiplicity && <div className="field">
           <span className="field-label">Multiplicity</span>
-          <div className="field-value mono">{multiplicity}</div>
+          <div className="field-value mono">{displayMultiplicity}</div>
         </div>}
         {element.expression && (
           <div className="field"><span className="field-label">{element.constraintRole || 'Constraint'} expression</span>

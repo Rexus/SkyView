@@ -1,6 +1,7 @@
 import type { SysmlElement } from './types'
 
 export const elementDragType = 'application/x-skyview-element'
+export const partDragType = 'application/x-skyview-new-part'
 
 export const canPlaceElement = (element: SysmlElement) =>
  !element.implicit && ['part', 'item', 'package', 'requirement'].includes(element.kind)

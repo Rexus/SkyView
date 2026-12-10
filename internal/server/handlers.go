@@ -273,11 +273,12 @@ func (s *Server) handleElementName(w http.ResponseWriter, r *http.Request) {
 }
 
 type patchElementRequest struct {
-	ID    string  `json:"id"`
-	Name  *string `json:"name"`
-	Type  *string `json:"type"`
-	Doc   *string `json:"doc"`
-	Value *string `json:"value"`
+	ID           string  `json:"id"`
+	Name         *string `json:"name"`
+	Type         *string `json:"type"`
+	Doc          *string `json:"doc"`
+	Value        *string `json:"value"`
+	Multiplicity *string `json:"multiplicity"`
 }
 
 func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
@@ -298,6 +299,11 @@ func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
+	if expected := r.Header.Get("If-Match"); expected != "" && expected != revisionOf(src) {
+		writeError(w, http.StatusConflict, "source changed; reopen the model before editing an element", nil)
+		return
+	}
+	original := src
 	m := s.projectModel(name, src)
 	e := m.Element(req.ID)
 	if !m.Owns(req.ID) {
@@ -324,9 +330,21 @@ func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
 
 	// Apply non-identity edits first: renaming changes the element id, so it
 	// must come last.
-	if req.Type != nil {
+	if req.Type != nil && *req.Type != src[e.Spans.Type.Start:e.Spans.Type.End] {
 		if err := apply(func(s string, mm *sysml.Model) (string, error) {
 			return sysml.SetType(s, mm, req.ID, *req.Type)
+		}); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
+			return
+		}
+		if err := sysml.CheckStructuralType(m, req.ID); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
+			return
+		}
+	}
+	if req.Multiplicity != nil {
+		if err := apply(func(s string, mm *sysml.Model) (string, error) {
+			return sysml.SetMultiplicity(s, mm, req.ID, *req.Multiplicity)
 		}); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
 			return
@@ -356,9 +374,11 @@ func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.writeFile(name, src); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), nil)
-		return
+	if src != original {
+		if err := s.writeFile(name, src); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error(), nil)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, s.makeFileResponse(name, src))
 }
@@ -375,6 +395,10 @@ func (s *Server) handleDeleteElement(w http.ResponseWriter, r *http.Request) {
 	src, err := s.readFile(name)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
+		return
+	}
+	if expected := r.Header.Get("If-Match"); expected != "" && expected != revisionOf(src) {
+		writeError(w, http.StatusConflict, "source changed; reopen the model before deleting an element", nil)
 		return
 	}
 	m := s.projectModel(name, src)

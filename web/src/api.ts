@@ -212,13 +212,15 @@ export interface ElementPatch {
   id: string
   name?: string
   type?: string
+  multiplicity?: string
   doc?: string
   value?: string
 }
 
-export function patchElement(name: string, patch: ElementPatch): Promise<FileResponse> {
+export function patchElement(name: string, patch: ElementPatch, revision: string): Promise<FileResponse> {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}/element`, {
     method: 'PATCH',
+    headers: { 'If-Match': revision },
     body: JSON.stringify(patch),
   })
 }
@@ -250,10 +252,10 @@ export async function suggestElementName(file: string, content: string, offset: 
   return result.name
 }
 
-export function deleteElement(name: string, id: string): Promise<FileResponse> {
+export function deleteElement(name: string, id: string, revision: string): Promise<FileResponse> {
   return request<FileResponse>(
     `/files/${encodeURIComponent(name)}/element?id=${encodeURIComponent(id)}`,
-    { method: 'DELETE' },
+    { method: 'DELETE', headers: { 'If-Match': revision } },
   )
 }
 

@@ -895,15 +895,18 @@ export default function App() {
     pushToast('success', `Deleted ${file.name}`)
   }, [file, pushToast, chooseDiagramView, loadFile, selectElement])
 
+  const authoringPending = useRef(false)
   const handlePatch = useCallback(
     async (id: string, patch: ElementPatch) => {
-      if (!file || sourceBusy()) return false
+      if (!file || authoringPending.current || sourceBusy()) return false
       const before = byId(file.model, id)
       const oldContent = file.content
       const oldSelected = selectedId
+      authoringPending.current = true
+      setSaving(true)
       try {
-        const resp = await patchElement(file.name, patch)
-        recordUndo(oldContent, oldSelected)
+        const resp = await patchElement(file.name, patch, file.revision)
+        if (resp.revision !== file.revision) recordUndo(oldContent, oldSelected)
         setFile(resp)
         if (!byId(resp.model, id)) {
           if (patch.name && before) {
@@ -920,12 +923,14 @@ export default function App() {
       } catch (err) {
         pushToast('error', err instanceof Error ? err.message : String(err))
         return false
+      } finally {
+        authoringPending.current = false
+        setSaving(false)
       }
     },
     [file, selectedId, pushToast, refreshFiles, recordUndo, sourceBusy, selectElement],
   )
 
-  const authoringPending = useRef(false)
   const handleAddElement: CreateDiagramElement = async (declaration, place) => {
     const before = currentFile.current
     if (!before) return
@@ -1026,17 +1031,24 @@ export default function App() {
   const confirmDeleteElement = useCallback(
     async (id: string) => {
       if (!file) return
-      if (activeDraft.current.sourceDirty || activeDraft.current.saving) {
+      if (authoringPending.current || activeDraft.current.sourceDirty || activeDraft.current.saving) {
         throw new Error('Save or revert the source draft before changing the saved model.')
       }
       const oldContent = file.content
       const oldSelected = selectedId
-      const resp = await deleteElement(file.name, id)
-      recordUndo(oldContent, oldSelected)
-      setFile(resp)
-      selectElement(null)
-      await refreshFiles()
-      pushToast('success', 'Element deleted')
+      authoringPending.current = true
+      setSaving(true)
+      try {
+        const resp = await deleteElement(file.name, id, file.revision)
+        recordUndo(oldContent, oldSelected)
+        setFile(resp)
+        selectElement(null)
+        await refreshFiles()
+        pushToast('success', 'Element deleted')
+      } finally {
+        authoringPending.current = false
+        setSaving(false)
+      }
     },
     [file, selectedId, pushToast, refreshFiles, recordUndo, selectElement],
   )
@@ -1793,7 +1805,7 @@ export default function App() {
                           requestSourceLocation({ file: element.file, library: false, line: element.line, column: element.col })
                         } else handleShowInSource(element.line, element.col)
                       }}
-                      onAddElement={openAddElement} onOpenElementDiagram={openElementDiagram} authoring={diagramAuthoring}
+                      onOpenElementDiagram={openElementDiagram} authoring={diagramAuthoring}
                       onAddConnection={connectFromDiagram} onOpenAddConnection={openAddConnection}>
                       {navigation => <DiagramView readOnly={EXAMPLE_PROJECT} key={currentDiagramKey} historyControls={historyControls} propertiesControl={propertiesControl} onNotice={showDiagramNotice} split={tab === 'split'} navigation={navigation} requestedScope={scopeRequest} scopeStorageKey={scopeStorageKey} onOpenElementDiagram={openElementDiagram}
                         placementHistories={placementHistories[file.name]} onPlacementHistoryChange={updatePlacementHistory} onPlacementActions={setPlacementActions}

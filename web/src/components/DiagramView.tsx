@@ -752,6 +752,7 @@ export default function DiagramView({
   }
   const creation = diagramCreation({ file, owner: scope, actions: authoring, openConnection: onOpenAddConnection,
     create: !readOnly && layoutLoaded && authoring?.create ? create : undefined })
+  const selectedNode = graph.nodes.some(node => node.id === selectedId) ? byId(model, selectedId ?? undefined) : undefined
 
   if (!scope) {
     return (
@@ -774,6 +775,7 @@ export default function DiagramView({
   return (
     <>
       <DiagramToolbar navigation={navigation} historyControls={historyControls} propertiesControl={propertiesControl}
+        modelCommands={readOnly ? undefined : creation.commands(selectedNode)} canDragPart={!!creation.addPart}
         onAutoLayout={readOnly ? undefined : autoLayout}
         arrangement={readOnly ? undefined : { choice: arrangement, onChange: choice => setArrangementDraft({ scope: scopeId, choice }) }}
         autoLayoutDisabled={!layoutLoaded} scopeControls={<>
@@ -787,9 +789,7 @@ export default function DiagramView({
           <option value="containment">Containment</option>
         </select>
       </>}>
-          {!readOnly && <><button onClick={() => onAddElement(scope.id)}>Add part</button>
-          <button onClick={() => onOpenAddConnection(scope.id)}>Add connection</button>
-          <button onClick={addNote} disabled={graph.nodes.length === 0}>Add note</button>
+          {!readOnly && <><button onClick={addNote} disabled={graph.nodes.length === 0}>Add note</button>
           {saved && <button onClick={() => {
             onPlacementHistoryChange(file.name, scopeKey, current => ({ ...current, positions: saved }))
             setRouteOverride({ key: scopeKey, routes: savedRoutes })

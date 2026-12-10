@@ -588,7 +588,7 @@ button.diagnostic-location:hover { background: var(--accent-soft); }
   font-size: 12px;
 }
 .diagram-tab-menu button:disabled { opacity: .5; cursor: default; }
-.source-symbol-menu { width: min(225px, calc(100vw - 8px)); }
+.source-symbol-menu { width: min(225px, calc(100vw - 8px)); max-height: calc(100dvh - 8px); overflow-y: auto; }
 .source-symbol-menu button { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .source-symbol-menu .mono { color: var(--text-muted); font-size: 11px; }
 .explorer-row .unsaved-dot { margin-inline-start: auto; }

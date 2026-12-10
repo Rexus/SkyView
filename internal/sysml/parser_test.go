@@ -25,7 +25,7 @@ func TestSetTypeAcceptsQualifiedQuotedName(t *testing.T) {
 	if got := Parse(edited).Element(id).TypeID; got != "Review::Shared types::Motor controller" {
 		t.Fatalf("type resolved to %q", got)
 	}
-	for _, invalid := range []string{"Previous; part extra", "'unclosed", "'bad\\q'", "Previous::"} {
+	for _, invalid := range []string{"Previous; part extra", "'unclosed", "'bad\\q'", "Previous::", "Previous::part", "''"} {
 		if _, err := SetType(source, model, id, invalid); err == nil {
 			t.Errorf("accepted invalid type %q", invalid)
 		}

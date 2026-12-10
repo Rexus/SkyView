@@ -58,6 +58,7 @@ type Element struct {
 	// DeclarationID is set only on a view-local reference to an inherited occurrence.
 	DeclarationID    string `json:"declarationId,omitempty"`
 	viewAncestors    []string
+	multiplicityDecl Span
 	Redefines        string `json:"redefines,omitempty"`
 	RedefinitionSpan Span   `json:"-"`
 	RedefinedID      string `json:"redefinedId,omitempty"`

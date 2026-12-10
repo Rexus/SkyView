@@ -39,6 +39,48 @@ var authoredKinds = map[string]string{
 	"occurrence": "Occurrence", "connection": "Connection",
 }
 
+func structuralKind(kind string) bool {
+	switch kind {
+	case "part", "item", "attribute", "port":
+		return true
+	default:
+		return false
+	}
+}
+
+// CheckStructuralType rejects known incompatible types. The lightweight model
+// cannot determine conformance for every library reference.
+func CheckStructuralType(m *Model, id string) error {
+	element := m.Element(id)
+	if element == nil || !structuralKind(element.Kind) || element.Type == "" {
+		return nil
+	}
+	if element.IsDef {
+		return fmt.Errorf("type applies to usages. Edit definition specialization in Code")
+	}
+	if strings.HasPrefix(element.TypeID, "builtin:") {
+		if element.Kind == "attribute" {
+			return nil
+		}
+		return fmt.Errorf("type %q is a datatype. Choose a %s definition", element.Type, element.Kind)
+	}
+	typ := m.Element(element.TypeID)
+	if typ == nil {
+		return nil
+	}
+	compatibleDefinition := typ.Kind == element.Kind ||
+		element.Kind == "item" && typ.Kind == "part" ||
+		element.Kind == "attribute" && typ.Kind == "enum"
+	if typ.IsDef && compatibleDefinition || element.Kind == "attribute" && typ.Kind == "datatype" {
+		return nil
+	}
+	if _, known := authoredKinds[typ.Kind]; !known && typ.Kind != "datatype" {
+		// KerML classifiers need native conformance, even if a name resolves.
+		return nil
+	}
+	return fmt.Errorf("type %q is incompatible with a %s usage. Choose a compatible definition", element.Type, element.Kind)
+}
+
 func authoredKind(kind string) string {
 	kind = strings.TrimSpace(kind)
 	switch kind {
@@ -153,6 +195,14 @@ func CreateElement(src string, before *Model, parentID string, req ElementDeclar
 		return "", before, "", fmt.Errorf("choose a package or the model root as the owner of the new package")
 	}
 	req.IsDef = req.IsDef || kind == "package"
+	if structuralKind(kind) {
+		if owner.Implicit || isRelationship(owner) || owner.Kind == "constraint" || owner.Kind == "entry" {
+			return "", before, "", fmt.Errorf("choose a native container for the new %s", kind)
+		}
+		if owner.Kind == "port" && !req.IsDef && (kind == "part" || kind == "item") {
+			return "", before, "", fmt.Errorf("choose another owner for a %s usage. A port can only own referential %s usages, which can be authored in Code", kind, kind)
+		}
+	}
 	if req.WithDefinition && (kind != "part" || req.IsDef || strings.TrimSpace(req.Type) != "") {
 		return "", before, "", fmt.Errorf("a part pair supplies its own type")
 	}
@@ -188,6 +238,9 @@ func CreateElement(src string, before *Model, parentID string, req ElementDeclar
 	added := DeclaredChild(after, parentID, req.Name)
 	if added == nil || added.Kind != kind || added.IsDef != req.IsDef || req.WithDefinition && added.TypeID == "" {
 		return "", after, "", fmt.Errorf("the declaration could not be resolved in the selected owner")
+	}
+	if err := CheckStructuralType(after, added.ID); err != nil {
+		return "", after, "", err
 	}
 	return out, after, added.ID, nil
 }

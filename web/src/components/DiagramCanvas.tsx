@@ -4,7 +4,7 @@ import {
   getNodesBounds, useNodesInitialized, useReactFlow, useStore, useStoreApi,
   type Node, type Edge, type ReactFlowProps, type ReactFlowInstance, type NodeProps, type NodePositionChange, type Rect,
 } from '@xyflow/react'
-import { Box, Hand, Map, Maximize, Minus, MousePointer2, Plus } from 'lucide-react'
+import { Hand, Map, Maximize, Minus, MousePointer2, Plus } from 'lucide-react'
 import SysmlNode, { GlyphNode, type SysmlNodeData } from './SysmlNode'
 import NoteNode from './NoteNode'
 import RelationshipEdge from './RelationshipEdge'
@@ -13,7 +13,7 @@ import type { Point } from '../sharedViews'
 import { snapPlacement, type PlacementGuide } from '../layoutGuides'
 import type { RouteBox } from '../sharedRouting'
 import type { ChangeConnectorLabel, ChangeConnectorRoute } from '../connectorRoutes'
-import { elementDragType, readElementDrag, type DropPosition } from '../elementDrag'
+import { elementDragType, partDragType, readElementDrag, type DropPosition } from '../elementDrag'
 import type { DiagramCreation, MenuItem } from '../diagramAuthoring'
 import type { SysmlElement } from '../types'
 import { ContextMenu } from './SourceSymbolMenu'
@@ -27,7 +27,6 @@ const edgeTypes = { relationship: RelationshipEdge }
 const overviewMapKey = 'skyview-overview-map'
 const minZoom = .0001
 const maxZoom = 2.5
-const partDragType = 'application/x-skyview-new-part'
 const reducesMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 
 function boundsEqual(a: Rect, b: Rect) {
@@ -381,19 +380,6 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
       defaultEdgeOptions={{ type: 'smoothstep' }}>
       <Background variant={BackgroundVariant.Lines} gap={40} lineWidth={.65} color="var(--grid-line)" />
       {emptyMessage && <div className="diagram-empty-message">{emptyMessage}</div>}
-      {creation?.addPart && !hand && <Panel position="top-left">
-        <button type="button" className="icon-button tooltip" aria-label="Add part or drag it onto the canvas"
-          data-tip="Add or drag a part" draggable
-          onDragStart={event => {
-            event.dataTransfer.setData(partDragType, 'part')
-            event.dataTransfer.effectAllowed = 'copy'
-          }}
-          onClick={event => {
-            const button = event.currentTarget
-            const rect = button.getBoundingClientRect()
-            openMenu(button, button, rect.left, rect.bottom + 4)
-          }}><Box size={15} /></button>
-      </Panel>}
       {!!guides.length && <ViewportPortal><svg className="placement-guides" aria-hidden="true">
         {guides.map(({ kind, from: [x1, y1], to: [x2, y2] }, index) => {
           const dx = x1 === x2 ? 4 : 0, dy = y1 === y2 ? 4 : 0

@@ -3,6 +3,7 @@ package standards
 import (
 	"context"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/Rexus/SkyView/internal/sysml"
@@ -84,5 +85,70 @@ func TestNativeGraphicalDeclarations(t *testing.T) {
 	}
 	if got.Status != "passed" {
 		t.Fatalf("native validator rejected generated declarations:\n%s\n%+v", source, got.Diagnostics)
+	}
+}
+
+func TestNativeStructuralOwnerAndMultiplicityEdits(t *testing.T) {
+	if os.Getenv("SKYVIEW_NATIVE_TESTS") != "1" {
+		t.Skip("requires installed pinned native checker")
+	}
+	const file = "Structure.sysml"
+	source := `package Structure {
+    port def Signal;
+    part def Rack;
+    part rig : Rack {
+        part device : Definitions::Device;
+        item packet : Definitions::Device;
+        attribute counts : ScalarValues::Integer ordered nonunique;
+    }
+}`
+	files := map[string]string{
+		file:                source,
+		"Definitions.sysml": "package Definitions { part def Device; }",
+	}
+	model := sysml.ParseProject(file, source, files)
+	for _, step := range []struct{ id, bounds string }{
+		{"Structure::rig::device", "*"},
+		{"Structure::rig::packet", "2"},
+		{"Structure::rig::counts", "0..5"},
+	} {
+		next, err := sysml.SetMultiplicity(source, model, step.id, step.bounds)
+		if err != nil {
+			t.Fatal(err)
+		}
+		model, err = sysml.ValidateEdit(model, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source = next
+	}
+	source, _, _, err := sysml.CreateElement(source, model, "Structure::Signal",
+		sysml.ElementDeclaration{Kind: "attribute", Name: "reading", Type: "ScalarValues::Integer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[file] = source
+	runner := NewRunner(DefaultHome(), "java")
+	checked, err := runner.Check(context.Background(), files)
+	if err != nil || checked.Status != "passed" {
+		t.Fatalf("native validator rejected structural edits: %v, %+v", err, checked.Diagnostics)
+	}
+
+	files[file] = `package Structure {
+    port def Signal { part impossible : Definitions::Device; }
+    port signal {
+        item alsoImpossible : Definitions::Device;
+    }
+}`
+	checked, err = runner.Check(context.Background(), files)
+	if err != nil || checked.Status != "failed" {
+		t.Fatalf("native control did not reject composite members inside ports: %v, %+v", err, checked.Diagnostics)
+	}
+	for _, code := range []string{"validatePortDefinitionOwnedUsagesNotComposite", "validatePortUsageNestedUsagesNotComposite"} {
+		if !slices.ContainsFunc(checked.Diagnostics, func(finding Diagnostic) bool {
+			return finding.Code == code && finding.Severity == "error"
+		}) {
+			t.Errorf("missing native owner rule %s: %+v", code, checked.Diagnostics)
+		}
 	}
 }

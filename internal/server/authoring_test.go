@@ -77,3 +77,78 @@ func TestGraphicalAuthoringUsesNativeScopeAndRevision(t *testing.T) {
 		t.Fatalf("rename did not release the name: %s", reused.AddedElementID)
 	}
 }
+
+func TestStructuralMutationRejectsInvalidEditsAndStaleRevisions(t *testing.T) {
+	root := t.TempDir()
+	const file = "Structural.sysml"
+	const source = `package Plant {
+    private import ScalarValues::*;
+    part def 'Sénsor';
+    port def Signal;
+    part controller : Plant :: 'Sénsor';
+    attribute samples : Integer ordered nonunique;
+}`
+	if err := os.WriteFile(filepath.Join(root, file), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := New(root)
+	handler := server.Handler()
+	const url = "/api/files/" + file
+	mutate := func(method, suffix, revision, request string, status int) FileResponse {
+		t.Helper()
+		r := httptest.NewRequest(method, url+suffix, strings.NewReader(request))
+		if revision != "" {
+			r.Header.Set("If-Match", revision)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: %d, want %d: %s", method, w.Code, status, w.Body)
+		}
+		var result FileResponse
+		if status == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	revision := revisionOf(source)
+	mutate("POST", "/element", revision, `{"parent":"Plant::Signal","kind":"part","name":"wrongOwner"}`, 422)
+	mutate("POST", "/element", revision, `{"parent":"Plant","kind":"part","name":"wrongType","type":"Signal"}`, 422)
+	mutate("PATCH", "/element", revision, `{"id":"Plant::controller","type":"Signal","doc":"Must not be written."}`, 422)
+	mutate("PATCH", "/element", revision, `{"id":"Plant::samples","multiplicity":"6..1"}`, 422)
+	mutate("PATCH", "/element", revision, `{"id":"Plant::Sénsor","multiplicity":"2"}`, 422)
+	unchanged := mutate("PATCH", "/element", revision, `{"id":"Plant::controller","type":"Plant :: 'Sénsor'"}`, 200)
+	if unchanged.Revision != revision || unchanged.Content != source {
+		t.Fatal("an unchanged type did not preserve the original source bytes")
+	}
+	if got, err := server.readFile(file); err != nil || got != source {
+		t.Fatalf("an invalid change modified source: %s, %v", got, err)
+	}
+	if history, err := server.listHistory(file); err != nil || len(history) != 0 {
+		t.Fatalf("an invalid change modified history: %v, %v", history, err)
+	}
+	patched := mutate("PATCH", "/element", revision, `{"id":"Plant::samples","multiplicity":"1..3","value":"3"}`, 200)
+	if !strings.Contains(patched.Content, "samples : Integer [1..3] ordered nonunique = 3;") {
+		t.Fatalf("combined change lost source notation: %s", patched.Content)
+	}
+	mutate("PATCH", "/element", revision, `{"id":"Plant::samples","multiplicity":""}`, 409)
+	mutate("DELETE", "/element?id=Plant::samples", revision, "", 409)
+	removed := mutate("DELETE", "/element?id=Plant::samples", patched.Revision, "", 200)
+	if strings.Contains(removed.Content, "samples") {
+		t.Fatalf("delete did not remove the usage: %s", removed.Content)
+	}
+	payload, err := json.Marshal(saveFileRequest{Content: patched.Content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo := mutate("PUT", "", removed.Revision, string(payload), 200)
+	if undo.Content != patched.Content {
+		t.Fatalf("undo did not restore the authored source: %s", undo.Content)
+	}
+	cleared := mutate("PATCH", "/element", "", `{"id":"Plant::samples","multiplicity":""}`, 200)
+	if !strings.Contains(cleared.Content, "samples : Integer ordered nonunique = 3;") {
+		t.Fatalf("legacy client could not clear the bounds: %s", cleared.Content)
+	}
+}

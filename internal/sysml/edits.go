@@ -26,7 +26,15 @@ func validType(kind, name string) bool {
 	if kind == "port" {
 		name = strings.TrimSpace(strings.TrimPrefix(name, "~"))
 	}
-	return typeRe.MatchString(name)
+	if !typeRe.MatchString(name) {
+		return false
+	}
+	for _, token := range Lex(name) {
+		if token.Kind == TokIdent && (token.Quoted && token.Text == "" || !token.Quoted && !validSimpleName(token.Text)) {
+			return false
+		}
+	}
+	return true
 }
 
 // ApplyEdits applies non-overlapping edits to src.
@@ -151,10 +159,7 @@ func SetValue(src string, m *Model, id, value string) (string, error) {
 	if e.Spans.Value.Start < e.Spans.Value.End {
 		return ApplyEdits(src, []Edit{{Start: e.Spans.Value.Start, End: e.Spans.Value.End, Text: value}})
 	}
-	insert := e.Spans.Name.End
-	if e.Spans.Type.Start < e.Spans.Type.End {
-		insert = e.Spans.Type.End
-	}
+	insert := max(e.Spans.Name.End, e.Spans.Type.End, e.RedefinitionSpan.End, e.multiplicityDecl.End, e.Spans.Ordered.End, e.Spans.Nonunique.End)
 	if insert == 0 {
 		return "", fmt.Errorf("element has no anchor")
 	}

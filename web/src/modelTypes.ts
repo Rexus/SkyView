@@ -18,6 +18,7 @@ function definitionKind(kind: string) {
 
 function compatible(kind: string, definition: string) {
   return definition === definitionKind(kind) ||
+    kind === 'item' && definition === 'PartDefinition' ||
     kind === 'attribute' && ['DataType', 'EnumerationDefinition'].includes(definition)
 }
 

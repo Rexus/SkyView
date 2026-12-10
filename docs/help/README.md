@@ -68,12 +68,16 @@ SkyView keeps unsaved edits open. Copy edits you want to keep before reverting a
 
 ## Create elements and connections
 
-In an editable diagram, right-click open space to add a part, a part definition, or both.
-A **Definition** is a reusable type. A **Usage** is a particular part that can use that type.
-**Part and new definition** creates both in one edit. An untyped part uses the SysML base type.
+In an editable diagram, open **Add model element** in the toolbar or right-click the
+canvas. Use Shift+F10 to open the context menu from the keyboard. The current scope and
+selection determine where you can add parts, items, attributes, and ports.
+
+A **Definition** is a reusable type. A **Usage** can use that type. **Add part and new
+definition** creates both in one edit. An untyped part uses the SysML base type.
 
 1. In a copy of the bundled Inverted pendulum project, open **System overall**.
-2. Use **Add part** in the canvas menu or drag **Add or drag a part** to place a new part.
+2. Use **Add part** in the canvas menu, or drag **Add model element** from the toolbar
+   onto the canvas to place a new part in the current scope.
    Create another part in the same model container.
 3. Right-click each part and choose **Add port**. From the first part's menu, choose
    **Connect ports**. Select one port on each part and choose **Create connection**.
@@ -81,9 +85,9 @@ A **Definition** is a reusable type. A **Usage** is a particular part that can u
 4. Open **Element properties** to review names, types and documentation. Use its save
    button to apply property edits to the SysML file. Arrange and save the view separately.
 
-The context menu on a part definition can create a typed usage. The menu on a part can add
-a child or port. Add element creates SysML. Dragging an existing element from **Model**
-into a saved view adds its representation to the view. See
+The context menu on a definition can create a typed usage. The menu on a part can add
+owned features. The creation commands write a SysML declaration. Dragging an existing
+element from **Model** into a saved view adds its representation to that view. See
 [how to choose endpoints](#choose-connection-endpoints) for the connection picker.
 
 ## Choose connection endpoints
@@ -102,9 +106,14 @@ qualified SysML name.
 
 ## Edit element properties
 
-Use **Element properties** to edit the selected element's Name, Type or Documentation
-where available. Saving updates the SysML declaration. Use the diagram toolbar for
-placement, locks and connectors' visual routing.
+Use **Element properties** to edit the selected element's Name, Type, Multiplicity or
+Documentation where available. Saving updates the SysML declaration. For a structural
+usage, enter a simple multiplicity such as `1`, `1..3` or `0..*` without brackets. Leave
+the field empty to clear the explicit bounds. Use Code to edit symbolic bounds.
+
+Use the diagram toolbar for placement, locks and connector routing. Removing an element
+from a saved view changes that view. **Delete element** in Properties removes the authored
+declaration after confirmation.
 
 The **Model** sidebar's element details describe model metadata. To rename a symbol and
 its resolved references together, use **Rename symbol** from the Code context menu.

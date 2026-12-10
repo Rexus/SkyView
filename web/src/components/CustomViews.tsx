@@ -44,8 +44,8 @@ function replaceView(config: ViewConfig, view: SharedView): ViewConfig {
   : [...config.views, view] }
 }
 
-interface Props { readOnly?: boolean; split?: boolean; historyControls?: ReactNode; propertiesControl?: ReactNode; initial?: ModelViews; selected?: string; onSelected?: (view: string | null, title?: string, replace?: boolean) => void; onSaved?: (catalog: ModelViews) => void; navigation?: (views?: SharedView[]) => ReactNode; paletteRevision?: string; palettePreview?: string; selectedId?: string | null; onAddElement?: (parent?: string) => void; onOpenAddConnection?: (parent?: string, sourcePart?: string) => void; onAddConnection?: AddDiagramConnection; authoring?: DiagramAuthoring; file: FileResponse; onDirtyChange?: (value: boolean) => void; settingsHost?: HTMLElement | null; layoutSettingsVisible?: boolean; onOpenSettings?: () => void; onActions?: (actions: CustomViewActions | null) => void; onSelectElement?: (id: string | null) => void; onOpenElementDiagram?: (id: string) => void; onShowInSource?: (element: SysmlElement) => void; onElementsInView?: (ids: ReadonlySet<string> | undefined) => void; layoutDraft?: LayoutDraft; moveHistory?: ViewHistories; onMoveHistoryChange?: (update: (history: ViewHistories) => ViewHistories) => void; onLayoutChange?: (update: (config: ViewConfig) => ViewConfig) => void; onLayoutSaving?: (busy: boolean) => void }
-export default function CustomViews({ readOnly: projectReadOnly, split, historyControls, propertiesControl, initial, selected: controlled, onSelected, onSaved, navigation, paletteRevision, palettePreview, selectedId, file, onDirtyChange, settingsHost, layoutSettingsVisible, onOpenSettings, onActions, onSelectElement, onAddElement, onOpenAddConnection, onAddConnection, authoring, onOpenElementDiagram, onShowInSource, onElementsInView, layoutDraft, moveHistory: sharedHistory, onMoveHistoryChange, onLayoutChange, onLayoutSaving }: Props) {
+interface Props { readOnly?: boolean; split?: boolean; historyControls?: ReactNode; propertiesControl?: ReactNode; initial?: ModelViews; selected?: string; onSelected?: (view: string | null, title?: string, replace?: boolean) => void; onSaved?: (catalog: ModelViews) => void; navigation?: (views?: SharedView[]) => ReactNode; paletteRevision?: string; palettePreview?: string; selectedId?: string | null; onOpenAddConnection?: (parent?: string, sourcePart?: string) => void; onAddConnection?: AddDiagramConnection; authoring?: DiagramAuthoring; file: FileResponse; onDirtyChange?: (value: boolean) => void; settingsHost?: HTMLElement | null; layoutSettingsVisible?: boolean; onOpenSettings?: () => void; onActions?: (actions: CustomViewActions | null) => void; onSelectElement?: (id: string | null) => void; onOpenElementDiagram?: (id: string) => void; onShowInSource?: (element: SysmlElement) => void; onElementsInView?: (ids: ReadonlySet<string> | undefined) => void; layoutDraft?: LayoutDraft; moveHistory?: ViewHistories; onMoveHistoryChange?: (update: (history: ViewHistories) => ViewHistories) => void; onLayoutChange?: (update: (config: ViewConfig) => ViewConfig) => void; onLayoutSaving?: (busy: boolean) => void }
+export default function CustomViews({ readOnly: projectReadOnly, split, historyControls, propertiesControl, initial, selected: controlled, onSelected, onSaved, navigation, paletteRevision, palettePreview, selectedId, file, onDirtyChange, settingsHost, layoutSettingsVisible, onOpenSettings, onActions, onSelectElement, onOpenAddConnection, onAddConnection, authoring, onOpenElementDiagram, onShowInSource, onElementsInView, layoutDraft, moveHistory: sharedHistory, onMoveHistoryChange, onLayoutChange, onLayoutSaving }: Props) {
  const [localConfig, setLocalConfig] = useState<ViewConfig | null>(initial?.config ?? null)
  const [localSaved, setLocalSaved] = useState<ViewConfig | null>(initial?.config ?? null)
  const [localEtag, setLocalEtag] = useState(initial?.etag ?? '')
@@ -316,6 +316,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  }
  const creation: DiagramCreation | undefined = !readOnly ? {
   addPart: canAuthor ? nativeCreation.addPart : undefined,
+  commands: nativeCreation.commands,
   menu: target => {
    const node = currentScene?.nodes.find(item => item.key === target.nodeKey)
    const declaration = byId(file.model, node?.declarationId ?? node?.elementId) ?? target.element
@@ -503,6 +504,8 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  const sourceNode = currentScene?.nodes.find(node => node.key === picked.at(-1) || node.elementId === selectedId)
  const selectedSource = byId(file.model, sourceNode?.declarationId ?? sourceNode?.elementId ??
   currentScene?.edges.find(edge => edge.elementId === selectedId)?.elementId)
+ const commandNode = selectedId === undefined ? sourceNode : currentScene?.nodes.find(node => node.elementId === selectedId)
+ const commandTarget = !commandNode?.declarationId && !commandNode?.annotation ? byId(file.model, commandNode?.elementId) : undefined
  const createView = async () => {
   const owner = file.model.elements.find(e => e.id === scope) ?? scopes[0]
   if (!owner) return
@@ -535,6 +538,8 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  const updatingPreview = view && !layoutReady && !error
  return <section className="shared-views">
   <DiagramToolbar navigation={navigation?.(editorConfig?.views)} historyControls={historyControls} propertiesControl={propertiesControl}
+   modelCommands={view && canAuthor ? creation?.commands(commandTarget) : undefined}
+   canDragPart={!!creation?.addPart}
    contentControl={view && canAuthor && <ActionMenu label="View content" iconOnly trigger={<Boxes size={16} />}>
     {contentCommands().map(item => <button key={item.label} disabled={item.disabled} onClick={item.run}>{item.label}</button>)}
    </ActionMenu>}
@@ -545,8 +550,6 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
    saveControl={!readOnly && view && <SaveButton label="Save views" disabled={!dirty || !previewReady} saving={saving}
     onClick={() => void save()} />}>
     {!readOnly && <>{view && <button onClick={openSettings}>Layout properties</button>}
-    {view && canAuthor && onAddElement && <button onClick={() => onAddElement(subject?.id)}>Add part</button>}
-    {view && canAuthor && onOpenAddConnection && <button onClick={() => onOpenAddConnection(subject?.id)}>Add connection</button>}
     {view && <button disabled={!picked.length || saving} onClick={boundary}>Group selected elements</button>}
     {view && !historyControls && <button disabled={!latestMove || moveHistoryBusy} onClick={() => void replayMove.current('undo')}>Undo last move</button>}
     {view && !historyControls && <button disabled={!nextMove || moveHistoryBusy} onClick={() => void replayMove.current('redo')}>Redo last move</button>}</>}

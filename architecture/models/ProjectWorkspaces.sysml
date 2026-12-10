@@ -51,7 +51,10 @@ package ProjectWorkspaces {
     part def ModelWorkbench {
         doc /* All source, view, layout, history and download calls carry project identity.
             The project tree shows relative folders and files. A diagram retains its owning model
-            file and can resolve supported references against sibling models in the same project. */
+            file and can resolve supported references against sibling models in the same project.
+            The shared graphical command catalogue creates core structural declarations in a
+            writable native owner. Contextual property edits apply to that source revision.
+            Removing a selection from a saved view changes only the presentation. */
     }
     part def WorkspaceService {
         part catalog : ProjectCatalog;

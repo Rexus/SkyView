@@ -32,7 +32,6 @@ interface Props {
   onActions?: (actions: CustomViewActions | null) => void
   selectedId?: string | null
   onSelectElement?: (id: string | null) => void
-  onAddElement?: (parent?: string) => void
   onOpenAddConnection?: (parent?: string, sourcePart?: string) => void
   authoring?: DiagramAuthoring
   onAddConnection?: AddDiagramConnection

@@ -16,6 +16,7 @@ import { verifyLayoutResize } from './layout-resize-check.mjs'
 import { verifyPresentationFields } from './presentation-fields-check.mjs'
 import { verifySavedViewPlacement } from './saved-view-placement-check.mjs'
 import { verifyCapturedSource, verifyReloadedSource } from './source-highlight-check.mjs'
+import { verifyStructuralAuthoring } from './structural-authoring-check.mjs'
 
 const [binary, directory] = process.argv.slice(2)
 if (!binary || !directory) throw new Error('Usage: capture-workbench.mjs SERVER OUTPUT_DIRECTORY')
@@ -131,6 +132,10 @@ try {
     presentation.on('pageerror', error => errors.push(error.message))
     await verifyPresentationFields(presentation, base)
     assert.deepEqual(errors, [], 'expected no browser errors during saved presentation field checks')
+    const authoring = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
+    authoring.on('pageerror', error => errors.push(error.message))
+    await verifyStructuralAuthoring(authoring, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during graphical authoring')
     await mkdir(output, { recursive: true })
     await writeFile(join(output, 'skyview-workbench.jpg'), screenshot)
     await writeFile(join(output, 'provenance.json'), JSON.stringify({
