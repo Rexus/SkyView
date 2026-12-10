@@ -59,9 +59,12 @@ its declaration in Code.
 
 Right-click a symbol in Code to go to its definition or find its references. Hover
 over an import or reference for resolution details. Library source is available under
-**Standard libraries**. If links are unavailable while the reference index is being
-prepared, wait for the indexing notice to clear. **Project actions → Check source index**
-rechecks the project's saved files.
+**Standard libraries**. The indexing notice in Code and Split shows whether the project
+is waiting for the checker, running the checker, processing results, or publishing the
+index. Use **Open code now** to edit while links are still being prepared. If indexing
+fails, use **Retry project indexing** for the saved files. Links return in the open
+editor when the current index is ready. **Project actions → Check source index** also
+rechecks the saved files. Model validation runs through the separate **Validation** menu.
 
 If an open file changes on disk, use **Reload file** in Code to read the new version.
 SkyView keeps unsaved edits open. Copy edits you want to keep before reverting and reloading.

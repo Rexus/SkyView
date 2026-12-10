@@ -72,7 +72,7 @@ interface Props {
   onApplyRename?: (token: string, line: number, column: number) => Promise<void>
   sourceIndexVersion?: string
   projectIndex?: ProjectIndexProgress
-  onRetryProjectIndex?: () => Promise<void>
+  onRetryProjectIndex?: () => Promise<boolean>
   onOpenSource?: (location: SourceLocation) => void
   referenceSelection?: ReferenceSelection
   onReferenceSelection?: (selection?: ReferenceSelection) => void
@@ -116,6 +116,14 @@ const projectValidationIndicators = {
   warnings: { icon: TriangleAlert, description: 'Project validation passed with warnings' },
   failed: { icon: XCircle, description: 'Project validation found issues' },
   unavailable: { icon: CircleAlert, description: 'Project validation unavailable' },
+}
+
+const projectIndexPhaseLabels = {
+  inventory: 'Finding project model files…',
+  queue: 'Waiting for the SysML checker…',
+  native: 'Indexing references with the SysML checker…',
+  processing: 'Preparing reference links…',
+  publication: 'Saving the reference index…',
 }
 
 class ReferenceWidget extends WidgetType {
@@ -245,9 +253,13 @@ export default function SourceView({
   const [overviewGeometry, setOverviewGeometry] = useState(0)
   const declarations = useMemo(() => sourceDeclarations(file), [file])
   const savedSource = useMemo(() => normalizeSource(file.content), [file.content])
-  const { latest, indexFor, waitForIndex, indexRevision, indexStatus, indexError } = useSourceIndex(draft, draft === savedSource, onIndexSource, sourceIndexVersion)
+  const sourceIsSaved = draft === savedSource
+  const { latest, indexFor, waitForIndex, indexRevision, indexStatus, indexError } = useSourceIndex(draft, sourceIsSaved, onIndexSource, sourceIndexVersion)
   const [editorOpened, setEditorOpened] = useState(false)
   const [indexNoticeVisible, setIndexNoticeVisible] = useState(false)
+  const [projectRetrying, setProjectRetrying] = useState(false)
+  const [retrySavedDocument, setRetrySavedDocument] = useState<string>()
+  const projectRecovery = useRef(false)
   const indexLoading = referencesPending || (!!onIndexSource && indexStatus === 'loading')
   const indexUnavailable = !!onIndexSource && indexStatus === 'unavailable'
   const preparingEditor = Boolean(waitForReferences && !editorOpened && (indexLoading || indexUnavailable))
@@ -255,6 +267,16 @@ export default function SourceView({
   const projectIndexFailed = projectIndex?.state === 'unavailable'
   const projectIndexPending = projectIndex?.state === 'preparing' || projectIndex?.state === 'queued' ||
     projectIndex?.state === 'stale'
+  const projectPhase = projectIndex?.phase ?? (projectIndex?.state === 'queued' ? 'queue' : undefined)
+  const showProjectIndex = sourceIsSaved && (projectIndexPending || projectIndexFailed)
+  const showProjectFailure = sourceIsSaved && projectIndexFailed
+  const indexFailed = indexUnavailable || showProjectFailure
+  const retryProjectAvailable = !!onRetryProjectIndex && sourceIsSaved && indexFailed
+  const indexNoticeTitle = showProjectFailure ? 'Project indexing unavailable'
+    : indexUnavailable ? (sourceIsSaved ? 'Reference index unavailable' : 'Draft reference links unavailable')
+    : referencesPending ? 'Checking project standards…'
+    : (showProjectIndex && projectPhase && projectIndexPhaseLabels[projectPhase]) ||
+      (showIndexNotice ? 'Indexing references…' : 'Preparing project indexes…')
   useEffect(() => {
     if (!indexLoading) {
       setIndexNoticeVisible(false)
@@ -264,12 +286,31 @@ export default function SourceView({
     return () => window.clearTimeout(timer)
   }, [indexLoading])
   useEffect(() => { if (!preparingEditor) setEditorOpened(true) }, [preparingEditor])
+  useEffect(() => {
+    if (!sourceIsSaved) projectRecovery.current = false
+    else if (projectIndexFailed) projectRecovery.current = true
+    else if (projectIndex?.state === 'ready' && !indexLoading && projectRecovery.current) {
+      projectRecovery.current = false
+      if (indexUnavailable) void indexFor(draft).catch(() => {})
+    }
+  }, [sourceIsSaved, projectIndexFailed, projectIndex?.state, indexLoading, indexUnavailable, indexFor, draft])
+  useEffect(() => {
+    if (retrySavedDocument === undefined) return
+    setRetrySavedDocument(undefined)
+    if (retrySavedDocument === draft && sourceIsSaved && indexUnavailable) void indexFor(draft).catch(() => {})
+  }, [retrySavedDocument, draft, sourceIsSaved, indexUnavailable, indexFor])
   const retryReferences = () => { void indexFor(draft).catch(() => {}) }
+  const retryProject = async () => {
+    if (projectRetrying || !onRetryProjectIndex) return
+    setProjectRetrying(true)
+    try {
+      if (await onRetryProjectIndex() && indexUnavailable) setRetrySavedDocument(draft)
+    } finally { setProjectRetrying(false) }
+  }
   const indexed = latest.current?.document === draft ? latest.current.index : undefined
   const [evaluatingCalculation, setEvaluatingCalculation] = useState(false)
   const calculations = indexed?.symbols.filter(symbol => symbol.kind === 'CalculationDefinition' && symbol.location?.file === file.name)
     .map(symbol => symbol.qualifiedName ?? symbol.name) ?? (draft === savedSource ? modelCalculationNames(file) : [])
-  const sourceIsSaved = draft === savedSource
   const breadcrumbTrail = useMemo(() => sourceBreadcrumbs(file, declarations, indexed, sourceIsSaved),
     [file, declarations, indexed, sourceIsSaved])
   const breadcrumbs = breadcrumbTrail(caret)
@@ -565,22 +606,21 @@ export default function SourceView({
           title={dirty ? 'Revert your unsaved changes before reloading' : undefined}>Reload file</button>}
       </div>}
 
-      {(showIndexNotice || projectIndexPending || projectIndexFailed) &&
-      <div className="source-index-notice" data-unavailable={indexUnavailable || projectIndexFailed || undefined}>
+      {(showIndexNotice || showProjectIndex) &&
+      <div className="source-index-notice" data-unavailable={indexFailed || undefined}>
         <div role="status">
-          {indexUnavailable || projectIndexFailed ? <TriangleAlert size={15} aria-hidden="true" />
+          {indexFailed ? <TriangleAlert size={15} aria-hidden="true" />
             : <Loader2 size={15} className="spin" aria-hidden="true" />}
-          <strong>{projectIndexFailed ? 'Project indexing unavailable'
-            : indexUnavailable ? 'Reference index unavailable'
-            : referencesPending ? 'Checking project standards…'
-            : showIndexNotice ? 'Indexing references…' : 'Preparing project indexes…'}</strong>
-          {indexUnavailable && indexError && <span>{indexError}</span>}
-          {projectIndexPending && projectIndex.total > 0 &&
+          <strong>{indexNoticeTitle}</strong>
+          {showProjectFailure && projectIndex.failure ? <span>{projectIndex.failure.message}</span>
+            : indexUnavailable && indexError && <span>{indexError}</span>}
+          {showProjectIndex && projectIndexPending && projectIndex.total > 0 && (!projectPhase || projectIndex.completed > 0) &&
             <span>{projectIndex.completed} of {projectIndex.total} model files prepared</span>}
         </div>
-        {(projectIndexFailed || indexUnavailable || preparingEditor) && <div className="source-index-actions">
-          {projectIndexFailed && onRetryProjectIndex
-            ? <button type="button" className="btn btn-xs" onClick={() => void onRetryProjectIndex()}>Retry project indexing</button>
+        {(retryProjectAvailable || indexUnavailable || preparingEditor) && <div className="source-index-actions">
+          {retryProjectAvailable
+            ? <button type="button" className="btn btn-xs" onClick={() => void retryProject()}
+              disabled={projectRetrying}>Retry project indexing</button>
             : indexUnavailable && <button type="button" className="btn btn-xs" onClick={retryReferences}>Retry</button>}
           {preparingEditor && <button type="button" className="btn btn-xs" onClick={() => setEditorOpened(true)}>Open Code now</button>}
         </div>}

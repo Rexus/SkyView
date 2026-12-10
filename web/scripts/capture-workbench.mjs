@@ -16,6 +16,7 @@ import { verifyLayoutResize } from './layout-resize-check.mjs'
 import { verifyPresentationFields } from './presentation-fields-check.mjs'
 import { verifySavedViewPlacement } from './saved-view-placement-check.mjs'
 import { verifyCapturedSource, verifyReloadedSource } from './source-highlight-check.mjs'
+import { verifySourceIndexRetry } from './source-index-retry-check.mjs'
 import { verifyStructuralAuthoring } from './structural-authoring-check.mjs'
 
 const [binary, directory] = process.argv.slice(2)
@@ -136,6 +137,13 @@ try {
     authoring.on('pageerror', error => errors.push(error.message))
     await verifyStructuralAuthoring(authoring, base)
     assert.deepEqual(errors, [], 'expected no browser errors during graphical authoring')
+    for (const view of ['Code', 'Split']) {
+      const references = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+      references.on('pageerror', error => errors.push(error.message))
+      await verifySourceIndexRetry(references, base, view)
+      assert.deepEqual(errors, [], `expected no browser errors during ${view} reference index retry`)
+      await references.close()
+    }
     await mkdir(output, { recursive: true })
     await writeFile(join(output, 'skyview-workbench.jpg'), screenshot)
     await writeFile(join(output, 'provenance.json'), JSON.stringify({

@@ -228,8 +228,16 @@ Use **Project actions → Check source index** to recheck the saved inputs and r
 records. Drafts reuse the saved dependency graph when available and keep their own results in
 bounded memory. Superseded draft requests are cancelled.
 
-The checker runs one native job per application, with a 120-second deadline and a 1 GB Java heap.
-Interactive work gets priority and a waiting background job can claim a later slot. Projects are
+The Code and Split notices identify queueing, native execution, index processing and publication.
+The prepared count advances when files are available to use. A timeout stays visible for the
+current saved snapshot while its source remains available. **Retry project indexing** starts or
+joins current work. A saved source or bundle change permits a fresh attempt. Once the current
+index is ready, the open editor reloads its links. Index availability and model validation are
+reported separately.
+
+The checker runs one native job per application, with a 120-second native deadline and a 1 GB Java
+heap. Time spent waiting for a checker slot does not consume that deadline. Interactive work gets
+priority and a waiting background job can claim a later slot. Projects are
 bounded to 1,000 source files, 32 MB total and 16 MB per file. No model
 simulation runs. Large projects can exceed these bounds and report unavailable. The CLI accepts
 `-timeout` for larger batch checks; the repository/CI gate uses five minutes per project because the

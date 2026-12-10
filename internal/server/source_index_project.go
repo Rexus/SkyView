@@ -13,25 +13,30 @@ import (
 )
 
 type projectSourceIndexJob struct {
-	done     chan struct{}
-	cancel   context.CancelFunc
-	payloads map[string][]byte
-	graph    *projectSourceGraph
-	err      error
+	done       chan struct{}
+	cancel     context.CancelFunc
+	generation uint64
+	payloads   map[string][]byte
+	graph      *projectSourceGraph
+	err        error
 }
 
 var editorLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 var errSourceIndexChanged = errors.New("the project source changed during indexing")
 
-func (s *Server) cancelObsoleteSourceIndexes(current sourceIndexKey) {
+func (s *Server) cancelObsoleteSourceIndexes(current sourceIndexKey, generation uint64) bool {
 	s.indexJobsMu.Lock()
 	defer s.indexJobsMu.Unlock()
+	if generation != s.indexGeneration.Load() {
+		return false
+	}
 	for key, job := range s.indexJobs {
 		if key.snapshot != current.snapshot || key.runner != current.runner {
 			job.cancel()
 			delete(s.indexJobs, key)
 		}
 	}
+	return true
 }
 
 func normalizeEditorSources(files map[string]string) {
@@ -109,6 +114,9 @@ func (s *Server) savedProjectSource(ctx context.Context, key sourceIndexKey, fil
 }
 
 func (s *Server) savedProjectBatch(ctx context.Context, key sourceIndexKey, files map[string]string, names []string, background bool) ([]byte, error) {
+	if payload := editorIndexes.savedPayload(key); payload != nil {
+		return payload, nil
+	}
 	if names == nil {
 		names = slices.Sorted(maps.Keys(files))
 	}
@@ -118,34 +126,65 @@ func (s *Server) savedProjectBatch(ctx context.Context, key sourceIndexKey, file
 	}
 	start := index / standards.SourceIndexBatchSize * standards.SourceIndexBatchSize
 	batch := names[start:min(start+standards.SourceIndexBatchSize, len(names))]
-	batchKey := key
-	batchKey.file = batch[0]
-	job, err := s.sourceIndexBatch(ctx, batchKey, files, batch, background)
+	// Retain the file's attempt if its batch or single-file fallback times out.
+	// A later request joins it before trying the batch again.
+	single := key
+	single.singleFile = true
+	job, err := s.runSourceIndexJob(ctx, single, func(ctx context.Context, job *projectSourceIndexJob) {
+		s.finishSourceIndexFile(ctx, key, job, files, batch, background)
+	})
 	if err != nil {
 		return nil, err
 	}
-	if payload := job.payloads[key.file]; payload != nil {
-		return payload, nil
+	return job.payloads[key.file], nil
+}
+
+func (s *Server) finishSourceIndexFile(ctx context.Context, key sourceIndexKey, job *projectSourceIndexJob, files map[string]string, batch []string, background bool) {
+	if job.err = ctx.Err(); job.err != nil {
+		return
+	}
+	if payload := editorIndexes.savedPayload(key); payload != nil {
+		job.payloads = map[string][]byte{key.file: payload}
+		return
+	}
+	batchKey := key
+	batchKey.file = batch[0]
+	completed, err := s.sourceIndexBatch(ctx, batchKey, files, batch, background)
+	if err != nil {
+		job.err = err
+		return
+	}
+	if payload := completed.payloads[key.file]; payload != nil {
+		job.payloads = map[string][]byte{key.file: payload}
+		return
 	}
 	// An oversized batch can omit a file. Keep the existing single-file limit.
-	return editorIndexes.buildSaved(ctx, key, func(ctx context.Context) ([]byte, error) {
-		load := key.runner.IndexSource
-		if background {
-			load = key.runner.IndexSourceInBackground
-		}
-		index, err := load(ctx, files, key.file)
-		if !errors.Is(err, standards.ErrBusy) {
-			s.indexRuns.Add(1)
-		}
-		if err != nil {
-			return nil, err
-		}
-		s.indexFiles.Add(1)
-		if err := s.checkSourceIndexSnapshot(ctx, key.snapshot, true); err != nil {
-			return nil, err
-		}
-		return json.Marshal(index)
-	})
+	load := key.runner.IndexSource
+	if background {
+		load = key.runner.IndexSourceInBackground
+	}
+	index, err := load(ctx, files, key.file)
+	if !errors.Is(err, standards.ErrBusy) {
+		s.indexRuns.Add(1)
+	}
+	if err != nil {
+		job.err = err
+		return
+	}
+	s.indexFiles.Add(1)
+	if job.err = s.checkSourceIndexSnapshot(ctx, key.snapshot, true); job.err != nil {
+		return
+	}
+	payload, err := json.Marshal(index)
+	if err != nil {
+		job.err = err
+		return
+	}
+	if job.err = ctx.Err(); job.err != nil {
+		return
+	}
+	standards.ReportSourceIndexPhase(ctx, standards.SourceIndexPublication, 0)
+	job.payloads = map[string][]byte{key.file: editorIndexes.publishSaved(key, payload)}
 }
 
 func (s *Server) sourceIndexBatch(ctx context.Context, key sourceIndexKey, files map[string]string, names []string, background bool) (*projectSourceIndexJob, error) {
@@ -155,9 +194,14 @@ func (s *Server) sourceIndexBatch(ctx context.Context, key sourceIndexKey, files
 }
 
 func (s *Server) runSourceIndexJob(ctx context.Context, key sourceIndexKey, build func(context.Context, *projectSourceIndexJob)) (*projectSourceIndexJob, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	s.indexJobsMu.Lock()
 	job := s.indexJobs[key]
-	if job == nil {
+	if job != nil {
+		s.indexJobsMu.Unlock()
+	} else {
 		if s.indexJobs == nil {
 			s.indexJobs = make(map[sourceIndexKey]*projectSourceIndexJob)
 		}
@@ -166,26 +210,47 @@ func (s *Server) runSourceIndexJob(ctx context.Context, key sourceIndexKey, buil
 			lifetime = context.WithoutCancel(ctx)
 		}
 		lifetime, cancel := context.WithCancel(lifetime)
-		job = &projectSourceIndexJob{done: make(chan struct{}), cancel: cancel}
+		job = &projectSourceIndexJob{done: make(chan struct{}), cancel: cancel, generation: s.indexGeneration.Load()}
 		s.indexJobs[key] = job
-		go func() {
-			build(lifetime, job)
-			job.cancel()
-			s.indexJobsMu.Lock()
-			defer s.indexJobsMu.Unlock()
-			if s.indexJobs[key] == job {
-				delete(s.indexJobs, key)
-			}
-			close(job.done)
-		}()
+		s.indexJobsMu.Unlock()
+		go s.finishProjectIndexJob(lifetime, key, job, build)
 	}
-	s.indexJobsMu.Unlock()
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-job.done:
 		return job, job.err
 	}
+}
+
+func (s *Server) finishProjectIndexJob(ctx context.Context, key sourceIndexKey, job *projectSourceIndexJob, build func(context.Context, *projectSourceIndexJob)) {
+	build(s.observeIndexJob(ctx, key, job), job)
+	job.cancel()
+	s.indexJobsMu.Lock()
+	defer s.indexJobsMu.Unlock()
+	s.finishIndexJobProgress(key, job)
+	// Retain a deadline failure for this saved snapshot. Polling, navigation,
+	// and the rescan timer must not restart it until Retry or input changes.
+	if errors.Is(job.err, context.DeadlineExceeded) {
+		job.payloads, job.graph = nil, nil
+	} else if s.indexJobs[key] == job {
+		delete(s.indexJobs, key)
+	}
+	close(job.done)
+}
+
+// The caller holds indexJobsMu. Other completed jobs leave the map on finish.
+func (s *Server) hasTimedOutSourceIndexJob() bool {
+	for _, job := range s.indexJobs {
+		select {
+		case <-job.done:
+			if errors.Is(job.err, context.DeadlineExceeded) {
+				return true
+			}
+		default:
+		}
+	}
+	return false
 }
 
 func (s *Server) finishSourceIndexBatch(ctx context.Context, batchKey sourceIndexKey, job *projectSourceIndexJob, files map[string]string, names []string, background bool) {
@@ -221,6 +286,7 @@ func (s *Server) finishSourceIndexBatch(ctx context.Context, batchKey sourceInde
 		job.err = err
 		return
 	}
+	standards.ReportSourceIndexPhase(ctx, standards.SourceIndexPublication, 0)
 	for _, name := range missing {
 		index, ok := indexes[name]
 		if !ok || ctx.Err() != nil {

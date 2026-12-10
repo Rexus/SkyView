@@ -243,15 +243,19 @@ func (r *Runner) acquirePilot(background bool, now time.Time) bool {
 }
 
 func (r *Runner) runPilotWithPriority(ctx context.Context, request map[string]any, background bool) ([]byte, error) {
+	ReportSourceIndexPhase(ctx, SourceIndexQueue, 0)
 	if !r.acquirePilot(background, time.Now()) {
 		return nil, ErrBusy
 	}
 	defer func() { <-r.active }()
+	ReportSourceIndexPhase(ctx, SourceIndexNative, 0)
 	if err := verifyRelease(r.Home, r.release); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
 	defer cancel()
+	deadline, _ := ctx.Deadline()
+	ReportSourceIndexPhase(ctx, SourceIndexNative, time.Until(deadline).Round(time.Millisecond))
 	temp, e := os.MkdirTemp("", "skyview-sysml-")
 	if e != nil {
 		return nil, e
@@ -284,6 +288,7 @@ func (r *Runner) runPilotWithPriority(ctx context.Context, request map[string]an
 		}
 		return nil, fmt.Errorf("native checker failed (requires JDK 21+): %w: %s", e, stderr.String())
 	}
+	ReportSourceIndexPhase(ctx, SourceIndexProcessing, 0)
 	return stdout.Bytes(), nil
 }
 

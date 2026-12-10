@@ -77,11 +77,20 @@ All file routes above and shared-view routes below also exist under
 | GET | `/api/projects/{project}/export` | ZIP of saved source, views, layouts, assets and manifest |
 | GET | `/api/projects/{project}/palette` | Effective language keyword colours, overrides and revision |
 | PUT | `/api/projects/{project}/palette` | Save `{version: 1, colours: {keyword: "#rrggbb"}}` with the current `If-Match` revision |
+| GET | `/api/examples` | `{examples: [{id, version, name, origin}]}` |
+
+`sourceIndex.phase` can be `inventory`, `queue`, `native`, `processing`, or `publication`.
+The phase is optional when no work or failure is being reported. The optional `queueMs`,
+`nativeMs`, `processingMs`, and `publicationMs` report elapsed time by phase for the current
+preparation. `nativeBudgetMs` describes the effective checker deadline after slot acquisition.
+An unavailable index can include `failure: {code, message}`. A `timeout` remains associated
+with the saved snapshot until a Retry request or a change to the source or toolchain inputs.
+Index status describes availability of reference data. Validation findings come from the
+separate validation endpoints.
 
 The diagram node and saved view preview endpoints accept an optional `SkyView-Preview-Palette`
 header with the same JSON format. It colours the returned drawing for the request. A `PUT` to the
 project palette publishes the colours used by subsequent requests.
-| GET | `/api/examples` | `{examples: [{id, version, name, origin}]}` |
 
 Creation returns 201 with metadata. A missing `workspaceId` selects `default`, and an unknown
 workspace ID returns 404. Existing project IDs and file routes are stable across reassignment.

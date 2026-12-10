@@ -538,8 +538,10 @@ export default function App() {
       await retryProjectSourceIndex()
       await refreshFiles()
       pushToast('info', 'Source index check queued.')
+      return true
     } catch (error) {
       pushToast('error', error instanceof Error ? error.message : String(error))
+      return false
     }
   }
 

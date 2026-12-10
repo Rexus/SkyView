@@ -12,10 +12,11 @@ import (
 )
 
 type sourceIndexKey struct {
-	project  *Server
-	runner   *standards.Runner
-	file     string
-	snapshot [sha256.Size]byte
+	project    *Server
+	runner     *standards.Runner
+	file       string
+	snapshot   [sha256.Size]byte
+	singleFile bool // Distinguishes a saved-file job from the batch anchored at the same file.
 }
 
 func sourceIndexSnapshot(files map[string]string) [sha256.Size]byte {

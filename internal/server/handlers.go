@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rexus/SkyView/internal/standards"
 	"github.com/Rexus/SkyView/internal/sysml"
 )
 
@@ -43,6 +44,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	if progress := s.indexProgress.Load(); progress != nil {
 		status := *progress
+		status.addElapsed(time.Now())
 		status.NativeRuns = s.indexRuns.Load()
 		status.IndexedFiles = s.indexFiles.Load()
 		status.WatchEvents = s.indexWatchEvents.Load()
@@ -52,6 +54,8 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 			status.InventoryCount = len(inventory.Files)
 		}
 		response["sourceIndex"] = status
+	} else if s.indexWake != nil && len(files) > 0 {
+		response["sourceIndex"] = projectIndexProgress{State: "queued", Phase: standards.SourceIndexQueue}
 	}
 	if s.defaultView != nil {
 		response["defaultView"] = s.defaultView

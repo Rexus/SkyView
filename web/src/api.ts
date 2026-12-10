@@ -54,6 +54,8 @@ export async function listFiles(signal?: AbortSignal): Promise<FileInfo[]> {
 
 export type ProjectIndexProgress = {
   state: 'queued' | 'stale' | 'preparing' | 'ready' | 'unavailable'
+  phase?: 'inventory' | 'queue' | 'native' | 'processing' | 'publication'
+  failure?: { code: 'timeout' | 'unavailable'; message: string }
   completed: number
   total: number
 }

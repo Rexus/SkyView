@@ -38,9 +38,128 @@ func TestProjectIndexRetryQueuesOneBackgroundPass(t *testing.T) {
 	var response struct {
 		SourceIndex projectIndexProgress `json:"sourceIndex"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil ||
-		response.SourceIndex != (projectIndexProgress{State: "queued", Total: 3}) {
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.SourceIndex.State != "queued" ||
+		response.SourceIndex.Completed != 0 || response.SourceIndex.Total != 3 {
 		t.Fatalf("unexpected project indexing status: %s (%v)", w.Body, err)
+	}
+}
+
+func TestSavedProjectIndexTimeoutRequiresFreshRetry(t *testing.T) {
+	root := t.TempDir()
+	const name, source = "Main.sysml", "package Main;"
+	if err := os.WriteFile(filepath.Join(root, name), []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newServer(root, standards.NewRunner(t.TempDir(), "java"))
+	s.indexWake = make(chan struct{}, 1)
+	s.setIndexProgress("preparing", 0, 1)
+	key := sourceIndexKey{project: s, runner: s.native, snapshot: sourceIndexSnapshot(map[string]string{name: source})}
+	ctx := t.Context()
+	builds := 0
+	first, err := s.runSourceIndexJob(ctx, key, func(ctx context.Context, job *projectSourceIndexJob) {
+		builds++
+		standards.ReportSourceIndexPhase(ctx, standards.SourceIndexNative, 120*time.Second)
+		job.err = fmt.Errorf("native checker timed out: %w", context.DeadlineExceeded)
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want the native deadline failure", err)
+	}
+	last, pending := s.prepareSourceIndex(ctx, sourceIndexPreparation{})
+	unavailable := s.indexProgress.Load()
+	if pending || !last.timedOut || unavailable.State != "unavailable" ||
+		unavailable.Phase != standards.SourceIndexNative || unavailable.NativeBudgetMS != 120_000 ||
+		unavailable.Failure == nil || unavailable.Failure.Code != "timeout" {
+		t.Fatalf("background preparation did not retain the interactive attempt's native timeout: %+v", unavailable)
+	}
+	s.indexInventoryDirty.Store(true)
+	last, pending = s.prepareSourceIndex(ctx, last)
+	if pending || !last.timedOut || s.indexProgress.Load() != unavailable {
+		t.Fatal("an unrelated inventory refresh restarted a timed-out project")
+	}
+	lastJob, err := s.runSourceIndexJob(ctx, key, func(ctx context.Context, job *projectSourceIndexJob) {
+		builds++
+	})
+	if lastJob != first || !errors.Is(err, context.DeadlineExceeded) || builds != 1 {
+		t.Fatal("navigation did not share the failed attempt")
+	}
+
+	// This can be the status visible just before the background waiter has
+	// published its terminal result. Retry still has to clear the failed job.
+	s.setIndexProgress("preparing", 0, 1)
+	projectCall(t, s.Handler(), http.MethodPost, "/api/projects/workspace/source-index/retry", nil, http.StatusAccepted)
+	select {
+	case <-s.indexWake:
+	default:
+		t.Fatal("retry did not wake the background worker after a timeout")
+	}
+	second, err := s.runSourceIndexJob(ctx, key, func(ctx context.Context, job *projectSourceIndexJob) {
+		builds++
+		job.err = ctx.Err()
+	})
+	if err != nil || second == first || second.generation == first.generation || builds != 2 {
+		t.Fatalf("retry did not start one fresh attempt: %v", err)
+	}
+	if len(s.indexJobs) != 0 {
+		t.Fatal("the successful retry left an orphaned job")
+	}
+	if src, err := os.ReadFile(filepath.Join(root, name)); err != nil || string(src) != source {
+		t.Fatalf("indexing modified the model source: %q, %v", src, err)
+	}
+}
+
+func TestSavedProjectIndexRetriesBusyResultAndSupersedesTimedOutSnapshot(t *testing.T) {
+	s := newServer(t.TempDir(), nil)
+	key := sourceIndexKey{project: s, snapshot: sourceIndexSnapshot(map[string]string{"Main.sysml": "package Before;"})}
+	ctx := t.Context()
+	busy, err := s.runSourceIndexJob(ctx, key, func(_ context.Context, job *projectSourceIndexJob) {
+		job.err = standards.ErrBusy
+	})
+	if !errors.Is(err, standards.ErrBusy) {
+		t.Fatalf("got %v, want the busy result", err)
+	}
+	timedOut, err := s.runSourceIndexJob(ctx, key, func(_ context.Context, job *projectSourceIndexJob) {
+		job.err = context.DeadlineExceeded
+	})
+	if timedOut == busy || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("a busy result stopped later work")
+	}
+	updated := key
+	updated.snapshot = sourceIndexSnapshot(map[string]string{"Main.sysml": "package After;"})
+	s.cancelObsoleteSourceIndexes(updated, s.indexGeneration.Load())
+	if len(s.indexJobs) != 0 {
+		t.Fatal("updated inputs retained the old snapshot's timeout")
+	}
+	if _, err := s.runSourceIndexJob(ctx, updated, func(context.Context, *projectSourceIndexJob) {}); err != nil {
+		t.Fatalf("updated snapshot could not start: %v", err)
+	}
+}
+
+func TestSavedProjectIndexSharesOmittedFileFallbackTimeout(t *testing.T) {
+	s := newServer(t.TempDir(), standards.NewRunner(t.TempDir(), "java"))
+	const name = "Main.sysml"
+	files := map[string]string{name: "package Main;"}
+	key := sourceIndexKey{project: s, runner: s.native, file: name, snapshot: sourceIndexSnapshot(files)}
+	// Emulate a completed batch that could not fit this file in its output.
+	batchDone := make(chan struct{})
+	close(batchDone)
+	s.indexJobs = map[sourceIndexKey]*projectSourceIndexJob{key: {done: batchDone, cancel: func() {}}}
+	single := key
+	single.singleFile = true
+	_, err := s.runSourceIndexJob(t.Context(), single, func(_ context.Context, job *projectSourceIndexJob) {
+		job.err = context.DeadlineExceeded
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("fallback fixture returned %v", err)
+	}
+	for _, background := range []bool{false, true} {
+		if _, err := s.savedProjectBatch(t.Context(), key, files, nil, background); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("background=%t did not share the fallback failure: %v", background, err)
+		}
+		// The successful batch is removed from the job map in production.
+		delete(s.indexJobs, key)
+	}
+	if s.indexRuns.Load() != 0 {
+		t.Fatal("an omitted file's timeout started an extra native run")
 	}
 }
 
@@ -117,8 +236,8 @@ func TestEmptyProjectDoesNotReportIndexingError(t *testing.T) {
 	if pending || !preparation.ready || preparation.key.project != s {
 		t.Fatal("empty project did not complete its background pass")
 	}
-	if progress := s.indexProgress.Load(); progress == nil ||
-		*progress != (projectIndexProgress{State: "ready"}) {
+	if progress := s.indexProgress.Load(); progress == nil || progress.State != "ready" ||
+		progress.Completed != 0 || progress.Total != 0 || progress.Failure != nil {
 		t.Fatalf("unexpected empty project state: %+v", progress)
 	}
 }
@@ -135,13 +254,19 @@ func TestProjectIndexCancelsObsoleteSnapshot(t *testing.T) {
 		before: {cancel: cancelStale},
 		after:  {cancel: cancelCurrent},
 	}
-	s.cancelObsoleteSourceIndexes(after)
+	s.cancelObsoleteSourceIndexes(after, s.indexGeneration.Load())
 	if !errors.Is(stale.Err(), context.Canceled) || current.Err() != nil || len(s.indexJobs) != 1 {
 		t.Fatal("the active snapshot did not survive obsolete job cancellation")
 	}
+	beforeEdit := s.indexGeneration.Load()
 	s.invalidateSourceIndex()
 	if !errors.Is(current.Err(), context.Canceled) || len(s.indexJobs) != 0 {
 		t.Fatal("a committed edit left an obsolete job running")
+	}
+	revision := "older-input"
+	if s.storePreparedSourceRevision(beforeEdit, &revision, 1) || s.indexSource.Load() != nil ||
+		s.cancelObsoleteSourceIndexes(before, beforeEdit) {
+		t.Fatal("obsolete preparation was allowed to update the current source identity or jobs")
 	}
 }
 
@@ -194,10 +319,10 @@ func TestEditorIndexCacheScopesAndVerifiesHits(t *testing.T) {
 	var cache sourceIndexCache
 	cache.remember(key, []byte("index"), false)
 	for _, other := range []sourceIndexKey{
-		{newServer(t.TempDir(), project.native), key.runner, key.file, key.snapshot},
-		{project, standards.NewRunner(t.TempDir(), "java"), key.file, key.snapshot},
-		{project, key.runner, "Types.sysml", key.snapshot},
-		{project, key.runner, key.file, sourceIndexSnapshot(map[string]string{
+		{project: newServer(t.TempDir(), project.native), runner: key.runner, file: key.file, snapshot: key.snapshot},
+		{project: project, runner: standards.NewRunner(t.TempDir(), "java"), file: key.file, snapshot: key.snapshot},
+		{project: project, runner: key.runner, file: "Types.sysml", snapshot: key.snapshot},
+		{project: project, runner: key.runner, file: key.file, snapshot: sourceIndexSnapshot(map[string]string{
 			"Active.sysml": "package Active;", "Types.sysml": "package Renamed;",
 		})},
 	} {
