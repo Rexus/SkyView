@@ -10,7 +10,8 @@ export type ProjectInfo = {
 }
 export type WorkspaceInfo = { id: string; name: string; readOnly?: boolean }
 export type ExampleInfo = { id: string; name: string; description?: string }
-export type LocalFolderListing = { path: string; folders: string[] }
+export type LocalFolderRoots = { roots: string[]; localApprovals: boolean; approvalWarnings?: string[] | null }
+export type LocalFolderListing = { path: string; folders: string[]; readOnly?: true }
 export type LocalGitStatus = {
   branch: string; revision?: string; upstream?: string; ahead?: number; behind?: number;
   staged: number; modified: number; untracked: number; conflicts: number
@@ -29,7 +30,7 @@ export function createProject(name: string, example?: string, workspaceId?: stri
 }
 
 export function listLocalFolderRoots(signal: AbortSignal) {
-  return projectRequest<{ roots: string[] }>('local-folders', { signal, cache: 'no-store' })
+  return projectRequest<LocalFolderRoots>('local-folders', { signal, cache: 'no-store' })
 }
 
 export function listLocalFolders(root: string, path: string, signal: AbortSignal) {

@@ -98,8 +98,8 @@ All file routes above and shared-view routes below also exist under
 
 | Method | Path | Body / result |
 | --- | --- | --- |
-| GET | `/api/projects` | Workspaces and projects, including the read-only Examples workspace. Built-in entries include `readOnly: true`. `localFolders` indicates configured standalone roots. |
-| GET | `/api/local-folders` | `{roots}` without a query. With `root` and optional `path`, returns the selected approved `{path, folders}`. |
+| GET | `/api/projects` | Workspaces and projects, including the read-only Examples workspace. Built-in entries include `readOnly: true`. `localFolders` indicates that the standalone picker is available. |
+| GET | `/api/local-folders` | `{roots, localApprovals, approvalWarnings}` without a query. With `root` and optional `path`, returns the selected approved `{path, folders}` and `readOnly: true` for a detected read-only mount. |
 | GET | `/api/projects/{project}/source-index/inventory` | Background inventory `{state, files: [{name, kind, size, modified}]}`. Model and supporting files are distinguished. Supporting file contents are excluded. |
 | POST | `/api/projects/{project}/source-index/retry` | Queues a background recheck and repair of the current source index. Returns 202. |
 | POST | `/api/projects/local` | JSON `{root, path, name?, workspace?}` opens the original folder and persists a catalog registration. Returns 200 for a folder already registered. |
@@ -112,6 +112,9 @@ All file routes above and shared-view routes below also exist under
 | DELETE | `/api/workspaces/{workspace}` | Removes an empty named workspace. A populated workspace returns `409` |
 | PATCH | `/api/projects/{project}` | JSON `{name?, workspaceId?}` changes a managed project's settings and preserves its ID |
 | DELETE | `/api/projects/{project}` | Removes a managed project from the catalog and retains its files |
+
+The local folder routes operate on approved standalone directories. For native approvals,
+use the host-terminal workflow in the [local folder guide](projects.md#local-folders).
 | PATCH | `/api/projects/{project}/workspace` | JSON `{workspaceId}` reassigns a managed project and returns its metadata |
 | POST | `/api/projects` | JSON `{name, example?, workspaceId?}` creates an independent project, optionally copied from a bundled example |
 | POST | `/api/projects/upload` | Multipart `file` (ZIP), `name`, `directory`, optional `workspaceId`; name optional when ZIP has a manifest |

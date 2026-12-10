@@ -25,13 +25,17 @@ package ProjectWorkspaces {
         doc /* Choose a workspace in the header and a project in the Projects panel. Both selectors use the same add and management controls.
             Upload ZIP, request a Git snapshot, copy an example, export for review.
             Refresh the catalog and project listings without switching the active project or replacing an open draft.
-            Project switching unloads drafts, diagnostics and undo state after an unsaved-edit check. */
+            Project switching unloads drafts, diagnostics and undo state after an unsaved-edit check.
+            A native browser tab can remember the last file, diagram scope and editor mode for each
+            project. Opening the project checks its current catalog before restoring that location. */
     }
     part def ProjectCatalog {
         doc /* Catalog managed project directories and explicitly configured server-local directories.
             Legacy root models remain accessible in the default workspace. Renaming retains catalog IDs. Removing a managed project retains its saved directory.
             Only empty named workspaces can be removed. Standalone local selections stay within
-            an operator-approved filesystem root and persist under the workspace data directory. */
+            an operator-approved filesystem root and persist under the workspace data directory.
+            An opt-in native loopback service can also load exact folder grants from its workspace
+            after local terminal approval. Browsing and registration stay within authorized roots. */
     }
     part def ProjectStore {
         doc /* Native files remain authoritative; preserve nested relative paths and binary assets.
@@ -62,7 +66,9 @@ package ProjectWorkspaces {
             selected source revision. Native rename previews resolved references and commits
             source and saved selections together, with guarded undo and redo. Deletion
             previews owned declarations and blocks inbound references and active saved selections.
-            Removing a selection from a saved view changes only the presentation. */
+            Removing a selection from a saved view changes only the presentation. Saved model
+            projections are reusable within the exact project source snapshot. Drafts are evaluated
+            independently and external source changes invalidate a cached projection. */
     }
     part def WorkspaceService {
         part catalog : ProjectCatalog;

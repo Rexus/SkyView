@@ -45,9 +45,21 @@ export async function verifyFirstModelDiagram(page, base) {
   const operations = model('Operations.sysml')
   const automatic = operations.getByRole('button', { name: 'Model diagram', exact: true })
   await assertDiagram('root', 'Entire model', 'containment', ['standalone'])
-  await operations.getByRole('button', { name: 'Expand Operations.sysml', exact: true }).click()
-  await automatic.click()
-  await operations.locator('button[data-active="true"][title="Operations.sysml"]').waitFor()
+  let inactiveSourceReads = 0
+  const trackInactiveReads = request => {
+    if (request.method() === 'GET' && request.url() === `${files}/Standalone.sysml`) inactiveSourceReads++
+  }
+  page.on('request', trackInactiveReads)
+  try {
+    await operations.getByRole('button', { name: 'Expand Operations.sysml', exact: true }).click()
+    await automatic.click()
+    await operations.locator('button[data-active="true"][title="Operations.sysml"]').waitFor()
+    await assertDiagram('Operations', 'Operations', 'interconnection', useCases)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    assert.equal(inactiveSourceReads, 0, 'leaving an opened model should reuse its compact tree summary')
+  } finally {
+    page.off('request', trackInactiveReads)
+  }
 
   assert.equal(await scope.inputValue(), 'Operations', 'first-open diagram should use the file’s sole package scope')
   assert.equal(await projection.inputValue(), 'interconnection')
@@ -123,6 +135,22 @@ export async function verifyFirstModelDiagram(page, base) {
   await lateFile
   await assertDiagram('Overview', 'Overview', 'interconnection', ['Overview::Subsystem'])
 
+  // An inactive expanded model is refreshed when its inventory stamp changes.
+  await operations.getByRole('button', { name: 'Operations', exact: true }).waitFor()
+  const operationsURL = `${files}/Operations.sysml`
+  const before = await (await page.request.get(operationsURL)).json()
+  const update = await page.request.put(operationsURL, {
+    data: { content: sources['Operations.sysml'].replace('package Operations', 'package UpdatedOperations') },
+    headers: { 'If-Match': before.revision },
+  })
+  assert.ok(update.ok(), await update.text())
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await operations.getByRole('button', { name: 'UpdatedOperations', exact: true }).waitFor()
+  const changed = await update.json()
+  const reset = await page.request.put(operationsURL, {
+    data: { content: sources['Operations.sysml'] }, headers: { 'If-Match': changed.revision },
+  })
+  assert.ok(reset.ok(), await reset.text())
   for (const [name, content] of Object.entries(sources)) {
     const response = await page.request.get(`${files}/${name}`)
     assert.equal((await response.json()).content, content, `${name} keeps its native source`)

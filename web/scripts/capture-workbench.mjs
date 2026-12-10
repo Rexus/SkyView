@@ -27,6 +27,8 @@ import { verifyMessageAuthoring } from './message-authoring-check.mjs'
 import { verifyDerivationAuthoring } from './derivation-authoring-check.mjs'
 import { verifyPropertiesProjectRename } from './properties-rename-check.mjs'
 import { verifyDiagramChangeReview } from './diagram-change-review-check.mjs'
+import { prepareLocalFolderPickerFixture, verifyLiveFolderApproval, verifyLocalFolderPicker } from './local-folder-picker-check.mjs'
+import { verifyRecentProjectsNavigation } from './recent-projects-check.mjs'
 
 const [binary, directory] = process.argv.slice(2)
 if (!binary || !directory) throw new Error('Usage: capture-workbench.mjs SERVER OUTPUT_DIRECTORY')
@@ -42,8 +44,10 @@ await once(portProbe, 'listening')
 const { port } = portProbe.address()
 await new Promise((done, reject) => portProbe.close(error => error ? reject(error) : done()))
 const base = new URL('http://' + host + ':' + port)
-const workspace = await mkdtemp(join(tmpdir(), 'skyview-screenshot-'))
-const server = spawn(resolve(binary), ['-addr', base.host, '-workspace', workspace], { stdio: 'inherit' })
+const fixtureDirectory = await mkdtemp(join(tmpdir(), 'skyview-screenshot-'))
+const workspace = join(fixtureDirectory, 'workspace')
+const localFolderFixture = await prepareLocalFolderPickerFixture(workspace, fixtureDirectory)
+const server = spawn(resolve(binary), ['-addr', base.host, '-workspace', workspace, ...localFolderFixture.args], { stdio: 'inherit' })
 const stopped = new Promise(done => {
   server.once('close', done)
   server.once('error', error => {
@@ -174,6 +178,18 @@ try {
     await verifyDiagramChangeReview(changeReview, base)
     assert.deepEqual(errors, [], 'expected no browser errors during diagram change review')
     await changeReview.close()
+    for (const check of [verifyLocalFolderPicker, verifyRecentProjectsNavigation]) {
+      const localProjects = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
+      localProjects.on('pageerror', error => errors.push(error.message))
+      await check(localProjects, base)
+      assert.deepEqual(errors, [], `expected no browser errors during ${check.name}`)
+      await localProjects.close()
+    }
+    const approvalPage = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
+    approvalPage.on('pageerror', error => errors.push(error.message))
+    await verifyLiveFolderApproval(approvalPage, base, { binary: resolve(binary), workspace, approvalFolder: localFolderFixture.approvalFolder })
+    assert.deepEqual(errors, [], 'expected no browser errors during live folder approval')
+    await approvalPage.close()
     for (const view of ['Code', 'Split']) {
       const references = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
       references.on('pageerror', error => errors.push(error.message))
@@ -206,5 +222,5 @@ try {
       await stopped
     }
   }
-  await rm(workspace, { recursive: true, force: true })
+  await rm(fixtureDirectory, { recursive: true, force: true })
 }

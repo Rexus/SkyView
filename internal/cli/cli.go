@@ -32,9 +32,12 @@ func Run(args []string, out, errOut io.Writer) int {
 }
 func run(args []string, out, errOut io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("commands: version, inspect, render, import, export, lint, standards-setup, standards-update, standards-info (use -h for flags)")
+		return fmt.Errorf("commands: version, inspect, render, import, export, lint, standards-setup, standards-update, standards-info, local-folder (use -h for flags)")
 	}
 	cmd := args[0]
+	if cmd == "local-folder" {
+		return runLocalFolder(args[1:], out, errOut)
+	}
 	if cmd == "version" {
 		flags := flag.NewFlagSet("version", flag.ContinueOnError)
 		flags.SetOutput(errOut)

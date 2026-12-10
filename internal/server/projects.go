@@ -25,7 +25,7 @@ func (s *Server) ConfigureProject(name, root string) error {
 	if !projects.ValidID(name) || len(name) > 84 {
 		return fmt.Errorf("local project name must use 1–84 letters, digits, dashes or underscores")
 	}
-	root, err := expandLocalPath(root)
+	root, err := projects.ExpandHomePath(root)
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err.Error(), nil)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"projects": list, "workspaces": workspaces, "localFolders": len(s.localRoots) > 0})
+	writeJSON(w, 200, map[string]any{"projects": list, "workspaces": workspaces, "localFolders": s.localApprovals || len(s.localRoots) > 0})
 }
 func (s *Server) publishProject(w http.ResponseWriter, manifest projects.Manifest, files map[string][]byte) {
 	s.catalogMu.Lock()

@@ -274,14 +274,15 @@ unavailable, compare the pinned bundle with the configured bundles before retryi
 
 ## Open a local folder
 
-In **Add project → Local folder**, choose an approved root and a relative folder. Use
-`.` for the root itself or a path such as `projects/pendulum`. This opens the existing
-files in place on the SkyView server.
+In **Add project → Local folder**, choose an approved location and navigate its folder list
+or enter a path inside it. Press Enter to browse to the typed path. **Open folder** opens
+the displayed folder in place on the computer running SkyView.
 
-Local folder access requires a standalone deployment with roots configured by its
-operator. Use **Upload ZIP** if the files are on another machine and no approved root
-contains them. In a local Git checkout, **Git status** shows the branch and file changes
-without committing or pushing. Use your Git client for those operations.
+In native single-user mode, follow **Authorize a server location** to approve a new directory
+from the host terminal, then refresh approved locations. For containers, ask the operator for an
+approved mount. Use **Upload ZIP** when the files are only on the browser's computer.
+**Git status** shows the branch and file changes of a local checkout. Use your Git client to
+commit or push.
 
 ## Work with Git
 

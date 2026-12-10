@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronRight, Ellipsis, File, FileCode2, Folder, FolderTree, Network, Package, PanelsTopLeft } from 'lucide-react'
 import { EXAMPLE_PROJECT, PROJECT_ID, artifactDownload, downloadUrl, getFileForNavigation, listProjectTree, type ProjectEntry } from '../api'
 import { useDirectoryRefresh } from '../useDirectoryRefresh'
 import { useModelViews, type ModelViews } from '../modelViews'
 import type { FileInfo, FileResponse, SysmlElement, SysmlModel } from '../types'
-import { displayName } from '../utils'
 import { layoutDirty, type LayoutDraft } from '../diagramTabs'
 import { ACTION_FLOW_VIEW, actionFlowScopes } from '../actionFlow'
 import UnsavedDot from './UnsavedDot'
@@ -15,6 +14,17 @@ export type OpenModel = (file: string, view?: string | null, element?: string, n
 type ProjectTarget = { file: string; view?: string; element?: string; modelFile?: boolean; artifact?: boolean }
 type ProjectMenu = ProjectTarget & { x: number; y: number; trigger: HTMLButtonElement }
 const isModelSource = ({ kind, name }: ProjectEntry) => kind === 'model' || (kind === 'file' && name.endsWith('.kerml'))
+type ModelPackage = Pick<SysmlElement, 'id' | 'name' | 'qname' | 'parentId'>
+type ModelTree = { rootId: string; packages: ModelPackage[]; actionFlow: boolean }
+
+function modelTree(model: SysmlModel): ModelTree {
+  return {
+    rootId: model.rootId,
+    packages: model.elements.filter(element => element.kind === 'package')
+      .map(({ id, name, qname, parentId }) => ({ id, name, qname, parentId })),
+    actionFlow: actionFlowScopes(model).length > 0,
+  }
+}
 
 function tabActions(target: ProjectTarget, onMenu: (menu: ProjectMenu) => void, open: OpenModel) {
   return {
@@ -34,9 +44,10 @@ function tabActions(target: ProjectTarget, onMenu: (menu: ProjectMenu) => void, 
   }
 }
 
-function ModelEntry({ name, path, active, view, views, viewError, draft, sourceDirty, onOpen, onOpenDiagram, onMenu, actionsOpen }: {
+function ModelEntry({ name, path, stamp, active, view, views, viewError, draft, sourceDirty, onOpen, onOpenDiagram, onMenu, actionsOpen }: {
   name: string
   path: string
+  stamp?: string
   active?: FileResponse
   view: string | null
   views?: ModelViews
@@ -49,23 +60,36 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
   actionsOpen: boolean
 }) {
   const [open, setOpen] = useState(Boolean(active))
-  const [summary, setSummary] = useState<FileResponse>()
+  const [summary, setSummary] = useState<{ stamp?: string; tree: ModelTree }>()
   const [error, setError] = useState('')
+  const activeModel = active?.model
+  const activeTree = useMemo(() => activeModel ? modelTree(activeModel) : undefined, [activeModel])
+  const stampAtRender = useRef(stamp)
+  stampAtRender.current = stamp
   useEffect(() => {
     if (active) setOpen(true)
   }, [Boolean(active)])
   useEffect(() => {
-    if (!open || active || summary) return
+    // Retain navigation data from the active model. Do not mark an old
+    // projection fresh if just the disk inventory changes around it.
+    if (activeTree) setSummary({ stamp: stampAtRender.current, tree: activeTree })
+  }, [activeTree])
+  const needsSummary = open && !active && (!summary || summary.stamp !== stamp)
+  useEffect(() => {
+    if (!needsSummary) return
     let current = true
-    getFileForNavigation(path).then(model => { if (current) setSummary(model) })
+    setError('')
+    getFileForNavigation(path).then(file => {
+      if (current) setSummary({ stamp, tree: modelTree(file.model) })
+    })
       .catch(() => { if (current) setError('Packages could not be loaded.') })
     return () => { current = false }
-  }, [open, active, summary, path])
+  }, [needsSummary, path, stamp])
   const nestedViews = useModelViews(open && !active ? path : undefined)
   const catalog = active ? views : nestedViews.data
   const catalogError = active ? viewError : nestedViews.error
   const availableViews = draft?.config.views ?? catalog?.config.views
-  const model = (active ?? summary)?.model
+  const tree = activeTree ?? (summary?.stamp === stamp ? summary?.tree : undefined)
   return <div className="project-model">
     <div className="model-tree-line">
       <button type="button" className="tree-toggle" aria-label={(open ? 'Collapse ' : 'Expand ') + name}
@@ -97,7 +121,7 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
         <div className="project-tree-level">
           <button type="button" className="explorer-row" onClick={() => onOpenDiagram(path)} {...tabActions({ file: path }, onMenu, onOpenDiagram)}
             aria-current={active && view === null ? 'page' : undefined}><Network size={14} /><span>Model diagram</span></button>
-          {model && actionFlowScopes(model).length > 0 && <button type="button" className="explorer-row"
+          {tree?.actionFlow && <button type="button" className="explorer-row"
             onClick={() => onOpenDiagram(path, ACTION_FLOW_VIEW)} {...tabActions({ file: path, view: ACTION_FLOW_VIEW }, onMenu, onOpenDiagram)}
             aria-current={active && view === ACTION_FLOW_VIEW ? 'page' : undefined}><Network size={14} /><span>Action flow</span></button>}
           {availableViews?.map(item => <button type="button" className="explorer-row" key={item.id}
@@ -111,21 +135,21 @@ function ModelEntry({ name, path, active, view, views, viewError, draft, sourceD
           {!availableViews && !catalogError && <p className="explorer-message">Loading saved views…</p>}
         </div>
       </details>
-      {model && <Packages model={model} file={path} onOpen={onOpenDiagram} onMenu={onMenu} />}
-      {error && !model && <p className="explorer-message" role="status">{error}</p>}
+      {tree && <Packages tree={tree} file={path} onOpen={onOpenDiagram} onMenu={onMenu} />}
+      {error && !tree && <p className="explorer-message" role="status">{error}</p>}
     </div>}
   </div>
 }
 
 function PackageEntry({ element, file, onOpen, onMenu, children }: {
-  element: SysmlElement
+  element: ModelPackage
   file: string
   onOpen: OpenModel
   onMenu: (menu: ProjectMenu) => void
   children?: ReactNode[]
 }) {
   const [expanded, setExpanded] = useState(false)
-  const name = displayName(element)
+  const name = element.name || '(unnamed)'
   return <>
     <div className="model-tree-line package-tree-line">
       {!!children?.length && <button type="button" className="tree-toggle" aria-expanded={expanded}
@@ -141,16 +165,15 @@ function PackageEntry({ element, file, onOpen, onMenu, children }: {
   </>
 }
 
-function Packages({ model, file, onOpen, onMenu }: {
-  model: SysmlModel
+function Packages({ tree, file, onOpen, onMenu }: {
+  tree: ModelTree
   file: string
   onOpen: OpenModel
   onMenu: (menu: ProjectMenu) => void
 }) {
-  const map = new Map<string, typeof model.elements>()
-  for (const element of model.elements) {
-    if (element.kind !== 'package') continue
-    const parent = element.parentId ?? model.rootId
+  const map = new Map<string, ModelPackage[]>()
+  for (const element of tree.packages) {
+    const parent = element.parentId ?? tree.rootId
     const children = map.get(parent)
     if (children) children.push(element)
     else map.set(parent, [element])
@@ -161,7 +184,7 @@ function Packages({ model, file, onOpen, onMenu }: {
         {rows(element.id)}
       </PackageEntry>)
   }
-  const packages = rows(model.rootId)
+  const packages = rows(tree.rootId)
   return packages?.length ? <details open>
     <summary className="explorer-row project-model-group"><FolderTree size={14} aria-hidden="true" /> Packages</summary>
     <div className="project-tree-level">{packages}</div>
@@ -187,6 +210,7 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
   const [treeError, setTreeError] = useState('')
   const [showHidden, setShowHidden] = useState(false)
   const treeRequest = useRef(0)
+  const fileStamps = useMemo(() => new Map(files.map(file => [file.name, `${file.modified}:${file.size}`])), [files])
   const refreshTree = useCallback(async (signal: AbortSignal) => {
     const request = ++treeRequest.current
     try {
@@ -283,7 +307,8 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
           <div className="project-tree-level">{rowsAt(path + '/')}</div>
         </details>
         if (kind === 'file') return artifactRow(path, name, isModelSource(entry))
-        return <ModelEntry key={path} name={name} path={path} active={file?.name === path ? file : undefined}
+        return <ModelEntry key={path} name={name} path={path} stamp={fileStamps.get(path)}
+          active={file?.name === path ? file : undefined}
           view={view} views={views} viewError={viewError} draft={layoutDrafts?.[path]}
           sourceDirty={sourceDirtyFile === path} onOpen={onOpen} onOpenDiagram={onOpenDiagram} onMenu={setMenu}
           actionsOpen={Boolean(menu?.modelFile && menu.file === path)} />

@@ -37,6 +37,7 @@ type Server struct {
 	projectServers      map[string]*Server
 	localProjects       map[string]localProject
 	localRoots          map[string]projects.Directory
+	localApprovals      bool
 	localFolder         *projects.Directory
 	localStateRoot      *os.Root
 	localState          *projects.Directory
@@ -47,7 +48,7 @@ type Server struct {
 	exampleOwner        *Server
 	exampleID           string
 	defaultView         *projects.DefaultView
-	projection          projectProjection
+	projections         projectProjections
 	native              *standards.Runner
 	standardProfiles    map[string]*standards.Runner
 	sourceIndexMu       sync.Mutex
@@ -89,7 +90,7 @@ func newServer(workspace string, native *standards.Runner) *Server {
 // Handler returns the application's HTTP handler.
 func (s *Server) Handler() http.Handler {
 	app := s.handler("single-user", "local")
-	if len(s.localRoots) != 0 || s.selfModel {
+	if s.localApprovals || len(s.localRoots) != 0 || s.selfModel {
 		return localOnly(app)
 	}
 	return protectStandaloneBrowser(app)
@@ -136,7 +137,10 @@ func (s *Server) handler(mode, account string) http.Handler {
 			}
 		}
 		p := strings.TrimPrefix(r.URL.Path, "/")
-		if _, err := fs.Stat(static, p); err == nil && p != "index.html" && p != "." {
+		if info, err := fs.Stat(static, p); err == nil && p != "index.html" && p != "." {
+			if mode == "single-user" && info.Mode().IsRegular() && immutableWorkbenchAsset.MatchString(p) {
+				w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+			}
 			fileServer.ServeHTTP(w, r)
 			return
 		}

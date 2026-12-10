@@ -5,6 +5,7 @@ import BuildStatus from './components/BuildStatus'
 import AboutDialog from './components/AboutDialog'
 import { GuidedTour, OpenGuide, UserGuide, tourSteps, useGuidedTour } from './components/HelpCenter'
 import { deploymentLabel, useAbout } from './about'
+import { recentProjectLocation, rememberProjectLocation } from './recentProjects'
 import { useDirectoryRefresh } from './useDirectoryRefresh'
 import { PROJECT_ID, WORKSPACE_ID, EXAMPLE_PROJECT, getProjectPalette, type ProjectPalette } from './api'
 import KeywordPalette from './components/KeywordPalette'
@@ -216,6 +217,18 @@ export default function App() {
     return saved?.project === workbenchProject && viewModes.includes(saved.mode) && Array.isArray(saved.tabs?.kept)
       ? saved : undefined
   })
+  const [recentProject] = useState(() => {
+    const route = new URLSearchParams(location.search)
+    if (!PROJECT_ID || session || ['file', 'view', 'scope'].some(key => route.has(key))) return
+    return recentProjectLocation(workbenchProject)
+  })
+  const initialLocalMode = useRef<boolean | undefined>(undefined)
+  if (initialLocalMode.current === undefined && (about || aboutUnavailable)) {
+    initialLocalMode.current = about?.mode === 'single-user'
+  }
+  const waitingForLocalMode = !!recentProject && initialLocalMode.current === undefined
+  const workbenchLocation = initialLocalMode.current ? recentProject : undefined
+  const startupFileList = useRef<ReturnType<typeof listProjectFiles> | undefined>(undefined)
   const [tab, setActiveTab] = useState<Tab>(session?.mode ?? 'diagram')
   const [sidebarTab, setSidebarTab] = useState<NavigatorPanel>('projects')
   const previousNavigator = useRef<Exclude<NavigatorPanel, 'properties'>>('projects')
@@ -309,6 +322,7 @@ export default function App() {
   const currentFile = useRef(file)
   currentFile.current = file
   const openSequence = useRef(0)
+  const resumedView = useRef<{ file: string; view: string } | undefined>(undefined)
   const chooseDiagramView = useCallback((view: string | null, name = currentFile.current?.name,
     { scope, title, replaceKey, visible = true, newTab = false }: {
       scope?: string; title?: string; replaceKey?: string; visible?: boolean; newTab?: boolean
@@ -340,7 +354,20 @@ export default function App() {
       project: workbenchProject, mode: tab, tabs: modelTabs, closedFile: diagramVisible ? undefined : file.name,
     }
     history.replaceState({ ...history.state, skyviewWorkbench: saved }, '')
-  }, [loading, file?.name, tab, modelTabs, diagramVisible])
+    if (about?.mode === 'single-user' && PROJECT_ID && (diagramVisible || !showsDiagram(tab))) {
+      rememberProjectLocation(workbenchProject, {
+        file: file.name, mode: tab, view: diagramView || undefined, scope: scopeRequest?.element,
+      })
+    }
+  }, [about?.mode, loading, file?.name, tab, modelTabs, diagramVisible, diagramView, scopeRequest?.element])
+  useEffect(() => {
+    const restored = resumedView.current
+    if (!restored || !diagramChoices || restored.file !== file?.name || restored.view !== diagramView) return
+    resumedView.current = undefined
+    if (!diagramChoices.some(item => item.id === restored.view)) {
+      chooseDiagramView(null, restored.file, { replaceKey: currentDiagramKey ?? undefined })
+    }
+  }, [chooseDiagramView, currentDiagramKey, diagramChoices, diagramView, file?.name])
   const [settingsHost, setSettingsHost] = useState<HTMLDivElement | null>(null)
   const [workspaceHost, setWorkspaceHost] = useState<HTMLDivElement | null>(null)
   const [palette, setPalette] = useState<ProjectPalette | null>(null)
@@ -656,12 +683,17 @@ export default function App() {
   }
 
   useEffect(() => {
+    const initialFiles = startupFileList.current ??= listProjectFiles()
+    if (waitingForLocalMode) {
+      void initialFiles.catch(() => {})
+      return
+    }
     let cancelled = false
     const startupRequest = openSequence.current
     const isCurrent = () => !cancelled && startupRequest === openSequence.current
     ;(async () => {
       try {
-        const { files: fs, defaultView, sourceRevision, sourceIndex } = await listProjectFiles()
+        const { files: fs, defaultView, sourceRevision, sourceIndex } = await initialFiles
         if (cancelled) return
         setFiles(fs)
         setProjectSourceRevision(sourceRevision)
@@ -676,13 +708,19 @@ export default function App() {
           const route = new URLSearchParams(location.search)
           const requested = route.get('file')
           if (requested && !modelNames.has(requested)) throw new Error(`Requested model ${requested} is not in this workspace`)
-          const openingView = !session && !route.has('file') && !route.has('view') && !route.has('scope') &&
+          const restored = workbenchLocation && modelNames.has(workbenchLocation.file) ? workbenchLocation : undefined
+          const openingView = !session && !restored && !route.has('file') && !route.has('view') && !route.has('scope') &&
             defaultView && modelNames.has(defaultView.file) ? defaultView : undefined
-          const doc = await getFileForNavigation(requested || openingView?.file || fs[0].name)
+          const doc = await getFileForNavigation(requested || restored?.file || openingView?.file || fs[0].name)
           if (isCurrent()) {
             setFile(doc)
-            const view = route.get('view') ?? openingView?.id ?? null
-            const scope = !view ? route.get('scope') ?? undefined : undefined
+            const view = route.get('view') ?? restored?.view ?? openingView?.id ?? null
+            const rememberedScope = restored?.scope && byId(doc.model, restored.scope) ? restored.scope : undefined
+            const scope = !view ? route.get('scope') ?? rememberedScope : undefined
+            if (restored) {
+              setActiveTab(restored.mode)
+              if (view && view !== ACTION_FLOW_VIEW) resumedView.current = { file: doc.name, view }
+            }
             chooseDiagramView(view, doc.name, {
               scope, title: scope ? displayName(byId(doc.model, scope)) : undefined,
               visible: session?.closedFile !== doc.name || Boolean(view || scope),
@@ -698,7 +736,7 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [chooseDiagramView, pushToast, session])
+  }, [chooseDiagramView, pushToast, session, waitingForLocalMode, workbenchLocation])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
