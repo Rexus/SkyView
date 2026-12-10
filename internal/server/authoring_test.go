@@ -152,3 +152,61 @@ func TestStructuralMutationRejectsInvalidEditsAndStaleRevisions(t *testing.T) {
 		t.Fatalf("legacy client could not clear the bounds: %s", cleared.Content)
 	}
 }
+
+func TestCreateElementAndSatisfactionAreOneSourceMutation(t *testing.T) {
+	root := t.TempDir()
+	const file = "Compound.sysml"
+	const source = "package Compound { part device; port wrongRole; }\n"
+	if err := os.WriteFile(filepath.Join(root, file), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(root)
+	handler := s.Handler()
+	create := func(revision, payload string, status int) FileResponse {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/files/"+file+"/element", strings.NewReader(payload))
+		r.Header.Set("If-Match", revision)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("create and link: got %d want %d: %s", w.Code, status, w.Body)
+		}
+		var result FileResponse
+		if status == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	initial := revisionOf(source)
+	create("", `{"parent":"Compound","kind":"requirement","linkTo":"Compound::device"}`, 409)
+	create(initial, `{"parent":"Compound","kind":"requirement","linkTo":"Compound::wrongRole"}`, 422)
+	if got, err := s.readFile(file); err != nil || got != source {
+		t.Fatalf("a refused compound edit changed its source: %q, %v", got, err)
+	}
+	if history, err := s.listHistory(file); err != nil || len(history) != 0 {
+		t.Fatalf("a refused compound edit changed history: %v, %v", history, err)
+	}
+	requirement := create(initial, `{"parent":"Compound","kind":"requirement","linkTo":"Compound::device"}`, 200)
+	if requirement.AddedElementID != "Compound::myRequirement1" ||
+		!strings.Contains(requirement.Content, "satisfy myRequirement1 by device;") {
+		t.Fatalf("creation did not include both declarations: %+v", requirement)
+	}
+	var found bool
+	for _, relation := range requirement.Model.Elements {
+		found = found || relation.ID == requirement.AddedRelationshipID && relation.Kind == "satisfy" &&
+			relation.SourceID == "Compound::device" && relation.TargetID == requirement.AddedElementID
+	}
+	if !found {
+		t.Fatal("returned satisfaction did not resolve from the selected part to the new requirement")
+	}
+	create(initial, `{"parent":"Compound","kind":"part","linkTo":"Compound::myRequirement1"}`, 409)
+	part := create(requirement.Revision, `{"parent":"Compound","kind":"part","linkTo":"Compound::myRequirement1"}`, 200)
+	if !strings.Contains(part.Content, "satisfy myRequirement1 by myPart1;") || part.AddedRelationshipID == "" {
+		t.Fatal("creation from a selected requirement did not resolve the new satisfying part")
+	}
+	if history, err := s.listHistory(file); err != nil || len(history) != 2 {
+		t.Fatalf("each compound operation must create one history entry: %v, %v", history, err)
+	}
+}

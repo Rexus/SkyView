@@ -120,7 +120,7 @@ func (v View) validatePresentation(m *sysml.Model) error {
 		native[e.ID] = true
 		actionNode := v.Projection == ActionFlowProjection &&
 			(e.Kind == "action" || e.Kind == "action-start" || e.Kind == "action-done")
-		if !actionNode && e.Kind != "part" && e.Kind != "package" && e.Kind != "item" && e.Kind != "requirement" {
+		if !actionNode && !nativePresentationNode(e) {
 			return fmt.Errorf("node kind %q not supported by presentation renderer", e.Kind)
 		}
 		if err = add(presentationBox{n.Element, n.Parent, n.X, n.Y, n.Width, n.Height, e}, n.Style, n.Layout); err != nil {
@@ -220,7 +220,7 @@ func (v View) validatePresentation(m *sysml.Model) error {
 			return fmt.Errorf("relationship endpoints must be selected native elements")
 		}
 		switch e.Kind {
-		case "dependency", "binding", "connection", "flow", "allocation":
+		case "dependency", "binding", "connection", "interface", "flow", "allocation", "satisfy", "verify":
 		case "succession":
 			if v.Projection != ActionFlowProjection {
 				return fmt.Errorf("successions require an Action flow view")
@@ -248,6 +248,18 @@ func (v View) validatePresentation(m *sysml.Model) error {
 		}
 	}
 	return nil
+}
+
+func nativePresentationNode(e *sysml.Element) bool {
+	switch e.Kind {
+	case "part", "package", "item", "requirement", "action", "state", "use case", "occurrence",
+		"analysis", "analysis case", "verification", "verification case", "calc", "enum", "view", "viewpoint", "concern",
+		"comment", "metadata":
+		return true
+	case "interface":
+		return e.IsDef
+	}
+	return false
 }
 
 // A stroke can meet the curved storage cap just inside its geometric bounds.

@@ -216,6 +216,7 @@ export interface ElementPatch {
   type?: string
   multiplicity?: string
   doc?: string
+  commentText?: string
   value?: string
 }
 
@@ -231,6 +232,9 @@ export interface NewElement {
   parent: string
   kind: string
   isDef: boolean
+  linkTo?: string
+  about?: string
+  commentText?: string
   name?: string
   withDefinition?: boolean
   type?: string
@@ -261,6 +265,15 @@ export function deleteElement(name: string, id: string, revision: string): Promi
   )
 }
 
+export type ElementDeletionImpact = { ownedDeclarations: number; blockers: string[] }
+
+export function getElementDeletionImpact(name: string, id: string, revision: string, signal: AbortSignal) {
+  return request<ElementDeletionImpact>(
+    `/files/${encodeURIComponent(name)}/element/delete-impact?id=${encodeURIComponent(id)}`,
+    { headers: { 'If-Match': revision }, signal },
+  )
+}
+
 export interface NewConnection {
   parent: string
   name?: string
@@ -284,15 +297,69 @@ export function addPortConnection(name: string, revision: string, connection: Di
   })
 }
 
+export interface NewRelationship {
+  kind: string
+  parent: string
+  sourceId: string
+  targetId: string
+  payloadId?: string
+  sourceNodeId?: string
+  targetNodeId?: string
+  from?: DiagramPortConnection['from']
+  to?: DiagramPortConnection['to']
+}
+
+export interface FlowEndpoint {
+  id: string
+  path: string
+  nodeId: string
+  payloadId: string
+  payloadName: string
+  direction: 'in' | 'out' | 'inout'
+}
+
+interface FlowEndpointSelection {
+  endpoints: FlowEndpoint[]
+  sourceId?: string
+  targetId?: string
+  payloadId?: string
+}
+
+export function getFlowEndpoints(name: string, revision: string, parent: string, relationship: string | undefined, signal: AbortSignal) {
+  const query = new URLSearchParams({ parent })
+  if (relationship) query.set('relationship', relationship)
+  return request<FlowEndpointSelection>(`/files/${encodeURIComponent(name)}/flow-endpoints?${query}`, {
+    headers: { 'If-Match': revision }, signal,
+  })
+}
+
+export function addRelationship(name: string, relationship: NewRelationship, revision: string): Promise<FileResponse> {
+  return request<FileResponse>(`/files/${encodeURIComponent(name)}/relationship`, {
+    method: 'POST',
+    headers: { 'If-Match': revision },
+    body: JSON.stringify(relationship),
+  })
+}
+
+export function retargetRelationship(name: string, id: string, relationship: NewRelationship, revision: string): Promise<FileResponse> {
+  const { sourceId, targetId, from, to } = relationship
+  return request<FileResponse>(`/files/${encodeURIComponent(name)}/relationship`, {
+    method: 'PATCH',
+    headers: { 'If-Match': revision },
+    body: JSON.stringify({ id, sourceId, targetId, from, to }),
+  })
+}
+
 export interface NewSatisfy {
   parent: string
   requirement: string
   satisfier: string
 }
 
-export function addSatisfy(name: string, link: NewSatisfy): Promise<FileResponse> {
+export function addSatisfy(name: string, link: NewSatisfy, revision: string): Promise<FileResponse> {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}/satisfy`, {
     method: 'POST',
+    headers: { 'If-Match': revision },
     body: JSON.stringify(link),
   })
 }
@@ -347,6 +414,12 @@ export async function validateFile(name: string, content: string): Promise<Diagn
     { method: 'POST', body: JSON.stringify({ content }) },
   )
   return data.diagnostics ?? []
+}
+
+export function inspectSourceDraft(name: string, content: string, revision: string, signal: AbortSignal) {
+  return request<FileResponse>(`/files/${encodeURIComponent(name)}/validate`, {
+    method: 'POST', headers: { 'If-Match': revision }, body: JSON.stringify({ content, includeModel: true }), signal,
+  })
 }
 
 export function downloadUrl(name: string): string {

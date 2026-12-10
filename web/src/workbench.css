@@ -97,6 +97,7 @@
 .action-menu-items :is(button, a[href]):is(:hover, :focus-visible):not(:disabled) { background: var(--bg-hover); }
 .action-menu-items button:disabled { opacity: .5; }
 .action-menu-items .menu-destructive { color: var(--danger); }
+.diagram-model-menu > summary.icon-button { display: flex; gap: 2px; padding: 4px; width: auto; }
 
 .header-menu > summary.icon-button {
   display: flex;
@@ -462,6 +463,7 @@ button.diagnostic-location:hover { background: var(--accent-soft); }
 .reference-suggestions [role="option"][aria-selected="true"] { background: var(--accent-soft); }
 .reference-suggestions [role="option"] > * { overflow-wrap: anywhere; }
 .reference-suggestions .mono { color: var(--text-muted); }
+.reference-suggestions .reference-file { color: var(--text-muted); font-size: 11px; }
 .grid-reference-popup {
   position: fixed;
   z-index: 40;
@@ -591,6 +593,24 @@ button.diagnostic-location:hover { background: var(--accent-soft); }
 .source-symbol-menu { width: min(225px, calc(100vw - 8px)); max-height: calc(100dvh - 8px); overflow-y: auto; }
 .source-symbol-menu button { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .source-symbol-menu .mono { color: var(--text-muted); font-size: 11px; }
+.model-menu-category > summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 3px;
+  list-style: none;
+  text-align: left;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.model-menu-category > summary::-webkit-details-marker { display: none; }
+.model-menu-category > summary:is(:hover, :focus-visible) { background: var(--bg-hover); }
+.model-menu-category > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.model-menu-category > summary svg { flex: 0 0 auto; }
+.model-menu-category[open] > summary svg { transform: rotate(90deg); }
+.model-menu-category > div { margin-left: 9px; border-left: 1px solid var(--border); }
 .explorer-row .unsaved-dot { margin-inline-start: auto; }
 .diagram-picker {
   display: flex;

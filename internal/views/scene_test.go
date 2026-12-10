@@ -411,7 +411,9 @@ func TestMovedConnectorLabelRoundTripsAndUsesTheRenderedPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	leader := scene.Edges[0].LabelLeader
-	if leader == nil || (*leader)[0][0] != 350 || (*leader)[0][1] != 180 ||
+	// The native flow attaches to the two port symbols. The label leader
+	// follows the rendered flow rather than the stored y=180 center line.
+	if leader == nil || (*leader)[0] != [2]float64{350, 214} ||
 		!strings.Contains(scene.Edges[0].SVG, `class="relationship-label-leader"`) {
 		t.Fatalf("label did not lead back to the rendered connector: %v", leader)
 	}

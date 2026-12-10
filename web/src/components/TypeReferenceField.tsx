@@ -7,15 +7,18 @@ import ReferenceField, { type InlineReferenceEdit } from './ReferenceField'
 
 export type TypeSource = Pick<FileResponse, 'name' | 'content' | 'revision'>
 
-export default function TypeReferenceField({ value, onChange, disabled, source, standardsVersion, model, element, inline }: {
+export default function TypeReferenceField({ value, onChange, disabled, source, standardsVersion, model, element,
+  inline, libraryOnly = false, onPick }: {
   value: string
   onChange: (value: string) => void
-  disabled: boolean
+  disabled?: boolean
   source?: TypeSource
   standardsVersion?: string
   model: SysmlModel
   element: SysmlElement
   inline?: InlineReferenceEdit
+  libraryOnly?: boolean
+  onPick?: (reference: string) => void
 }) {
   const [requested, setRequested] = useState(false)
   const [projectIndex, setProjectIndex] = useState<SourceIndex | null>()
@@ -50,10 +53,11 @@ export default function TypeReferenceField({ value, onChange, disabled, source, 
   }, [requested, isAttribute, standardsVersion, scalarIndex])
 
   const types = useMemo(() => modelTypes(model, element, source?.content, projectIndex ?? undefined,
-    scalarIndex ?? undefined), [model, element, source?.content, projectIndex, scalarIndex])
+    scalarIndex ?? undefined, libraryOnly), [model, element, source?.content, projectIndex, scalarIndex, libraryOnly])
   const loading = canLookup && (projectIndex === undefined || isAttribute && scalarIndex === undefined)
   return <ReferenceField label="Type" listLabel="Type suggestions" placeholder="Type name or qualified reference"
-    emptyMessage={loading ? 'Looking up types…' : 'No matching types found'}
+    emptyMessage={loading ? 'Looking up types…'
+      : libraryOnly ? 'No matching standard-library types are available in this scope.' : 'No matching types found'}
     value={value} candidates={types} disabled={disabled} onChange={onChange}
-    onRequest={() => setRequested(true)} inline={inline} helpTopic="choose-a-sysml-type" />
+    onPick={onPick} onRequest={() => setRequested(true)} inline={inline} helpTopic="choose-a-sysml-type" />
 }

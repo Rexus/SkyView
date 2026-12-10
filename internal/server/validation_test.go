@@ -49,3 +49,44 @@ func TestValidateUnsavedSourceWithRangesWithoutSaving(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateDraftProjectionUsesExactSavedRevisionWithoutWriting(t *testing.T) {
+	s := New(t.TempDir())
+	const name, saved = "Review.sysml", "package Review { part original; }"
+	const draft = "package Review { part modified; }"
+	if err := s.writeFile(name, saved); err != nil {
+		t.Fatal(err)
+	}
+	check := func(revision string, includeModel bool) *httptest.ResponseRecorder {
+		body, err := json.Marshal(map[string]any{"content": draft, "includeModel": includeModel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodPost, "/api/files/"+name+"/validate", bytes.NewReader(body))
+		request.Header.Set("If-Match", revision)
+		response := httptest.NewRecorder()
+		s.Handler().ServeHTTP(response, request)
+		return response
+	}
+	if response := check("stale", true); response.Code != http.StatusConflict {
+		t.Fatalf("stale draft projection: %d %s", response.Code, response.Body)
+	}
+	response := check(revisionOf(saved), true)
+	if response.Code != http.StatusOK {
+		t.Fatalf("draft projection: %d %s", response.Code, response.Body)
+	}
+	var result FileResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Content != draft || result.Revision != revisionOf(draft) || result.Model == nil ||
+		len(result.Model.Elements) != 3 || result.Model.Elements[2].QName != "Review::modified" {
+		t.Fatalf("unexpected draft projection: %s", response.Body)
+	}
+	if diagnostics := check("", false); diagnostics.Code != http.StatusOK || strings.Contains(diagnostics.Body.String(), `"model"`) {
+		t.Fatalf("ordinary quick check changed its response: %s", diagnostics.Body)
+	}
+	if got, err := s.readFile(name); err != nil || got != saved {
+		t.Fatalf("review changed saved source: %q, %v", got, err)
+	}
+}

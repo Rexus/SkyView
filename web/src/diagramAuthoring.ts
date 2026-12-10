@@ -2,20 +2,31 @@ import type { NewElement } from './api'
 import type { DropPosition } from './elementDrag'
 import type { SharedView } from './sharedViews'
 import type { FileResponse, SysmlElement } from './types'
-import { byId, portsOf } from './utils.ts'
+import { byId, editCapabilities, portsOf } from './utils.ts'
 
 export type CreatedElement = { file: FileResponse; element: SysmlElement }
 export type ViewPlacement = { before: SharedView; after: SharedView }
+export type PlaceRelationship = (created: CreatedElement) => ViewPlacement | undefined
 export type CreateDiagramElement = (declaration: NewElement,
   place?: (created: CreatedElement) => ViewPlacement | undefined) => Promise<CreatedElement | undefined>
+export type LibraryTypeRequest = {
+  owner: SysmlElement
+  kind: string
+  name: string
+  apply: (type: string) => void
+}
 
 export type DiagramAuthoring = {
   create?: CreateDiagramElement
   rename: (id: string) => void
   showInCode: (element: SysmlElement) => void
+  openProperties?: (id: string) => void
+  deleteElement?: (id: string) => void
+  chooseLibraryType?: (request: LibraryTypeRequest) => void
+  relationshipCommands?: (owner: SysmlElement | undefined, element?: SysmlElement, place?: PlaceRelationship) => MenuItem[]
 }
 
-export type MenuItem = { label: string; shortcut?: string; disabled?: boolean; description?: string; run: () => void }
+export type MenuItem = { label: string; group?: string; shortcut?: string; disabled?: boolean; description?: string; run: () => void }
 export type DiagramMenuTarget = { element?: SysmlElement; nodeKey?: string; edgeKey?: string; point: DropPosition }
 export type DiagramCreation = {
   menu: (target: DiagramMenuTarget) => MenuItem[]
@@ -23,12 +34,46 @@ export type DiagramCreation = {
   addPart?: (point: DropPosition) => void
 }
 
+const catalogue = [
+  { group: 'Structure', kind: 'part' },
+  { group: 'Structure', kind: 'item' },
+  { group: 'Structure', kind: 'attribute' },
+  { group: 'Structure', kind: 'port' },
+  { group: 'Structure', kind: 'interface', definitionOnly: true },
+  { group: 'Structure', kind: 'enum', name: 'enumeration', definitionOnly: true },
+  { group: 'Requirements', kind: 'requirement' },
+  { group: 'Requirements', kind: 'concern' },
+  { group: 'Requirements', kind: 'constraint' },
+  { group: 'Requirements', kind: 'verification', name: 'verification case' },
+  { group: 'Behavior', kind: 'action' },
+  { group: 'Behavior', kind: 'state' },
+  { group: 'Behavior', kind: 'use case' },
+  { group: 'Behavior', kind: 'occurrence' },
+  { group: 'Analysis', kind: 'calc', name: 'calculation' },
+  { group: 'Analysis', kind: 'analysis', name: 'analysis case' },
+  { group: 'Model organization', kind: 'package', definitionOnly: true },
+  { group: 'Model organization', kind: 'view' },
+  { group: 'Model organization', kind: 'viewpoint' },
+  { group: 'Annotations', kind: 'metadata', name: 'metadata', definitionOnly: true },
+]
 const structuralKinds = ['part', 'item', 'attribute', 'port']
 const connectionOwners = ['root', 'package', 'part']
 const structuralOwners = [...connectionOwners, 'item', 'port']
+const namespaceKinds = ['root', 'package']
+const annotationOwners = [...namespaceKinds, 'part', 'item']
+const dataFeatureOwners = ['action', 'state', 'requirement', 'use case', 'analysis', 'analysis case',
+  'verification', 'verification case', 'calc']
 
-function allowsUsage(owner: SysmlElement, kind: string) {
-  return owner.kind !== 'port' || kind === 'attribute' || kind === 'port'
+function allowsCreation(owner: SysmlElement, kind: string, isDef: boolean) {
+  if (namespaceKinds.includes(owner.kind)) return true
+  if (structuralKinds.includes(kind) && structuralOwners.includes(owner.kind)) {
+    return isDef || owner.kind !== 'port' || kind === 'attribute' || kind === 'port'
+  }
+  if (kind === 'attribute' && dataFeatureOwners.includes(owner.kind)) return true
+  if (isDef) return false
+  if (kind === 'action') return ['part', 'action'].includes(owner.kind)
+  if (kind === 'state') return ['part', 'state'].includes(owner.kind)
+  return kind === 'requirement' && ['part', 'requirement'].includes(owner.kind)
 }
 
 function typeReference(file: FileResponse, element: SysmlElement) {
@@ -53,8 +98,6 @@ export function diagramCreation({ file, owner, actions, create, openConnection }
   const writable = (element: SysmlElement | undefined): element is SysmlElement =>
     !!element && !element.implicit && (!element.file || element.file === file.name) &&
     file.model.elements.some(local => local.id === element.id)
-  const ownerOf = (element: SysmlElement | undefined): element is SysmlElement =>
-    writable(element) && structuralOwners.includes(element.kind)
 
   const connectionCommand = (element?: SysmlElement): MenuItem | undefined => {
     if (!create || !openConnection) return
@@ -67,51 +110,103 @@ export function diagramCreation({ file, owner, actions, create, openConnection }
       return { label: 'Connect ports…', run: () => openConnection(container.id, element.id) }
     }
   }
+  const relationshipCommands = (element?: SysmlElement, toolbar = false) => {
+    if (!create || element && !writable(element)) return []
+    const connection = connectionCommand(element) ?? (toolbar ? connectionCommand() : undefined)
+    return [...(connection ? [connection] : []), ...(actions?.relationshipCommands?.(owner, element) ?? [])]
+      .map(command => ({ ...command, group: 'Relationships' }))
+  }
   const creationCommands = (element?: SysmlElement, point?: DropPosition) => {
     const items: MenuItem[] = []
+    const libraryItems: MenuItem[] = []
     if (!create) return items
-    const add = (label: string, parent: SysmlElement, kind: string,
+    const add = (group: string, label: string, parent: SysmlElement, kind: string,
       options: Partial<NewElement> = {}, position?: DropPosition) => {
-      const description = parent.kind === 'root' ? 'In the model root' : `Inside ${parent.qname}`
-      items.push({ label, description, run: () => create({ parent: parent.id, kind, isDef: false, ...options }, position) })
+      const location = parent.kind === 'root' ? 'In the model root' : `Inside ${parent.qname}`
+      const description = kind === 'constraint' ? `${location}. Open the declaration in Model or Code.`
+        : kind === 'view' ? `${location}. Creates a SysML declaration.` : location
+      items.push({ label, group, description, run: () => create({ parent: parent.id, kind, isDef: false, ...options }, position) })
     }
     const parent = element ?? owner
-    if (ownerOf(parent)) {
-      for (const kind of structuralKinds) {
-        const usage = allowsUsage(parent, kind)
-        if (usage) add(kind === 'part' && element?.kind === 'part' ? 'Add child part' : `Add ${kind}`, parent, kind, {}, point)
-        add(`Add ${kind} definition`, parent, kind, { isDef: true }, point)
-        if (usage && kind === 'part') add('Add part and new definition', parent, kind, { withDefinition: true }, point)
+    if (writable(parent)) {
+      for (const { group, kind, name = kind, definitionOnly } of catalogue) {
+        const usage = !definitionOnly && allowsCreation(parent, kind, false)
+        const definition = allowsCreation(parent, kind, true)
+        if (usage) {
+          add(group, kind === 'part' && element?.kind === 'part' ? 'Add child part' : `Add ${name}`, parent, kind, {}, point)
+        }
+        if (definition) {
+          add(group, kind === 'package' ? 'Add package' : `Add ${name} definition`, parent, kind, { isDef: true }, point)
+        }
+        if (usage && definition && kind === 'part') add(group, 'Add part and new definition', parent, kind, { withDefinition: true }, point)
+        if (usage && actions?.chooseLibraryType) {
+          libraryItems.push({ group: 'From library', label: `Add typed ${name}…`,
+            run: () => actions.chooseLibraryType?.({
+              owner: parent, kind, name,
+              apply: type => create({ parent: parent.id, kind, isDef: false, type }, point),
+            }) })
+        }
+      }
+      if (annotationOwners.includes(parent.kind)) {
+        add('Annotations', element ? 'Add owned SysML comment' : 'Add SysML comment', parent, 'comment', {}, point)
       }
     }
     if (writable(element)) {
       const container = byId(file.model, element.parentId)
-      if (element.isDef && structuralKinds.includes(element.kind) && ownerOf(container) && allowsUsage(container, element.kind)) {
+      const entry = catalogue.find(candidate => candidate.kind === element.kind)
+      const marker = (definition: SysmlElement) => definition.kind === 'metadata' && definition.isDef &&
+        !definition.implicit && !definition.specializes && !definition.children?.length
+      if (writable(container) && annotationOwners.includes(container.kind) && element.name) {
+        add('Annotations', 'Add SysML comment about this element', container, 'comment', { about: element.id })
+        if (marker(element)) {
+          const type = typeReference(file, element)
+          if (type) add('Annotations', 'Add metadata from this definition', container, 'metadata', { type })
+        }
+        for (const definition of file.model.elements.filter(definition =>
+          marker(definition) && definition.id !== element.id && definition.parentId === container.id)) {
+          const type = typeReference(file, definition)
+          if (type) add('Annotations', `Apply metadata: ${definition.name}`, container, 'metadata', { type, about: element.id })
+        }
+      }
+      if (!element.isDef && element.name && writable(container) && connectionOwners.includes(container.kind)) {
+        if (element.kind === 'part' && allowsCreation(container, 'requirement', false)) {
+          add('Requirements', 'Create requirement satisfied by this part', container, 'requirement', { linkTo: element.id })
+        }
+        if (element.kind === 'requirement' && allowsCreation(container, 'part', false)) {
+          add('Requirements', 'Create satisfying part', container, 'part', { linkTo: element.id })
+        }
+      }
+      if (element.isDef && entry && !entry.definitionOnly && writable(container) && allowsCreation(container, element.kind, false)) {
         const type = typeReference(file, element)
-        if (type) add(`Create typed ${element.kind}`, container, element.kind, { type })
+        if (type) add(entry.group, `Create typed ${entry.name ?? entry.kind}`, container, entry.kind, { type })
       }
     }
-    return items
+    return [...items, ...libraryItems]
   }
   return {
-    addPart: create && ownerOf(owner) && allowsUsage(owner, 'part')
+    addPart: create && writable(owner) && allowsCreation(owner, 'part', false)
       ? point => create({ parent: owner.id, kind: 'part', isDef: false }, point) : undefined,
     commands: element => {
-      let items = creationCommands(element)
-      if (element && !items.length) items = creationCommands()
-      const connection = connectionCommand(element) ?? connectionCommand()
-      if (connection) items.push(connection)
-      return items
+      const items = creationCommands(element)
+      if (element && !items.length) return [...creationCommands(), ...relationshipCommands(undefined, true)]
+      return [...items, ...relationshipCommands(element, true)]
     },
     menu: ({ element, point }) => {
       const items = creationCommands(element, element ? undefined : point)
-      const connection = connectionCommand(element)
-      if (connection) items.push(connection)
+      items.push(...relationshipCommands(element))
       if (actions && element) {
+        if (create && writable(element) && editCapabilities(element).doc && actions.openProperties) {
+          items.push({ group: 'Annotations', label: 'Edit documentation in Properties',
+            run: () => actions.openProperties?.(element.id) })
+        }
+        if (actions.openProperties) items.push({ label: 'Properties', run: () => actions.openProperties?.(element.id) })
         if (create && writable(element) && element.name !== '' && element.spans.name.end > element.spans.name.start) {
           items.push({ label: 'Rename…', run: () => actions.rename(element.id) })
         }
         items.push({ label: 'Show in Code', run: () => actions.showInCode(element) })
+        if (create && writable(element) && element.kind !== 'root' && actions.deleteElement) {
+          items.push({ label: 'Delete from model…', run: () => actions.deleteElement?.(element.id) })
+        }
       }
       return items
     },

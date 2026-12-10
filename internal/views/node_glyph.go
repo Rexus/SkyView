@@ -24,7 +24,8 @@ func DetailedNodesWithPalette(source string, palette Palette) map[string]SceneNo
 func ModelNodes(m *sysml.Model, palette Palette) map[string]SceneNode {
 	result := map[string]SceneNode{}
 	for _, e := range m.Elements {
-		if strings.Contains("|root|port|attribute|binding|connection|flow|satisfy|dependency|message|succession|first|verify|constraint|entry|", "|"+e.Kind+"|") || e.Kind == "allocation" && !e.IsDef {
+		if strings.Contains("|root|port|attribute|binding|connection|flow|satisfy|dependency|message|succession|first|verify|constraint|entry|", "|"+e.Kind+"|") ||
+			(e.Kind == "allocation" || e.Kind == "interface") && !e.IsDef {
 			continue
 		}
 		result[e.ID] = nativeNode(m, e, palette, 224, 0, 0, compartmentModes{})
@@ -102,6 +103,9 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 		reserved += rows.requiredHeight(index, width, modes)
 	}
 	headings := [...]string{"attributes", "ports", "doc"}
+	if e.Kind == "comment" {
+		headings[documentationCompartment] = "comment text"
+	}
 	for index, group := range rows {
 		if len(group) == 0 {
 			continue

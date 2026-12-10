@@ -167,10 +167,6 @@ func (p *parser) parseMembers(parentID string, expectBrace bool) {
 				continue
 			}
 		}
-		if t.Kind == TokIdent && t.Text == "comment" {
-			p.skipDeclaration()
-			continue
-		}
 		iterStart := p.pos
 		firstElement := len(p.model.Elements)
 		p.parseDeclaration(parentID)
@@ -311,6 +307,18 @@ func (p *parser) parseDeclaration(parentID string) {
 	case "doc":
 		p.parseDoc(parentID, startTok)
 		return
+	case "comment":
+		p.parseCommentAnnotation(parentID, startTok)
+		return
+	case "metadata":
+		p.next()
+		if p.isIdent("def") || p.namedMetadataUsage() {
+			p.parseNamed(parentID, startTok, keyword, direction)
+			return
+		}
+		p.unsupported(startTok, "anonymous metadata is retained in source without a graphical identity")
+		p.skipDeclaration()
+		return
 	case "first", "then":
 		p.parseOrdering(parentID, startTok)
 		return
@@ -370,6 +378,20 @@ func (p *parser) parseDeclaration(parentID string) {
 		}
 		p.parseDirectedUsage(parentID, startTok, "connection", "connect")
 		return
+	case "interface":
+		p.next()
+		for i := p.pos; i < len(p.toks); i++ {
+			token := p.toks[i]
+			if token.Kind == TokEOF || !token.Quoted && (token.Text == ";" || token.Text == "{" || token.Text == "}") {
+				break
+			}
+			if token.Kind == TokIdent && !token.Quoted && token.Text == "connect" {
+				p.parseDirectedUsage(parentID, startTok, "interface", "connect")
+				return
+			}
+		}
+		p.parseNamed(parentID, startTok, "interface", direction)
+		return
 	case "allocation", "allocate":
 		if keyword == "allocation" {
 			p.next()
@@ -399,7 +421,14 @@ func (p *parser) parseDeclaration(parentID string) {
 		p.next()
 		p.parseDependency(parentID, startTok)
 		return
-	case "comment", "alias", "metadata", "view", "rendering", "concern":
+	case "expose", "filter", "render", "frame":
+		if owner := p.model.ByID[parentID]; owner != nil &&
+			(owner.Kind == "view" || owner.Kind == "viewpoint" || owner.Kind == "concern") {
+			p.unsupported(startTok, "native viewpoint conditions and rendering are not evaluated by SkyView")
+			p.skipDeclaration()
+			return
+		}
+	case "alias", "rendering":
 		p.unsupported(startTok, "not yet projected by SkyView")
 		if keyword != "comment" {
 			p.next()
@@ -520,6 +549,9 @@ func (p *parser) parseNamed(parentID string, startTok Token, kind, direction str
 	p.add(e)
 
 	// Type, specialisation, multiplicity, value and body in a forgiving order.
+	if kind == "metadata" && !isDef {
+		e.Annotation = &SourceAnnotation{}
+	}
 	for {
 		t := p.cur()
 		if t.Kind == TokEOF {
@@ -540,6 +572,8 @@ func (p *parser) parseNamed(parentID string, startTok Token, kind, direction str
 			if typ == "" {
 				p.diag(SeverityError, "Expected a type after ':'", p.cur(), e.ID)
 			}
+		case e.Annotation != nil && p.isIdent("about"):
+			p.annotationTargets(e.Annotation)
 		case isDef && t.Text == ":>" || t.Kind == TokIdent && (t.Text == "specializes" || t.Text == "specialises"):
 			p.next()
 			typ, span := p.readPath()
@@ -669,7 +703,7 @@ func (p *parser) parseDirectedUsage(parentID string, startTok Token, kind, verb 
 	}
 	var typ string
 	var typeSpan Span
-	if kind == "allocation" && p.accept(":") {
+	if (kind == "allocation" || kind == "interface") && p.accept(":") {
 		typ, typeSpan = p.readPath()
 	}
 	if !p.isIdent(verb) {
@@ -776,7 +810,7 @@ func (p *parser) parseSatisfy(parentID string, startTok Token, negated bool) {
 	requirementSpan := Span{}
 	for {
 		t := p.cur()
-		if t.Kind == TokEOF || t.Text == ";" || t.Text == "{" || t.Text == "}" || (t.Kind == TokIdent && t.Text == "by") {
+		if t.Kind == TokEOF || !t.Quoted && (t.Text == ";" || t.Text == "{" || t.Text == "}" || (t.Kind == TokIdent && t.Text == "by")) {
 			break
 		}
 		if requirementSpan.Start == 0 && requirementSpan.End == 0 {
@@ -796,7 +830,7 @@ func (p *parser) parseSatisfy(parentID string, startTok Token, negated bool) {
 	satisfierSpan := Span{}
 	for {
 		t := p.cur()
-		if t.Kind == TokEOF || t.Text == ";" || t.Text == "{" || t.Text == "}" {
+		if t.Kind == TokEOF || !t.Quoted && (t.Text == ";" || t.Text == "{" || t.Text == "}") {
 			break
 		}
 		if satisfierSpan.Start == 0 && satisfierSpan.End == 0 {
@@ -891,17 +925,17 @@ func (p *parser) resolveTypes() {
 func (p *parser) semantic() {
 	m := p.model
 	for _, e := range m.Elements {
+		p.resolveAnnotation(e)
 		switch e.Kind {
-		case "connection", "flow", "binding":
-			relation := "connection"
-			if e.Kind == "binding" {
-				relation = "binding"
+		case "connection", "interface", "flow", "binding":
+			if e.Kind == "interface" && (e.IsDef || e.Source == "" && e.Target == "") {
+				continue
 			}
 			scope := m.ByID[e.ParentID]
 			src, srcTop := p.resolveFeature(scope, e.Source, e.SourceSpan)
 			dst, dstTop := p.resolveFeature(scope, e.Target, e.TargetSpan)
 			if src == nil {
-				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved %s source '%s'", relation, e.Source), e.SourceSpan, e.ID)
+				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved %s source '%s'", e.Kind, e.Source), e.SourceSpan, e.ID)
 			} else {
 				e.SourceID = src.ID
 				if srcTop != nil {
@@ -911,7 +945,7 @@ func (p *parser) semantic() {
 				}
 			}
 			if dst == nil {
-				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved %s target '%s'", relation, e.Target), e.TargetSpan, e.ID)
+				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved %s target '%s'", e.Kind, e.Target), e.TargetSpan, e.ID)
 			} else {
 				e.TargetID = dst.ID
 				if dstTop != nil {
@@ -919,6 +953,9 @@ func (p *parser) semantic() {
 				} else {
 					e.TargetNodeID = dst.ID
 				}
+			}
+			if e.Kind == "flow" {
+				e.SourcePortID, e.TargetPortID = p.flowPort(scope, e.SourceSpan), p.flowPort(scope, e.TargetSpan)
 			}
 			// SysML connections may terminate at parts as well as ports.
 		case "dependency":
@@ -933,17 +970,25 @@ func (p *parser) semantic() {
 			}
 		case "satisfy":
 			scope := m.ByID[e.ParentID]
-			req, _ := p.resolveFeature(scope, e.Requirement, e.RequirementSpan)
-			sat, _ := p.resolveFeature(scope, e.Satisfier, e.SatisfierSpan)
+			req, reqNode := p.resolveFeature(scope, e.Requirement, e.RequirementSpan)
+			sat, satNode := p.resolveFeature(scope, e.Satisfier, e.SatisfierSpan)
 			if req == nil {
 				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved requirement '%s'", e.Requirement), e.RequirementSpan, e.ID)
 			} else {
 				e.RequirementID = req.ID
+				e.TargetID = req.ID
+				if reqNode != nil {
+					e.TargetNodeID = reqNode.ID
+				}
 			}
 			if sat == nil {
 				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved satisfier '%s'", e.Satisfier), e.SatisfierSpan, e.ID)
 			} else {
 				e.SatisfierID = sat.ID
+				e.SourceID = sat.ID
+				if satNode != nil {
+					e.SourceNodeID = satNode.ID
+				}
 			}
 		}
 	}

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Box, Wand2 } from 'lucide-react'
+import { Box, ChevronDown, Wand2 } from 'lucide-react'
 import type { LayoutChoice } from '../flowLayout'
 import type { MenuItem } from '../diagramAuthoring'
 import { partDragType } from '../elementDrag'
@@ -7,6 +7,7 @@ import ActionMenu from './ActionMenu'
 import { ArrangementMenu } from './ArrangementSelect'
 import ToolbarButton from './ToolbarButton'
 import { ContextHelp } from './HelpCenter'
+import ModelMenuItems from './ModelMenuItems'
 
 export default function DiagramToolbar({ navigation, scopeControls, historyControls, resetControl, saveControl,
   onAutoLayout, autoLayoutDisabled, arrangement, propertiesControl, modelCommands, canDragPart, contentControl, children }: {
@@ -38,15 +39,15 @@ export default function DiagramToolbar({ navigation, scopeControls, historyContr
         <ContextHelp label="Auto layout" topic="arrange-and-save-views" />
       </div>}
       {propertiesControl}
-      {modelCommands && <ActionMenu label="Add model element" iconOnly trigger={<Box size={16} />}
+      {modelCommands && <ActionMenu label="Add model element" iconOnly className="diagram-model-menu"
+        trigger={<><Box size={16} /><ChevronDown size={10} aria-hidden="true" /></>}
         description={canDragPart ? 'Open the menu or drag a new part into the current scope' : undefined}
         onDragStart={canDragPart ? event => {
           event.dataTransfer.setData(partDragType, 'part')
           event.dataTransfer.effectAllowed = 'copy'
         } : undefined}
         floating restoreFocus disabled={!modelCommands.length}>
-        {modelCommands.map(item => <button key={item.label} type="button" title={item.description}
-          aria-description={item.description} disabled={item.disabled} onClick={item.run}>{item.label}</button>)}
+        <ModelMenuItems items={modelCommands} />
       </ActionMenu>}
       {contentControl}
       {children && <ActionMenu label="Diagram actions" iconOnly>{children}</ActionMenu>}

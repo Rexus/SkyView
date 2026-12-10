@@ -2,8 +2,8 @@ import { acceptCompletion, autocompletion, snippet, type Completion, type Comple
 import { syntaxTree } from '@codemirror/language'
 import { Prec, StateEffect } from '@codemirror/state'
 import { closeHoverTooltips, Decoration, EditorView, hoverTooltip, keymap, ViewPlugin, type Tooltip, type ViewUpdate } from '@codemirror/view'
-import { keywords } from './sourceLanguage'
-import { keywordHelp, sysmlLanguageSpec } from './sourceHelp'
+import { keywords } from './sourceLanguage.ts'
+import { keywordHelp, sysmlLanguageSpec } from './sourceHelp.ts'
 
 export interface SourceLocation { file: string; library: boolean; line: number; column: number; artifact?: boolean }
 export interface SourceSymbol {

@@ -153,9 +153,14 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
     for (const child of childrenOf(model, scope.id)) {
       if (isDiagramNode(child)) nodeEls.push(child)
     }
-    edgeEls.push(...childrenOf(model, scope.id).filter(isSavedRelationship))
-    for (const allocation of edgeEls.filter(edge => edge.kind === 'allocation')) {
-      for (const id of relationshipEnds(allocation)) {
+    edgeEls.push(...childrenOf(model, scope.id).filter(element => isSavedRelationship(element) ||
+      scope.kind === 'action' && element.kind === 'succession' && !element.implicit && element.spans.bodyOpen < 0 &&
+      element.spans.name.end > element.spans.name.start))
+    const cases = new Set(nodeEls.filter(element => element.kind === 'verification' || element.kind === 'verification case')
+      .map(element => element.id))
+    edgeEls.push(...model.elements.filter(element => element.kind === 'verify' && element.sourceId && cases.has(element.sourceId)))
+    for (const relationship of edgeEls.filter(edge => ['allocation', 'satisfy', 'verify'].includes(edge.kind))) {
+      for (const id of relationshipEnds(relationship)) {
         const endpoint = id && (model.occurrences?.[id] ?? byId(model, id))
         if (endpoint && isDiagramNode(endpoint) && !nodeEls.some(node => node.id === id)) nodeEls.push(endpoint)
       }
@@ -189,8 +194,8 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
     for (const conn of edgeEls) {
       const [source, target] = relationshipEnds(conn)
       if (!source || !target || !nodeIds.has(source) || !nodeIds.has(target)) continue
-      const sourcePort = byId(model, conn.sourceId)
-      const targetPort = byId(model, conn.targetId)
+      const sourcePort = byId(model, conn.sourcePortId ?? conn.sourceId)
+      const targetPort = byId(model, conn.targetPortId ?? conn.targetId)
       const sourceMatch = sourcePort
         ? portsByNode.get(source)?.find((p) => p.id === sourcePort.id)
         : undefined
@@ -198,7 +203,10 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
         ? portsByNode.get(target)?.find((p) => p.id === targetPort.id)
         : undefined
       const name = relationshipName(conn)
-      const label = [name, !sourceMatch && sourcePort?.kind === 'port' && conn.source,
+      const caption = conn.kind === 'flow' && conn.type
+        ? [`«flow»`, name, `of ${conn.type}`].filter(Boolean).join(' ')
+        : name
+      const label = [caption, !sourceMatch && sourcePort?.kind === 'port' && conn.source,
         !targetMatch && targetPort?.kind === 'port' && conn.target].filter(Boolean).join(' · ')
       edges.push({
         id: conn.id,

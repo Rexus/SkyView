@@ -42,9 +42,16 @@ export async function verifyStructuralAuthoring(page, base) {
  const diagram = page.getByLabel('Interactive SysML diagram')
  const toolbar = page.getByLabel('Add model element', { exact: true })
  const readyToolbar = page.locator('summary[aria-label="Add model element"]:not([aria-disabled="true"])')
- const openCreationMenu = async () => {
+ const openCreationMenu = async (group = 'Structure') => {
   await readyToolbar.waitFor()
   await readyToolbar.press('Enter')
+  const category = readyToolbar.locator('..').getByText(group, { exact: true })
+  if (await category.getAttribute('aria-expanded') !== 'true') await category.press('Enter')
+ }
+ const openCanvasCategory = async (group = 'Structure') => {
+  const category = page.getByRole('menuitem', { name: group, exact: true })
+  await category.press('ArrowRight')
+  await category.and(page.locator('[aria-expanded="true"]')).waitFor()
  }
  const sourceText = async () => (await page.request.get(`${model}/download`)).text()
  const author = async (control, method = 'POST') => {
@@ -69,9 +76,15 @@ export async function verifyStructuralAuthoring(page, base) {
  const definition = diagram.locator('.react-flow__node[data-id="StructureProbe::Device"]')
  await definition.focus()
  await definition.press('Shift+F10')
+ await openCanvasCategory()
  const typed = assertCreated(await author(page.getByRole('menuitem', { name: 'Create typed part', exact: true })),
   'part', false, 'StructureProbe')
  assert.equal(typed.typeId, 'StructureProbe::Device')
+ await diagram.locator('.react-flow__pane').click({ button: 'right', position: { x: 16, y: 16 } })
+ await openCanvasCategory('Requirements')
+ const requirement = assertCreated(await author(page.getByRole('menuitem', { name: 'Add requirement', exact: true })),
+  'requirement', false, 'StructureProbe')
+ assert.equal(requirement.name, 'myRequirement1')
 
  await views.selectOption({ label: original.title })
  const card = diagram.locator(`[data-view-key="${device}"]`)
@@ -80,10 +93,12 @@ export async function verifyStructuralAuthoring(page, base) {
  if (await page.locator('html').getAttribute('data-theme') !== 'dark') await theme.click()
  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
  await card.click({ button: 'right' })
+ await openCanvasCategory()
  const attribute = assertCreated(await author(page.getByRole('menuitem', { name: 'Add attribute', exact: true })),
   'attribute', false, device)
  await card.getByText(attribute.name, { exact: false }).waitFor()
  await card.click({ button: 'right' })
+ await openCanvasCategory()
  const port = assertCreated(await author(page.getByRole('menuitem', { name: 'Add port', exact: true })),
   'port', false, device)
  await card.getByText(port.name, { exact: false }).waitFor()
@@ -145,6 +160,32 @@ export async function verifyStructuralAuthoring(page, base) {
  await saveLayout()
  assert.equal(await sourceText(), beforeOmit, 'view removal changes only presentation')
 
+ await card.click({ button: 'right' })
+ await openCanvasCategory('Requirements')
+ const compound = await author(page.getByRole('menuitem', { name: 'Create requirement satisfied by this part', exact: true }))
+ const linked = assertCreated(compound, 'requirement', false, subject)
+ const satisfies = compound.model.elements.find(item => item.id === compound.addedRelationshipId)
+ assert.deepEqual([satisfies?.sourceId, satisfies?.targetId], [device, linked.id])
+ const linkedCard = diagram.locator(`[data-view-key="${linked.id}"]`)
+ const linkedEdge = diagram.locator(`.react-flow__edge[data-id="${compound.addedRelationshipId}"]`)
+ await linkedCard.waitFor()
+ await linkedEdge.waitFor({ state: 'attached' })
+ assert.notEqual(await linkedEdge.locator('.relationship-line').evaluate(path => getComputedStyle(path).stroke), 'none')
+ await restore(undo, beforeOmit)
+ await linkedCard.waitFor({ state: 'detached' })
+ await linkedEdge.waitFor({ state: 'detached' })
+ await restore(redo, compound.content)
+ await linkedEdge.waitFor({ state: 'attached' })
+ await saveLayout()
+ const compoundConfig = await (await page.request.get(`${model}/views`)).json()
+ const compoundView = compoundConfig.views.find(view => view.id === original.id)
+ assert.deepEqual(compoundView.nodes.filter(node =>
+  node.element === linked.id || node.element.endsWith('#' + linked.id)).map(node => node.element), [linked.id])
+ assert.equal(compoundView.edges.filter(edge => edge.from === device && edge.to === linked.id).length, 1)
+ await page.reload()
+ await linkedCard.waitFor()
+ await linkedEdge.waitFor({ state: 'attached' })
+
  await views.selectOption('model')
  await page.getByLabel('Model scope').selectOption(subject)
  await page.getByLabel('Diagram projection').selectOption({ label: 'Containment' })
@@ -156,7 +197,7 @@ export async function verifyStructuralAuthoring(page, base) {
  await page.getByRole('dialog').getByRole('button', { name: 'Delete element', exact: true }).click()
  assert.ok((await deleting).ok())
  assert.doesNotMatch(await sourceText(), new RegExp(`\\bitem ${savedItem.name}\\b`))
- await restore(undo, beforeOmit)
+ await restore(undo, compound.content)
 
  await readyToolbar.waitFor()
  const drop = page.waitForResponse(item => item.url() === `${model}/element` && item.request().method() === 'POST')

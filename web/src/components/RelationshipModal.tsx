@@ -1,0 +1,93 @@
+import { useState, type FormEvent } from 'react'
+import { Link2 } from 'lucide-react'
+import type { NewRelationship } from '../api'
+import {
+  editablePortChoices, eligibleRelationshipEndpoints, eligibleRetargetEndpoints, interfacePortChoices,
+  interfacePortsMatch, relationshipLabel, relationshipOptions,
+  type RelationshipStart,
+} from '../relationshipAuthoring'
+import type { FileResponse, SysmlElement } from '../types'
+import { byId, displayName } from '../utils'
+import Modal from './Modal'
+import ReferenceField from './ReferenceField'
+import TypedFlowModal from './TypedFlowModal'
+
+export type RelationshipModalProps = {
+  file: FileResponse
+  start: RelationshipStart
+  onClose: () => void
+  onCreate: (relationship: NewRelationship) => Promise<void>
+}
+
+export default function RelationshipModal(props: RelationshipModalProps) {
+  return props.start.kind === 'flow' ? <TypedFlowModal {...props} /> : <ReferenceRelationshipModal {...props} />
+}
+
+function ReferenceRelationshipModal({ file, start, onClose, onCreate }: RelationshipModalProps) {
+  const { kind } = start
+  const editing = Boolean(start.edit)
+  const [source, setSource] = useState((start.portConnection ? start.source : byId(file.model, start.source)?.qname) ?? '')
+  const [target, setTarget] = useState((start.portConnection ? start.target : byId(file.model, start.target)?.qname) ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const owner = byId(file.model, start.owner)
+  if (!owner) return null
+  const choices = (role: 'source' | 'target', other?: SysmlElement) => editing
+    ? eligibleRetargetEndpoints(file, owner, kind, role, other, start[role])
+    : eligibleRelationshipEndpoints(file, owner, kind, role, other)
+  const targetChoice = choices('target').find(element => element.qname === target)
+  const sources = choices('source', targetChoice)
+  const sourceChoice = sources.find(element => element.qname === source)
+  const targets = choices('target', sourceChoice)
+  const validTarget = targets.find(element => element.qname === target)
+  const ports = kind === 'interface' ? interfacePortChoices(file, owner)
+    : start.portConnection ? editablePortChoices(file, owner) : []
+  const from = ports.find(endpoint => endpoint.reference === source)
+  const to = ports.find(endpoint => endpoint.reference === target)
+  const selected: NewRelationship | undefined = start.portConnection
+    ? from && to && from !== to && (kind !== 'interface' || interfacePortsMatch(from, to))
+      ? { kind, parent: owner.id, sourceId: '', targetId: '',
+      from: { nodeId: from.nodeId, portId: from.portId }, to: { nodeId: to.nodeId, portId: to.portId } } : undefined
+    : sourceChoice && validTarget ? { kind, parent: owner.id, sourceId: sourceChoice.id, targetId: validTarget.id } : undefined
+  const changed = !editing || (start.portConnection ? source !== start.source || target !== start.target
+    : selected?.sourceId !== start.source || selected?.targetId !== start.target)
+  const emptyMessage = 'No compatible declarations match this selection.'
+
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault()
+    if (busy || !selected || !changed) return
+    setBusy(true)
+    setError('')
+    try {
+      await onCreate(selected)
+      onClose()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <Modal title={editing ? 'Edit relationship endpoints' : `Add ${relationshipLabel(kind).toLowerCase()}`}
+    subtitle={editing ? displayName(start.edit) : `In ${displayName(owner)}`}
+    icon={<Link2 size={18} />} onClose={onClose} footer={<>
+      <button className="btn" type="button" onClick={onClose}>Cancel</button>
+      <button className="btn btn-primary" type="button" disabled={busy || !selected || !changed}
+        onClick={() => void submit()}>{editing ? 'Apply endpoints' : 'Create relationship'}</button>
+    </>}>
+    <form onSubmit={event => void submit(event)}>
+      <div className="modal-grid">
+        <ReferenceField label={kind === 'satisfy' ? 'Satisfied by' : kind === 'verify' ? 'Verification case' : start.portConnection ? 'Source port' : 'Source'} listLabel="Source candidates"
+          value={source} onChange={setSource} placeholder="Search by name" emptyMessage={emptyMessage}
+          candidates={start.portConnection ? ports.filter(endpoint => endpoint.reference !== target &&
+            (!to || kind !== 'interface' || interfacePortsMatch(endpoint, to))) : relationshipOptions(sources)}
+          disabled={busy || editing && kind === 'verify'} />
+        <ReferenceField label={kind === 'satisfy' || kind === 'verify' ? 'Requirement' : start.portConnection ? 'Target port' : 'Target'} listLabel="Target candidates"
+          value={target} onChange={setTarget} placeholder="Search by name" emptyMessage={emptyMessage}
+          candidates={start.portConnection ? ports.filter(endpoint => endpoint.reference !== source &&
+            (!from || kind !== 'interface' || interfacePortsMatch(from, endpoint))) : relationshipOptions(targets)} disabled={busy} />
+      </div>
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </form>
+  </Modal>
+}

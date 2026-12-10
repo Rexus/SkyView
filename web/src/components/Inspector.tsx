@@ -45,7 +45,7 @@ const placements = [
   ['bottom', 'Dock below', PanelBottom],
   ['floating', 'Float', Square],
 ] as const
-const endpointLabels: Partial<Record<string, string>> = { binding: 'Bound features', connection: 'Connect' }
+const endpointLabels: Partial<Record<string, string>> = { binding: 'Bound features', connection: 'Connect', interface: 'Interface ports' }
 export type PropertiesPlacement = typeof placements[number][0]
 
 interface Props {
@@ -58,6 +58,7 @@ interface Props {
   onClose: () => void
   onPatch: (id: string, patch: ElementPatch) => Promise<boolean | void>
   onDelete: (id: string) => void
+  onEditRelationship?: () => void
   onShowInSource: () => void
   onShowDiagnostic?: (diagnostic: Diagnostic) => void
   onSelect: (id: string) => void
@@ -75,6 +76,7 @@ export default function Inspector({
   onClose,
   onPatch,
   onDelete,
+  onEditRelationship,
   onShowInSource,
   onShowDiagnostic,
   onSelect,
@@ -93,14 +95,16 @@ export default function Inspector({
     multiplicity: element.multiplicity ?? '',
     value: element.value ?? '',
     doc: element.doc ?? '',
-  }), [element.id, element.name, savedType, element.multiplicity, element.value, element.doc])
+    commentText: element.annotation?.text ?? '',
+  }), [element.id, element.name, savedType, element.multiplicity, element.value, element.doc, element.annotation?.text])
   const history = useDraftHistory(saved, saving)
   const { edit } = history
-  const { name, type, multiplicity, value, doc } = history.draft
+  const { name, type, multiplicity, value, doc, commentText } = history.draft
   const editField = useCallback((field: keyof typeof saved, text: string) => {
     edit(field, draft => draft[field] === text ? draft : { ...draft, [field]: text })
   }, [edit])
   const editDoc = useCallback((text: string) => editField('doc', text), [editField])
+  const editComment = useCallback((text: string) => editField('commentText', text), [editField])
 
   const isSatisfy = element.kind === 'satisfy'
   const isRequirement = element.kind === 'requirement'
@@ -109,18 +113,23 @@ export default function Inspector({
   const canName = capabilities.name && !readOnly
   const canValue = capabilities.value && !readOnly
   const canDoc = capabilities.doc
+  const isComment = element.kind === 'comment' && element.annotation
+  const canEditComment = !!isComment && !readOnly
   const canType = capabilities.type && !element.isDef && !readOnly
   const canMultiplicity = canName && !element.isDef && ['part', 'item', 'attribute', 'port'].includes(element.kind) &&
     (!saved.multiplicity || /^(?:\*|\d+(?:\s*\.\.\s*(?:\*|\d+))?)$/.test(saved.multiplicity.trim()))
   const typeDocumentation = byId(model, element.typeId)?.doc
   const constraints = isRequirement ? requirementConstraints(model, element) : []
   const verifications = isRequirement ? verificationCasesFor(model, element) : []
-  const hasEndpoints = ['binding', 'connection', 'dependency', 'flow', 'allocation', 'message', 'succession', 'first'].includes(element.kind) && !element.isDef
+  const hasEndpoints = ['binding', 'connection', 'interface', 'dependency', 'flow', 'allocation', 'message', 'succession', 'first'].includes(element.kind) && !element.isDef
   const endpointsLabel = endpointLabels[element.kind] ?? 'Order / endpoints'
   const displayMultiplicity = multiplicityLabel(element)
   const multiplicityModifiers = [element.ordered && 'ordered', element.nonunique && 'nonunique'].filter(Boolean).join(' ')
   const issues = elementDiagnostics(model, element.id)
   const parent = byId(model, element.parentId)
+  const declaredFile = element.file || source?.name
+  const annotations = useMemo(() => [...model.elements, ...(model.external ?? [])].filter(candidate =>
+    candidate.annotation?.targets?.some(target => target.id === element.id)), [model, element.id])
   const satisfies = useMemo(
     () => (isRequirement ? satisfiesFor(model, element) : []),
     [model, element, isRequirement],
@@ -131,7 +140,8 @@ export default function Inspector({
     (canType && type !== saved.type) ||
     (canMultiplicity && multiplicity !== saved.multiplicity) ||
     (canValue && value !== (element.value ?? '')) ||
-    (canDoc && doc !== (element.doc ?? ''))
+    (canDoc && doc !== (element.doc ?? '')) ||
+    (canEditComment && commentText !== saved.commentText)
 
   const save = async () => {
     if (!dirty || saving) return
@@ -141,6 +151,7 @@ export default function Inspector({
     if (canMultiplicity && multiplicity !== saved.multiplicity) patch.multiplicity = multiplicity
     if (canValue && value !== (element.value ?? '')) patch.value = value
     if (canDoc && doc !== (element.doc ?? '')) patch.doc = doc
+    if (canEditComment && commentText !== saved.commentText) patch.commentText = commentText
     setSaving(true)
     try {
       await onPatch(element.id, patch)
@@ -212,6 +223,15 @@ export default function Inspector({
               {displayName(parent)}
               <span style={{ color: 'var(--text-dim)', fontSize: 9 }}>{shortKind(parent)}</span>
             </button>
+          </div>
+        )}
+
+        {declaredFile && (
+          <div className="field">
+            <span className="field-label">Source file</span>
+            {onOpenProjectFile
+              ? <button className="chip mono" onClick={() => onOpenProjectFile(declaredFile, element.line)}>{declaredFile}</button>
+              : <span className="field-value mono">{declaredFile}</span>}
           </div>
         )}
 
@@ -302,6 +322,27 @@ export default function Inspector({
           <ElementDocumentation key={element.id} value={doc} disabled={saving || readOnly} onOpenProjectFile={onOpenProjectFile}
             onChange={canDoc ? editDoc : undefined} />
         )}
+        {isComment && (
+          <ElementDocumentation key={element.id} comment value={commentText} disabled={saving || !canEditComment}
+            onOpenProjectFile={onOpenProjectFile} onChange={canEditComment ? editComment : undefined} />
+        )}
+        {!!element.annotation?.locale && (
+          <div className="field"><span className="field-label">Locale</span>
+            <span className="field-value mono">{element.annotation.locale}</span>
+          </div>
+        )}
+        {!!element.annotation?.targets?.length && (
+          <div className="field"><span className="field-label">Annotates</span>
+            {element.annotation.targets.map((target, index) => <EndpointChip key={index}
+              id={target.id} label={target.reference} model={model} onSelect={onSelect} />)}
+          </div>
+        )}
+        {annotations.length > 0 && (
+          <div className="field"><span className="field-label">Model annotations</span>
+            {annotations.map(annotation => <EndpointChip key={annotation.id} id={annotation.id}
+              model={model} onSelect={onSelect} />)}
+          </div>
+        )}
 
         {isRequirement && element.docResolved && element.docResolved !== element.doc && (
           <div className="field">
@@ -390,6 +431,12 @@ export default function Inspector({
             </div>
           </>
         )}
+
+        {onEditRelationship && !readOnly && <div className="field">
+          <button type="button" className="btn btn-xs" disabled={dirty || saving} onClick={onEditRelationship}>
+            <Link2 size={13} aria-hidden="true" /> Edit endpoints…
+          </button>
+        </div>}
 
         <div className="field">
           <span className="field-label">Qualified name</span>

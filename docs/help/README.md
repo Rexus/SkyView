@@ -73,7 +73,9 @@ SkyView keeps unsaved edits open. Copy edits you want to keep before reverting a
 
 In an editable diagram, open **Add model element** in the toolbar or right-click the
 canvas. Use Shift+F10 to open the context menu from the keyboard. The current scope and
-selection determine where you can add parts, items, attributes, and ports.
+selection determine which groups appear. Expand **Structure**, **Requirements**, **Behavior**,
+**Analysis**, or **Model organization** to choose a declaration. Use the arrow keys to navigate
+the canvas menu and Right Arrow or Enter to expand a group.
 
 A **Definition** is a reusable type. A **Usage** can use that type. **Add part and new
 definition** creates both in one edit. An untyped part uses the SysML base type.
@@ -89,7 +91,8 @@ definition** creates both in one edit. An untyped part uses the SysML base type.
    button to apply property edits to the SysML file. Arrange and save the view separately.
 
 The context menu on a definition can create a typed usage. The menu on a part can add
-owned features. The creation commands write a SysML declaration. Dragging an existing
+owned features. **From library** lets you choose a compatible type from the indexed standard
+libraries. The creation commands write a SysML declaration. Dragging an existing
 element from **Model** into a saved view adds its representation to that view. See
 [how to choose endpoints](#choose-connection-endpoints) for the connection picker.
 
@@ -107,6 +110,47 @@ A port declared by a part's type can appear as a feature of that usage. Use
 `part.port` with a dot for composed features and `Package::Name` with double colons for a
 qualified SysML name.
 
+For other links, open **Relationships** and choose a connection between parts, dependency,
+allocation, attribute binding, or satisfaction link. A verification case with an existing
+objective can link that objective to a requirement. On a part, **Satisfies requirement…**
+sets the selected part as the satisfier. Search for the other end by its name or qualified
+name and select it from the list. When both ends are already in a compatible saved view
+and their group can be edited, the new link appears in that view's draft. Save the view to
+keep its presentation. Use **Add existing relationship** to place a model link later.
+
+Use **Add typed flow** in **Relationships** to transfer an item from an output to a
+compatible input. The picker shows the feature path and payload type. After you select
+the source, the target list shows inputs that accept that payload. Trace the arrow
+from the sending feature to the receiving feature.
+
+Use **Add interface between ports** to connect two sibling parts through conjugate
+ports with the same resolved port definition. In an action scope, **Add linear
+succession** orders one action before another. Select two sibling actions that keep
+the action sequence linear. The **Action Flow** projection shows the resulting order.
+
+## Edit relationship endpoints
+
+Select an editable relationship and choose **Edit endpoints** in Properties, or open
+the same action from its diagram context menu. Pick new ends and select **Apply
+endpoints**. SkyView checks the endpoint roles against the current source revision.
+Undo restores the previous endpoints. For a relationship that is outside the current
+diagram, select its row in **Grid** and open Properties there.
+
+If a saved view would lose its connector selection, SkyView names that view before
+applying the edit. Omit the connector from that view, save it, and retry the endpoint edit.
+Use **Add existing relationship** to include the edited relationship with its new ends.
+
+## Annotate the model
+
+Open **Annotations** in the Diagram creation palette or an element's context menu. A
+named comment can describe a model element and records its target in SysML. Edit its
+text in Properties. Use a marker metadata definition and a typed metadata usage when
+the annotation represents a machine-readable classification. Use the existing
+**Documentation** field for documentation owned by the selected declaration.
+
+Use view notes and boundaries for presentation context. Their text and placement live
+in the diagram settings. Native comments and metadata live in the source file.
+
 ## Edit element properties
 
 Use **Element properties** to edit the selected element's Name, Type, Multiplicity or
@@ -115,8 +159,10 @@ usage, enter a simple multiplicity such as `1`, `1..3` or `0..*` without bracket
 the field empty to clear the explicit bounds. Use Code to edit symbolic bounds.
 
 Use the diagram toolbar for placement, locks and connector routing. Removing an element
-from a saved view changes that view. **Delete element** in Properties removes the authored
-declaration after confirmation.
+from a saved view changes that view. **Delete from model** opens a preview of the source
+change, including owned declarations it would remove. Resolve inbound references and remove
+active selections from the listed saved views or layout drafts before confirming. You can
+also open the preview with **Delete element** in Properties.
 
 The **Model** sidebar's element details describe model metadata. To rename a symbol and
 its resolved references together, use **Rename symbol** from the Code context menu.
@@ -132,6 +178,18 @@ In **Element properties** and editable **Grid** type cells, start typing to filt
 suggestions. Choose a match with the mouse or with the arrow keys and Enter. In Grid,
 Enter applies the edit and Escape cancels it. When a name cannot be resolved, check the
 declaration, package and imports, then [validate the project](#validate-the-model).
+
+## Review diagram changes
+
+Select **Review diagram changes** in the canvas controls. The review marks added and modified
+elements and lists removed declarations. **Saved since review baseline** compares the current
+file with its first open in this session. Use **Reset saved review baseline** to compare
+against the current saved version instead. Switching between Diagram and Split or opening
+another view of the same file preserves that comparison.
+
+In Split, **Unsaved Code changes** compares the editor draft with the latest saved file.
+New draft declarations appear in the list until saved. The diagram and ordinary SVG use
+the saved model. Layout changes have their own view history.
 
 ## Arrange and save views
 

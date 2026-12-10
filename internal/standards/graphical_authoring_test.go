@@ -28,12 +28,12 @@ func TestNativeGraphicalDeclarations(t *testing.T) {
 		{"Example::System", sysml.ElementDeclaration{Kind: "attribute", Type: "Integer", Value: "2", Doc: "Sample count"}},
 	}
 	for _, kind := range []string{"port", "attribute", "requirement", "action", "state", "item",
-		"enum", "constraint", "calc", "use case", "analysis", "verification", "occurrence"} {
+		"enum", "interface", "constraint", "calc", "use case", "analysis", "verification", "occurrence", "concern", "view", "viewpoint"} {
 		cases = append(cases, struct {
 			owner string
 			req   sysml.ElementDeclaration
 		}{"Example", sysml.ElementDeclaration{Kind: kind, IsDef: true}})
-		if kind != "enum" {
+		if kind != "enum" && kind != "interface" {
 			cases = append(cases, struct {
 				owner string
 				req   sysml.ElementDeclaration
@@ -49,6 +49,49 @@ func TestNativeGraphicalDeclarations(t *testing.T) {
 		}
 		if element := sysml.Parse(source).Element(id); element == nil || element.ParentID != c.owner {
 			t.Fatalf("round trip lost %s in %s", id, c.owner)
+		}
+	}
+	for _, c := range []struct{ owner, kind, name string }{
+		{"Example::System", "action", "startupSequence"},
+		{"Example::System::startupSequence", "action", "prepare"},
+		{"Example::System", "state", "operating"},
+		{"Example::System::operating", "state", "idle"},
+		{"Example::System", "requirement", "operatingRequirement"},
+		{"Example::System::operatingRequirement", "requirement", "nestedRequirement"},
+	} {
+		var err error
+		source, model, _, err = sysml.CreateElement(source, model, c.owner, sysml.ElementDeclaration{Kind: c.kind, Name: c.name})
+		if err != nil {
+			t.Fatalf("create %s in %s: %v", c.kind, c.owner, err)
+		}
+	}
+	for _, owner := range []string{
+		"Example::System::startupSequence", "Example::System::operating", "Example::System::operatingRequirement",
+		"Example::myUseCaseDef1", "Example::myAnalysisDef1", "Example::myVerificationDef1", "Example::myCalcDef1",
+	} {
+		for _, definition := range []bool{false, true} {
+			req := sysml.ElementDeclaration{Kind: "attribute", IsDef: definition}
+			if !definition {
+				req.Type = "Integer"
+			}
+			var id string
+			var err error
+			source, model, id, err = sysml.CreateElement(source, model, owner, req)
+			if err != nil {
+				t.Fatalf("create data feature in %s: %v", owner, err)
+			}
+			if e := model.Element(id); e == nil || e.ParentID != owner || e.IsDef != definition {
+				t.Fatalf("wrong data feature projection in %s: %+v", owner, e)
+			}
+		}
+	}
+	for _, c := range []struct{ owner, kind, name string }{
+		{"Example::myPortDef1", "part", "incompatibleOwner"},
+		{"Example", "interface", "noEnds"},
+		{"Example::myCalcDef1", "action", "notAControlAction"},
+	} {
+		if _, _, _, err := sysml.CreateElement(source, model, c.owner, sysml.ElementDeclaration{Kind: c.kind, Name: c.name}); err == nil {
+			t.Fatalf("accepted unsupported %s in %s", c.kind, c.owner)
 		}
 	}
 	source, model, input, err := sysml.CreateElement(source, model, "Example::Device",
@@ -77,6 +120,22 @@ func TestNativeGraphicalDeclarations(t *testing.T) {
 	source, err = sysml.AddSatisfy(source, model, "Example::System", "myRequirement1", "leftDevice")
 	if err != nil {
 		t.Fatal(err)
+	}
+	model = sysml.Parse(source)
+	for _, step := range []struct{ kind, name, existing string }{
+		{"requirement", "linkedRequirement", "Example::System::leftDevice"},
+		{"part", "linkedPart", "Example::System::linkedRequirement"},
+	} {
+		var added string
+		source, model, added, err = sysml.CreateElement(source, model, "Example::System",
+			sysml.ElementDeclaration{Kind: step.kind, Name: step.name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, model, _, err = sysml.AddCreatedSatisfaction(source, model, "Example::System", added, step.existing)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	got, err := NewRunner(DefaultHome(), "java").Check(context.Background(), map[string]string{"Example.sysml": source})

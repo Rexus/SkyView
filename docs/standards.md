@@ -297,6 +297,25 @@ conformance and certification have not been established.
 [kerml-baseline]: https://www.omg.org/spec/KerML/1.0/PDF
 [systems-api]: https://www.omg.org/spec/SystemsModelingAPI/1.0/
 
+## Graphical authoring coverage
+
+The [pinned native authoring tests](../internal/standards/graphical_authoring_test.go) check declarations
+produced by the same source mutation used by the Diagram toolbar and canvas menu. The
+[browser checks](../web/scripts/capture-workbench.mjs) cover the workbench, including creation,
+source and view undo, selected saved views, and cross-file satisfaction. The two check layers
+cover different parts of the authoring workflow.
+
+| Workflow | Authoring and presentation scope |
+| --- | --- |
+| Declaration catalogue | Parts, items, attributes, and ports, plus the foundational package, requirement, behavior, analysis, enumeration, and view declarations offered for the selected owner. Constraints and structural compartments are inspected through their owner or in Model and Code. |
+| Relationships | Port and part connections, dependencies, allocations, same-type attribute bindings, satisfaction, and verification from an established case objective. Editable links support role-checked endpoint replacement. Saved selections that would lose a connector must be updated before changing its endpoints. |
+| Typed flows | Item-typed streaming flows between resolved outputs and compatible inputs, including supported inherited and conjugated port occurrences. The [native flow checks](../internal/standards/graphical_flow_test.go) validate the generated SysML. Use Code for other flow and message forms. |
+| Interfaces and successions | Binary interfaces between compatible conjugate port occurrences and named linear successions between sibling actions. The [native relationship checks](../internal/standards/graphical_relationship_test.go) cover native declaration generation. Use Code for custom interface typing, requirement derivation, specialization edits, and branching or guarded behavior. Broader graphical behavior is tracked in [#95](https://github.com/Rexus/SkyView/issues/95). |
+| Annotations | Named comments about model elements, owned documentation, marker metadata definitions and their typed applications. The [native annotation checks](../internal/standards/graphical_annotations_test.go) validate comments and metadata as model source. Use Code for richer metadata and annotation forms. |
+| Views | SkyView saved diagrams can include the supported native elements and edges. Native view and viewpoint declarations are editable source. Executing native exposure filters and viewpoint conditions is tracked in [#51](https://github.com/Rexus/SkyView/issues/51). |
+| Source deletion | The preview identifies owned declarations, resolved inbound references, and active saved selections. The server rechecks the impact against current data before writing. View removal is a separate presentation operation. |
+| Change review | Model and saved diagrams share semantic change markers. Split can also list unsaved Code changes. The saved model and saved view are the inputs to ordinary SVG. |
+
 ## Coverage and remaining gaps
 
 The official implementation checks textual syntax, name resolution and its implemented metamodel

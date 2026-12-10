@@ -61,6 +61,7 @@ export interface SysmlElement {
   doc?: string
   docResolved?: string
   documentation?: DocumentationAnnotation[]
+  annotation?: { text?: string; locale?: string; targets?: { reference: string; id?: string }[] }
   parentId: string
   qname: string
   line: number
@@ -80,6 +81,8 @@ export interface SysmlElement {
   targetId?: string
   sourceNodeId?: string
   targetNodeId?: string
+  sourcePortId?: string
+  targetPortId?: string
   sourceOccurrenceId?: string
   targetOccurrenceId?: string
   requirementId?: string
@@ -100,6 +103,7 @@ export interface SysmlModel {
 
 export interface FileResponse {
   addedElementId?: string
+  addedRelationshipId?: string
   name: string
   content: string
   model: SysmlModel

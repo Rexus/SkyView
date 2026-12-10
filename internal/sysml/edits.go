@@ -99,10 +99,22 @@ func SetType(src string, m *Model, id, typ string) (string, error) {
 	if e == nil {
 		return "", fmt.Errorf("element not found")
 	}
-	if isRelationship(e) || e.Kind == "root" || e.Kind == "package" || e.Kind == "constraint" || e.Kind == "entry" {
+	if isRelationship(e) || e.Kind == "root" || e.Kind == "package" || e.Kind == "entry" || e.Kind == "comment" ||
+		e.Kind == "constraint" && (e.Name == "" || e.ConstraintRole != "") {
 		return "", fmt.Errorf("cannot set a type on a %s", e.Kind)
 	}
+	if e.IsDef {
+		return "", fmt.Errorf("type applies to usages. Edit definition specialization in Code")
+	}
 	typ = strings.TrimSpace(typ)
+	if e.Kind == "metadata" {
+		if e.Spans.BodyOpen >= 0 {
+			return "", fmt.Errorf("edit the type of metadata with a body in Code")
+		}
+		if typ == "" {
+			return "", fmt.Errorf("a metadata annotation requires a metadata type")
+		}
+	}
 	if typ != "" && !validType(e.Kind, typ) {
 		return "", fmt.Errorf("invalid type %q", typ)
 	}
@@ -136,7 +148,8 @@ func SetValue(src string, m *Model, id, value string) (string, error) {
 	if e == nil {
 		return "", fmt.Errorf("element not found")
 	}
-	if isRelationship(e) || e.Kind == "root" || e.Kind == "package" || e.Kind == "constraint" || e.Kind == "entry" {
+	if isRelationship(e) || e.Kind == "root" || e.Kind == "package" || e.Kind == "constraint" || e.Kind == "entry" ||
+		e.Kind == "comment" || e.Kind == "metadata" {
 		return "", fmt.Errorf("cannot set a value on a %s", e.Kind)
 	}
 	value = strings.TrimSpace(value)
@@ -174,6 +187,9 @@ func SetDoc(src string, m *Model, id, doc string) (string, error) {
 	}
 	if e.Implicit || e.Kind == "first" || e.Kind == "succession" || e.Kind == "verify" || e.Kind == "entry" || e.Kind == "dependency" {
 		return "", fmt.Errorf("edit this behavior declaration in source")
+	}
+	if e.Kind == "comment" || e.Kind == "metadata" && !e.IsDef {
+		return "", fmt.Errorf("edit the comment body or metadata annotation instead")
 	}
 	doc = trimDocLines(doc)
 	if strings.Contains(doc, "*/") {
@@ -290,6 +306,9 @@ func AddElement(src string, m *Model, parentID, kind string, isDef bool, name, t
 		b.WriteString("package " + name)
 	} else if isDef {
 		b.WriteString(kind + " def " + name)
+		if kind == "interface" {
+			b.WriteString(" specializes Interfaces::BinaryInterface")
+		}
 	} else {
 		b.WriteString(kind + " " + name)
 		if typ != "" {
@@ -299,11 +318,15 @@ func AddElement(src string, m *Model, parentID, kind string, isDef bool, name, t
 			b.WriteString(" = " + value)
 		}
 	}
-	if kind == "package" || doc != "" {
+	if kind == "package" || kind == "interface" && isDef || doc != "" {
 		b.WriteString(" {")
+		bodyIndent := childIndent + "    "
 		if doc != "" {
-			docIndent := childIndent + "    "
-			b.WriteString("\n" + docIndent + "doc " + formatDocComment(doc, docIndent))
+			b.WriteString("\n" + bodyIndent + "doc " + formatDocComment(doc, bodyIndent))
+		}
+		if kind == "interface" && isDef {
+			b.WriteString("\n" + bodyIndent + "end port firstPort redefines Interfaces::BinaryInterface::source;")
+			b.WriteString("\n" + bodyIndent + "end port secondPort redefines Interfaces::BinaryInterface::target;")
 		}
 		b.WriteString("\n" + childIndent + "}")
 	} else {

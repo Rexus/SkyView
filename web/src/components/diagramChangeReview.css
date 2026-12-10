@@ -1,0 +1,55 @@
+.diagram-change-review {
+  margin: 4px 0 0 auto;
+  max-width: min(320px, 72vw);
+  padding: 4px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.diagram-change-review-baseline { display: flex; align-items: start; gap: 5px; }
+.diagram-change-review-baseline > details { flex: 1; min-width: 0; }
+.diagram-change-review-baseline > button { margin: -2px -3px 0 0; }
+.diagram-change-review summary { cursor: pointer; min-height: 23px; line-height: 23px; }
+.diagram-change-review p { margin: 0; padding: 2px 0; }
+.diagram-change-list ul { margin: 1px 0 4px; padding: 0; max-height: 150px; overflow: auto; list-style: none; }
+.diagram-change-list li { display: flex; align-items: baseline; gap: 5px; padding: 2px; overflow-wrap: anywhere; }
+.diagram-change-list .diagram-change-sign { min-width: 12px; color: var(--diagram-change-colour); font-weight: 700; }
+
+[data-diagram-change='added'] { --diagram-change-colour: var(--success); --diagram-change-surface: var(--success-soft); }
+[data-diagram-change='modified'] { --diagram-change-colour: var(--accent); --diagram-change-surface: var(--accent-soft); }
+[data-diagram-change='deleted'] { --diagram-change-colour: var(--danger); }
+.native-diagram-node[data-diagram-change]::after {
+  position: absolute;
+  inset: 1px;
+  border: 2px solid var(--diagram-change-colour);
+  border-radius: 3px;
+  pointer-events: none;
+  content: '';
+}
+
+.diagram-change-badge {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  box-sizing: border-box;
+  border: 1px solid var(--diagram-change-colour);
+  border-radius: var(--radius);
+  color: var(--diagram-change-colour);
+  background: var(--diagram-change-surface);
+  font: 700 11px/1 var(--font-sans);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.diagram-change-port-badge { left: -19px; transform: translateY(-50%); }
+.diagram-change-edge-halo { fill: none; stroke: var(--diagram-change-colour); stroke-width: 5; opacity: .48; pointer-events: none; }
+.diagram-change-edge-badge { pointer-events: none; }
+.diagram-change-edge-badge rect { fill: var(--diagram-change-surface); stroke: var(--diagram-change-colour); }
+.diagram-change-edge-badge text { fill: var(--diagram-change-colour); text-anchor: middle; dominant-baseline: central; font: 700 11px var(--font-sans); }

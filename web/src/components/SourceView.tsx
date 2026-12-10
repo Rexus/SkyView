@@ -19,6 +19,7 @@ import SourceReferences, { type ReferenceSelection } from './SourceReferences'
 import SourceRename from './SourceRename'
 import { CalculationDialog, modelCalculationNames } from './AnalysisDialogs'
 import type { CalculationResponse, ProjectIndexProgress } from '../api'
+import type { DiagramDraftProjection } from '../diagramChanges'
 import SourceSymbolMenu from './SourceSymbolMenu'
 import ActionMenu from './ActionMenu'
 import { ContextHelp } from './HelpCenter'
@@ -61,6 +62,8 @@ interface Props {
   diskChange?: 'changed' | 'missing'
   onReloadDiskFile?: () => void
   onValidate: (content: string) => Promise<Diagnostic[]>
+  onInspectDraft?: (name: string, content: string, revision: string, signal: AbortSignal) => Promise<FileResponse>
+  onDraftProjectionChange?: (draft?: DiagramDraftProjection) => void
   onNativeValidate?: (content: string) => Promise<NativeValidation>
   onEvaluateCalculation?: (content: string, name: string, args: (number | boolean)[], signal: AbortSignal) => Promise<CalculationResponse>
   onIndexSource?: (content: string, signal: AbortSignal) => Promise<SourceIndex>
@@ -172,6 +175,8 @@ export default function SourceView({
   diskChange,
   onReloadDiskFile,
   onValidate,
+  onInspectDraft,
+  onDraftProjectionChange,
   onNativeValidate,
   onEvaluateCalculation,
   onIndexSource,
@@ -409,8 +414,11 @@ export default function SourceView({
 
   // Every result belongs to an exact draft. Edits, file switches and unmounts
   // invalidate the old request, including requests that finish out of order.
+  const reviewRevision = onDraftProjectionChange && onInspectDraft && !sourceIsSaved ? file.revision : undefined
   useEffect(() => {
     let cancelled = false
+    const request = new AbortController()
+    if (reviewRevision) onDraftProjectionChange?.({ fileName: file.name, savedRevision: reviewRevision, state: 'checking' })
     setValidating(true)
     setValidationError('')
     setChecked(null)
@@ -420,6 +428,21 @@ export default function SourceView({
     manualValidation.current = false
     const timer = setTimeout(async () => {
       try {
+        if (reviewRevision && onInspectDraft) {
+          try {
+            const projection = await onInspectDraft(file.name, draft, reviewRevision, request.signal)
+            if (cancelled) return
+            const diagnostics = projection.diagnostics ?? []
+            setChecked({ source: draft, diagnostics })
+            onDraftProjectionChange?.(diagnostics.some(diagnostic => diagnostic.severity === 'error')
+              ? { fileName: file.name, savedRevision: reviewRevision, state: 'unavailable' }
+              : { fileName: file.name, savedRevision: reviewRevision, state: 'ready', file: projection })
+            return
+          } catch {
+            if (cancelled) return
+            onDraftProjectionChange?.({ fileName: file.name, savedRevision: reviewRevision, state: 'unavailable' })
+          }
+        }
         const diagnostics = await validateRef.current(draft)
         if (!cancelled) setChecked({ source: draft, diagnostics })
       } catch (err) {
@@ -428,8 +451,13 @@ export default function SourceView({
         if (!cancelled) setValidating(false)
       }
     }, delay)
-    return () => { cancelled = true; clearTimeout(timer) }
-  }, [draft, validationEpoch])
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+      request.abort()
+      if (reviewRevision) onDraftProjectionChange?.(undefined)
+    }
+  }, [draft, validationEpoch, reviewRevision, onInspectDraft, onDraftProjectionChange, file.name])
 
   useEffect(() => {
     if (!editor) return

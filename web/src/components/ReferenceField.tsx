@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { createPortal } from 'react-dom'
 import { HelpLabel } from './HelpCenter'
 
-export type ReferenceOption = { name: string; reference: string }
+export type ReferenceOption = { name: string; reference: string; file?: string }
 export type InlineReferenceEdit = { onCommit: (value: string) => void; onCancel: () => void }
 
 function matchingOptions(candidates: ReferenceOption[], value: string) {
@@ -11,14 +11,14 @@ function matchingOptions(candidates: ReferenceOption[], value: string) {
     const name = option.name.toLowerCase(), reference = option.reference.toLowerCase()
     const rank = name === query || reference === query ? 0
       : name.startsWith(query) ? 1 : reference.startsWith(query) ? 2
-        : name.includes(query) || reference.includes(query) ? 3 : 4
+        : name.includes(query) || reference.includes(query) || option.file?.toLowerCase().includes(query) ? 3 : 4
     return { option, rank }
   }).filter(result => result.rank < 4).sort((a, b) => a.rank - b.rank)
     .slice(0, 8).map(result => result.option)
 }
 
 export default function ReferenceField({ label, listLabel, placeholder, emptyMessage, value, candidates, disabled,
-  onChange, onRequest, inline, helpTopic }: {
+  onChange, onPick, onRequest, inline, helpTopic }: {
   label: string
   listLabel: string
   placeholder: string
@@ -27,6 +27,7 @@ export default function ReferenceField({ label, listLabel, placeholder, emptyMes
   candidates: ReferenceOption[]
   disabled?: boolean
   onChange: (value: string) => void
+  onPick?: (reference: string) => void
   onRequest?: () => void
   inline?: InlineReferenceEdit
   helpTopic?: string
@@ -89,6 +90,7 @@ export default function ReferenceField({ label, listLabel, placeholder, emptyMes
   function choose(option: ReferenceOption) {
     if (inline) inline.onCommit(option.reference)
     else onChange(option.reference)
+    onPick?.(option.reference)
     close()
   }
 
@@ -117,9 +119,11 @@ export default function ReferenceField({ label, listLabel, placeholder, emptyMes
   const suggestions = expanded ? <ul id={listId} role="listbox" aria-label={listLabel} className="reference-suggestions">
     {options.map((option, index) => <li key={option.reference} id={listId + '-' + index}
       role="option" aria-selected={index === selected} onMouseDown={event => event.preventDefault()}
-      onClick={event => { if (inline) event.stopPropagation(); choose(option) }} title={option.reference}>
+      onClick={event => { if (inline) event.stopPropagation(); choose(option) }}
+      title={option.file ? `${option.reference} — ${option.file}` : option.reference}>
       {option.name !== option.reference && <strong>{option.name}</strong>}
       <span className="mono">{option.reference}</span>
+      {option.file && <small className="reference-file">{option.file}</small>}
     </li>)}
   </ul> : <span className="form-hint" role="status">{emptyMessage}</span>
 

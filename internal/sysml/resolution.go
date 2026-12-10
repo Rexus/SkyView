@@ -279,6 +279,11 @@ func (p *parser) collectReferences() {
 		for _, span := range []Span{e.SourceSpan, e.TargetSpan, e.RequirementSpan, e.SatisfierSpan} {
 			p.referencePath(scope, span, nil, e.Kind == "dependency")
 		}
+		if e.Annotation != nil {
+			for _, target := range e.Annotation.Targets {
+				p.referencePath(scope, target.span, e, true)
+			}
+		}
 	}
 }
 

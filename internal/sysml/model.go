@@ -100,6 +100,8 @@ type Element struct {
 	TargetID           string   `json:"targetId,omitempty"`
 	SourceNodeID       string   `json:"sourceNodeId,omitempty"`
 	TargetNodeID       string   `json:"targetNodeId,omitempty"`
+	SourcePortID       string   `json:"sourcePortId,omitempty"`
+	TargetPortID       string   `json:"targetPortId,omitempty"`
 	SourceOccurrenceID string   `json:"sourceOccurrenceId,omitempty"`
 	TargetOccurrenceID string   `json:"targetOccurrenceId,omitempty"`
 	RequirementID      string   `json:"requirementId,omitempty"`
@@ -108,6 +110,7 @@ type Element struct {
 	Spans              Spans    `json:"spans"`
 
 	Documentation []DocumentationAnnotation `json:"documentation,omitempty"`
+	Annotation    *SourceAnnotation         `json:"annotation,omitempty"`
 }
 
 // Model is a parsed SysML v2 file plus semantic annotations.
@@ -116,7 +119,7 @@ type Model struct {
 	Occurrences       map[string]*Element `json:"occurrences,omitempty"`
 	file              string
 	files             map[string]string
-	siblingReferences map[string]bool
+	siblingReferences map[string][]string
 	unprojectedNames  map[string][]string
 	// Reference spans support identity-aware edits without rewriting unrelated names.
 	References  []Reference         `json:"-"`
@@ -163,6 +166,11 @@ func (m *Model) Owns(id string) bool {
 
 // SiblingUses also covers edits to an owner of a referenced declaration.
 func (m *Model) SiblingUses(id string) bool {
+	return len(m.siblingReferences[id]) > 0
+}
+
+// SiblingReferenceFiles lists the other source files that reference this declaration or its children.
+func (m *Model) SiblingReferenceFiles(id string) []string {
 	return m.siblingReferences[id]
 }
 

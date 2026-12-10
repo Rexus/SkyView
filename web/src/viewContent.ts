@@ -5,7 +5,7 @@ import { canEditSavedConnector, routeEdges } from './savedDiagramRouting.ts'
 import { boxKey, boxesOf, interiorLocked, lockedParent, type SharedView, type ViewEdge } from './sharedViews.ts'
 import type { SysmlElement, SysmlModel } from './types.ts'
 import { byId } from './utils.ts'
-import { addViewMember, declarationMember, relationshipEnds } from './viewSelection.ts'
+import { addViewMember, declarationMember, relationshipEnds, viewKeyFor } from './viewSelection.ts'
 
 export function nodeRemovalReason(view: SharedView, key: string) {
  const node = view.nodes.find(item => item.element === key)
@@ -57,6 +57,12 @@ export function includeViewRelationship(view: SharedView, scene: DiagramScene, m
  let next: SharedView = { ...view, presentation: true }
  for (const member of [source, target]) {
   if (keys.has(member.id)) continue
+  const declaration = byId(model, member.id)
+  const existing = declaration && viewKeyFor(next, model, declaration)
+  if (existing && next.nodes.some(node => node.element === existing)) {
+   keys.set(member.id, existing)
+   continue
+  }
   next = addViewMember(next, member.key)
   keys.set(member.id, member.key)
  }

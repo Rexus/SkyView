@@ -282,10 +282,19 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  }
  const create = (declaration: NewElement, position?: DropPosition) => {
   if (!view || !previewReady || connectionPending.current || savingNow.current) return
+  const counterpart = declaration.linkTo && currentScene?.nodes.find(node => node.elementId === declaration.linkTo)
+  if (counterpart && lockedParent(view, counterpart.key)) {
+   setError('Unlock the group before creating an element and its satisfaction link.')
+   return
+  }
   void authoring?.create?.(declaration, ({ file: result, element }) => {
    const before = currentView.current
    if (!before || before.id !== view.id || !canPlaceElement(element)) return
-   const after = addViewElement(before, result.model, element.id, position)
+   let after = addViewElement(before, result.model, element.id, position)
+   const relation = byId(result.model, result.addedRelationshipId)
+   if (relation && counterpart && currentScene) {
+    after = includeViewRelationship(after, currentScene, result.model, relation)
+   }
    if (before === after) return
    setPicked([viewKeyFor(after, result.model, element)])
    setTargetOverride(undefined)
@@ -293,7 +302,20 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
    return { before, after }
   })
  }
- const nativeCreation = diagramCreation({ file, owner: subject, actions: authoring, openConnection: onOpenAddConnection,
+ const relationshipActions: DiagramAuthoring | undefined = authoring && {
+  ...authoring,
+  relationshipCommands: (owner, element) => authoring.relationshipCommands?.(owner, element, ({ file: result, element: relation }) => {
+   const before = currentView.current
+   if (!view || !before || before.id !== view.id || before !== view || !currentScene || !isSavedRelationship(relation)) return
+   const selected = new Set(currentScene.nodes.map(node => node.elementId))
+   if (!relationshipEnds(relation).every(id => id && selected.has(id))) return
+   const after = includeViewRelationship(before, currentScene, result.model, relation)
+   if (before === after) return
+   setMoveHistory(history => ({ ...history, [before.id]: { ...history[before.id] ?? emptyMoves, redo: [] } }))
+   return { before, after }
+  }) ?? [],
+ }
+ const nativeCreation = diagramCreation({ file, owner: subject, actions: relationshipActions, openConnection: onOpenAddConnection,
   create: previewReady && !saving && authoring?.create ? create : undefined })
  const contentCommands = (nodeKey?: string, edgeKey?: string): MenuItem[] => {
   if (!view) return []

@@ -24,14 +24,46 @@ and [the frontend client](../web/src/api.ts).
 | GET | `/api/files/{name}/download` | Download model source |
 | POST | `/api/files/{name}/element` | Add an element |
 | PATCH | `/api/files/{name}/element` | Edit element fields |
+| GET | `/api/files/{name}/element/delete-impact?id=` | Preview semantic deletion against the saved source revision |
 | DELETE | `/api/files/{name}/element?id=` | Delete an element by ID |
 | POST | `/api/files/{name}/connection` | Add a connection |
+| GET | `/api/files/{name}/flow-endpoints?parent=` | List resolved streaming endpoints in an owning scope |
+| POST | `/api/files/{name}/relationship` | Add a supported native relationship by endpoint IDs |
+| PATCH | `/api/files/{name}/relationship` | Change the endpoints of an existing native relationship |
 | POST | `/api/files/{name}/satisfy` | Add a satisfaction link |
 | GET/PUT | `/api/files/{name}/layout` | Read diagram layout and scope arrangements, or save layout geometry and notes |
 | PATCH | `/api/files/{name}/layout` | Remember a Model diagram arrangement for one scope |
 | GET | `/api/files/{name}/history` | List model snapshots |
 | POST | `/api/files/{name}/restore` | Restore a model snapshot |
 | POST | `/api/files/{name}/validate` | Parse submitted source and return diagnostics |
+
+Deletion impact takes the saved source revision in `If-Match` and returns
+`{ownedDeclarations, blockers}`. Deletion rechecks resolved inbound references, selections in
+saved views and layout drafts before it writes. Resolve each blocker before retrying.
+
+Relationship creation takes `{kind, parent, sourceId, targetId}` and the saved revision in
+`If-Match`. It validates roles and scope and returns the new declaration's
+`addedElementId` with the updated file. Compound creation on `/element` accepts a
+compatible `linkTo` endpoint and returns `addedRelationshipId` alongside the new element.
+For `kind: "interface"`, send `{kind, parent, from, to}`. Each end identifies its part
+and port as `{nodeId, portId}`.
+
+For `kind: "flow"`, use the occurrence IDs from `GET /flow-endpoints?parent=…` for
+`sourceId` and `targetId` and include the shared `payloadId` for both endpoints. The catalogue
+includes directions and resolved payload types. An
+optional `relationship` query parameter also returns the selected endpoints and payload of an
+existing typed flow. Send the saved revision in `If-Match` when requesting the catalogue.
+
+Endpoint edits send `{id, sourceId, targetId}` with `If-Match`. Port connections can instead
+use `{id, from, to}` with port feature paths. The write preserves the relationship ID and
+payload type. If the endpoints would invalidate a saved selection or current draft, the request
+returns a diagnostic naming the affected view before any source is written.
+
+To create a named comment, send `{kind: "comment", parent, about, commentText}` to
+`POST /element`. To create a marker application, send `{kind: "metadata", parent, about, type}`
+with a visible marker metadata definition. `about` identifies the target by element ID.
+`PATCH /element` accepts `{id, commentText}` for an existing named comment. Annotation
+mutations require the saved revision in `If-Match`.
 
 ## Access
 

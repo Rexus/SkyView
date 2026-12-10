@@ -52,8 +52,13 @@ package ProjectWorkspaces {
         doc /* All source, view, layout, history and download calls carry project identity.
             The project tree shows relative folders and files. A diagram retains its owning model
             file and can resolve supported references against sibling models in the same project.
-            The shared graphical command catalogue creates core structural declarations in a
-            writable native owner. Contextual property edits apply to that source revision.
+            The shared graphical command catalogue creates supported native declarations and
+            resolves compatible relationship ends in an authorized project. A typed flow transfers
+            a selected item type between resolved output and input features. Endpoint edits
+            retain the native relationship identity and check its active saved selections.
+            Contextual property edits, named comments and marker metadata apply to the
+            selected source revision. Deletion
+            previews owned declarations and blocks inbound references and active saved selections.
             Removing a selection from a saved view changes only the presentation. */
     }
     part def WorkspaceService {

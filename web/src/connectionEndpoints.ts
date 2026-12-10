@@ -1,8 +1,8 @@
-import { referenceName } from './modelTypes'
+import { referenceName } from './modelTypes.ts'
 import type { FileResponse, SysmlElement } from './types'
-import { childrenOf, portsOf } from './utils'
+import { childrenOf, portsOf } from './utils.ts'
 
-type Endpoint = { name: string; reference: string; partId?: string }
+type Endpoint = { name: string; reference: string; partId?: string; portId?: string }
 const occurrenceKinds = new Set(['part', 'item', 'occurrence'])
 
 export function isConnectionFeature(element: SysmlElement) {
@@ -29,7 +29,7 @@ export function connectionEndpoints(file: FileResponse, owner: SysmlElement): En
     for (const port of portsOf(model, container)) {
       if (!isConnectionFeature(port)) continue
       const reference = prefix + segment(port)
-      ports.set(reference, { name: port.name, reference, partId: container.id })
+      ports.set(reference, { name: port.name, reference, partId: container.id, portId: port.id })
     }
     for (const child of childrenOf(model, container.id)) {
       if (child.kind === 'port' || !isConnectionFeature(child)) continue

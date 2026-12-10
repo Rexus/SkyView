@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { diagramCreation } from '../src/diagramAuthoring.ts'
+import { modelTypes } from '../src/modelTypes.ts'
 
 const content = "package Assembly { part def 'Controller Type'; part rig; item def Payload; }"
 const nameSpan = text => ({ start: content.indexOf(text), end: content.indexOf(text) + text.length })
@@ -21,17 +22,26 @@ test('diagram toolbar and canvas share structural commands and keep canvas place
   const labels = items => items.map(item => item.label)
   const canvas = creation.menu({ point })
   assert.deepEqual(labels(creation.commands()), labels(canvas))
-  assert.deepEqual(labels(canvas), [
+  assert.deepEqual(labels(canvas.filter(item => item.group === 'Structure')), [
     'Add part', 'Add part definition', 'Add part and new definition', 'Add item', 'Add item definition',
     'Add attribute', 'Add attribute definition', 'Add port', 'Add port definition',
+    'Add interface definition', 'Add enumeration definition',
   ])
+  assert.deepEqual([...new Set(canvas.map(item => item.group))],
+    ['Structure', 'Requirements', 'Behavior', 'Analysis', 'Model organization', 'Annotations'])
   canvas.find(item => item.label === 'Add item').run()
+  canvas.find(item => item.label === 'Add requirement definition').run()
+  canvas.find(item => item.label === 'Add verification case').run()
+  canvas.find(item => item.label === 'Add view').run()
   creation.commands(part).find(item => item.label === 'Add attribute').run()
   creation.menu({ element: part, point }).find(item => item.label === 'Add port').run()
   creation.commands().find(item => item.label === 'Add part and new definition').run()
   creation.addPart(point)
   assert.deepEqual(created, [
     { request: { parent: owner.id, kind: 'item', isDef: false }, position: point },
+    { request: { parent: owner.id, kind: 'requirement', isDef: true }, position: point },
+    { request: { parent: owner.id, kind: 'verification', isDef: false }, position: point },
+    { request: { parent: owner.id, kind: 'view', isDef: false }, position: point },
     { request: { parent: part.id, kind: 'attribute', isDef: false }, position: undefined },
     { request: { parent: part.id, kind: 'port', isDef: false }, position: undefined },
     { request: { parent: owner.id, kind: 'part', isDef: false, withDefinition: true }, position: undefined },
@@ -76,4 +86,109 @@ test('a port owner permits nested definitions and non-composite features', () =>
   assert.equal(creation.addPart, undefined)
   items.find(item => item.label === 'Add port').run()
   assert.deepEqual(created, [{ parent: port.id, kind: 'port', isDef: false }])
+})
+
+test('relationship commands join the shared palette and owned declarations get context actions', () => {
+  const invoked = []
+  const actions = {
+    rename: id => invoked.push(['rename', id]),
+    showInCode: selected => invoked.push(['source', selected.id]),
+    openProperties: id => invoked.push(['properties', id]),
+    deleteElement: id => invoked.push(['delete', id]),
+    relationshipCommands: (scope, selected) => [{
+      label: 'Trace requirement…', run: () => invoked.push(['trace', scope.id, selected?.id]),
+    }],
+  }
+  const creation = diagramCreation({ file, owner, actions, create: () => {} })
+  const palette = creation.commands(part)
+  const context = creation.menu({ element: part, point })
+  for (const commands of [palette, context]) {
+    const trace = commands.find(item => item.label === 'Trace requirement…')
+    assert.equal(trace.group, 'Relationships')
+    trace.run()
+  }
+  context.find(item => item.label === 'Properties').run()
+  context.find(item => item.label === 'Delete from model…').run()
+  assert.deepEqual(invoked, [
+    ['trace', owner.id, part.id], ['trace', owner.id, part.id], ['properties', part.id], ['delete', part.id],
+  ])
+  assert.deepEqual(creation.menu({ element: external, point }).map(item => item.label), ['Properties', 'Show in Code'])
+})
+
+test('library creation retains the canvas location and suggests only compatible library definitions', () => {
+  const requested = [], created = []
+  const actions = { rename: () => {}, showInCode: () => {}, chooseLibraryType: request => requested.push(request) }
+  const creation = diagramCreation({ file, owner, actions,
+    create: (request, position) => created.push({ request, position }) })
+  const command = creation.menu({ point }).find(item => item.label === 'Add typed attribute…')
+  assert.equal(command.group, 'From library')
+  command.run()
+  assert.equal(requested[0].owner.id, owner.id)
+  assert.equal(created.length, 0)
+  const type = (id, name, kind, library) => ({
+    id, name, qualifiedName: library ? `Standard::${name}` : `Local::${name}`, kind,
+    location: { file: library ? 'Library.kerml' : 'Assembly.sysml', library, line: 1, column: 1 },
+  })
+  const symbols = [
+    type(1, 'Real', 'DataType', true),
+    type(2, 'LocalInteger', 'DataType', false),
+    type(3, 'Magnet', 'PartDefinition', true),
+  ]
+  const index = { symbols, scopes: [{ from: 0, to: content.length, symbols: [1, 2, 3] }] }
+  const types = modelTypes(file.model, { ...owner, kind: 'attribute' }, content, index, undefined, true)
+  assert.deepEqual(types, [{ name: 'Real', reference: 'Standard::Real', file: 'Library.kerml' }])
+  requested[0].apply(types[0].reference)
+  assert.deepEqual(created, [{ request: { parent: owner.id, kind: 'attribute', isDef: false, type: 'Standard::Real' }, position: point }])
+})
+
+test('create and satisfy works in both directions from an owned usage', () => {
+  const created = []
+  const requirement = element('Assembly::expected', 'expected', 'requirement', owner.id)
+  const creation = diagramCreation({ owner, file: { ...file, model: { ...file.model,
+    elements: [...file.model.elements, requirement] } }, create: request => created.push(request) })
+  creation.menu({ element: part, point }).find(item => item.label === 'Create requirement satisfied by this part').run()
+  creation.menu({ element: requirement, point }).find(item => item.label === 'Create satisfying part').run()
+  assert.deepEqual(created, [
+    { parent: owner.id, kind: 'requirement', isDef: false, linkTo: part.id },
+    { parent: owner.id, kind: 'part', isDef: false, linkTo: requirement.id },
+  ])
+  assert.ok(!creation.menu({ element: definition, point }).some(item => item.label.includes('satisfied by')))
+})
+
+test('native annotations use the selected owner and well-scoped marker definitions', () => {
+  const created = []
+  const text = content.replace(/}\s*$/, 'metadata def Marker; }')
+  const marker = { ...element('Assembly::Marker', 'Marker', 'metadata', owner.id), isDef: true,
+    spans: { name: { start: text.indexOf('Marker'), end: text.indexOf('Marker') + 'Marker'.length } } }
+  const localFile = { ...file, content: text, model: { ...file.model, elements: [...file.model.elements, marker] } }
+  const creation = diagramCreation({ owner, file: localFile, create: (request, placement) => created.push({ request, placement }) })
+  creation.menu({ point }).find(item => item.label === 'Add SysML comment').run()
+  creation.menu({ element: part, point }).find(item => item.label === 'Add SysML comment about this element').run()
+  creation.menu({ element: part, point }).find(item => item.label === 'Apply metadata: Marker').run()
+  creation.menu({ element: marker, point }).find(item => item.label === 'Add metadata from this definition').run()
+  assert.deepEqual(created, [
+    { request: { parent: owner.id, kind: 'comment', isDef: false }, placement: point },
+    { request: { parent: owner.id, kind: 'comment', isDef: false, about: part.id }, placement: undefined },
+    { request: { parent: owner.id, kind: 'metadata', isDef: false, type: 'Assembly::Marker', about: part.id }, placement: undefined },
+    { request: { parent: owner.id, kind: 'metadata', isDef: false, type: 'Assembly::Marker' }, placement: undefined },
+  ])
+  assert.equal(creation.menu({ element: external, point }).length, 0)
+})
+
+test('eligible behavior and cases keep direct attribute creation', () => {
+  const kinds = ['action', 'state', 'requirement', 'use case', 'analysis', 'verification', 'calc']
+  const contexts = kinds.map((kind, index) => element(`Assembly::owner${index}`, `owner${index}`, kind, owner.id))
+  const configured = { ...file, model: { ...file.model, elements: [...file.model.elements, ...contexts] } }
+  const created = []
+  for (const context of contexts) {
+    const creation = diagramCreation({ owner: context, file: configured,
+      create: (request, position) => created.push({ request, position }) })
+    const canvas = creation.menu({ point }).filter(item => item.group === 'Structure')
+    assert.deepEqual(canvas.map(item => item.label), ['Add attribute', 'Add attribute definition'])
+    canvas[0].run()
+    canvas[1].run()
+  }
+  assert.deepEqual(created, contexts.flatMap(context => [false, true].map(isDef => ({
+    request: { parent: context.id, kind: 'attribute', isDef }, position: point,
+  }))))
 })

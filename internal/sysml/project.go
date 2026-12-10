@@ -58,7 +58,7 @@ func ParseProject(file, source string, files map[string]string) *Model {
 		p.documents = documents
 		p.linkedElements = linkedElements
 	}
-	active.model.siblingReferences = map[string]bool{}
+	active.model.siblingReferences = map[string][]string{}
 	for _, name := range keys {
 		if p := documents[name]; p != nil {
 			elements["root"] = p.model.Elements[0]
@@ -81,7 +81,10 @@ func ParseProject(file, source string, files map[string]string) *Model {
 			}
 			for _, ref := range p.model.References {
 				for target := elements[ref.ElementID]; target != nil && target.File == file; target = elements[target.ParentID] {
-					active.model.siblingReferences[target.ID] = true
+					files := active.model.siblingReferences[target.ID]
+					if len(files) == 0 || files[len(files)-1] != name {
+						active.model.siblingReferences[target.ID] = append(files, name)
+					}
 				}
 			}
 		}

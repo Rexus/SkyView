@@ -3,9 +3,10 @@ package views
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/Rexus/SkyView/internal/sysml"
 	"strings"
 	"testing"
+
+	"github.com/Rexus/SkyView/internal/sysml"
 )
 
 const presentationSource = `package System {
@@ -146,6 +147,23 @@ func TestNativeFlowAndRedefinedMemberProjection(t *testing.T) {
 	host, _ := m.Select("HOST")
 	if flow.TargetNodeID != host.ID {
 		t.Fatal("incorrect flow owner")
+	}
+}
+
+func TestPresentationPreservesTypedFlowPayloadAndPortAttachments(t *testing.T) {
+	source := strings.Replace(presentationSource, "transfer from", "transfer of System::Payload from", 1)
+	config := presentationFixture()
+	view := config.Views[0]
+	view.Styles = config.Styles
+	output, edges, err := drawPresentation(source, view, sysml.Parse(source), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(edges) != 1 || !edges[0].SourcePort || !edges[0].TargetPort ||
+		!strings.Contains(edges[0].Label, "«flow» transfer of System::Payload") ||
+		!bytes.Contains(output, []byte(`data-kind="flow"`)) ||
+		!bytes.Contains(output, []byte("«flow» transfer of System::Payload")) {
+		t.Fatalf("typed payload or port attachments missing: %+v", edges)
 	}
 }
 

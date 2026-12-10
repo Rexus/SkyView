@@ -123,6 +123,9 @@ func compartmentRows(m *sysml.Model, e *sysml.Element, modes compartmentModes) (
 		if doc == "" {
 			doc = e.Doc
 		}
+		if e.Kind == "comment" && e.Annotation != nil {
+			doc = e.Annotation.Text
+		}
 		if doc != "" {
 			rows[documentationCompartment] = []glyphRow{{doc, 10, 2}}
 		}

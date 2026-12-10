@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow, Background, BackgroundVariant, MiniMap, Panel, ViewportPortal,
   getNodesBounds, useNodesInitialized, useReactFlow, useStore, useStoreApi,
   type Node, type Edge, type ReactFlowProps, type ReactFlowInstance, type NodeProps, type NodePositionChange, type Rect,
 } from '@xyflow/react'
-import { Hand, Map, Maximize, Minus, MousePointer2, Plus } from 'lucide-react'
+import { Hand, Map as MapIcon, Maximize, Minus, MousePointer2, Plus } from 'lucide-react'
 import SysmlNode, { GlyphNode, type SysmlNodeData } from './SysmlNode'
 import NoteNode from './NoteNode'
 import RelationshipEdge from './RelationshipEdge'
@@ -18,6 +18,7 @@ import type { DiagramCreation, MenuItem } from '../diagramAuthoring'
 import type { SysmlElement } from '../types'
 import { ContextMenu } from './SourceSymbolMenu'
 import type { NodeResizeControls } from './DiagramNodeResize'
+import { DiagramChangeReviewButton, DiagramChangeReviewContext, DiagramChangeReviewPanel } from './DiagramChangeReview'
 
 function BoundaryNode({ data, selected }: NodeProps) {
   return <GlyphNode data={data as Partial<SysmlNodeData>} selected={selected} annotation />
@@ -154,8 +155,10 @@ function CanvasTools({ title, frameBounds, fitRevision, split, hand, onHand, inc
         <button type="button" className="icon-button tooltip" aria-label="Fit diagram to window" data-tip="Fit to window"
           onClick={() => fit()} disabled={!measured || !contentFrame}><Maximize size={15} /></button>
         <button type="button" className="icon-button tooltip" aria-label="Overview map" data-tip="Overview map"
-          aria-pressed={map} onClick={() => setMap(value => !value)}><Map size={15} /></button>
+          aria-pressed={map} onClick={() => setMap(value => !value)}><MapIcon size={15} /></button>
+        <DiagramChangeReviewButton />
       </div>
+      <DiagramChangeReviewPanel />
     </Panel>
     {title && frame && <ViewportPortal>
       <div aria-hidden="true" className="diagram-scope-frame" style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height }}>
@@ -189,6 +192,7 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
   nodeResize?: NodeResizeControls
 }) {
   const instance = useRef<ReactFlowInstance<N, E> | null>(null)
+  const marks = useContext(DiagramChangeReviewContext)?.marks
   const [hand, setHand] = useState(false)
   const [guides, setGuides] = useState<PlacementGuide[]>([])
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; focus: HTMLElement | SVGElement }>()
@@ -276,23 +280,38 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
     }
   }
   const nodes = useMemo(() => {
-    if (hand) return props.nodes?.map(node => ({ ...node, draggable: false, connectable: false, selectable: false }))
-    if (!nodeResize || props.nodesDraggable === false) return props.nodes
-    const selected = props.nodes?.filter(node => node.selected && !node.hidden)
-    if (selected?.length !== 1) return props.nodes
+    const decorated = marks?.size ? props.nodes?.map(node => {
+      if (node.type !== 'sysml') return node
+      const { element, glyph } = node.data as Partial<SysmlNodeData>
+      const change = marks.get(glyph?.declarationId ?? element?.id ?? node.id)
+      const portChanges = new Map((glyph?.ports ?? []).flatMap(port => {
+        const change = marks.get(port.id)
+        return change ? [[port.id, change] as const] : []
+      }))
+      return change || portChanges.size ? { ...node, data: { ...node.data, change, portChanges } } : node
+    }) : props.nodes
+    if (hand) return decorated?.map(node => ({ ...node, draggable: false, connectable: false, selectable: false }))
+    if (!nodeResize || props.nodesDraggable === false) return decorated
+    const selected = decorated?.filter(node => node.selected && !node.hidden)
+    if (selected?.length !== 1) return decorated
     const [node] = selected
     const { viewKey, ownLock, inheritedLock } = node.data as Partial<SysmlNodeData>
-    if (node.type !== 'sysml' || node.draggable === false || !viewKey || ownLock || inheritedLock) return props.nodes
+    if (node.type !== 'sysml' || node.draggable === false || !viewKey || ownLock || inheritedLock) return decorated
     const limits = nodeResize.limits(viewKey)
-    if (!limits) return props.nodes
-    return props.nodes?.map(item => item.id === node.id
+    if (!limits) return decorated
+    return decorated?.map(item => item.id === node.id
       ? { ...item, data: { ...item.data, resize: { limits, onChange: size => nodeResize.onChange(viewKey, size) } satisfies SysmlNodeData['resize'] } }
       : item)
-  }, [hand, nodeResize, props.nodes, props.nodesDraggable])
-  const edges = useMemo(() => onConnectorRouteChange && !hand ? props.edges?.map(edge =>
-    edge.type === 'relationship' && edge.data?.routeEditable !== false
-      ? { ...edge, data: { ...edge.data, onRouteChange: onConnectorRouteChange, onLabelChange: onConnectorLabelChange } } : edge
-  ) : props.edges, [props.edges, onConnectorRouteChange, onConnectorLabelChange, hand])
+  }, [hand, marks, nodeResize, props.nodes, props.nodesDraggable])
+  const edges = useMemo(() => props.edges?.map(edge => {
+    if (edge.type !== 'relationship') return edge
+    const change = typeof edge.data?.elementId === 'string' ? marks?.get(edge.data.elementId) : undefined
+    const editing = onConnectorRouteChange && !hand && edge.data?.routeEditable !== false
+    if (!change && !editing) return edge
+    return { ...edge, data: { ...edge.data, change,
+      ...(editing && { onRouteChange: onConnectorRouteChange, onLabelChange: onConnectorLabelChange }),
+    } }
+  }), [props.edges, marks, onConnectorRouteChange, onConnectorLabelChange, hand])
   return <div className={'diagram-canvas' + (hand ? ' pan-mode' : '')} aria-label="Interactive SysML diagram" tabIndex={0}
     onContextMenuCapture={event => {
       if (!(event.target instanceof Element) || event.target.closest('button, .react-flow__panel') ||

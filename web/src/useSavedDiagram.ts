@@ -43,8 +43,8 @@ export function useSavedDiagram(scene: DiagramScene | null, view: SharedView | u
     data:{kind:relationship?.kind,points:e.points,editPoints:e.editPoints,unrouted:e.unrouted,labelPosition,elementId:e.elementId,viewKey:e.key,
      labelMoved:route?.labelMoved,labelLeader:e.labelLeader,labelBounds:e.label && labelPosition ? labelBounds(e.label, labelPosition) : undefined,
      movableAttachments: {
-      source: !(e.sourcePort ?? from.ports.some(port => port.id === relationship?.sourceId)),
-      target: !(e.targetPort ?? to.ports.some(port => port.id === relationship?.targetId)),
+      source: !(e.sourcePort ?? from.ports.some(port => port.id === (relationship?.sourcePortId ?? relationship?.sourceId))),
+      target: !(e.targetPort ?? to.ports.some(port => port.id === (relationship?.targetPortId ?? relationship?.targetId))),
      },
      routeEditable:!busy && canEditSavedConnector(view,e.from,e.to)}}
   }))
