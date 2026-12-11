@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { assertAuthoringNativeValidation } from './authoring-native-check.mjs'
+import { diagramAuthoringToolbar } from './diagram-authoring-toolbar.mjs'
 
 export async function verifyRelationshipAuthoring(page, base) {
  const projects = new URL('/api/projects', base).href
@@ -42,11 +43,13 @@ export async function verifyRelationshipAuthoring(page, base) {
  const viewPicker = page.getByLabel('Diagram view', { exact: true })
  await viewPicker.selectOption({ label: view.title })
  const diagram = page.getByLabel('Interactive SysML diagram')
+ const readyToolbar = diagramAuthoringToolbar(page)
  const node = diagram.locator(`[data-view-key="${part}"]`)
  await node.waitFor()
  const requirementNode = diagram.locator(`[data-view-key="${requirementViewKey}"]`)
  assert.equal(await requirementNode.count(), 0)
 
+ await readyToolbar.waitFor()
  await node.click({ button: 'right' })
  await page.getByRole('menuitem', { name: 'Delete from model…', exact: true }).click()
  const deletion = page.getByRole('dialog', { name: 'Delete element', exact: true })
@@ -56,6 +59,7 @@ export async function verifyRelationshipAuthoring(page, base) {
 
  const openSatisfaction = async () => {
   const focusable = diagram.locator('.react-flow__node').filter({ has: page.locator(`[data-view-key="${part}"]`) })
+  await readyToolbar.waitFor()
   await focusable.press('Shift+F10')
   await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('Enter')
   await page.getByRole('menuitem', { name: 'Satisfies requirement…', exact: true }).click()
@@ -127,6 +131,7 @@ export async function verifyRelationshipAuthoring(page, base) {
  const properties = page.getByRole('complementary', { name: 'Element properties', exact: true })
  const endpointEditor = properties.getByRole('region', { name: 'Edit relationship endpoints', exact: true })
  const editEndpointsFromContext = async () => {
+  await readyToolbar.waitFor()
   await edge.press('Shift+F10')
   await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('Enter')
   await page.getByRole('menuitem', { name: 'Edit endpoints…', exact: true }).press('Enter')
@@ -254,6 +259,7 @@ export async function verifyRelationshipAuthoring(page, base) {
  assert.deepEqual(await exportViews(), retargetSVGs, 'reopened diagrams export the retargeted layouts')
  await assertAuthoringNativeValidation(page, model, ['Assembly.sysml', 'Needs.sysml'])
 
+ await readyToolbar.waitFor()
  await edge.press('Shift+F10')
  await page.getByRole('menuitem', { name: 'Omit from this view', exact: true }).click()
  await edge.waitFor({ state: 'detached' })

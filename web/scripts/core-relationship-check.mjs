@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { assertAuthoringNativeValidation } from './authoring-native-check.mjs'
+import { diagramAuthoringToolbar } from './diagram-authoring-toolbar.mjs'
 
 const name = 'CoreRelationships.sysml'
 const rig = 'CoreRelationships::rig'
@@ -49,7 +50,9 @@ export async function verifyInterfaceAndSuccession(page, base) {
  await page.getByRole('button', { name: 'Skip', exact: true }).click()
  const views = page.getByLabel('Diagram view', { exact: true })
  const diagram = page.getByLabel('Interactive SysML diagram')
+ const readyToolbar = diagramAuthoringToolbar(page)
  const relationships = async (target, label) => {
+  await readyToolbar.waitFor()
   await target.press('Shift+F10')
   await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('ArrowRight')
   await page.getByRole('menuitem', { name: label, exact: true }).click()

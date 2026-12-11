@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { assertAuthoringNativeValidation } from './authoring-native-check.mjs'
+import { diagramAuthoringToolbar } from './diagram-authoring-toolbar.mjs'
 
 export async function verifyPortGestureAuthoring(page, base) {
  const name = 'PortGesture.sysml'
@@ -48,6 +49,7 @@ export async function verifyPortGestureAuthoring(page, base) {
  await page.getByRole('button', { name: 'Skip', exact: true }).click()
  await page.getByLabel('Diagram view', { exact: true }).selectOption({ label: view.title })
  const diagram = page.getByLabel('Interactive SysML diagram')
+ await diagramAuthoringToolbar(page).waitFor()
  const sourceHandle = diagram.locator(`[data-view-key="${sender}"] [data-handleid="${output}-out"].connectable`)
  const targetHandle = diagram.locator(`[data-view-key="${receiver}"] [data-handleid="${input}-in"].connectable`)
  const menu = page.getByRole('menu', { name: 'Diagram actions' })

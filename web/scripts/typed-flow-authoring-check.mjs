@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { assertAuthoringNativeValidation } from './authoring-native-check.mjs'
+import { diagramAuthoringToolbar } from './diagram-authoring-toolbar.mjs'
 
 const name = 'TypedFlow.sysml'
 const subject = 'TypedTransfer::rig'
@@ -51,8 +52,9 @@ export async function verifyTypedFlowAuthoring(page, base) {
  await page.getByRole('button', { name: 'Skip', exact: true }).click()
  await page.getByLabel('Diagram view', { exact: true }).selectOption({ label: view.title })
  const diagram = page.getByLabel('Interactive SysML diagram')
+ const readyToolbar = diagramAuthoringToolbar(page)
  const node = diagram.locator(`[data-view-key="${from}"]`)
- await node.waitFor()
+ await readyToolbar.waitFor()
  await node.click({ button: 'right' })
  await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('Enter')
  await page.getByRole('menuitem', { name: 'Add typed flow…', exact: true }).click()
@@ -90,6 +92,7 @@ export async function verifyTypedFlowAuthoring(page, base) {
  ])
  assert.ok(savedView.ok(), await savedView.text())
  const relationship = diagram.locator(`.react-flow__edge[data-id="${relation.id}"]`)
+ await readyToolbar.waitFor()
  await relationship.press('Shift+F10')
  await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('ArrowRight')
  await page.getByRole('menuitem', { name: 'Edit endpoints…', exact: true }).click()

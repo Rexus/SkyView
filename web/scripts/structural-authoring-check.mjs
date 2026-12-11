@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { assertAuthoringNativeValidation } from './authoring-native-check.mjs'
+import { diagramAuthoringToolbar } from './diagram-authoring-toolbar.mjs'
 
 const name = 'StructuralAuthoring.sysml'
 const subject = 'StructureProbe::rig'
@@ -42,7 +43,7 @@ export async function verifyStructuralAuthoring(page, base) {
  await page.getByLabel('Model scope').selectOption({ label: 'StructureProbe' })
  const diagram = page.getByLabel('Interactive SysML diagram')
  const toolbar = page.getByLabel('Add model element', { exact: true })
- const readyToolbar = page.locator('summary[aria-label="Add model element"]:not([aria-disabled="true"])')
+ const readyToolbar = diagramAuthoringToolbar(page)
  const openCreationMenu = async (group = 'Structure') => {
   await readyToolbar.waitFor()
   await readyToolbar.press('Enter')
@@ -75,12 +76,14 @@ export async function verifyStructuralAuthoring(page, base) {
   'item', true, 'StructureProbe')
  assert.equal(item.name, 'myItemDef1')
  const definition = diagram.locator('.react-flow__node[data-id="StructureProbe::Device"]')
+ await readyToolbar.waitFor()
  await definition.focus()
  await definition.press('Shift+F10')
  await openCanvasCategory()
  const typed = assertCreated(await author(page.getByRole('menuitem', { name: 'Create typed part', exact: true })),
   'part', false, 'StructureProbe')
  assert.equal(typed.typeId, 'StructureProbe::Device')
+ await readyToolbar.waitFor()
  await diagram.locator('.react-flow__pane').click({ button: 'right', position: { x: 16, y: 16 } })
  await openCanvasCategory('Requirements')
  const requirement = assertCreated(await author(page.getByRole('menuitem', { name: 'Add requirement', exact: true })),
@@ -93,11 +96,13 @@ export async function verifyStructuralAuthoring(page, base) {
  const theme = page.getByRole('button', { name: 'Toggle theme', exact: true })
  if (await page.locator('html').getAttribute('data-theme') !== 'dark') await theme.click()
  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
+ await readyToolbar.waitFor()
  await card.click({ button: 'right' })
  await openCanvasCategory()
  const attribute = assertCreated(await author(page.getByRole('menuitem', { name: 'Add attribute', exact: true })),
   'attribute', false, device)
  await card.getByText(attribute.name, { exact: false }).waitFor()
+ await readyToolbar.waitFor()
  await card.click({ button: 'right' })
  await openCanvasCategory()
  const port = assertCreated(await author(page.getByRole('menuitem', { name: 'Add port', exact: true })),
@@ -156,6 +161,7 @@ export async function verifyStructuralAuthoring(page, base) {
  await page.reload()
  await itemCard.waitFor()
  const beforeOmit = await sourceText()
+ await readyToolbar.waitFor()
  await itemCard.click({ button: 'right' })
  await page.getByRole('menuitem', { name: 'Remove from this view', exact: true }).click()
  await itemCard.waitFor({ state: 'detached' })
@@ -168,6 +174,7 @@ export async function verifyStructuralAuthoring(page, base) {
  await elementPicker.waitFor()
  await page.keyboard.press('Escape')
  await elementPicker.waitFor({ state: 'hidden' })
+ await readyToolbar.waitFor()
  await diagram.locator('.react-flow__pane').click({ button: 'right', position: { x: 16, y: 16 } })
  await page.getByRole('menuitem', { name: 'Add existing element', exact: true }).click()
  await elementPicker.getByLabel('Filter elements').fill(savedItem.name)
@@ -177,10 +184,12 @@ export async function verifyStructuralAuthoring(page, base) {
  const exposedItemCard = diagram.locator('.react-flow__node').filter({ has: page.getByText(savedItem.name, { exact: true }) })
  await exposedItemCard.waitFor()
  assert.equal(await sourceText(), beforeOmit, 'exposing an existing declaration preserves SysML')
+ await readyToolbar.waitFor()
  await exposedItemCard.press('Shift+F10')
  await page.getByRole('menuitem', { name: 'Remove from this view', exact: true }).click()
  await exposedItemCard.waitFor({ state: 'detached' })
 
+ await readyToolbar.waitFor()
  await card.click({ button: 'right' })
  await openCanvasCategory('Requirements')
  const compound = await author(page.getByRole('menuitem', { name: 'Create requirement satisfied by this part', exact: true }))
@@ -209,6 +218,7 @@ export async function verifyStructuralAuthoring(page, base) {
 
  const openRelationshipDeletion = async (edge, relationship) => {
   const impactURL = `${model}/element/delete-impact?id=${encodeURIComponent(relationship)}`
+  await readyToolbar.waitFor()
   await edge.press('Shift+F10')
   const [preview] = await Promise.all([
    page.waitForResponse(item => item.url() === impactURL && item.request().method() === 'GET'),
@@ -234,12 +244,14 @@ export async function verifyStructuralAuthoring(page, base) {
  await page.getByLabel('Model scope').selectOption(subject)
  await page.getByLabel('Diagram projection').selectOption({ label: 'Interconnection' })
  await linkedEdge.waitFor({ state: 'attached' })
+ await readyToolbar.waitFor()
  await diagram.locator('.react-flow__pane').click({ button: 'right', position: { x: 16, y: 16 } })
  await openCanvasCategory('Requirements')
  const localRequirement = await author(page.getByRole('menuitem', { name: 'Add requirement', exact: true }))
  const ready = assertCreated(localRequirement, 'requirement', false, subject)
  const localRequirementCard = diagram.locator(`[data-view-key="${ready.id}"]`)
  await localRequirementCard.waitFor()
+ await readyToolbar.waitFor()
  await localRequirementCard.click({ button: 'right' })
  await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('Enter')
  await page.getByRole('menuitem', { name: 'Satisfied by…', exact: true }).click()

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { assertAuthoringNativeValidation } from './authoring-native-check.mjs'
+import { diagramAuthoringToolbar } from './diagram-authoring-toolbar.mjs'
 
 export async function verifyPartOwnership(page, base) {
  const project = await page.request.post(new URL('/api/projects', base).href, { data: { name: 'Part ownership fixture' } })
@@ -45,6 +46,7 @@ export async function verifyPartOwnership(page, base) {
  await page.getByRole('button', { name: 'Skip', exact: true }).click()
  const viewPicker = page.getByLabel('Diagram view', { exact: true })
  const diagram = page.getByLabel('Interactive SysML diagram')
+ const readyToolbar = diagramAuthoringToolbar(page)
  const card = key => diagram.locator(`.react-flow__node[data-id="${key}"]`)
  const savedView = () => viewPicker.selectOption({ label: view.title })
  await savedView()
@@ -56,6 +58,7 @@ export async function verifyPartOwnership(page, base) {
  }
  const snapshot = () => Promise.all([`${model}/download`, `${consumer}/download`, `${model}/views`, `${model}/layout`].map(text))
  const menu = async (target, command) => {
+  await readyToolbar.waitFor()
   await target.press('Shift+F10')
   await page.getByRole('menuitem', { name: 'Model organization', exact: true }).press('ArrowRight')
   return page.getByRole('menuitem', { name: command, exact: true })

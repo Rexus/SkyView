@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { assertAuthoringNativeValidation } from './authoring-native-check.mjs'
+import { diagramAuthoringToolbar } from './diagram-authoring-toolbar.mjs'
 
 const name = 'Derivation.sysml'
 const subject = 'Design'
@@ -42,7 +43,9 @@ export async function verifyDerivationAuthoring(page, base) {
  const picker = page.getByLabel('Diagram view', { exact: true })
  const diagram = page.getByLabel('Interactive SysML diagram')
  const edge = diagram.locator('.diagram-relationship[data-kind="derivation"] .relationship-line')
+ const readyToolbar = diagramAuthoringToolbar(page)
  const relationshipCommand = async (target, command) => {
+  await readyToolbar.waitFor()
   await target.press('Shift+F10')
   await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('ArrowRight')
   await page.getByRole('menuitem', { name: command, exact: true }).click()
@@ -64,6 +67,7 @@ export async function verifyDerivationAuthoring(page, base) {
  await page.getByLabel('Model scope', { exact: true }).selectOption(subject)
  await page.getByLabel('Diagram projection', { exact: true }).selectOption('interconnection')
  const originalNode = diagram.locator(`.react-flow__node[data-id="${original}"]`)
+ await readyToolbar.waitFor()
  await originalNode.press('Shift+F10')
  await page.getByRole('menuitem', { name: 'Requirements', exact: true }).press('ArrowRight')
  const [compoundResponse] = await Promise.all([

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { assertAuthoringNativeValidation } from './authoring-native-check.mjs'
+import { diagramAuthoringToolbar } from './diagram-authoring-toolbar.mjs'
 
 const name = 'AnnotationModel.sysml'
 const subject = 'AnnotationProbe'
@@ -34,7 +35,7 @@ export async function verifyAnnotationAuthoring(page, base) {
  await controller.waitFor()
  await diagram.getByRole('button', { name: 'Review diagram changes', exact: true }).press('Enter')
  const review = diagram.getByRole('region', { name: 'Diagram change review' })
- const readyToolbar = page.locator('summary[aria-label="Add model element"]:not([aria-disabled="true"])')
+ const readyToolbar = diagramAuthoringToolbar(page)
  const openAnnotations = async openMenu => {
   await readyToolbar.waitFor()
   await openMenu()

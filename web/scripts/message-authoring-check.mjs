@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { assertAuthoringNativeValidation } from './authoring-native-check.mjs'
+import { diagramAuthoringToolbar } from './diagram-authoring-toolbar.mjs'
 
 const name = 'Message.sysml'
 const subject = 'MessageTransfer::scenario'
@@ -44,7 +45,9 @@ export async function verifyMessageAuthoring(page, base) {
  const views = page.getByLabel('Diagram view', { exact: true })
  const diagram = page.getByLabel('Interactive SysML diagram')
  const edge = diagram.locator('.diagram-relationship[data-kind="message"] .relationship-line')
+ const readyToolbar = diagramAuthoringToolbar(page)
  const relationshipCommand = async (target, command) => {
+  await readyToolbar.waitFor()
   await target.press('Shift+F10')
   await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('ArrowRight')
   await page.getByRole('menuitem', { name: command, exact: true }).click()
