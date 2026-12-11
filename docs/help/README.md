@@ -18,7 +18,8 @@ The bundled model stays read-only and the copy belongs to its destination worksp
 
 Use **Add project** to create a project, import a ZIP of an existing project, or
 [import a Git snapshot](#work-with-git). On supported local deployments you can also
-[open an existing folder](#open-a-local-folder). For a ZIP, use `.` for the whole archive or a
+[open an existing folder](#open-a-local-folder) or [clone a Git repository](#work-with-git).
+For a ZIP, use `.` for the whole archive or a
 relative directory such as `models/subsystem`. The archive and extracted project must fit
 within 64 MiB limits and each file within 16 MiB. Keep symlinks out of the archive.
 
@@ -309,18 +310,27 @@ the displayed folder in place on the computer running SkyView.
 In native single-user mode, follow **Authorize a server location** to approve a new directory
 from the host terminal, then refresh approved locations. For containers, ask the operator for an
 approved mount. Use **Upload ZIP** when the files are only on the browser's computer.
-**Git status** shows the branch and file changes of a local checkout. Use your Git client to
-commit or push.
+Opening the same model folder again reuses its project. Use **Project actions → Unregister
+folder** to remove it from the workspace. Its source files and SkyView history stay on the
+server, so you can reopen it later.
 
 ## Work with Git
 
-**Git snapshot** accepts a public HTTPS GitHub.com or GitLab.com repository URL, such as
-`https://github.com/owner/repository`, and a branch, tag or commit. Choose `.` or a
-relative folder inside the repository. The import records the resolved commit.
+On standalone SkyView, open a checkout with **Add project → Local folder** or use **Clone
+Git** with an HTTPS or SSH repository address. Choose a branch and, if needed, a model
+directory such as `architecture`. For private repositories, the SkyView server needs a
+credential helper or SSH agent with permission to access the repository.
 
-Use a tag or commit for repeatable reviews. The imported project is an independent copy.
-To review a newer revision, import it separately. For a private checkout use an
-[approved local folder](#open-a-local-folder) or an approved ZIP export.
+The **Repository** panel shows the source location, branch, status and upstream. Save or
+discard workbench drafts first. Use **Git actions** to switch branches, fetch, pull
+fast-forward updates, stage model files, commit staged changes or push. A branch without
+an upstream can be published to its configured remote. Resolve divergent branches or
+conflicts in Git before retrying.
+
+Use **Git snapshot** to import an independent copy of a public GitHub.com or GitLab.com
+repository at a branch, tag or commit. Choose `.` or a relative folder inside the repository.
+The import records the resolved commit. To review a newer revision, import it separately.
+[Read the repository workflow and setup details](https://github.com/Rexus/SkyView/blob/main/docs/projects.md#work-with-a-git-checkout).
 
 ## Validate the model
 

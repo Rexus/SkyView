@@ -49,7 +49,9 @@ const base = new URL('http://' + host + ':' + port)
 const fixtureDirectory = await mkdtemp(join(tmpdir(), 'skyview-screenshot-'))
 const workspace = join(fixtureDirectory, 'workspace')
 const localFolderFixture = await prepareLocalFolderPickerFixture(workspace, fixtureDirectory)
-const server = spawn(resolve(binary), ['-addr', base.host, '-workspace', workspace, ...localFolderFixture.args], { stdio: 'inherit' })
+const server = spawn(resolve(binary), ['-addr', base.host, '-workspace', workspace, ...localFolderFixture.args], {
+  stdio: 'inherit', env: { ...process.env, SKYVIEW_TRANSPORT: 'http' },
+})
 const stopped = new Promise(done => {
   server.once('close', done)
   server.once('error', error => {

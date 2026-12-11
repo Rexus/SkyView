@@ -120,7 +120,8 @@ All file routes above and shared-view routes below also exist under
 | GET | `/api/projects/{project}/source-index/inventory` | Background inventory `{state, files: [{name, kind, size, modified}]}`. Model and supporting files are distinguished. Supporting file contents are excluded. |
 | POST | `/api/projects/{project}/source-index/retry` | Queues a background recheck and repair of the current source index. Returns 202. |
 | POST | `/api/projects/local` | JSON `{root, path, name?, workspace?}` opens the original folder and persists a catalog registration. Returns 200 for a folder already registered. |
-| GET | `/api/projects/{project}/git-status` | For a standalone local project, `{status}` with branch, upstream and change counts or `null` for ordinary folders. |
+| GET | `/api/projects/{project}/git-status` | Standalone checkout status, available branches, source kind, location, model directory, sanitized origin and action availability. Ordinary folders have `status: null`. |
+| POST | `/api/projects/{project}/git/actions` | JSON `{action, branch?, message?}`. Standalone actions are `stage-model`, `commit`, `switch`, `fetch`, `pull`, `push` and `publish`. Returns updated Git status. Pull only accepts a fast-forward. |
 | GET | `/api/projects/{project}/files` | Model files, optional `defaultView: {file, id}` for bundled examples and optional `sourceIndex` with `state`, `completed`, `total`, `nativeRuns`, `indexedFiles`, `watchEvents`, `watching`, `inventoryCount` and `inventoryState`. The three counters cover this project's native attempts, files processed for semantic indexing and coalesced filesystem notifications since startup. |
 | GET | `/api/projects/{project}/tree` | `{entries: [{name, kind, skyview?}]}` with actual project-relative paths and kinds `directory`, `model`, and `file`. `skyview: true` marks the manifest, palette and view sidecars, including legacy names. The UI can reveal dot-prefixed paths and these sidecars in place. |
 | GET | `/api/projects/{project}/artifact?path={path}` | Read a UTF-8 project file. Add `download=1` for an attachment. |
@@ -136,6 +137,7 @@ use the host-terminal workflow in the [local folder guide](projects.md#local-fol
 | POST | `/api/projects` | JSON `{name, example?, workspaceId?}` creates an independent project, optionally copied from a bundled example |
 | POST | `/api/projects/upload` | Multipart `file` (ZIP), `name`, `directory`, optional `workspaceId`; name optional when ZIP has a manifest |
 | POST | `/api/projects/git` | JSON `{name, repository, ref, directory, workspaceId?}`; resolves and imports a public snapshot |
+| POST | `/api/projects/git/clone` | JSON `{name, repository, ref?, directory?, workspaceId?}`; registers a standalone Git clone with the selected model directory. |
 | GET | `/api/projects/{project}/export` | ZIP of saved source, views, layouts, assets and manifest |
 | GET | `/api/projects/{project}/palette` | Effective language keyword colours, overrides and revision |
 | PUT | `/api/projects/{project}/palette` | Save `{version: 1, colours: {keyword: "#rrggbb"}}` with the current `If-Match` revision |

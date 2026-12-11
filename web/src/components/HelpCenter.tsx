@@ -161,7 +161,7 @@ export const tourSteps = [
   { title: 'Review model diagnostics', topic: 'validate-the-model', action: 'requirements',
     instruction: 'Open Issues for diagnostic messages and go to Requirements to see coverage. Project actions also offers Validate project for a check across the saved files.' },
   { title: 'Review project settings and Git', topic: 'work-with-git', action: 'settings',
-    instruction: 'Open Project settings to inspect the standards bundle. The guide explains when to open a local folder and when to import a Git snapshot.' },
+    instruction: 'Open Project settings to inspect the standards bundle. The guide explains how to work in a Git checkout or import a Git snapshot for review.' },
 ] as const
 
 const tourStorageKey = (account: string) => 'skyview-tour:' + JSON.stringify([appPath('/'), account])

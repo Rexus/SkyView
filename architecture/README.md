@@ -11,8 +11,8 @@ identifies the snapshot's source, and the project manifest records its repositor
 standards models. The source-adjacent saved views select elements from that model. The pipeline
 qualifies and publishes the application from outside the running workbench. Standalone and hosted
 deployments use the same project service with different access boundaries. The workbench can import
-Git snapshots and report changes in an approved local checkout. Commit and push remain outside the
-workbench. Follow the [standalone Git work](https://github.com/Rexus/SkyView/issues/9),
+Git snapshots, and the standalone operator can manage an approved working checkout. Follow the
+[standalone Git work](https://github.com/Rexus/SkyView/issues/9),
 [advanced Git and shared projects](https://github.com/Rexus/SkyView/issues/21), and
 [enterprise release roadmap](https://github.com/Rexus/SkyView/milestones) for planned capabilities.
 
@@ -47,7 +47,7 @@ go test ./cmd/skyview ./internal/server ./architecture -run 'Test.*(Architecture
 | --- | --- | --- |
 | PW-06 protects the release snapshot and makes copies independent | [Example catalogue](../examples/examples.go), [bundled project routes](../internal/server/project_tree.go), [bundled architecture #32](https://github.com/Rexus/SkyView/issues/32) | [Architecture example round trip](../internal/server/self_model_test.go) checks the read-only example, copy, and reopened ZIP. |
 | PW-01 and SP-02 preserve saved geometry and source paths | [Project archive](../internal/projects/archive.go), [saved view service](../internal/server/views.go) | The round trip checks both saved views, their native edge identities, and matching SVG exports. |
-| PW-02 confines in-place editing to approved roots | [Native approval records](../internal/projects/local_approvals.go), [local folder service](../internal/server/local_folders.go) | [Approval checks](../internal/server/local_folder_approvals_test.go) cover native loopback, isolation, live approval, in-place editing and restart. |
+| PW-02 confines in-place editing to approved roots | [Native approval records](../internal/projects/local_approvals.go), [local folder service](../internal/server/local_folders.go) | [Approval checks](../internal/server/local_folder_approvals_test.go) cover native loopback, isolation, live approval, in-place editing and restart. [Registration checks](../internal/server/local_folders_test.go) verify alternate approved roots, distinct model directories and returning to the same project history. |
 | PW-01 preserves project location while loading current source | [Saved projection cache](../internal/server/project_model.go), [recent project locations](../web/src/recentProjects.ts) | [Source snapshot checks](../internal/server/project_model_test.go) exercise draft and project isolation. [Project switching](../web/scripts/recent-projects-check.mjs) verifies restoring a saved view and recovering after a file is removed. |
 | SP-01 and SP-02 preserve multi-file selections, relationship direction and saved layout | [View identity resolution](../internal/sysml/view_identity.go), [Project SVG rendering](../internal/cli/render_project.go) | [Placement round trip](../internal/server/multifile_views_test.go) checks contextual identity, native allocation endpoints, inherited ports, byte-identical API and offline SVG, and ZIP reopening. |
 | SP-01 and SP-02 preserve projected identities and authored view geometry | [Model projection](../internal/sysml/parser.go), [native card rendering](../internal/views/node_glyph.go) | [Projection round trip](../internal/server/projection_roundtrip_test.go) checks bound features, multiplicities and owned documentation across the model API, browser scene, and offline SVG. |
@@ -99,7 +99,8 @@ project-copy control for hands-on editing. Guidance has no separate project writ
 
 [Deployment.sysml](models/Deployment.sysml) defines the local and hosted access boundaries.
 The [Go](../deployment/go/) and [Docker or Podman](../deployment/docker/) deployment paths serve
-one local workspace each. In [hosted mode](../deployment/caas/), the ingress terminates HTTPS and
+one local workspace each, with HTTPS and a persistent certificate by default. In
+[hosted mode](../deployment/caas/), the trusted ingress can terminate HTTPS and
 `internal/server/hosted.go` checks accounts before handing requests to a separate workspace catalog.
 The initial `root` account adopts the existing volume workspace. The deployment operator owns account
 configuration. Account-bound Git writes remain a future capability.

@@ -528,6 +528,7 @@ export default function App() {
   const [redoStack, setRedoStack] = useState<Snapshot[]>([])
   const dragDepth = useRef(0)
   const toastId = useRef(0)
+  const [repositoryAvailable, setRepositoryAvailable] = useState(false)
 
   const pushToast = useCallback((kind: Toast['kind'], message: string) => {
     const id = ++toastId.current
@@ -591,6 +592,20 @@ export default function App() {
     }
   }, [])
   useDirectoryRefresh(refreshFiles, !!PROJECT_ID && (!EXAMPLE_PROJECT || showsSource(tab)))
+
+  const reopenRepository = async () => {
+    const url = new URL(location.href)
+    const explicitFile = url.searchParams.get('file')
+    if (explicitFile) {
+      const currentFiles = await listFiles().catch(() => undefined)
+      if (currentFiles && !currentFiles.some(file => file.name === explicitFile)) {
+        for (const key of ['file', 'view', 'scope']) url.searchParams.delete(key)
+        history.replaceState(null, '', url)
+      }
+    }
+    // Reopen from the new branch so Code, diagrams, colours, history and the project tree all use the same revision.
+    location.reload()
+  }
 
   const retryIndex = async () => {
     try {
@@ -1887,6 +1902,8 @@ export default function App() {
           files={files} file={file} selectedId={selectedId} onSelect={id => selectElement(id, false)}
           onShowDiagnostic={showDiagnosticInSource}
           onOpenFile={requestOpenFile} layoutDrafts={layoutDrafts} sourceDirty={sourceDirty} paletteDirty={paletteDirty} settingsHost={setSettingsHost}
+          repositoryAvailable={repositoryAvailable} projectWritesPending={sourceDirty || viewDirty || paletteDirty || saving || layoutSaving}
+          onWorktreeChange={reopenRepository}
           onOpenDocument={openProjectFile}
           onEvaluateFile={name => setModal({ type: 'project-calculation', name })}
           onOpenDiagram={(name, view, scope, keep) => requestOpenFile(name, view, scope, keep, true)}
@@ -1900,6 +1917,7 @@ export default function App() {
             paletteError ? <p className="panel-help" role="alert">{paletteError}</p> :
               PROJECT_ID ? <p className="panel-help">Loading project colours…</p> : null}
           projectBar={<ProjectBar ref={projectSettings} sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost}
+            onRepositoryAvailable={setRepositoryAvailable}
             onCheckSourceIndex={PROJECT_ID ? retryIndex : undefined}
             onValidateProject={file ? () => setModal({ type: 'project-validation', name: file.name }) : undefined}
             projectStandards={<ProjectStandards projectId={PROJECT_ID} sourceBusy={EXAMPLE_PROJECT || sourceDirty || saving} onIdentity={setStandards} onUpdates={setStandardsUpdates}

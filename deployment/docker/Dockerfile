@@ -55,7 +55,7 @@ WORKDIR /app
 # Refresh the glibc packages already installed in the pinned Jammy base.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade libc-bin libc6 locales \
-    && apt-get install -y --no-install-recommends git \
+    && apt-get install -y --no-install-recommends git openssh-client \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/skyview /app/skyview
 COPY --from=build /src/internal/standards/release.json /app/standards-release.json

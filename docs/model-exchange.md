@@ -31,12 +31,15 @@ go build -o bin/skyview ./cmd/skyview
 In another terminal, import a native-validated model and download it to a new file:
 
 ```sh
-./bin/skyview import -in /path/to/Model.sysml
-./bin/skyview export -name Model.sysml -out /path/to/Export.sysml
+CERT=./workspace/.skyview/tls/certificate.pem
+./bin/skyview import -ca-file "$CERT" -in /path/to/Model.sysml
+./bin/skyview export -ca-file "$CERT" -name Model.sysml -out /path/to/Export.sysml
 ./bin/skyview inspect -in /path/to/Export.sysml
 ```
 
-Use `-url` to select a different server. An identical repeat import succeeds; a different source
+Verify the [local certificate fingerprint](../deployment/go/#trust-the-local-certificate) before using
+`-ca-file`. Omit that flag when the server already uses a trusted certificate. Use `-url` to select
+a different server. An identical repeat import succeeds. A different source
 with the same workspace filename is refused. Export refuses to overwrite an existing output.
 For a changed Git revision, use a new workspace name with `-name`, or explicitly review and replace
 the existing workspace source through the app. Imports with explicit empty content stay empty;
@@ -83,8 +86,8 @@ Changing coordinates does not create model parts or relationships.
 ```sh
 ./bin/skyview render -in /path/to/Model.sysml -views /path/to/.Model.views.json \
   -view system-overall -out /path/to/SystemOverall.svg
-./bin/skyview import -in /path/to/Model.sysml -views /path/to/.Model.views.json
-./bin/skyview export -name Model.sysml -out /path/to/Export.sysml \
+./bin/skyview import -ca-file "$CERT" -in /path/to/Model.sysml -views /path/to/.Model.views.json
+./bin/skyview export -ca-file "$CERT" -name Model.sysml -out /path/to/Export.sysml \
   -views-out /path/to/Export.views.json
 ```
 

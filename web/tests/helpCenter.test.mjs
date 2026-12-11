@@ -44,7 +44,7 @@ test('embedded guide topics, contextual links and replayable tour agree', async 
       assert.equal(rendered.querySelectorAll('img').length, 0)
     }
     const src = fileURLToPath(new URL('../src/components/', import.meta.url))
-    for (const file of ['DiagramToolbar', 'Inspector', 'LocalFolderPicker', 'ProjectBar', 'SourceView', 'TypeReferenceField', 'modals']) {
+    for (const file of ['DiagramToolbar', 'Inspector', 'LocalFolderPicker', 'ProjectBar', 'RepositoryCloneForm', 'SourceView', 'TypeReferenceField', 'modals']) {
       const code = await readFile(src + file + '.tsx', 'utf8')
       for (const [, topic] of code.matchAll(/(?:topic|helpTopic)="([a-z0-9-]+)"/g)) assert.ok(ids.has(topic), topic)
     }

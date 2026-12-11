@@ -8,10 +8,15 @@ package Deployment {
             The official OCI image is the default standalone distribution and runs under a
             rootless container engine. Application data stays in a persistent volume and
             explicitly mounted project directories remain editable at their host location.
-            The same image also supports the hosted deployment mode. */
+            Serve HTTPS by default with a persistent local certificate and explicit client trust.
+            The operator may supply an existing certificate and key. Plain HTTP is a deliberate
+            loopback-only development option. The same image also supports the hosted mode. */
     }
     part def HostedRuntime {
-        doc /* The Kubernetes ingress terminates TLS. The application reads account credentials
+        doc /* A trusted Kubernetes ingress can terminate TLS for a private backend. Forwarded
+            HTTPS requests must match the configured public origin and trusted proxy boundary.
+            The application can also serve a mounted TLS certificate directly. Upgraded HTTP
+            connections use the same HTTPS and trust boundaries. The application reads account credentials
             from a deployment secret and serves each account through its own workspace catalog.
             Each account has a separately salted password verifier. A bounded verification queue
             limits the password checking work admitted by the service.

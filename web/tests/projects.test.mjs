@@ -15,11 +15,15 @@ test('project controls preserve drafts, expose import choices and scope every fi
  const previousFetch=globalThis.fetch, previousAct=globalThis.IS_REACT_ACT_ENVIRONMENT
  const calls=[]
  const discoveredProjects=[]
+ const repositoryAvailability=[]
+ const onRepositoryAvailable=available=>repositoryAvailability.push(available)
+ let currentOrigin='upload'
  globalThis.IS_REACT_ACT_ENVIRONMENT=true
  globalThis.fetch=async (url,init={})=>{
   calls.push({url,init})
   const data = url==='/api/projects' && init.method==='POST' ? {id:'project-new',name:'Drone',workspaceId:'workspace-design',origin:{kind:'example'}} :
-   url==='/api/projects' ? {workspaces:[{id:'default',name:'Default workspace'},{id:'workspace-design',name:'Design'}],projects:[{id:'project-a',name:'Cart',workspaceId:'workspace-design',origin:{kind:'upload'}},{id:'project-b',name:'Other',workspaceId:'workspace-design',origin:{kind:'new'}},{id:'workspace',name:'Workspace files',origin:{kind:'legacy'}},...discoveredProjects]} :
+   url==='/api/projects' ? {gitActions:true,workspaces:[{id:'default',name:'Default workspace'},{id:'workspace-design',name:'Design'}],projects:[{id:'project-a',name:'Cart',workspaceId:'workspace-design',origin:{kind:currentOrigin}},{id:'project-b',name:'Other',workspaceId:'workspace-design',origin:{kind:'new'}},{id:'workspace',name:'Workspace files',origin:{kind:'legacy'}},...discoveredProjects]} :
+   url==='/api/projects/git/clone' ? {id:'project-a',name:'Cart',workspaceId:'workspace-design',origin:{kind:'git-clone'}} :
    url==='/api/examples' ? {examples:[{id:'inspection-drone',name:'Drone'}]} :
    url==='/api/projects/project-a' && init.method==='PATCH' ? {id:'project-a',...JSON.parse(init.body),origin:{kind:'upload'}} :
    url==='/api/workspaces/workspace-design' && init.method==='PATCH' ? {id:'workspace-design',...JSON.parse(init.body)} : {}
@@ -34,8 +38,9 @@ test('project controls preserve drafts, expose import choices and scope every fi
   const {createRoot}=await import('react-dom/client')
   const {default:ProjectBar}=await import(pathToFileURL(`${temp}/components/ProjectBar.mjs`).href)
   const host=document.querySelector('#root');root=createRoot(host)
-  await act(async()=>root.render(React.createElement(ProjectBar,{sourceDirty:true,saving:false,workspaceHost:document.querySelector('#top'),
+  await act(async()=>root.render(React.createElement(ProjectBar,{sourceDirty:true,saving:false,workspaceHost:document.querySelector('#top'),onRepositoryAvailable,
    projectStandards:React.createElement('section',{'aria-label':'Project standards'})})))
+  assert.deepEqual(repositoryAvailability,[false],'an imported snapshot does not poll repository operations')
   assert.equal(document.querySelector('#top #active-workspace').value,'workspace-design','a direct older project link resolves its workspace')
   assert.deepEqual([...host.querySelector('#active-project').options].map(option=>option.value),['project-a','project-b'],'the project list is scoped to the header selection')
   discoveredProjects.push({ id: 'external', name: 'External project', workspaceId: 'workspace-design', origin: { kind: 'upload' } })
@@ -100,6 +105,32 @@ test('project controls preserve drafts, expose import choices and scope every fi
   await click('Upload ZIP')
   assert.ok(host.querySelector('input[type=file]'))
   assert.match(host.textContent,/Directory inside archive/)
+  await click('Clone Git')
+  const cloneFields=[...host.querySelectorAll('[role=dialog] form input')]
+  const enter=async (input,value)=>act(async()=>{
+   Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype,'value').set.call(input,value)
+   input.dispatchEvent(new dom.window.Event('input',{bubbles:true}))
+  })
+  await enter(cloneFields[0],'Cart')
+  await enter(cloneFields[1],'https://test:secret@git.example/cart.git')
+  await click('Clone repository')
+  assert.match(host.querySelector('[role=alert]').textContent,/without a password/)
+  assert.ok(!calls.some(call=>call.url==='/api/projects/git/clone'),'the clone form never sends URL credentials')
+  await enter(cloneFields[1],'git@git.example:work/cart.git')
+  await enter(cloneFields[2],'design')
+  await enter(cloneFields[3],'architecture')
+  await click('Clone repository')
+  assert.equal(calls.at(-1).url,'/api/projects/git/clone')
+  assert.deepEqual(JSON.parse(calls.at(-1).init.body),{name:'Cart',repository:'git@git.example:work/cart.git',ref:'design',directory:'architecture',workspaceId:'workspace-design'})
+  assert.equal(host.querySelector('[role="dialog"]'),null,'a deduplicated clone stays in the already-open project')
+  currentOrigin='local-folder'
+  await act(async()=>root.render(React.createElement(ProjectBar,{sourceDirty:false,saving:false,onRepositoryAvailable})))
+  await act(async()=>window.dispatchEvent(new dom.window.Event('focus')))
+  assert.deepEqual(repositoryAvailability,[false,true],'an existing checkout activates the repository panel')
+  await click('Unregister folder')
+  assert.match(host.querySelector('[role="dialog"]').textContent,/model files and SkyView history are kept/)
+  await click('Cancel')
+  assert.ok(!calls.some(call=>call.init.method==='DELETE'),'cancelling unregister keeps the registration')
   const api=await import(pathToFileURL(`${temp}/api.mjs`).href)
   dom.reconfigure({url:'http://localhost/?project=project-b'})
   await api.createFile('models/New.sysml')

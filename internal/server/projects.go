@@ -103,6 +103,7 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 	var info projects.Info
 	var err error
 	var folder *projects.Directory
+	var gitState *projects.Directory
 	if local, ok := s.localProjects[id]; ok {
 		root, info = local.root, local.info
 		folder = local.folder
@@ -124,6 +125,14 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 			return nil, info, fmt.Errorf("project not found: %s", id)
 		}
 		root = filepath.Join(s.projectRoot(), id)
+		if info.Origin.Kind == gitCloneOrigin {
+			model, openErr := managedGitProject(root, info.Origin.Directory)
+			if openErr != nil {
+				return nil, info, openErr
+			}
+			gitState = &projects.Directory{Path: root}
+			root = model.Path
+		}
 	}
 	child := s.projectServers[id]
 	if child == nil {
@@ -131,13 +140,20 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 			indexContext: s.indexContext, indexWake: s.indexWake, localFolder: folder, defaultView: info.DefaultView}
 		if folder != nil {
 			child.localState = s.localProjectState(id)
+		} else if gitState != nil {
+			child.localState = gitState
 		}
 		s.projectServers[id] = child
 	}
 	return child, info, nil
 }
-func (s *Server) registerProjectRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/projects", s.handleProjects)
+func (s *Server) registerProjectRoutes(mux *http.ServeMux, standalone bool) {
+	mux.HandleFunc("GET /api/projects", func(w http.ResponseWriter, r *http.Request) {
+		s.handleProjects(w, r, standalone && localRequest(r) && gitAvailable())
+	})
+	if standalone {
+		s.registerGitRoutes(mux)
+	}
 	mux.HandleFunc("POST /api/workspaces", s.handleWorkspaceSettings)
 	mux.HandleFunc("PATCH /api/workspaces/{workspace}", s.handleWorkspaceSettings)
 	mux.HandleFunc("DELETE /api/workspaces/{workspace}", s.handleRemoveWorkspace)
@@ -149,7 +165,6 @@ func (s *Server) registerProjectRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects/git", s.handleGitProject)
 	mux.HandleFunc("GET /api/local-folders", s.handleLocalFolders)
 	mux.HandleFunc("POST /api/projects/local", s.handleOpenLocalFolder)
-	mux.HandleFunc("GET /api/projects/{project}/git-status", s.handleLocalGitStatus)
 	mux.HandleFunc("GET /api/projects/{project}/export", s.handleExportProject)
 	mux.HandleFunc("GET /api/projects/{project}/tree", s.handleProjectTree)
 	mux.HandleFunc("GET /api/projects/{project}/artifact", s.handleProjectArtifact)
@@ -171,7 +186,7 @@ func (s *Server) registerProjectRoutes(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]any{"examples": examples.List()})
 	})
 }
-func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request, gitActions bool) {
 	s.catalogMu.Lock()
 	defer s.catalogMu.Unlock()
 	list, err := projects.List(s.projectRoot())
@@ -189,7 +204,7 @@ func (s *Server) handleProjects(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err.Error(), nil)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"projects": list, "workspaces": workspaces, "localFolders": s.localApprovals || len(s.localRoots) > 0})
+	writeJSON(w, 200, map[string]any{"projects": list, "workspaces": workspaces, "localFolders": s.localApprovals || len(s.localRoots) > 0, "gitActions": gitActions})
 }
 func (s *Server) publishProject(w http.ResponseWriter, manifest projects.Manifest, files map[string][]byte) {
 	s.catalogMu.Lock()
@@ -283,6 +298,9 @@ func (s *Server) handleUploadProject(w http.ResponseWriter, r *http.Request) {
 		}
 		// Provenance travels as data only; it never grants paths or credentials.
 		manifest.Origin = previous.Origin
+		if manifest.Origin.Kind == gitCloneOrigin {
+			manifest.Origin.Kind = "git"
+		}
 		manifest.DefaultView = previous.DefaultView
 	}
 	s.publishProject(w, manifest, files)
@@ -330,6 +348,9 @@ func (s *Server) handleExportProject(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	} else {
+		if info.Origin.Kind == gitCloneOrigin {
+			info.Origin.Kind = "git"
+		}
 		data, err = project.projectDirectory().Export(info, project.recursive)
 	}
 	if err != nil {

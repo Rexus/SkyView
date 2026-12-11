@@ -2,7 +2,7 @@
 
 [Deployment options](../README.md)
 
-Run a single-user workbench locally. Go binds to localhost by default.
+Run a single-user workbench over HTTPS. The native executable binds to localhost by default.
 
 ## Official native binaries
 
@@ -27,7 +27,8 @@ From the repository root:
 go run ./cmd/skyview -addr 127.0.0.1:8081
 ```
 
-Open [SkyView](http://127.0.0.1:8081). Choose the **Examples** workspace to browse bundled projects, then
+After verifying and trusting the [local certificate](#trust-the-local-certificate), open
+[SkyView](https://127.0.0.1:8081). Choose the **Examples** workspace to browse bundled projects, then
 open Grid, Diagram, Requirements or Code. Stop the server with Ctrl+C.
 See [projects](../../docs/projects.md) for ZIP uploads, repository snapshots and local folders.
 
@@ -70,6 +71,36 @@ display project files while you set up the checker.
 Keep `LICENSE`, `CREDITS.md` and `THIRD_PARTY_NOTICES.md` with copies of the executable.
 See [Development](../../README.md#development) before changing or rebuilding the interface.
 
+## Trust the local certificate
+
+SkyView generates a self-signed certificate for `localhost`, `127.0.0.1` and `::1` on first start.
+It also includes a specific configured listen host or `-public-origin` hostname when provided.
+The startup log reports the public certificate's path, SHA-256 fingerprint and expiry.
+Confirm the fingerprint against the certificate file before trusting it. For the default workspace,
+run from the same directory used to launch SkyView:
+
+```sh
+CERT=./workspace/.skyview/tls/certificate.pem
+openssl x509 -in "$CERT" -noout -fingerprint -sha256
+curl --cacert "$CERT" https://127.0.0.1:8081/api/health
+```
+
+An HTTPS health response contains `"status":"ok"`. To open the workbench, explicitly trust
+this certificate through your browser or operating system's certificate controls, or use a server
+certificate your browser already trusts. `-tls-cert /secure/path/fullchain.pem -tls-key /secure/path/key.pem`
+selects an existing matching PEM pair. SkyView checks its validity dates and the configured host on startup.
+Use the DNS name in that certificate to open the workbench, and set `-public-origin` to the corresponding
+HTTPS origin when the listen address differs.
+
+SkyView reuses `server.pem` after restarts, so established trust persists with the workspace.
+Its private key must stay local. Keep the TLS directory in a secure backup if you want to restore the
+same trust identity. Use `-tls-dir /path/to/private-directory` to store the generated identity separately.
+If the generated certificate expires or its hostname changes, stop SkyView, move the TLS directory aside,
+restart and verify the replacement fingerprint before updating client trust. The workspace models stay in place.
+
+To run the Vite development proxy, pass `-transport http` to SkyView. Cleartext mode works only with a
+loopback address and single-user access. Hosted gateways use [explicit proxy mode](../caas/#tls-and-proxy-trust).
+
 ## Windows with AlmaLinux WSL
 
 This route runs the Linux Go toolchain while keeping Windows Smart App Control enabled.
@@ -85,10 +116,12 @@ wsl -d AlmaLinux-10 --user root --exec dnf install --assumeyes golang
 Then, from the repository root in PowerShell, start SkyView:
 
 ```powershell
-wsl -d AlmaLinux-10 --exec go run ./cmd/skyview -addr 127.0.0.1:8081
+wsl -d AlmaLinux-10 --exec bash -c 'go run ./cmd/skyview -addr 127.0.0.1:8081 -tls-dir "$HOME/.local/share/skyview/tls"'
 ```
 
-Keep that terminal open and visit [SkyView](http://127.0.0.1:8081) in your Windows browser.
+The TLS directory stays on the native Linux filesystem, which supports private permissions even
+when the workspace is on a Windows volume. Keep that terminal open, follow the certificate trust
+steps using the logged certificate path, and visit [SkyView](https://127.0.0.1:8081) in your Windows browser.
 Press Ctrl+C in the terminal to stop it. WSL inherits the current repository directory, so the
 default `./workspace` is the same folder used by the Windows checkout. Stop any other SkyView
 instance using port 8081 before starting this one.

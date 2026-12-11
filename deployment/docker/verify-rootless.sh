@@ -18,17 +18,35 @@ cleanup() {
 }
 trap cleanup EXIT
 
+tls_options=()
+request() {
+  curl --noproxy '*' "${tls_options[@]}" "$@"
+}
+
 wait_ready() {
-  local network=${1:-published} host
+  local network=${1:-published} inside host scheme
   for _ in {1..30}; do
+    inside=$(podman logs "$name" 2>/dev/null | sed -n 's/^  listening on //p' | tail -n 1)
+    scheme=${inside%%://*}
     if [[ $network == host ]]; then
-      host=$(podman logs "$name" 2>/dev/null | sed -n 's/^  listening on http:\/\///p')
+      host=${inside#*://}
     else
       host=$(podman port "$name" 8080/tcp)
     fi
+    case "$scheme" in
+      https)
+        if ! podman cp "$name:/data/.skyview/tls/certificate.pem" "$scratch/server-certificate.pem"; then
+          sleep 1
+          continue
+        fi
+        tls_options=(--cacert "$scratch/server-certificate.pem")
+        ;;
+      http) tls_options=() ;;
+      *) sleep 1; continue ;;
+    esac
     if [[ $host =~ ^127\.0\.0\.1:[0-9]+$ ]] &&
-      curl -fsS --max-time 2 "http://$host/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null; then
-      base="http://$host"
+      request -fsS --max-time 2 "$scheme://$host/api/health" 2>/dev/null | jq -e '.status == "ok"' >/dev/null; then
+      base="$scheme://$host"
       return
     fi
     sleep 1
@@ -47,18 +65,18 @@ run() {
 
 check_mode() {
   [[ $(podman exec "$name" id -u) == 65532 ]]
-  curl -fsS "$base/api/about" | jq -e '.mode == "single-user"' >/dev/null
+  request -fsS "$base/api/about" | jq -e '.mode == "single-user"' >/dev/null
 }
 
 state='package Persisted;'
 check_state() {
-  curl -fsS "$base/api/files/Persisted.sysml" | jq -e --arg c "$state" '.content == $c' >/dev/null
+  request -fsS "$base/api/files/Persisted.sysml" | jq -e --arg c "$state" '.content == $c' >/dev/null
 }
 
 podman volume create "$volume" >/dev/null
 run "$volume" "$previous"
 check_mode
-curl -fsS "$base/api/files" --json '{"name":"Persisted.sysml","content":"package Persisted;"}' >/dev/null
+request -fsS "$base/api/files" --json '{"name":"Persisted.sysml","content":"package Persisted;"}' >/dev/null
 podman stop "$name" >/dev/null
 podman start "$name" >/dev/null
 wait_ready
@@ -74,9 +92,9 @@ check_mode
 check_state
 
 mounted="$base/api/projects/local-mounted/files/Mounted.sysml"
-revision=$(curl -fsS "$mounted" | jq -er '.revision')
+revision=$(request -fsS "$mounted" | jq -er '.revision')
 edited='package Mounted { part edited; }'
-curl -fsS -X PUT -H "If-Match: $revision" --json '{"content":"package Mounted { part edited; }"}' "$mounted" >/dev/null
+request -fsS -X PUT -H "If-Match: $revision" --json '{"content":"package Mounted { part edited; }"}' "$mounted" >/dev/null
 [[ $(cat "$scratch/project/Mounted.sysml") == "$edited" ]]
 [[ $(stat -c '%u' "$scratch/project/Mounted.sysml") == "$(id -u)" ]]
 
@@ -84,7 +102,7 @@ podman stop "$name" >/dev/null
 podman start "$name" >/dev/null
 wait_ready
 check_state
-curl -fsS "$base/api/projects/local-mounted/files/Mounted.sysml" | jq -e --arg c "$edited" '.content == $c' >/dev/null
+request -fsS "$base/api/projects/local-mounted/files/Mounted.sysml" | jq -e --arg c "$edited" '.content == $c' >/dev/null
 podman stop "$name" >/dev/null
 podman rm "$name" >/dev/null
 podman volume create "$volume-restored" >/dev/null
@@ -119,19 +137,19 @@ run_picker() {
 }
 
 run_picker
-curl -fsS "$base/api/local-folders" | jq -e '.roots == ["models", "reference"] and .localApprovals == false' >/dev/null
-curl -fsS "$base/api/local-folders?root=models" | jq -e '.folders == ["Cart"]' >/dev/null
-curl -fsS "$base/api/local-folders?root=reference" | jq -e '.folders == ["Frozen"] and .readOnly == true' >/dev/null
-[[ $(curl -sS -o /dev/null -w '%{http_code}' "$base/api/local-folders?root=models&path=/data") == 400 ]]
-[[ $(curl -sS -o /dev/null -w '%{http_code}' "$base/api/local-folders?root=models&path=outside") == 404 ]]
-id=$(curl -fsS "$base/api/projects/local" --json '{"root":"models","path":"/projects/Cart"}' | jq -er '.id')
-frozen=$(curl -fsS "$base/api/projects/local" --json '{"root":"reference","path":"Frozen"}' | jq -er '.id')
-curl -fsS -X PUT --json '{"content":"package Picker { part saved; }"}' \
+request -fsS "$base/api/local-folders" | jq -e '.roots == ["models", "reference"] and .localApprovals == false' >/dev/null
+request -fsS "$base/api/local-folders?root=models" | jq -e '.folders == ["Cart"]' >/dev/null
+request -fsS "$base/api/local-folders?root=reference" | jq -e '.folders == ["Frozen"] and .readOnly == true' >/dev/null
+[[ $(request -sS -o /dev/null -w '%{http_code}' "$base/api/local-folders?root=models&path=/data") == 400 ]]
+[[ $(request -sS -o /dev/null -w '%{http_code}' "$base/api/local-folders?root=models&path=outside") == 404 ]]
+id=$(request -fsS "$base/api/projects/local" --json '{"root":"models","path":"/projects/Cart"}' | jq -er '.id')
+frozen=$(request -fsS "$base/api/projects/local" --json '{"root":"reference","path":"Frozen"}' | jq -er '.id')
+request -fsS -X PUT --json '{"content":"package Picker { part saved; }"}' \
   "$base/api/projects/$id/files/Picker.sysml" >/dev/null
 [[ $(cat "$scratch/approved/Cart/Picker.sysml") == 'package Picker { part saved; }' ]]
 [[ $(stat -c '%u' "$scratch/approved/Cart/Picker.sysml") == "$(id -u)" ]]
-curl -fsS "$base/api/projects/$frozen/files/Frozen.sysml" | jq -e '.content == "package Frozen;"' >/dev/null
-if curl -fsS -X PUT --json '{"content":"package Updated;"}' \
+request -fsS "$base/api/projects/$frozen/files/Frozen.sysml" | jq -e '.content == "package Frozen;"' >/dev/null
+if request -fsS -X PUT --json '{"content":"package Updated;"}' \
   "$base/api/projects/$frozen/files/Frozen.sysml" >/dev/null 2>&1; then
   echo 'The read-only mount accepted an edit.' >&2
   exit 1
@@ -141,7 +159,7 @@ fi
 podman rm -f "$name" >/dev/null
 run_picker
 check_state
-curl -fsS "$base/api/projects/$id/files/Picker.sysml" | jq -e '.content == "package Picker { part saved; }"' >/dev/null
-curl -fsS "$base/api/projects/$id/files/Picker.sysml/history" | jq -e '.revisions | length > 0' >/dev/null
+request -fsS "$base/api/projects/$id/files/Picker.sysml" | jq -e '.content == "package Picker { part saved; }"' >/dev/null
+request -fsS "$base/api/projects/$id/files/Picker.sysml/history" | jq -e '.revisions | length > 0' >/dev/null
 [[ ! -e "$scratch/approved/Cart/.skyview/history" ]]
 printf 'Passed rootless upgrade, volume recovery, approved folder access, in-place editing and catalog persistence.\n'

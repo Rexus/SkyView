@@ -112,7 +112,7 @@ func (s *Server) handler(mode, account string) http.Handler {
 		_, _ = w.Write([]byte(views.RelationshipCSS()))
 	})
 	s.registerFileRoutes(mux)
-	s.registerProjectRoutes(mux)
+	s.registerProjectRoutes(mux, mode == "single-user")
 
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "unknown API endpoint", nil)

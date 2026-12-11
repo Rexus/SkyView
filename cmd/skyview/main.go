@@ -23,9 +23,15 @@ func main() {
 	if len(os.Args) > 1 && !strings.HasPrefix(os.Args[1], "-") {
 		os.Exit(cli.Run(os.Args[1:], os.Stdout, os.Stderr))
 	}
-	addr := flag.String("addr", envOr("SKYVIEW_ADDR", "127.0.0.1:8080"), "HTTP listen address")
+	addr := flag.String("addr", envOr("SKYVIEW_ADDR", "127.0.0.1:8080"), "workbench listen address")
 	workspace := flag.String("workspace", envOr("SKYVIEW_WORKSPACE", "./workspace"), "server data directory for workspaces and managed projects")
 	mode := flag.String("mode", envOr("SKYVIEW_MODE", "single-user"), "deployment mode: single-user or multi-user")
+	transportMode := flag.String("transport", envOr("SKYVIEW_TRANSPORT", "https"), "transport: https, proxy (hosted TLS termination), or http (local development)")
+	publicOrigin := flag.String("public-origin", os.Getenv("SKYVIEW_PUBLIC_URL"), "public HTTPS origin for hosted access")
+	certFile := flag.String("tls-cert", os.Getenv("SKYVIEW_TLS_CERT"), "PEM server certificate and any intermediates")
+	keyFile := flag.String("tls-key", os.Getenv("SKYVIEW_TLS_KEY"), "PEM private key for -tls-cert")
+	tlsDirectory := flag.String("tls-dir", os.Getenv("SKYVIEW_TLS_DIR"), "private directory for the generated TLS identity")
+	trustedProxies := flag.String("trusted-proxies", os.Getenv("SKYVIEW_TRUSTED_PROXIES"), "comma-separated CIDRs of immediate TLS-terminating proxies")
 	basePath := flag.String("base-path", os.Getenv("SKYVIEW_BASE_PATH"), "optional application URL prefix, for example /skyview")
 	selfModel := flag.Bool("self-model", false, "edit this checkout's SkyView architecture project in place (standalone loopback only)")
 	selfModelPath := flag.String("self-model-path", "", "architecture directory of a SkyView checkout (requires -self-model)")
@@ -46,6 +52,10 @@ func main() {
 	if *selfModelPath != "" && !*selfModel {
 		log.Fatal("-self-model-path requires -self-model")
 	}
+	transport, err := newTransport(*transportMode, *mode, *publicOrigin, *certFile, *keyFile, *tlsDirectory, *trustedProxies)
+	if err != nil {
+		log.Fatal(err)
+	}
 	var architectureRoot *os.Root
 	if *selfModel {
 		if *mode != "single-user" {
@@ -61,18 +71,21 @@ func main() {
 			log.Fatal(err)
 		}
 	}
-	listener, err := listenHTTP(*addr, len(localRoots) != 0 || architectureRoot != nil || *localFolderApprovals)
+	listener, err := listenHTTP(*addr, transport.mode == "http" || len(localRoots) != 0 || architectureRoot != nil || *localFolderApprovals)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer listener.Close()
+	if err := transport.prepare(*workspace, *addr, listener.Addr()); err != nil {
+		log.Fatal(err)
+	}
 
 	var handler http.Handler
 	switch *mode {
 	case "single-user":
 		handler = localHandler(ctx, *workspace, localProjects, localRoots, architectureRoot, *localFolderApprovals)
 	case "multi-user":
-		handler, err = server.NewHostedWithIndexing(ctx, *workspace, os.Getenv("SKYVIEW_ACCOUNTS_FILE"), os.Getenv("SKYVIEW_PUBLIC_URL"))
+		handler, err = server.NewHostedWithIndexing(ctx, *workspace, os.Getenv("SKYVIEW_ACCOUNTS_FILE"), *publicOrigin)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -85,7 +98,8 @@ func main() {
 		log.Fatal(err)
 	}
 	httpServer := &http.Server{
-		Handler:           handler,
+		Handler:           transport.wrap(handler, *basePath),
+		TLSConfig:         transport.config,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
 		WriteTimeout:      150 * time.Second,
@@ -93,12 +107,13 @@ func main() {
 	}
 
 	fmt.Printf("SkyView — SysML v2 workbench\n")
-	fmt.Printf("  listening on http://%s\n", listener.Addr())
+	fmt.Printf("  listening on %s://%s\n", transport.scheme(), listener.Addr())
 	fmt.Printf("  mode         %s\n", *mode)
 	fmt.Printf("  workspace    %s\n", *workspace)
+	transport.printDetails()
 
 	stopped := make(chan error, 1)
-	go func() { stopped <- httpServer.Serve(listener) }()
+	go func() { stopped <- transport.serve(httpServer, listener) }()
 	select {
 	case err := <-stopped:
 		if !errors.Is(err, http.ErrServerClosed) {
@@ -117,14 +132,14 @@ func main() {
 func listenHTTP(addr string, loopbackOnly bool) (*net.TCPListener, error) {
 	resolved, err := net.ResolveTCPAddr("tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("resolve HTTP listen address: %w", err)
+		return nil, fmt.Errorf("resolve listen address: %w", err)
 	}
 	if loopbackOnly && !resolved.IP.IsLoopback() {
-		return nil, errors.New("local folder access and -self-model require a loopback -addr, such as 127.0.0.1:8080")
+		return nil, errors.New("local folder access, -self-model and -transport http require a loopback -addr, such as 127.0.0.1:8080")
 	}
 	listener, err := net.ListenTCP("tcp", resolved)
 	if err != nil {
-		return nil, fmt.Errorf("listen for HTTP: %w", err)
+		return nil, fmt.Errorf("listen for workbench connections: %w", err)
 	}
 	return listener, nil
 }
