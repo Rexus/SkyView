@@ -42,7 +42,8 @@ import type { SysmlNodeData } from './SysmlNode'
 import type { SceneNode } from '../diagramScene'
 import DiagramCanvas from './DiagramCanvas'
 import DiagramToolbar from './DiagramToolbar'
-import { connectModelPorts, type AddDiagramConnection } from '../diagramConnections'
+import { connectModelPorts, resolveDiagramPortConnection, type AddDiagramConnection } from '../diagramConnections'
+import { directRelationshipTargets, type RelationshipDrawing } from '../relationshipAuthoring'
 import { type NoteFlowNode } from './NoteNode'
 
 type SysmlFlowNode = Node<SysmlNodeData, 'sysml'>
@@ -57,6 +58,7 @@ interface Props {
   historyControls?: ReactNode
   propertiesControl?: ReactNode
   placementHistories?: Record<string, PlacementHistory>
+  placementRevision?: number
   onPlacementHistoryChange: (file: string, scope: string, update: (history: PlacementHistory) => PlacementHistory) => void
   onPlacementActions: (actions: MoveHistoryActions | null) => void
   requestedScope?: { element: string }
@@ -241,6 +243,7 @@ export default function DiagramView({
   historyControls,
   propertiesControl,
   placementHistories,
+  placementRevision,
   onPlacementHistoryChange,
   onPlacementActions,
   requestedScope,
@@ -351,6 +354,7 @@ export default function DiagramView({
   useEffect(() => {
     let cancelled = false
     setLayoutLoaded(false)
+    setRouteOverride(undefined)
     getLayout(file.name)
       .then((l) => {
         if (!cancelled) {
@@ -367,7 +371,7 @@ export default function DiagramView({
     return () => {
       cancelled = true
     }
-  }, [file.name])
+  }, [file.name, placementRevision])
 
   const graph = useMemo(() => {
     if (!scope) return { nodes: [], edges: [] }
@@ -760,6 +764,17 @@ export default function DiagramView({
   }
   const creation = diagramCreation({ file, owner: scope, actions: authoring, openConnection: onOpenAddConnection,
     create: !readOnly && layoutLoaded && authoring?.create ? create : undefined })
+  const relationshipDrawing: RelationshipDrawing | undefined = !readOnly && layoutLoaded && authoring?.drawRelationship ? {
+    key: JSON.stringify([file.name, file.revision, scopeId, mode]), file: file.name,
+    options: origin => directRelationshipTargets(file, scope, origin),
+    create: change => {
+      authoring.drawRelationship?.(change)
+      if (mode !== 'interconnection') {
+        setMode('interconnection')
+        setFitRevision(revision => revision + 1)
+      }
+    },
+  } : undefined
   const selectedNode = graph.nodes.some(node => node.id === selectedId) ? byId(model, selectedId ?? undefined) : undefined
 
   if (!scope) {
@@ -813,11 +828,11 @@ export default function DiagramView({
             <DiagramCanvas onConnectorRouteChange={readOnly ? undefined : rerouteConnector} onConnectorLabelChange={readOnly ? undefined : moveConnectorLabel}
               onElementsInView={onElementsInView}
               elementDrop={readOnly ? undefined : { file: file.name, place: placeElement }} split={split}
-              creation={creation} nativeElement={id => byId(model, id)}
+              creation={creation} relationshipDrawing={relationshipDrawing} nativeElement={id => byId(model, id)}
               emptyMessage={!graph.nodes.length ? 'This scope has no drawable elements.' : undefined}
               frameTitle={scope.kind === 'root' ? 'Entire model' : displayName(scope)} fitRevision={fitRevision} includeRoutes
               nodes={nodes}
-              nodesDraggable={!readOnly && layoutLoaded} nodesConnectable={!readOnly}
+              nodesDraggable={!readOnly && layoutLoaded && !authoring?.movingPart} nodesConnectable={!readOnly}
               edges={edges}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
@@ -832,6 +847,7 @@ export default function DiagramView({
                 onSelect(data?.connection?.id ?? null)
               }}
               onNodeDragStop={onNodeDragStop}
+              isValidConnection={params => !readOnly && !!resolveDiagramPortConnection(model, params)}
               onConnect={handleConnect}
             />
       </div>

@@ -92,10 +92,12 @@ const pendingFileReads = new Map<string, Promise<FileResponse>>()
 export function getFileForNavigation(name: string): Promise<FileResponse> {
   const pending = pendingFileReads.get(name)
   if (pending) return pending
-  const task = getFile(name).finally(() => pendingFileReads.delete(name))
+  const task = getFile(name).finally(() => { if (pendingFileReads.get(name) === task) pendingFileReads.delete(name) })
   pendingFileReads.set(name, task)
   return task
 }
+
+export const invalidateFileNavigationReads = () => pendingFileReads.clear()
 
 export async function getFileRevision(name: string, signal?: AbortSignal) {
   const response = await fetch(`${API_BASE}/files/${encodeURIComponent(name)}`, { method: 'HEAD', signal, cache: 'no-store' })
@@ -145,22 +147,22 @@ export function getLibrarySourceIndex(file: string, signal: AbortSignal): Promis
   }, signal)
 }
 
-async function retryNativeBusy<T>(load: () => Promise<T>, signal: AbortSignal): Promise<T> {
-  const retryUntil = Date.now() + 120_000
+async function retryNativeBusy<T>(load: () => Promise<T>, signal?: AbortSignal, retryMs = 120_000): Promise<T> {
+  const retryUntil = Date.now() + retryMs
   for (;;) {
-    signal.throwIfAborted()
+    signal?.throwIfAborted()
     try { return await load() }
     catch (error) {
       if (!(error instanceof ApiError) || error.status !== 429 || Date.now() >= retryUntil) throw error
-      signal.throwIfAborted()
+      signal?.throwIfAborted()
       await new Promise<void>(resolve => {
         const timer = setTimeout(wake, 1000)
         function wake() {
           clearTimeout(timer)
-          signal.removeEventListener('abort', wake)
+          signal?.removeEventListener('abort', wake)
           resolve()
         }
-        signal.addEventListener('abort', wake, { once: true })
+        signal?.addEventListener('abort', wake, { once: true })
       })
     }
   }
@@ -272,19 +274,19 @@ export async function suggestElementName(file: string, content: string, offset: 
 }
 
 export function deleteElement(name: string, id: string, revision: string): Promise<FileResponse> {
-  return request<FileResponse>(
+  return retryNativeBusy(() => request<FileResponse>(
     `/files/${encodeURIComponent(name)}/element?id=${encodeURIComponent(id)}`,
     { method: 'DELETE', headers: { 'If-Match': revision } },
-  )
+  ))
 }
 
 export type ElementDeletionImpact = { ownedDeclarations: number; blockers: string[]; omittedEntries?: number }
 
 export function getElementDeletionImpact(name: string, id: string, revision: string, signal: AbortSignal) {
-  return request<ElementDeletionImpact>(
+  return retryNativeBusy(() => request<ElementDeletionImpact>(
     `/files/${encodeURIComponent(name)}/element/delete-impact?id=${encodeURIComponent(id)}`,
     { headers: { 'If-Match': revision }, signal },
-  )
+  ), signal)
 }
 
 export interface NewConnection {
@@ -363,6 +365,12 @@ export function retargetRelationship(name: string, id: string, relationship: New
   })
 }
 
+export function movePartOwner(name: string, id: string, parentId: string, revision: string): Promise<FileResponse> {
+  return retryNativeBusy(() => request<FileResponse>(`/files/${encodeURIComponent(name)}/part-owner`, {
+    method: 'PATCH', headers: { 'If-Match': revision }, body: JSON.stringify({ id, parentId }),
+  }), undefined, 360_000)
+}
+
 export interface NewSatisfy {
   parent: string
   requirement: string
@@ -379,8 +387,10 @@ export function addSatisfy(name: string, link: NewSatisfy, revision: string): Pr
 
 const layoutWrites = new Map<string, Promise<void>>()
 
+export const waitForModelLayout = (name: string) => layoutWrites.get(name) ?? Promise.resolve()
+
 export async function getLayout(name: string): Promise<LayoutFile> {
-  await layoutWrites.get(name)?.catch(() => {})
+  await waitForModelLayout(name).catch(() => {})
   return request<LayoutFile>(`/files/${encodeURIComponent(name)}/layout`)
 }
 

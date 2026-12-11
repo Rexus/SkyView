@@ -17,19 +17,21 @@ export async function verifyRelationshipAuthoring(page, base) {
  const part = 'Assembly::rig::controller'
  const backup = 'Assembly::rig::backup'
  const requirement = 'Needs::ready'
+ const requirementViewKey = `file:Needs.sysml#${requirement}`
  const view = {
   id: 'release-evidence', title: 'Release evidence', owner: '.', subject: 'Assembly::rig',
   width: 900, height: 540, presentation: true,
   nodes: [
    { element: part, x: 120, y: 145, width: 225, height: 125 },
-   { element: requirement, x: 520, y: 145, width: 225, height: 125 },
+   { element: requirementViewKey, x: 520, y: 145, width: 225, height: 125 },
    { element: backup, x: 120, y: 320, width: 225, height: 125 },
   ],
   edges: [],
  }
  const { revision } = await (await page.request.get(model)).json()
  const layout = await page.request.put(`${model}/views`, {
-  data: { version: 2, views: [view] }, headers: { 'If-Match': revision },
+  data: { version: 2, views: [{ ...view, nodes: view.nodes.filter(box => box.element !== requirementViewKey) }] },
+  headers: { 'If-Match': revision },
  })
  assert.ok(layout.ok(), await layout.text())
 
@@ -42,6 +44,8 @@ export async function verifyRelationshipAuthoring(page, base) {
  const diagram = page.getByLabel('Interactive SysML diagram')
  const node = diagram.locator(`[data-view-key="${part}"]`)
  await node.waitFor()
+ const requirementNode = diagram.locator(`[data-view-key="${requirementViewKey}"]`)
+ assert.equal(await requirementNode.count(), 0)
 
  await node.click({ button: 'right' })
  await page.getByRole('menuitem', { name: 'Delete from model…', exact: true }).click()
@@ -61,9 +65,13 @@ export async function verifyRelationshipAuthoring(page, base) {
  assert.equal(await dialog.getByRole('combobox', { name: 'Satisfied by', exact: true }).inputValue(), part)
  const target = dialog.getByRole('combobox', { name: 'Requirement', exact: true })
  await target.fill('Needs')
+ await dialog.getByRole('option').filter({ hasText: 'Needs.sysml' }).waitFor()
  await target.press('ArrowDown')
  await target.press('Enter')
  assert.equal(await target.inputValue(), requirement)
+ const exposure = dialog.getByRole('checkbox', { name: 'Show missing endpoints in this view', exact: true })
+ assert.equal(await exposure.isChecked(), false)
+ await exposure.press('Space')
  const [created] = await Promise.all([
   page.waitForResponse(item => item.url() === `${model}/relationship` && item.request().method() === 'POST'),
   dialog.getByRole('button', { name: 'Create relationship', exact: true }).click(),
@@ -82,23 +90,59 @@ export async function verifyRelationshipAuthoring(page, base) {
   assert.notEqual(await line.evaluate(path => getComputedStyle(path).stroke), 'none')
  }
  await assertConnector()
+ await requirementNode.waitFor()
+ const replayCreation = async label => {
+  const [response] = await Promise.all([
+   page.waitForResponse(item => item.url() === model && item.request().method() === 'PUT'),
+   page.locator('.diagram-toolbar').getByRole('button', { name: label, exact: true }).click(),
+  ])
+  assert.ok(response.ok(), await response.text())
+  return response.json()
+ }
+ assert.equal((await replayCreation('Undo')).content, source)
+ await line.waitFor({ state: 'detached' })
+ await requirementNode.waitFor({ state: 'detached' })
+ assert.equal((await replayCreation('Redo')).content, savedSource)
+ await assertConnector()
+ await requirementNode.waitFor()
  const [savedView] = await Promise.all([
   page.waitForResponse(item => item.url() === `${model}/views` && item.request().method() === 'PUT'),
   page.getByRole('button', { name: 'Save views', exact: true }).click(),
  ])
  assert.ok(savedView.ok(), await savedView.text())
+ const persistedView = await page.request.get(`${model}/views`)
+ assert.ok(persistedView.ok(), await persistedView.text())
+ assert.ok((await persistedView.json()).views[0].nodes.some(box => box.element === requirementViewKey))
  await page.reload()
  await assertConnector()
+ await requirementNode.waitFor()
 
  const svg = await page.request.get(`${model}/views/${view.id}`)
  assert.ok(svg.ok(), await svg.text())
- assert.match(await svg.text(), /satisfy/i)
+ const diagramSVG = await svg.text()
+ assert.match(diagramSVG, /data-kind="satisfy"/)
+ assert.ok(diagramSVG.includes(`data-model="${requirementViewKey}"`))
+ assert.ok(diagramSVG.includes(`data-to="${requirementViewKey}"`))
  const edge = diagram.locator(`.react-flow__edge[data-id="${relation.id}"]`)
- const editEndpoints = async () => {
+ const properties = page.getByRole('complementary', { name: 'Element properties', exact: true })
+ const endpointEditor = properties.getByRole('region', { name: 'Edit relationship endpoints', exact: true })
+ const editEndpointsFromContext = async () => {
   await edge.press('Shift+F10')
   await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('Enter')
-  await page.getByRole('menuitem', { name: 'Edit endpoints…', exact: true }).click()
-  return page.getByRole('dialog', { name: 'Edit relationship endpoints', exact: true })
+  await page.getByRole('menuitem', { name: 'Edit endpoints…', exact: true }).press('Enter')
+  await endpointEditor.waitFor()
+  assert.equal(await page.getByRole('dialog', { name: 'Edit relationship endpoints', exact: true }).count(), 0)
+  return endpointEditor
+ }
+ const editEndpointsInProperties = async () => {
+  const point = await line.evaluate(path => {
+   const midpoint = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM())
+   return { x: midpoint.x, y: midpoint.y }
+  })
+  await page.mouse.click(point.x, point.y)
+  if (!await properties.isVisible()) await page.getByRole('button', { name: 'Element properties', exact: true }).click()
+  await properties.getByRole('button', { name: 'Edit endpoints…', exact: true }).press('Enter')
+  return endpointEditor
  }
  const setSatisfier = async editor => {
   const field = editor.getByRole('combobox', { name: 'Satisfied by', exact: true })
@@ -153,18 +197,25 @@ export async function verifyRelationshipAuthoring(page, base) {
  await updateViews(needs, { version: 2, views: [second] })
  const blockedBaseline = await snapshot()
 
- let retarget = await editEndpoints()
+ let retarget = await editEndpointsFromContext()
  await setSatisfier(retarget)
  await saveEndpoints(retarget)
  await retarget.getByRole('alert').filter({ hasText: 'Second saved diagram' }).waitFor()
  assert.deepEqual(await snapshot(), blockedBaseline, 'one incompatible saved view blocks the entire retarget')
- await retarget.getByRole('button', { name: 'Cancel', exact: true }).click()
+ await retarget.getByRole('button', { name: 'Cancel', exact: true }).press('Escape')
+ await retarget.waitFor({ state: 'detached' })
 
  await updateViews(needs, { version: 2, views: [{ ...second, nodes: view.nodes }] })
  const retargetBaseline = await snapshot()
  const originalSVGs = await exportViews()
  const originalRoute = await line.getAttribute('d')
- retarget = await editEndpoints()
+ retarget = await editEndpointsInProperties()
+ await setSatisfier(retarget)
+ await retarget.getByRole('button', { name: 'Cancel', exact: true }).press('Enter')
+ await retarget.waitFor({ state: 'detached' })
+ assert.deepEqual(await snapshot(), retargetBaseline, 'canceling an endpoint draft leaves source and saved diagrams unchanged')
+ retarget = await editEndpointsInProperties()
+ assert.equal(await page.getByRole('dialog', { name: 'Edit relationship endpoints', exact: true }).count(), 0)
  await setSatisfier(retarget)
  const [retargeted] = await Promise.all([
   page.waitForResponse(item => item.url().startsWith(`${model}/relationship`) && item.request().method() === 'PATCH'),
@@ -186,7 +237,7 @@ export async function verifyRelationshipAuthoring(page, base) {
  assert.equal(JSON.parse(retargetResult[1]).views[0].edges[0].from, backup)
  const changedManual = JSON.parse(retargetResult[2]).views[0].edges[0]
  assert.equal(changedManual.from, backup)
- assert.equal(changedManual.to, requirement)
+ assert.equal(changedManual.to, requirementViewKey)
  assert.deepEqual(changedManual.points, [[345, 382.5], [402, 382.5], [402, 198], [520, 198]])
  assert.deepEqual(changedManual.label, [408, 296.75])
  assert.equal(changedManual.routeMoved && changedManual.labelMoved, true)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { eligibleRelationshipEndpoints, messageEvents, messagePayloads, relationshipCommands, relationshipEditStart } from '../src/relationshipAuthoring.ts'
+import { directRelationshipTargets, eligibleRelationshipEndpoints, messageEvents, messagePayloads, relationshipCommands, relationshipEditStart } from '../src/relationshipAuthoring.ts'
 
 const declaration = (id, kind, parentId, options = {}) => ({
   id, qname: id, name: id.split('::').at(-1), kind, parentId, spans: { name: { start: 5, end: 9 } }, ...options,
@@ -27,6 +27,26 @@ test('relationship choices use qualified role declarations and exclude invalid c
   assert.deepEqual(eligibleRelationshipEndpoints(file, owner, 'satisfy', 'target', system), [requirement])
   assert.deepEqual(eligibleRelationshipEndpoints(file, owner, 'connection', 'target', system), [actuator])
   assert.deepEqual(eligibleRelationshipEndpoints(file, owner, 'verify', 'source', requirement), [verification])
+})
+
+test('drawing offers only sibling relationships and preserves satisfaction direction from either end', () => {
+  const goal = declaration('Design::goal', 'requirement', owner.id)
+  const derived = declaration('Design::derived', 'requirement', owner.id)
+  const nested = declaration('Design::actuator::child', 'part', actuator.id)
+  const connected = declaration('Design::link', 'connection', owner.id, { sourceId: actuator.id, targetId: system.id })
+  const fixture = { ...file, model: { ...file.model, elements: [...file.model.elements, goal, derived, nested, connected] } }
+  const from = directRelationshipTargets(fixture, owner, system)
+  assert.deepEqual(from.get(actuator.id).map(item => item.kind), ['dependency', 'allocation'])
+  assert.equal(from.has(requirement.id), false)
+  assert.equal(from.has(nested.id), false)
+  assert.equal(from.has(inherited.id), false)
+  const reverse = directRelationshipTargets(fixture, owner, goal)
+  assert.deepEqual(reverse.get(system.id).find(item => item.kind === 'satisfy'), {
+    kind: 'satisfy', parent: owner.id, sourceId: system.id, targetId: goal.id,
+  })
+  assert.deepEqual(reverse.get(derived.id).find(item => item.kind === 'derivation'), {
+    kind: 'derivation', parent: owner.id, sourceId: goal.id, targetId: derived.id,
+  })
 })
 
 test('diagram satisfaction actions prefill the clicked role in either direction', () => {

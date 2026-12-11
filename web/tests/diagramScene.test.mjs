@@ -11,11 +11,13 @@ test('interactive scene preserves native identity and relative nested placement'
  assert.throws(()=>parentFirst([{key:'bad',parent:'bad'}]),/cyclic/)
 })
 test('both diagram selections use native port connection semantics',async()=>{
- const model={elements:[{id:'a',name:'a',qname:'S::a',parentId:'scope'},{id:'b',name:'b',qname:'S::b',parentId:'scope'},{id:'p',name:'io',kind:'port'},{id:'q',name:'io',kind:'port'}]}
+ const model={elements:[{id:'a',name:'a',kind:'part',qname:'S::a',parentId:'scope'},{id:'b',name:'b',kind:'part',qname:'S::b',parentId:'scope'},{id:'p',name:'io',kind:'port',parentId:'a'},{id:'q',name:'io',kind:'port',parentId:'b'}]}
  const calls=[];await connectModelPorts(model,{source:'a',target:'b',sourceHandle:'p-out',targetHandle:'q-in'},async c=>calls.push(c))
  assert.deepEqual(calls,[{from:{nodeId:'a',portId:'p'},to:{nodeId:'b',portId:'q'}}])
  await connectModelPorts(model,{source:'a',target:'b',sourceHandle:'a-generic-out',targetHandle:'q-in'},async c=>calls.push(c))
  assert.equal(calls.length,1,'non-port handles cannot invent semantic connections')
+ await connectModelPorts(model,{source:'a',target:'b',sourceHandle:'q-out',targetHandle:'p-in'},async c=>calls.push(c))
+ assert.equal(calls.length,1,'a port must belong to, or be inherited by, the displayed part')
 })
 test('a native connection can be routed in the saved view without moving either element',()=>{
  const view={width:600,height:400,edges:[],nodes:[

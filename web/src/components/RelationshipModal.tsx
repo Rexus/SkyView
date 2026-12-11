@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link2 } from 'lucide-react'
 import type { NewRelationship } from '../api'
+import { canPlaceElement } from '../elementDrag'
 import {
   editablePortChoices, eligibleRelationshipEndpoints, eligibleRetargetEndpoints, interfacePortChoices,
   interfacePortsMatch, relationshipLabel, relationshipOptions,
@@ -8,7 +9,7 @@ import {
 } from '../relationshipAuthoring'
 import type { FileResponse, SysmlElement } from '../types'
 import { byId, displayName } from '../utils'
-import Modal from './Modal'
+import RelationshipFormFrame from './RelationshipFormFrame'
 import ReferenceField from './ReferenceField'
 import TypedFlowModal from './TypedFlowModal'
 import MessageRelationshipModal from './MessageRelationshipModal'
@@ -16,8 +17,10 @@ import MessageRelationshipModal from './MessageRelationshipModal'
 export type RelationshipModalProps = {
   file: FileResponse
   start: RelationshipStart
+  inline?: boolean
+  offerViewExposure?: boolean
   onClose: () => void
-  onCreate: (relationship: NewRelationship) => Promise<void>
+  onCreate: (relationship: NewRelationship, exposeEndpoints?: boolean) => Promise<void>
 }
 
 export default function RelationshipModal(props: RelationshipModalProps) {
@@ -25,11 +28,12 @@ export default function RelationshipModal(props: RelationshipModalProps) {
   return props.start.kind === 'flow' ? <TypedFlowModal {...props} /> : <ReferenceRelationshipModal {...props} />
 }
 
-function ReferenceRelationshipModal({ file, start, onClose, onCreate }: RelationshipModalProps) {
+function ReferenceRelationshipModal({ file, start, inline, offerViewExposure, onClose, onCreate }: RelationshipModalProps) {
   const { kind } = start
   const editing = Boolean(start.edit)
   const [source, setSource] = useState((start.portConnection ? start.source : byId(file.model, start.source)?.qname) ?? '')
   const [target, setTarget] = useState((start.portConnection ? start.target : byId(file.model, start.target)?.qname) ?? '')
+  const [exposeEndpoints, setExposeEndpoints] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const owner = byId(file.model, start.owner)
@@ -53,6 +57,8 @@ function ReferenceRelationshipModal({ file, start, onClose, onCreate }: Relation
     : sourceChoice && validTarget ? { kind, parent: owner.id, sourceId: sourceChoice.id, targetId: validTarget.id } : undefined
   const changed = !editing || (start.portConnection ? source !== start.source || target !== start.target
     : selected?.sourceId !== start.source || selected?.targetId !== start.target)
+  const canExpose = !!offerViewExposure && !editing && kind !== 'succession' && !!selected &&
+    (start.portConnection || !!sourceChoice && !!validTarget && canPlaceElement(sourceChoice) && canPlaceElement(validTarget))
   const emptyMessage = 'No compatible declarations match this selection.'
   const sourceLabel = kind === 'satisfy' ? 'Satisfied by' : kind === 'verify' ? 'Verification case'
     : kind === 'derivation' ? 'Original requirement' : start.portConnection ? 'Source port' : 'Source'
@@ -65,7 +71,7 @@ function ReferenceRelationshipModal({ file, start, onClose, onCreate }: Relation
     setBusy(true)
     setError('')
     try {
-      await onCreate(selected)
+      await onCreate(selected, canExpose && exposeEndpoints)
       onClose()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
@@ -74,10 +80,11 @@ function ReferenceRelationshipModal({ file, start, onClose, onCreate }: Relation
     }
   }
 
-  return <Modal title={editing ? 'Edit relationship endpoints' : `Add ${relationshipLabel(kind).toLowerCase()}`}
+  return <RelationshipFormFrame inline={inline} busy={busy} title={editing ? 'Edit relationship endpoints' : `Add ${relationshipLabel(kind).toLowerCase()}`}
+    viewExposure={canExpose ? { checked: exposeEndpoints, onChange: setExposeEndpoints } : undefined}
     subtitle={editing ? displayName(start.edit) : `In ${displayName(owner)}`}
     icon={<Link2 size={18} />} onClose={onClose} footer={<>
-      <button className="btn" type="button" onClick={onClose}>Cancel</button>
+      <button className="btn" type="button" disabled={busy} onClick={onClose}>Cancel</button>
       <button className="btn btn-primary" type="button" disabled={busy || !selected || !changed}
         onClick={() => void submit()}>{editing ? 'Apply endpoints' : 'Create relationship'}</button>
     </>}>
@@ -95,5 +102,5 @@ function ReferenceRelationshipModal({ file, start, onClose, onCreate }: Relation
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
     </form>
-  </Modal>
+  </RelationshipFormFrame>
 }

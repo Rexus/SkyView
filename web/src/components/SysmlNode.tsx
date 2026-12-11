@@ -4,6 +4,7 @@ import type { SysmlElement } from '../types'
 import type { SceneNode } from '../diagramScene'
 import { cx } from '../utils'
 import { genericHandles, portHandle } from '../modelDiagramRouting'
+import { relationshipFromHandle, relationshipToHandle } from '../diagramConnections'
 import DiagramNodeResize, { type NodeResizeLimits, type NodeSize } from './DiagramNodeResize'
 import { diagramChangeDescription, diagramChangeSymbol, type DiagramChangeMark } from '../diagramChanges'
 
@@ -14,6 +15,7 @@ export type SysmlNodeData = {
  ownLock?: boolean; inheritedLock?: boolean; onToggleLock?: (key: string) => void
  resize?: { limits: NodeResizeLimits; onChange: (size: NodeSize) => void }
  change?: DiagramChangeMark; portChanges?: ReadonlyMap<string, DiagramChangeMark>
+ relationshipHandle?: boolean; relationshipTarget?: boolean
 }
 export type SysmlFlowNode = Node<SysmlNodeData, 'sysml'>
 
@@ -57,6 +59,14 @@ export function GlyphNode({ data, selected, annotation = false }: { data: Partia
   {!annotation && handleId && genericHandles(handleId).map(({ id, type, side }) =>
    <Handle key={id} id={id} type={type} position={side as Position} isConnectable={false} className="generic-handle" />,
   )}
+  {!annotation && data.relationshipHandle && <>
+   <Handle type="source" position={Position.Right} id={relationshipFromHandle} isConnectableEnd={false}
+    className="relationship-drag-handle nodrag" aria-label={`Draw a relationship from ${name}`}
+    title="Drag to draw a relationship" style={{ top: 16 }} />
+   <Handle type="target" position={Position.Left} id={relationshipToHandle} isConnectableStart={false}
+    className="relationship-drag-handle relationship-drop-handle nodrag" aria-label={`Relationship destination ${name}`}
+    data-compatible={data.relationshipTarget || undefined} style={{ top: 16 }} />
+  </>}
   {data.onToggleLock && <button type="button" className="node-layout-lock nodrag nopan"
    data-locked={locked || undefined} aria-pressed={Boolean(data.ownLock)}
    aria-label={`Lock layout for ${data.settingsLabel || glyph.key}`} title={lockHint}

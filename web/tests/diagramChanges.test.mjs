@@ -3,15 +3,18 @@ import test from 'node:test'
 import { compareDiagramChanges, diagramChangeMarks } from '../src/diagramChanges.ts'
 
 const document = (content, definitions, name = 'Probe.sysml') => ({
-  name, content, model: { elements: definitions.map(([id, kind, { nameOffset = 0, ...props } = {}]) => {
+  name, content, model: { elements: definitions.map(([id, kind, { nameOffset = 0, declaration, ...props } = {}]) => {
     const simpleName = id.split('::').at(-1)
     const spelling = content.includes(`'${simpleName}'`) ? `'${simpleName}'` : simpleName
-    const offset = content.indexOf(spelling, nameOffset)
+    const declarationOffset = declaration === undefined ? 0 : content.indexOf(declaration, nameOffset)
+    assert.ok(declarationOffset >= 0)
+    const offset = content.indexOf(spelling, declaration === undefined ? nameOffset : declarationOffset)
     const nameStart = offset < 0 ? 0 : Buffer.byteLength(content.slice(0, offset))
     const nameEnd = offset < 0 ? 0 : nameStart + Buffer.byteLength(spelling)
-    const end = Buffer.byteLength(content)
+    const start = Buffer.byteLength(content.slice(0, declarationOffset))
+    const end = declaration === undefined ? Buffer.byteLength(content) : start + Buffer.byteLength(declaration)
     return { id, qname: id, kind, name: simpleName, parentId: 'Probe', spans: {
-      name: { start: nameStart, end: nameEnd }, decl: { start: 0, end },
+      name: { start: nameStart, end: nameEnd }, decl: { start, end },
     }, ...props }
   }) },
 })
@@ -94,6 +97,77 @@ test('renaming a definition preserves the resolved type of its usages', () => {
   assert.deepEqual(compareDiagramChanges(fixture('OldType'), fixture('NewType')), [
     { id: 'Probe::NewType', previousId: 'Probe::OldType', label: 'Probe::NewType', kind: 'modified' },
   ])
+})
+
+function ownershipFixture({ nested = false, qualified = false, shadow = false, duplicate = false, target = 'peer' } = {}) {
+  const owner = 'Probe::carrier'
+  const ownerId = nested ? owner : 'Probe'
+  const partId = `${ownerId}::sensor`
+  const type = qualified ? 'Probe::Device' : 'Device'
+  const portType = qualified ? 'Probe::Link' : 'Link'
+  const declaration = `part sensor : ${type} { port conduit : ${portType}; }`
+  const source = nested ? 'carrier::sensor' : 'sensor'
+  const carrierContents = shadow ? 'part def Device; port def Link; ' : ''
+  const content = `package Probe {\r\n  // æ 🌱\r\n  part def Device; port def Link;\r\n  dependency route from ${source} to ${target};\r\n` +
+    (nested ? `  part carrier { ${carrierContents}${declaration} }\r\n` : `  part carrier { ${carrierContents}}\r\n  ${declaration}\r\n`) +
+    (duplicate ? `  part reserve { ${declaration} }\r\n` : '') + '  part peer;\r\n}\r\n'
+  const file = document(content, [
+    ['Probe::Device', 'part', { isDef: true }],
+    ['Probe::Link', 'port', { isDef: true }],
+    [owner, 'part'],
+    ...(shadow ? [
+      [`${owner}::Device`, 'part', { isDef: true, parentId: owner }],
+      [`${owner}::Link`, 'port', { isDef: true, parentId: owner }],
+    ] : []),
+    [partId, 'part', { parentId: ownerId, declaration, type, typeId: 'Probe::Device' }],
+    [`${partId}::conduit`, 'port', { parentId: partId, type: portType, typeId: 'Probe::Link' }],
+    ['Probe::peer', 'part'],
+    ['Probe::route', 'dependency', { source, sourceId: partId, sourceNodeId: partId, target, targetId: `Probe::${target}` }],
+    ...(duplicate ? [
+      ['Probe::reserve', 'part'],
+      ['Probe::reserve::sensor', 'part', { parentId: 'Probe::reserve', declaration, nameOffset: content.indexOf('part reserve') }],
+    ] : []),
+  ])
+  return { file, partId }
+}
+
+test('moving an unchanged declaration identifies its owner change without marking descendants or rebound references', () => {
+  const before = ownershipFixture()
+  const after = ownershipFixture({ nested: true })
+  const changes = compareDiagramChanges(before.file, after.file)
+  assert.deepEqual(changes, [{ id: after.partId, previousId: before.partId, label: after.partId, kind: 'modified' }])
+  assert.deepEqual([...diagramChangeMarks([], changes)], [[before.partId, { kind: 'modified', draft: true }]])
+  assert.deepEqual(compareDiagramChanges(after.file, before.file), [
+    { id: before.partId, previousId: after.partId, label: before.partId, kind: 'modified' },
+  ])
+  assert.deepEqual(compareDiagramChanges(before.file, structuredClone(before.file)), [])
+  const retargeted = ownershipFixture({ nested: true, target: 'carrier' })
+  assert.deepEqual(compareDiagramChanges(before.file, retargeted.file).map(({ id, kind }) => [id, kind]), [
+    [after.partId, 'modified'], ['Probe::route', 'modified'],
+  ])
+})
+
+test('a guarded owner edit retains the moved part identity when its type spelling must be qualified', () => {
+  const before = ownershipFixture({ shadow: true })
+  const after = ownershipFixture({ nested: true, qualified: true, shadow: true })
+  const edited = { ...after.file, projectEditToken: 'receipt', movedElementId: after.partId }
+  assert.deepEqual(compareDiagramChanges(before.file, edited), [
+    { id: after.partId, previousId: before.partId, label: after.partId, kind: 'modified' },
+  ])
+  assert.deepEqual(compareDiagramChanges(before.file, { ...before.file, projectEditToken: 'receipt', movedElementId: before.partId }), [])
+  const manual = compareDiagramChanges(before.file, after.file)
+  assert.equal(manual.find(change => change.id === after.partId)?.kind, 'added', 'unconfirmed textual replacements are kept separate')
+  assert.equal(manual.find(change => change.id === before.partId)?.kind, 'deleted')
+})
+
+test('identically named parts under other owners make a projected ownership match ambiguous', () => {
+  const before = ownershipFixture({ duplicate: true })
+  const after = ownershipFixture({ nested: true, duplicate: true })
+  const edited = { ...after.file, projectEditToken: 'receipt', movedElementId: after.partId }
+  const changes = compareDiagramChanges(before.file, edited)
+  assert.equal(changes.find(change => change.id === after.partId)?.kind, 'added')
+  assert.equal(changes.find(change => change.id === before.partId)?.kind, 'deleted')
+  assert.ok(!changes.some(change => change.id === 'Probe::reserve::sensor'))
 })
 
 test('retargeting a path with the same projected definitions still marks the relationship', () => {

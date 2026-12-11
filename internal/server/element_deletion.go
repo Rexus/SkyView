@@ -1,10 +1,13 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
+	"github.com/Rexus/SkyView/internal/standards"
 	"github.com/Rexus/SkyView/internal/sysml"
 	"github.com/Rexus/SkyView/internal/views"
 )
@@ -44,7 +47,16 @@ func (s *Server) deleteModelElement(w http.ResponseWriter, r *http.Request, prev
 		writeError(w, http.StatusConflict, "Source changed. Reopen the model before deleting an element.", nil)
 		return
 	}
-	model := s.projectModel(name, source)
+	files, err := s.nativeSnapshotLocked(name, nil)
+	if err != nil || files[name] != source {
+		writeError(w, http.StatusConflict, "Project sources changed or could not be read before checking deletion.", nil)
+		return
+	}
+	project := sysml.ParseProject(name, source, files)
+	model := project
+	if !s.recursive {
+		model = sysml.Parse(source)
+	}
 	target := model.Element(id)
 	if target == nil || !model.Owns(id) {
 		writeError(w, http.StatusUnprocessableEntity, "Select a declaration owned by this model file.", nil)
@@ -54,34 +66,83 @@ func (s *Server) deleteModelElement(w http.ResponseWriter, r *http.Request, prev
 		writeError(w, http.StatusUnprocessableEntity, "Could not load the project sources needed to check deletion.", nil)
 		return
 	}
-	candidate, err := sysml.DeleteElement(source, model, id)
+	deletion, err := sysml.PlanElementDeletion(source, model, id)
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), model.Diagnostics)
 		return
 	}
-	var files map[string]string
-	if !target.IsDef && target.IsRelationship() {
-		files, err = s.nativeSnapshotLocked(name, nil)
-		if err != nil || files[name] != source {
-			writeError(w, http.StatusConflict, "Project sources changed or could not be read before checking deletion.", nil)
-			return
-		}
-		project := sysml.ParseProject(name, source, files)
+	candidate, err := sysml.ApplyEdits(source, []sysml.Edit{deletion})
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error(), model.Diagnostics)
+		return
+	}
+	if model != project {
 		match := slices.IndexFunc(project.Elements, func(element *sysml.Element) bool {
 			return element.File == name && element.Kind == target.Kind && element.Spans.Decl == target.Spans.Decl
 		})
 		if match < 0 {
-			writeError(w, http.StatusUnprocessableEntity, "The selected relationship could not be matched to the project source.", nil)
+			writeError(w, http.StatusUnprocessableEntity, "The selected declaration could not be matched to the project source.", nil)
 			return
 		}
 		model, target = project, project.Elements[match]
 	}
 	impact := s.elementDeletionImpact(name, model, target)
-	var plan *projectEdit
-	if files != nil && len(impact.Blockers) == 0 {
-		plan, impact.OmittedEntries, err = s.prepareRelationshipDeletion(name, files, candidate, model, target)
+	var runner *standards.Runner
+	if len(impact.Blockers) == 0 && needsNativeDeletionCheck(name, files, model, target, deletion) {
+		runner, err = s.projectRunner()
 		if err != nil {
-			impact.Blockers = append(impact.Blockers, err.Error())
+			writeRenameCheckError(w, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		s.mu.Unlock()
+		blocker, err := s.checkNativeDeletion(ctx, runner, name, files, candidate, deletion)
+		s.mu.Lock()
+		if ctx.Err() == context.DeadlineExceeded {
+			err = standards.ErrBusy
+		}
+		cancel()
+		if r.Context().Err() != nil {
+			return
+		}
+		if err != nil {
+			writeRenameCheckError(w, err)
+			return
+		}
+		current, err := s.nativeSnapshotLocked(name, nil)
+		if err != nil || standards.SnapshotHash(current) != standards.SnapshotHash(files) {
+			writeError(w, http.StatusConflict, "Project sources changed during the deletion check. Reopen the model.", nil)
+			return
+		}
+		currentRunner, err := s.projectRunner()
+		if err != nil || currentRunner != runner {
+			writeError(w, http.StatusConflict, "The project standards bundle changed during the deletion check.", nil)
+			return
+		}
+		impact = s.elementDeletionImpact(name, model, target)
+		if blocker != "" {
+			impact.Blockers = append(impact.Blockers, blocker)
+		}
+	}
+	var plan *projectEdit
+	if len(impact.Blockers) == 0 {
+		switch {
+		case !target.IsDef && target.IsRelationship():
+			plan, impact.OmittedEntries, err = s.prepareRelationshipDeletion(name, files, candidate, model, target)
+			if err != nil {
+				impact.Blockers = append(impact.Blockers, err.Error())
+			}
+		case !preview && runner != nil:
+			plan, err = s.prepareProjectEdit(name, files, candidate, func(_ string, view views.View) (views.View, bool, error) {
+				return view, false, nil
+			})
+			if err != nil {
+				writeError(w, http.StatusConflict, err.Error(), nil)
+				return
+			}
+		}
+		if plan != nil {
+			plan.runner = runner
 		}
 	}
 	if preview {
@@ -98,9 +159,9 @@ func (s *Server) deleteModelElement(w http.ResponseWriter, r *http.Request, prev
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), checked.Diagnostics)
 		return
 	}
-	current, err := s.readFile(name)
-	if err != nil || current != source {
-		writeError(w, http.StatusConflict, "Source changed during the deletion check. Reopen the model.", nil)
+	current, err := s.nativeSnapshotLocked(name, nil)
+	if err != nil || standards.SnapshotHash(current) != standards.SnapshotHash(files) {
+		writeError(w, http.StatusConflict, "Project sources changed during the deletion check. Reopen the model.", nil)
 		return
 	}
 	if plan != nil {

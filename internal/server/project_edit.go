@@ -18,6 +18,7 @@ type projectEdit struct {
 	source    map[string]string
 	viewFiles []string
 	changes   renameFiles
+	runner    *standards.Runner
 }
 
 // prepareProjectEdit captures the source and presentation preimages together.
@@ -206,7 +207,13 @@ func (s *Server) applyProjectEdit(w http.ResponseWriter, plan *projectEdit) erro
 		return err
 	}
 	if standards.SnapshotHash(current) != plan.changes.before {
-		return fmt.Errorf("Project source changed while checking the relationship. Reload and retry.")
+		return fmt.Errorf("Project source changed while checking the edit. Reload and retry.")
+	}
+	if plan.runner != nil {
+		runner, err := s.projectRunner()
+		if err != nil || runner != plan.runner {
+			return fmt.Errorf("The project standards bundle changed while checking the edit.")
+		}
 	}
 	if err := s.replaceRenameFiles(plan.changes, false); err != nil {
 		return err
@@ -214,6 +221,7 @@ func (s *Server) applyProjectEdit(w http.ResponseWriter, plan *projectEdit) erro
 	receipt := s.rememberProjectChange(renameReceipt{
 		file:      plan.file,
 		files:     plan.changes,
+		runner:    plan.runner,
 		edit:      true,
 		viewFiles: plan.viewFiles,
 	})

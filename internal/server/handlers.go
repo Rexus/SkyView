@@ -24,6 +24,7 @@ type FileResponse struct {
 	RenamedElementID    string             `json:"renamedElementId,omitempty"`
 	ProjectEditToken    string             `json:"projectEditToken,omitempty"`
 	AffectedViewFiles   []string           `json:"affectedViewFiles,omitempty"`
+	MovedElementID      string             `json:"movedElementId,omitempty"`
 }
 
 func (s *Server) makeFileResponse(name, content string) FileResponse {

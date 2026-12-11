@@ -144,3 +144,77 @@ func TestConfigurationProjectionPreservesUnsupportedNestedExpression(t *testing.
 		t.Errorf("expected an explicit projection limitation: %+v", model.Unsupported)
 	}
 }
+
+func TestConditionalOperandsPreserveSourceAndReferences(t *testing.T) {
+	const value = "running and (if 'if' ? backupReady else fallbackReady)"
+	const source = `package ConditionalProjection {
+    part def Station {
+        attribute running : ScalarValues::Boolean;
+        attribute 'if' : ScalarValues::Boolean;
+        attribute backupReady : ScalarValues::Boolean;
+        attribute fallbackReady : ScalarValues::Boolean;
+        attribute allowed : ScalarValues::Boolean = ` + value + `;
+        assert constraint <'NESTED'> { if running and backupReady ? (if 'if' ? true else false) else fallbackReady }
+    }
+}`
+	model := Parse(source)
+	requireClean(t, model)
+	const prefix = "ConditionalProjection::Station::"
+	allowed := model.Element(prefix + "allowed")
+	if allowed == nil || allowed.Value != value || source[allowed.Spans.Value.Start:allowed.Spans.Value.End] != value {
+		t.Fatalf("conditional value or source span changed: %+v", allowed)
+	}
+	refsAt := map[string]string{}
+	for _, ref := range model.References {
+		if ref.Span.Start >= allowed.Spans.Value.Start && ref.Span.End <= allowed.Spans.Value.End {
+			refsAt[source[ref.Span.Start:ref.Span.End]] = ref.ElementID
+		}
+	}
+	if len(refsAt) != 4 {
+		t.Fatalf("conditional keywords or operand references projected incorrectly: %+v", refsAt)
+	}
+	for _, name := range []string{"running", "'if'", "backupReady", "fallbackReady"} {
+		if want := prefix + strings.Trim(name, "'"); refsAt[name] != want {
+			t.Errorf("reference %q = %q, want %q", name, refsAt[name], want)
+		}
+	}
+	if model.Content != source {
+		t.Fatal("conditional projection rewrote source")
+	}
+}
+
+func TestConditionalOperandsDiagnoseAccurately(t *testing.T) {
+	for _, tc := range []struct {
+		name, value, severity, message string
+		unsupported                    bool
+	}{
+		{"missing delimiter", "true and (if flag else false)", SeverityError, "Expected '?'", false},
+		{"missing else", "true and (if flag ? false)", SeverityError, "Expected 'else'", false},
+		{"non-Boolean test", "true and (if 1 ? true else false)", SeverityWarning, "requires a Boolean condition", false},
+		{"unprojected test operator", "true and (if 2 ** 3 > 0 ? true else false)", SeverityWarning, "not yet supported", true},
+		{"unprojected else operator", "true and (if flag ? true else false implies true)", SeverityWarning, "not yet supported", true},
+		{"null coalescing", "true and (if flag ?? false ? true else false)", SeverityWarning, "not yet supported", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const prefix = "ConditionalProjection::Station::"
+			source := `package ConditionalProjection {
+    part def Station {
+        attribute flag : ScalarValues::Boolean;
+        attribute allowed : ScalarValues::Boolean = ` + tc.value + `;
+        attribute untouched : ScalarValues::Integer;
+    }
+}`
+			model := Parse(source)
+			if len(model.Diagnostics) != 1 || model.Diagnostics[0].Severity != tc.severity ||
+				model.Diagnostics[0].ElementID != prefix+"allowed" || !strings.Contains(model.Diagnostics[0].Message, tc.message) {
+				t.Fatalf("conditional diagnosed incorrectly: %+v", model.Diagnostics)
+			}
+			if (len(model.Unsupported) != 0) != tc.unsupported || len(model.Unsupported) > 1 {
+				t.Errorf("conditional projection support diagnosed incorrectly: %+v", model.Unsupported)
+			}
+			if model.Content != source || model.Element(prefix+"untouched") == nil {
+				t.Error("conditional projection changed source or consumed the next declaration")
+			}
+		})
+	}
+}

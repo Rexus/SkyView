@@ -64,12 +64,17 @@ package ProjectWorkspaces {
             transfers an item between explicit sender and receiver events. A requirement
             derivation links original and derived usages using standard end roles. Endpoint edits
             retain the native relationship identity and update compatible saved selections.
+            A part can move into an owned sibling or up one level within its source file.
+            Before writing, the pinned checker confirms that resolved references retain their
+            declarations. Source and compatible diagrams share one guarded undo and redo step.
             Contextual property edits, named comments and marker metadata apply to the
             selected source revision. Native rename previews resolved references and commits
             source and saved selections together, with guarded undo and redo. Deletion
-            previews owned declarations and blocks inbound references and active saved selections.
-            Relationship deletion removes its saved omissions. These relationship edits retain
-            exact source and presentation preimages for guarded undo and redo.
+              previews owned declarations, blocks inbound references and active saved selections,
+              and checks uncertain references with the pinned checker before writing. Owners can
+              preview compatible relationships by dragging between declarations, and retarget
+              supported endpoints in Properties. Relationship deletion removes its saved omissions.
+              These relationship edits retain exact source and presentation preimages for guarded undo and redo.
             Removing a selection from a saved view changes only the presentation. Saved model
             projections are reusable within the exact project source snapshot. Drafts are evaluated
             independently and external source changes invalidate a cached projection. */

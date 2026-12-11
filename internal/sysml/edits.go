@@ -242,18 +242,27 @@ func formatDocComment(doc, indent string) string {
 
 // DeleteElement removes an element (including its body and children).
 func DeleteElement(src string, m *Model, id string) (string, error) {
+	edit, err := PlanElementDeletion(src, m, id)
+	if err != nil {
+		return "", err
+	}
+	return ApplyEdits(src, []Edit{edit})
+}
+
+// PlanElementDeletion identifies the exact range removed by DeleteElement.
+func PlanElementDeletion(src string, m *Model, id string) (Edit, error) {
 	e := m.Element(id)
 	if e == nil {
-		return "", fmt.Errorf("element not found")
+		return Edit{}, fmt.Errorf("element not found")
 	}
 	if e.Implicit {
-		return "", fmt.Errorf("implicit succession belongs to its following declaration; edit it in source")
+		return Edit{}, fmt.Errorf("implicit succession belongs to its following declaration; edit it in source")
 	}
 	if e.Kind == "root" {
-		return "", fmt.Errorf("the root cannot be deleted")
+		return Edit{}, fmt.Errorf("the root cannot be deleted")
 	}
 	start, end := expandLineRange(src, e.Spans.Decl.Start, e.Spans.Decl.End)
-	return ApplyEdits(src, []Edit{{Start: start, End: end, Text: ""}})
+	return Edit{Start: start, End: end}, nil
 }
 
 // AddElement inserts a new declaration into a container.

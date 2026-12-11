@@ -322,6 +322,7 @@ func TestEditorIndexCacheScopesAndVerifiesHits(t *testing.T) {
 		{project: newServer(t.TempDir(), project.native), runner: key.runner, file: key.file, snapshot: key.snapshot},
 		{project: project, runner: standards.NewRunner(t.TempDir(), "java"), file: key.file, snapshot: key.snapshot},
 		{project: project, runner: key.runner, file: "Types.sysml", snapshot: key.snapshot},
+		{project: project, runner: key.runner, file: key.file, snapshot: key.snapshot, nativeEdit: true},
 		{project: project, runner: key.runner, file: key.file, snapshot: sourceIndexSnapshot(map[string]string{
 			"Active.sysml": "package Active;", "Types.sysml": "package Renamed;",
 		})},

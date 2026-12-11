@@ -108,6 +108,7 @@ export interface FileResponse {
   renameUndoToken?: string
   projectEditToken?: string
   affectedViewFiles?: string[]
+  movedElementId?: string
   name: string
   content: string
   model: SysmlModel

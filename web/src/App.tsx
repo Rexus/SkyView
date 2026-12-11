@@ -56,8 +56,10 @@ import {
   getFileRevision,
   getSourceIndex,
   inspectSourceDraft,
+  invalidateFileNavigationReads,
   listFiles,
   listProjectFiles,
+  movePartOwner,
   patchElement,
   previewSourceRename,
   readReferenceSource,
@@ -70,6 +72,7 @@ import {
   saveFile,
   validateFile,
   validateNativeFile,
+  waitForModelLayout,
 } from './api'
 import type {
   ElementPatch,
@@ -113,6 +116,8 @@ import type { CreateDiagramElement, DiagramAuthoring, LibraryTypeRequest, PlaceR
 import LibraryTypeDialog from './components/LibraryTypeDialog'
 import { relationshipCommands, relationshipEditStart, type RelationshipStart } from './relationshipAuthoring'
 import RelationshipModal from './components/RelationshipModal'
+import PartOwnerDialog from './components/PartOwnerDialog'
+import { partOwnerChoices } from './partOwnership'
 import RequirementsView from './components/RequirementsView'
 import SourceView from './components/SourceView'
 import SourceRename from './components/SourceRename'
@@ -171,6 +176,7 @@ type ModalState =
   | { type: 'add-element'; parent?: string; kind?: string; isDef?: boolean }
   | { type: 'add-connection'; parent?: string; sourcePart?: string }
   | { type: 'add-relationship'; start: RelationshipStart; file: string; revision: string; place?: PlaceRelationship }
+  | { type: 'move-part-owner'; id: string; file: string; revision: string }
   | { type: 'rename-element'; id: string; name: string; qualifiedName: string; file: string; revision: string }
   | { type: 'add-satisfy'; requirement?: string; parent?: string }
   | ({ type: 'confirm-delete-element' } & ElementDeletionSelection)
@@ -270,6 +276,7 @@ export default function App() {
   const [layoutDrafts, setLayoutDrafts] = useState<Record<string, LayoutDraft>>({})
   const [layoutHistories, setLayoutHistories] = useState<Record<string, ViewHistories>>({})
   const [placementHistories, setPlacementHistories] = useState<Record<string, Record<string, PlacementHistory>>>({})
+  const [placementRevision, setPlacementRevision] = useState(0)
   const updatePlacementHistory = useCallback((name: string, scope: string, update: (history: PlacementHistory) => PlacementHistory) => {
     setPlacementHistories(histories => {
       const scopes = histories[name] ?? {}
@@ -401,6 +408,7 @@ export default function App() {
     setSidebarVisible(true)
   }, [openPanel])
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [relationshipEditor, setRelationshipEditor] = useState<{ file: string; revision: string; id: string }>()
   const [propertiesPlacement, setPropertiesPlacement] = useState<PropertiesPlacement>(() => {
     const saved = localStorage.getItem(propertiesStorageKey)
     return saved === 'right' || saved === 'bottom' || saved === 'floating' ? saved : 'left'
@@ -429,6 +437,7 @@ export default function App() {
   const [jumpNonce, setJumpNonce] = useState(0)
   const selectElement = useCallback((id: string | null, showProperties = true) => {
     setSelectedId(id)
+    setRelationshipEditor(current => current?.id === id ? current : undefined)
     setPropertiesState(state => {
       if (state === 'closed') return state
       if (!id) return 'idle'
@@ -440,6 +449,7 @@ export default function App() {
   }, [])
   const selectFromSource = useCallback((id: string | null) => {
     setSelectedId(id)
+    setRelationshipEditor(current => current?.id === id ? current : undefined)
     setSourceFocus(null)
     if (!id || activeDraft.current.tab === 'source') setPropertiesState(state => state === 'closed' ? state : 'idle')
     if (!id) setSourcePropertiesOpen(false)
@@ -449,6 +459,7 @@ export default function App() {
     return saved === 'dark' ? 'dark' : 'light'
   })
   const [saving, setSaving] = useState(false)
+  const [partOwnerPending, setPartOwnerPending] = useState(false)
   const [sourceDirty, setSourceDirty] = useState(false)
   const diagramChangeReview = useDiagramChangeReview(file, tab === 'split' && sourceDirty)
   const sourceWasDirty = useRef(false)
@@ -465,6 +476,7 @@ export default function App() {
     (propertiesState === 'automatic' && propertiesPlacement !== 'floating')
   const inspectorVisible = inspectorOpen && (!propertiesInSidebar || sidebarVisible)
   const setInspectorOpen = (open: boolean) => {
+    if (!open) setRelationshipEditor(undefined)
     if (propertiesInSidebar) {
       if (open) {
         openPanel('properties')
@@ -629,6 +641,17 @@ export default function App() {
       return next
     })
   }, [invalidateModelViews])
+
+  const invalidatePartOwnership = useCallback((name: string, owners?: string[]) => {
+    invalidateFileNavigationReads()
+    invalidateEditedViews(owners)
+    setPlacementHistories(current => {
+      const next = { ...current }
+      for (const owner of [name, ...(owners ?? [])]) delete next[owner]
+      return next
+    })
+    setPlacementRevision(current => current + 1)
+  }, [invalidateEditedViews])
 
   const recordUndo = useCallback((content: string, selected: string | null, details?: Pick<Snapshot, 'placement' | 'replay'>) => {
     const snapshot = { content, selectedId: selected, order: performance.now(), ...details }
@@ -1085,7 +1108,8 @@ export default function App() {
     }
   }, [sourceBusy, recordUndo, selectedId, selectElement, refreshFiles, pushToast])
 
-  const handleAddRelationship = async (change: NewRelationship, targetFile: string, revision: string, place?: PlaceRelationship) => {
+  const handleAddRelationship = async (change: NewRelationship, targetFile: string, revision: string,
+    place?: PlaceRelationship, exposeEndpoints?: boolean) => {
     const before = currentFile.current
     if (!before || before.name !== targetFile || before.revision !== revision || sourceBusy() ||
         authoringPending.current || pendingConnection.current) {
@@ -1097,7 +1121,7 @@ export default function App() {
       const result = await addRelationship(before.name, change, before.revision)
       const created = byId(result.model, result.addedElementId)
       let placement: ViewPlacement | undefined
-      if (created) try { placement = place?.({ file: result, element: created }) } catch (reason) {
+      if (created) try { placement = place?.({ file: result, element: created }, exposeEndpoints) } catch (reason) {
         pushToast('error', `Relationship saved in SysML. ${reason instanceof Error ? reason.message : String(reason)}`)
       }
       recordUndo(before.content, activeDraft.current.selectedId, { placement })
@@ -1138,6 +1162,40 @@ export default function App() {
     } finally {
       authoringPending.current = false
       setSaving(false)
+    }
+  }
+
+  const handleMovePartOwner = async (id: string, parentId: string, targetFile: string, revision: string) => {
+    const before = currentFile.current
+    if (!before || before.name !== targetFile || before.revision !== revision || sourceBusy() || layoutSaving || loading ||
+        authoringPending.current || pendingConnection.current) {
+      throw new Error('The active model changed. Reopen the part before moving it.')
+    }
+    if (activeDraft.current.viewDirty) throw new Error('Save or discard diagram edits before moving the part to another owner.')
+    const choices = partOwnerChoices(before, id)
+    if (!choices || !(choices.out?.id === parentId || choices.into.some(owner => owner.id === parentId))) {
+      throw new Error('Choose a sibling part or move out to the surrounding owner.')
+    }
+    authoringPending.current = true
+    setSaving(true)
+    setPartOwnerPending(true)
+    try {
+      await Promise.all([waitForViewDrafts(), waitForModelLayout(before.name)])
+      const result = await movePartOwner(before.name, id, parentId, before.revision)
+      if (result.revision === before.revision) return
+      if (result.projectEditToken) recordUndo(before.content, id, {
+        replay: { kind: 'project-edit', token: result.projectEditToken },
+      })
+      else { setUndoStack([]); setRedoStack([]) }
+      invalidatePartOwnership(before.name, result.affectedViewFiles)
+      setFile(result)
+      selectElement(result.movedElementId ?? null)
+      void refreshFiles()
+      pushToast('success', 'Part ownership updated in SysML')
+    } finally {
+      authoringPending.current = false
+      setSaving(false)
+      setPartOwnerPending(false)
     }
   }
 
@@ -1316,10 +1374,12 @@ export default function App() {
       setSourceEditorRevision(revision => revision + 1)
       return result
     }
+    await waitForModelLayout(file.name)
     const result = await replayProjectEdit(file.name, token, direction)
-    invalidateEditedViews(result.affectedViewFiles)
+    if (result.movedElementId) invalidatePartOwnership(file.name, result.affectedViewFiles)
+    else invalidateEditedViews(result.affectedViewFiles)
     return result
-  }, [invalidateEditedViews, invalidateModelViews, waitForViewDrafts])
+  }, [invalidateEditedViews, invalidateModelViews, invalidatePartOwnership, waitForViewDrafts])
   const undo = useCallback(async () => {
     if (layoutSaving) return
     if (undoMove) { await undoMove(); return }
@@ -1337,9 +1397,8 @@ export default function App() {
       setRedoStack((prev) => [...prev.slice(-(MAX_UNDO - 1)), current])
       setUndoStack((prev) => prev.slice(0, -1))
       setFile(resp)
-      selectElement(
-        snapshot.selectedId && byId(resp.model, snapshot.selectedId) ? snapshot.selectedId : null,
-      )
+      const selection = resp.movedElementId ?? snapshot.selectedId
+      selectElement(selection && byId(resp.model, selection) ? selection : null)
       void refreshFiles()
       pushToast('info', 'Undo')
     } catch (err) {
@@ -1366,9 +1425,8 @@ export default function App() {
       setUndoStack((prev) => [...prev.slice(-(MAX_UNDO - 1)), current])
       setRedoStack((prev) => prev.slice(0, -1))
       setFile(resp)
-      selectElement(
-        snapshot.selectedId && byId(resp.model, snapshot.selectedId) ? snapshot.selectedId : null,
-      )
+      const selection = resp.movedElementId ?? snapshot.selectedId
+      selectElement(selection && byId(resp.model, selection) ? selection : null)
       void refreshFiles()
       pushToast('info', 'Redo')
     } catch (err) {
@@ -1442,10 +1500,19 @@ export default function App() {
   const diagramAuthoring: DiagramAuthoring = {
     create: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? createFromDiagram : undefined,
     deleteElement: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? id => openDeleteElement(id) : undefined,
+    movePart: file && !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving
+      ? (id, parentId) => void handleMovePartOwner(id, parentId, file.name, file.revision).catch(error =>
+        pushToast('error', error instanceof Error ? error.message : String(error))) : undefined,
+    drawRelationship: file && !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving
+      ? (change, place) => void handleAddRelationship(change, file.name, file.revision, place).catch(error =>
+        pushToast('error', error instanceof Error ? error.message : String(error))) : undefined,
+    choosePartOwner: file ? id => setModal({ type: 'move-part-owner', id, file: file.name, revision: file.revision }) : undefined,
+    movingPart: partOwnerPending,
     relationshipCommands: (owner, element, place) => {
       if (!file) return []
-      const edit = element && relationshipEditStart(file, element)
-      if (edit) return [{ label: 'Edit endpoints…', run: () => openRelationshipEdit(edit) }]
+      if (element && relationshipEditStart(file, element)) {
+        return [{ label: 'Edit endpoints…', run: () => openRelationshipEdit(element.id) }]
+      }
       return relationshipCommands(file, owner, element, start =>
         setModal({ type: 'add-relationship', start, file: file.name, revision: file.revision, place }))
     },
@@ -1463,9 +1530,11 @@ export default function App() {
       : undefined,
   }
 
-  const openRelationshipEdit = (start: RelationshipStart) => {
+  const openRelationshipEdit = (id: string) => {
     if (!file || EXAMPLE_PROJECT || sourceBusy() || layoutSaving) return
-    setModal({ type: 'add-relationship', start, file: file.name, revision: file.revision })
+    selectElement(id)
+    setInspectorOpen(true)
+    setRelationshipEditor({ id, file: file.name, revision: file.revision })
   }
   const selectedRelationshipEdit = file && selectedElement && relationshipEditStart(file, selectedElement)
 
@@ -2009,7 +2078,8 @@ export default function App() {
                       onOpenElementDiagram={openElementDiagram} authoring={diagramAuthoring}
                       onAddConnection={connectFromDiagram} onOpenAddConnection={openAddConnection}>
                       {navigation => <DiagramView readOnly={EXAMPLE_PROJECT} key={currentDiagramKey} historyControls={historyControls} propertiesControl={propertiesControl} onNotice={showDiagramNotice} split={tab === 'split'} navigation={navigation} requestedScope={scopeRequest} scopeStorageKey={scopeStorageKey} onOpenElementDiagram={openElementDiagram}
-                        placementHistories={placementHistories[file.name]} onPlacementHistoryChange={updatePlacementHistory} onPlacementActions={setPlacementActions}
+                        placementHistories={placementHistories[file.name]} placementRevision={placementRevision}
+                        onPlacementHistoryChange={updatePlacementHistory} onPlacementActions={setPlacementActions}
                         paletteRevision={palette?.revision} palettePreview={palettePreview} file={file} selectedId={selectedId} onSelect={selectElement}
                         onAddElement={openAddElement} onAddConnection={connectFromDiagram} onElementsInView={setDiagramElementIds}
                         onOpenAddConnection={openAddConnection} authoring={diagramAuthoring} />}
@@ -2042,8 +2112,14 @@ export default function App() {
         onPatch={handlePatch}
         onDelete={openDeleteElement}
         onRename={() => openProjectRename(selectedElement.id)}
-        onEditRelationship={selectedRelationshipEdit && !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving
-          ? () => openRelationshipEdit(selectedRelationshipEdit) : undefined}
+        canStartRelationshipEdit={!sourceDirty && !saving && !layoutSaving}
+        relationshipEditorOpen={inspectorVisible && relationshipEditor?.file === file.name &&
+          relationshipEditor.revision === file.revision && relationshipEditor.id === selectedElement.id}
+        onRelationshipEditorOpenChange={open => open ? openRelationshipEdit(selectedElement.id) : setRelationshipEditor(undefined)}
+        renderRelationshipEditor={selectedRelationshipEdit && !EXAMPLE_PROJECT
+          ? close => <RelationshipModal inline file={file} start={selectedRelationshipEdit} onClose={close}
+            onCreate={change => handleRetargetRelationship(change, selectedElement, file.name, file.revision)} />
+          : undefined}
         onShowInSource={() => showDeclaration(selectedElement)}
         onShowDiagnostic={showDiagnosticInSource}
         onSelect={selectRelatedElement}
@@ -2053,6 +2129,7 @@ export default function App() {
 
       <footer className="statusbar">
         <div className="model-status">
+          {partOwnerPending && <span role="status">Checking part ownership…</span>}
           <StandardsVersion info={standards} updates={standardsUpdates} onOpen={PROJECT_ID ? openProjectSettings : undefined} />
           {file && <span className="status-diagnostics">
             {errors > 0 && <span className="status-error" role="img" aria-label={plural(errors, 'error')} title={plural(errors, 'error')}>
@@ -2118,10 +2195,15 @@ export default function App() {
         />
       )}
       {modal?.type === 'add-relationship' && file && (
-        <RelationshipModal file={file} start={modal.start} onClose={() => setModal(null)}
-          onCreate={change => modal.start.edit ? handleRetargetRelationship(change, modal.start.edit, modal.file, modal.revision)
-            : handleAddRelationship(change, modal.file, modal.revision, modal.place)} />
+        <RelationshipModal file={file} start={modal.start} offerViewExposure={!!modal.place} onClose={() => setModal(null)}
+          onCreate={(change, exposeEndpoints) => handleAddRelationship(change, modal.file, modal.revision, modal.place, exposeEndpoints)} />
       )}
+      {modal?.type === 'move-part-owner' && file?.name === modal.file && file.revision === modal.revision && (() => {
+        const part = byId(file.model, modal.id)
+        const choices = partOwnerChoices(file, modal.id)
+        return part && choices?.into.length ? <PartOwnerDialog part={part} owners={choices.into} onClose={() => setModal(null)}
+          onMove={parentId => handleMovePartOwner(part.id, parentId, modal.file, modal.revision)} /> : null
+      })()}
       {modal?.type === 'rename-element' && file?.name === modal.file && file.revision === modal.revision && createPortal(
         <SourceRename originalName={modal.name} qualifiedName={modal.qualifiedName}
           preview={(name, signal) => {

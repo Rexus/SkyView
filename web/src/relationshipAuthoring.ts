@@ -1,4 +1,5 @@
 import type { MenuItem } from './diagramAuthoring'
+import type { NewRelationship } from './api'
 import type { FileResponse, SysmlElement } from './types'
 import { connectionEndpoints } from './connectionEndpoints.ts'
 import { byId, displayName } from './utils.ts'
@@ -34,8 +35,67 @@ const ownerKinds = ['root', 'package', 'part']
 const allocationKinds = ['part', 'item', 'action', 'state', 'occurrence']
 const relationshipKindsInModel = ['binding', 'connection', 'dependency', 'allocation', 'satisfy', 'verify', 'derivation',
   'flow', 'interface', 'message', 'succession', 'first']
+// Kinds whose two endpoints suffice to author an unambiguous relationship.
+// Payloads, typed ports, and action sequences use their own qualified pickers.
+const directKinds = ['connection', 'dependency', 'allocation', 'binding', 'satisfy', 'verify', 'derivation'] as const
 
-const named = (element: SysmlElement) => !!element.name && element.spans.name.end > element.spans.name.start
+const named = (element: SysmlElement) => {
+  const span = element.spans?.name
+  return !!element.name && !!span && span.end > span.start
+}
+
+export function isDirectRelationshipNode(element?: SysmlElement): element is SysmlElement {
+  return !!element && element.kind !== 'root' && !element.implicit && !element.declarationId && named(element) &&
+    (!relationshipKindsInModel.includes(element.kind) || element.isDef)
+}
+
+function relationshipOwner(file: FileResponse, kind: RelationshipKind, scope: SysmlElement | undefined,
+  selected: SysmlElement | undefined) {
+  const writableOwner = (element: SysmlElement | undefined): element is SysmlElement =>
+    !!element && (ownerKinds.includes(element.kind) || ['flow', 'succession'].includes(kind) && element.kind === 'action' ||
+      kind === 'message' && element.kind === 'occurrence') &&
+    !element.implicit && !element.declarationId && (!element.file || element.file === file.name) && file.model.elements.includes(element)
+  const localOwner = byId(file.model, selected?.parentId)
+  const owner = selected && writableOwner(localOwner) ? localOwner : scope
+  return writableOwner(owner) ? owner : undefined
+}
+
+export type DirectRelationship = NewRelationship & { kind: typeof directKinds[number] }
+export type RelationshipDrawing = {
+  key: string
+  file: string
+  options: (origin: SysmlElement) => ReadonlyMap<string, DirectRelationship[]>
+  create: (change: DirectRelationship) => void
+}
+
+export function directRelationshipTargets(file: FileResponse, scope: SysmlElement | undefined, origin: SysmlElement) {
+  const choices = new Map<string, DirectRelationship[]>()
+  if (!isDirectRelationshipNode(origin) || origin.file && origin.file !== file.name || !file.model.elements.includes(origin)) return choices
+  for (const kind of directKinds) {
+    const owner = relationshipOwner(file, kind, scope, origin)
+    if (!owner || owner.id !== origin.parentId) continue
+    const reverse = (kind === 'satisfy' || kind === 'verify') && origin.kind === 'requirement'
+    if (!eligibleRelationshipEndpoints(file, owner, kind, reverse ? 'target' : 'source').includes(origin)) continue
+    const peers = eligibleRelationshipEndpoints(file, owner, kind, reverse ? 'source' : 'target', origin)
+    const unordered = kind === 'binding' || kind === 'connection'
+    const others = new Set(file.model.elements.flatMap(element => {
+      if (element.kind !== kind || element.isDef || element.negated || kind !== 'verify' && element.parentId !== owner.id) return []
+      if (element.sourceId === origin.id) return element.targetId ? [element.targetId] : []
+      if ((unordered || reverse) && element.targetId === origin.id) return element.sourceId ? [element.sourceId] : []
+      return []
+    }))
+    for (const peer of peers) {
+      // The visible direct path works within the same writable owner. The
+      // reference pickers still offer cross-scope and cross-file declarations.
+      if (peer.parentId !== owner.id || peer.file && peer.file !== file.name || !isDirectRelationshipNode(peer) || others.has(peer.id)) continue
+      const sourceId = reverse ? peer.id : origin.id, targetId = reverse ? origin.id : peer.id
+      const options = choices.get(peer.id) ?? []
+      options.push({ kind, parent: owner.id, sourceId, targetId })
+      choices.set(peer.id, options)
+    }
+  }
+  return choices
+}
 
 export function messageEvents(file: FileResponse, owner: SysmlElement) {
   if (owner.implicit || (owner.file && owner.file !== file.name) || !['part', 'occurrence'].includes(owner.kind)) return []
@@ -131,7 +191,7 @@ export function eligibleRelationshipEndpoints(file: FileResponse, owner: SysmlEl
   }
   const candidates = all.filter(element => {
     if (element.id === owner.id || element.id === other?.id || element.kind === 'root' || element.implicit ||
-        !element.name || element.spans.name.end <= element.spans.name.start ||
+        !named(element) ||
         relationshipKindsInModel.includes(element.kind) && !element.isDef) return false
     switch (kind) {
       case 'dependency': return true
@@ -183,14 +243,9 @@ export function eligibleRetargetEndpoints(file: FileResponse, owner: SysmlElemen
 
 export function relationshipCommands(file: FileResponse, scope: SysmlElement | undefined, selected: SysmlElement | undefined,
   open: (start: RelationshipStart) => void): MenuItem[] {
-  const localOwner = byId(file.model, selected?.parentId)
   return relationshipKinds.flatMap(kind => {
-    const writableOwner = (element: SysmlElement | undefined): element is SysmlElement =>
-      !!element && (ownerKinds.includes(element.kind) || ['flow', 'succession'].includes(kind) && element.kind === 'action' ||
-        kind === 'message' && element.kind === 'occurrence') &&
-      !element.implicit && file.model.elements.includes(element)
-    const owner = selected && writableOwner(localOwner) ? localOwner : scope
-    if (!writableOwner(owner)) return []
+    const owner = relationshipOwner(file, kind, scope, selected)
+    if (!owner) return []
     if (kind === 'flow') {
       if (selected && (selected.isDef || !['part', 'action'].includes(selected.kind))) return []
       const usages = file.model.elements.filter(element =>

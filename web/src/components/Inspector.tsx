@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowRight,
   Code2,
@@ -59,7 +59,10 @@ interface Props {
   onPatch: (id: string, patch: ElementPatch) => Promise<boolean | void>
   onDelete: (id: string) => void
   onRename?: () => void
-  onEditRelationship?: () => void
+  renderRelationshipEditor?: (close: () => void) => ReactNode
+  canStartRelationshipEdit?: boolean
+  relationshipEditorOpen?: boolean
+  onRelationshipEditorOpenChange?: (open: boolean) => void
   onShowInSource: () => void
   onShowDiagnostic?: (diagnostic: Diagnostic) => void
   onSelect: (id: string) => void
@@ -78,7 +81,10 @@ export default function Inspector({
   onPatch,
   onDelete,
   onRename,
-  onEditRelationship,
+  renderRelationshipEditor,
+  canStartRelationshipEdit,
+  relationshipEditorOpen,
+  onRelationshipEditorOpenChange,
   onShowInSource,
   onShowDiagnostic,
   onSelect,
@@ -142,6 +148,9 @@ export default function Inspector({
     (canValue && value !== (element.value ?? '')) ||
     (canDoc && doc !== (element.doc ?? '')) ||
     (canEditComment && commentText !== saved.commentText)
+  useEffect(() => {
+    if (dirty && relationshipEditorOpen) onRelationshipEditorOpenChange?.(false)
+  }, [dirty, relationshipEditorOpen, onRelationshipEditorOpenChange])
 
   const save = async () => {
     if (!dirty || saving) return
@@ -433,11 +442,10 @@ export default function Inspector({
           </>
         )}
 
-        {onEditRelationship && !readOnly && <div className="field">
-          <button type="button" className="btn btn-xs" disabled={dirty || saving} onClick={onEditRelationship}>
-            <Link2 size={13} aria-hidden="true" /> Edit endpoints…
-          </button>
-        </div>}
+        {renderRelationshipEditor && onRelationshipEditorOpenChange && !readOnly && <InspectorRelationshipEditor
+          key={JSON.stringify([element.id, source?.revision])} open={!!relationshipEditorOpen && !dirty}
+          disabled={!canStartRelationshipEdit || dirty || saving} onOpenChange={onRelationshipEditorOpenChange}
+          render={renderRelationshipEditor} />}
 
         <div className="field">
           <span className="field-label">Qualified name</span>
@@ -454,6 +462,26 @@ export default function Inspector({
       </div>}
     </aside>
   )
+}
+
+function InspectorRelationshipEditor({ disabled, open, onOpenChange, render }: {
+  disabled: boolean
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  render: (close: () => void) => ReactNode
+}) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const close = () => {
+    onOpenChange(false)
+    window.requestAnimationFrame(() => trigger.current?.focus())
+  }
+  return <div className="field">
+    <button ref={trigger} type="button" className="btn btn-xs" aria-expanded={open}
+      disabled={disabled || open} onClick={() => onOpenChange(true)}>
+      <Link2 size={13} aria-hidden="true" /> Edit endpoints…
+    </button>
+    {open && render(close)}
+  </div>
 }
 
 function EndpointChip({

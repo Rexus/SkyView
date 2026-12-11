@@ -104,6 +104,69 @@ func rebaseModelLayout(raw []byte, before, after *sysml.Model, translate func(*s
 	return next, err
 }
 
+// The Model diagram draws direct children of its scope. Transfer settings
+// owned by the old scope before rebasing identity keys throughout the layout.
+func transferModelPlacement(raw []byte, sourceScope, destinationScope, partID string) ([]byte, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var layout map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &layout); err != nil || layout == nil {
+		return nil, fmt.Errorf("saved layout is not a JSON object")
+	}
+	changed := false
+	for _, field := range []string{"scopes", "routes", "connectorLabels"} {
+		if layout[field] == nil {
+			continue
+		}
+		var scopes map[string]map[string]map[string]json.RawMessage
+		if err := json.Unmarshal(layout[field], &scopes); err != nil {
+			return nil, fmt.Errorf("%s: %w", field, err)
+		}
+		source := scopes[sourceScope]
+		fieldChanged := false
+		for mode, rows := range source {
+			key := partID
+			if field != "scopes" {
+				if mode != "containment" {
+					continue
+				}
+				key = "contain-" + partID
+			}
+			value, found := rows[key]
+			if !found {
+				continue
+			}
+			destination := scopes[destinationScope]
+			if destination == nil {
+				destination = map[string]map[string]json.RawMessage{}
+				scopes[destinationScope] = destination
+			}
+			if destination[mode] == nil {
+				destination[mode] = map[string]json.RawMessage{}
+			}
+			if _, collision := destination[mode][key]; collision {
+				return nil, fmt.Errorf("%s: conflicting stored %s settings for %q in %q", field, mode, key, destinationScope)
+			}
+			destination[mode][key] = value
+			delete(rows, key)
+			fieldChanged = true
+		}
+		if fieldChanged {
+			var err error
+			layout[field], err = json.Marshal(scopes)
+			if err != nil {
+				return nil, err
+			}
+			changed = true
+		}
+	}
+	if !changed {
+		return raw, nil
+	}
+	return json.Marshal(layout)
+}
+
 func rekeyRenameLayout(raw json.RawMessage, rebase func(string) (string, error), perMode bool) ([]byte, error) {
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &object); err != nil {

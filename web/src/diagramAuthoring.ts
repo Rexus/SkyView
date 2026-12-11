@@ -1,12 +1,13 @@
-import type { NewElement } from './api'
+import type { NewElement, NewRelationship } from './api'
 import type { DropPosition } from './elementDrag'
 import type { SharedView } from './sharedViews'
 import type { FileResponse, SysmlElement } from './types'
+import { partOwnerChoices, partOwnerName, type PartOwnerChoices } from './partOwnership.ts'
 import { byId, childrenOf, editCapabilities, portsOf } from './utils.ts'
 
 export type CreatedElement = { file: FileResponse; element: SysmlElement }
 export type ViewPlacement = { before: SharedView; after: SharedView }
-export type PlaceRelationship = (created: CreatedElement) => ViewPlacement | undefined
+export type PlaceRelationship = (created: CreatedElement, exposeEndpoints?: boolean) => ViewPlacement | undefined
 export type CreateDiagramElement = (declaration: NewElement,
   place?: (created: CreatedElement) => ViewPlacement | undefined) => Promise<CreatedElement | undefined>
 export type LibraryTypeRequest = {
@@ -22,8 +23,12 @@ export type DiagramAuthoring = {
   showInCode: (element: SysmlElement) => void
   openProperties?: (id: string) => void
   deleteElement?: (id: string) => void
+  movePart?: (id: string, parentId: string) => void
+  choosePartOwner?: (id: string) => void
+  movingPart?: boolean
   chooseLibraryType?: (request: LibraryTypeRequest) => void
   relationshipCommands?: (owner: SysmlElement | undefined, element?: SysmlElement, place?: PlaceRelationship) => MenuItem[]
+  drawRelationship?: (change: NewRelationship, place?: PlaceRelationship) => void
 }
 
 export type MenuItem = { label: string; group?: string; shortcut?: string; disabled?: boolean; description?: string; run: () => void }
@@ -32,6 +37,7 @@ export type DiagramCreation = {
   menu: (target: DiagramMenuTarget) => MenuItem[]
   commands: (element?: SysmlElement) => MenuItem[]
   addPart?: (point: DropPosition) => void
+  ownership?: { file: string; choices: (id: string) => PartOwnerChoices | undefined; move: (id: string, owner: string) => void }
 }
 
 const catalogue = [
@@ -98,6 +104,8 @@ export function diagramCreation({ file, owner, actions, create, openConnection }
   const writable = (element: SysmlElement | undefined): element is SysmlElement =>
     !!element && !element.implicit && (!element.file || element.file === file.name) &&
     file.model.elements.some(local => local.id === element.id)
+  const ownership = create && actions?.movePart
+    ? { file: file.name, choices: (id: string) => partOwnerChoices(file, id), move: actions.movePart } : undefined
 
   const connectionCommand = (element?: SysmlElement): MenuItem | undefined => {
     if (!create || !openConnection) return
@@ -200,6 +208,7 @@ export function diagramCreation({ file, owner, actions, create, openConnection }
   return {
     addPart: create && writable(owner) && allowsCreation(owner, 'part', false)
       ? point => create({ parent: owner.id, kind: 'part', isDef: false }, point) : undefined,
+    ownership,
     commands: element => {
       const items = creationCommands(element)
       if (element && !items.length) return [...creationCommands(), ...relationshipCommands(undefined, true)]
@@ -210,6 +219,16 @@ export function diagramCreation({ file, owner, actions, create, openConnection }
       const items = creationCommands(element, element ? undefined : point)
       items.push(...relationshipCommands(element))
       if (actions && element) {
+        const owners = ownership?.choices(element.id)
+        if (owners?.into.length && actions.choosePartOwner) {
+          items.push({ group: 'Model organization', label: 'Move part into owner…', shortcut: 'Shift-drag',
+            run: () => actions.choosePartOwner?.(element.id) })
+        }
+        if (owners?.out && ownership) {
+          const target = owners.out
+          items.push({ group: 'Model organization', label: 'Move part out one level',
+            description: `Move to ${partOwnerName(target)}`, run: () => ownership.move(element.id, target.id) })
+        }
         if (create && writable(element) && editCapabilities(element).doc && actions.openProperties) {
           items.push({ group: 'Annotations', label: 'Edit documentation in Properties',
             run: () => actions.openProperties?.(element.id) })

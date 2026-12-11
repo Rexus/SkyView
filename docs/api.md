@@ -30,7 +30,8 @@ and [the frontend client](../web/src/api.ts).
 | GET | `/api/files/{name}/flow-endpoints?parent=` | List resolved streaming endpoints in an owning scope |
 | POST | `/api/files/{name}/relationship` | Add a supported native relationship by endpoint IDs |
 | PATCH | `/api/files/{name}/relationship` | Change the endpoints of an existing native relationship |
-| POST | `/api/files/{name}/project-edit/replay` | Undo or redo a relationship edit with its saved diagrams |
+| PATCH | `/api/files/{name}/part-owner` | Nest a named part in an eligible sibling or lift it to the enclosing owner |
+| POST | `/api/files/{name}/project-edit/replay` | Undo or redo a source edit with its saved diagrams |
 | POST | `/api/files/{name}/satisfy` | Add a satisfaction link |
 | GET/PUT | `/api/files/{name}/layout` | Read diagram layout and scope arrangements, or save layout geometry and notes |
 | PATCH | `/api/files/{name}/layout` | Remember a Model diagram arrangement for one scope |
@@ -77,6 +78,13 @@ files change, `affectedViewFiles` lists their owning source paths. Send `{token,
 the replay route, with `direction` set to `"undo"` or `"redo"`. Replay restores the exact source
 and saved presentation bytes within the current server session. Conflicting intervening changes
 return HTTP 409.
+
+Part moves send `{id, parentId}` with the saved source revision in `If-Match`. SkyView checks
+the original bindings against the pinned native checker and verifies them after the move.
+It can update qualified references in other project SysML files while the declaration remains
+in its owning file. A successful response includes `movedElementId` and `projectEditToken`.
+Use the same replay route to undo or redo the move. Replay returns the part identity for the
+restored state and the owning files of any affected layouts.
 
 To create a named comment, send `{kind: "comment", parent, about, commentText}` to
 `POST /element`. To create a marker application, send `{kind: "metadata", parent, about, type}`

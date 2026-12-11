@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Link2 } from 'lucide-react'
 import { getFlowEndpoints, type FlowEndpoint } from '../api'
 import { byId, displayName } from '../utils'
-import Modal from './Modal'
+import RelationshipFormFrame from './RelationshipFormFrame'
 import ReferenceField from './ReferenceField'
 import type { RelationshipModalProps } from './RelationshipModal'
 
@@ -11,12 +11,13 @@ const flowOptions = (choices: FlowEndpoint[]) => choices.map(endpoint => ({
   name: `${endpoint.path} · ${endpoint.payloadName}`,
 }))
 
-export default function TypedFlowModal({ file, start, onClose, onCreate }: RelationshipModalProps) {
+export default function TypedFlowModal({ file, start, inline, offerViewExposure, onClose, onCreate }: RelationshipModalProps) {
   const [endpoints, setEndpoints] = useState<FlowEndpoint[]>([])
   const [initialSource, setInitialSource] = useState('')
   const [initialTarget, setInitialTarget] = useState('')
   const [source, setSource] = useState('')
   const [target, setTarget] = useState('')
+  const [exposeEndpoints, setExposeEndpoints] = useState(false)
   const [payload, setPayload] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -60,6 +61,7 @@ export default function TypedFlowModal({ file, start, onClose, onCreate }: Relat
     : sourceCandidates.some(peer => validPair(peer, endpoint)))
   const changed = !editing || source !== initialSource || target !== initialTarget
   const ready = Boolean(sourceChoice && targetChoice && validPair(sourceChoice, targetChoice) && changed)
+  const canExpose = !!offerViewExposure && !editing && ready
 
   async function submit(event?: FormEvent) {
     event?.preventDefault()
@@ -71,7 +73,7 @@ export default function TypedFlowModal({ file, start, onClose, onCreate }: Relat
         kind: 'flow', parent: start.owner, payloadId: sourceChoice.payloadId,
         sourceId: sourceChoice.id, targetId: targetChoice.id,
         sourceNodeId: sourceChoice.nodeId, targetNodeId: targetChoice.nodeId,
-      })
+      }, canExpose && exposeEndpoints)
       onClose()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
@@ -80,10 +82,11 @@ export default function TypedFlowModal({ file, start, onClose, onCreate }: Relat
     }
   }
 
-  return <Modal title={editing ? 'Edit relationship endpoints' : 'Add typed flow'}
+  return <RelationshipFormFrame inline={inline} busy={busy} title={editing ? 'Edit relationship endpoints' : 'Add typed flow'}
+    viewExposure={canExpose ? { checked: exposeEndpoints, onChange: setExposeEndpoints } : undefined}
     subtitle={editing ? displayName(start.edit) : `In ${displayName(byId(file.model, start.owner))}`}
     icon={<Link2 size={18} />} onClose={onClose} footer={<>
-      <button className="btn" type="button" onClick={onClose}>Cancel</button>
+      <button className="btn" type="button" disabled={busy} onClick={onClose}>Cancel</button>
       <button className="btn btn-primary" type="button" disabled={loading || busy || !ready}
         onClick={() => void submit()}>{editing ? 'Apply endpoints' : 'Create relationship'}</button>
     </>}>
@@ -101,5 +104,5 @@ export default function TypedFlowModal({ file, start, onClose, onCreate }: Relat
         <p>No output and input with a common item type are available in this scope.</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </form>
-  </Modal>
+  </RelationshipFormFrame>
 }

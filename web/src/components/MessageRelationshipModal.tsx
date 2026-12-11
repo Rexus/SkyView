@@ -2,15 +2,16 @@ import { useState, type FormEvent } from 'react'
 import { Link2 } from 'lucide-react'
 import { messageEvents, messagePayloads, relationshipOptions } from '../relationshipAuthoring'
 import { byId, displayName } from '../utils'
-import Modal from './Modal'
+import RelationshipFormFrame from './RelationshipFormFrame'
 import ReferenceField from './ReferenceField'
 import type { RelationshipModalProps } from './RelationshipModal'
 
-export default function MessageRelationshipModal({ file, start, onClose, onCreate }: RelationshipModalProps) {
+export default function MessageRelationshipModal({ file, start, inline, offerViewExposure, onClose, onCreate }: RelationshipModalProps) {
   const editing = Boolean(start.edit)
   const [source, setSource] = useState(byId(file.model, start.source)?.qname ?? '')
   const [target, setTarget] = useState(byId(file.model, start.target)?.qname ?? '')
   const [payload, setPayload] = useState(byId(file.model, start.edit?.typeId)?.qname ?? '')
+  const [exposeEndpoints, setExposeEndpoints] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const owner = byId(file.model, start.owner)
@@ -22,6 +23,7 @@ export default function MessageRelationshipModal({ file, start, onClose, onCreat
   const item = items.find(option => option.qname === payload)
   const changed = !editing || from?.event.id !== start.source || to?.event.id !== start.target
   const ready = !!from && !!to && !!item && from.participant.id !== to.participant.id && changed
+  const canExpose = !!offerViewExposure && !editing && ready
 
   async function submit(event?: FormEvent) {
     event?.preventDefault()
@@ -30,7 +32,8 @@ export default function MessageRelationshipModal({ file, start, onClose, onCreat
     setBusy(true)
     try {
       await onCreate({ kind: 'message', parent: owner.id, payloadId: item.id,
-        sourceId: from.event.id, targetId: to.event.id, sourceNodeId: from.participant.id, targetNodeId: to.participant.id })
+        sourceId: from.event.id, targetId: to.event.id, sourceNodeId: from.participant.id, targetNodeId: to.participant.id },
+      canExpose && exposeEndpoints)
       onClose()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason))
@@ -39,10 +42,11 @@ export default function MessageRelationshipModal({ file, start, onClose, onCreat
     }
   }
 
-  return <Modal title={editing ? 'Edit relationship endpoints' : 'Add message'}
+  return <RelationshipFormFrame inline={inline} busy={busy} title={editing ? 'Edit relationship endpoints' : 'Add message'}
+    viewExposure={canExpose ? { checked: exposeEndpoints, onChange: setExposeEndpoints } : undefined}
     subtitle={editing ? displayName(start.edit) : `In ${displayName(owner)}`} icon={<Link2 size={18} />}
     onClose={onClose} footer={<>
-      <button className="btn" type="button" onClick={onClose}>Cancel</button>
+      <button className="btn" type="button" disabled={busy} onClick={onClose}>Cancel</button>
       <button className="btn btn-primary" type="button" disabled={!ready || busy}
         onClick={() => void submit()}>{editing ? 'Apply endpoints' : 'Create relationship'}</button>
     </>}>
@@ -60,5 +64,5 @@ export default function MessageRelationshipModal({ file, start, onClose, onCreat
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
     </form>
-  </Modal>
+  </RelationshipFormFrame>
 }

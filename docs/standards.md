@@ -307,17 +307,48 @@ cover different parts of the authoring workflow.
 
 | Workflow | Authoring and presentation scope |
 | --- | --- |
-| Declaration catalogue | Parts, items, attributes, and ports, plus the foundational package, requirement, behavior, analysis, enumeration, and view declarations offered for the selected owner. Constraints and structural compartments are inspected through their owner or in Model and Code. |
-| Relationships | Port and part connections, dependencies, allocations, same-type attribute bindings, satisfaction, and verification from an established case objective. Compatible saved diagrams follow role-checked endpoint edits. Source and saved routes share one guarded undo and redo step. |
+| Declaration catalogue | The [v0.14 declaration matrix](#v014-declaration-matrix) lists forms offered by the shared toolbar and context menus. Each command checks the selected owner and diagram context. |
+| Relationships | Port and part connections, dependencies, allocations, same-type attribute bindings, satisfaction, and verification from an established case objective. Compatible saved diagrams can include off-canvas endpoints during creation and follow role-checked endpoint edits. Source and saved routes share one undo and redo step. |
 | Flows and messages | Item-typed streaming flows between compatible outputs and inputs. The Behavior menu creates event occurrences on part usages. A named message links explicit sender and receiver events on sibling participants. The [native flow checks](../internal/standards/graphical_flow_test.go) and [message checks](../internal/standards/graphical_message_test.go) validate generated SysML. |
 | Interfaces and successions | Binary interfaces between compatible conjugate port occurrences and named linear successions between sibling actions. The [native relationship checks](../internal/standards/graphical_relationship_test.go) cover native declaration generation. Use Code for custom interface typing, specialization edits, and branching or guarded behavior. Broader graphical behavior is tracked in [#95](https://github.com/Rexus/SkyView/issues/95). |
 | Requirement derivation | Named binary derivations between two requirement usages in one writable package. The [native derivation checks](../internal/standards/graphical_derivation_test.go) cover the standard metadata and end roles. |
 | Create and link | Atomic creation of a sibling declaration and a satisfaction, action-to-part allocation, original-to-derived requirement, or case-objective verification relationship. |
 | Annotations | Named comments about model elements, owned documentation, marker metadata definitions and their typed applications. The [native annotation checks](../internal/standards/graphical_annotations_test.go) validate comments and metadata as model source. Use Code for richer metadata and annotation forms. |
 | Views | SkyView saved diagrams can include the supported native elements and edges. Native view and viewpoint declarations are editable source. Executing native exposure filters and viewpoint conditions is tracked in [#51](https://github.com/Rexus/SkyView/issues/51). |
-| Source deletion | The preview identifies owned declarations, resolved inbound references, active saved selections, and saved omissions to clear. The server rechecks the impact against current data before writing. Undo restores a deleted relationship with its omissions. View removal is a separate presentation operation. |
+| Source deletion | The preview identifies owned declarations, resolved inbound references, active saved selections, and saved omissions to clear. When the diagram projection cannot resolve a possible reference, the server checks the native model before allowing deletion. Undo restores a deleted relationship with its omissions. View removal is a separate presentation operation. |
 | Rename | Properties, Diagram and Code use the native rename preview. The guarded transaction rewrites resolved references and saved selections and provides one in-session undo and redo step. |
+| Properties | The inspector edits the supported type, simple multiplicity, value, and documentation fields. Editable relationships use qualified endpoint selectors in the inspector and share the same role checks, conflict checks, and transaction as the diagram command. |
 | Change review | Model and saved diagrams share semantic change markers. Split can also list unsaved Code changes. The saved model and saved view are the inputs to ordinary SVG. |
+
+### v0.14 declaration matrix
+
+The [shared catalogue](../web/src/diagramAuthoring.ts) supplies the toolbar and context menus.
+The [native declaration test](../internal/standards/graphical_authoring_test.go) checks each family,
+including native type resolution for all 16 families that accept a typed usage. It also checks that
+the editor rejects incompatible types and owners. The [structural browser journey](../web/scripts/structural-authoring-check.mjs)
+covers selected workflows through opening, placing, editing, reverting, and saving diagrams.
+
+| Native kind | Graphical creation | Scope and supporting actions |
+| --- | --- | --- |
+| Package | Package declaration | Writable model root or package |
+| Part | Definition, usage, paired definition and usage, typed usage | Eligible part and namespace owners. Same-file nesting or lifting uses a guarded [ownership edit](../web/scripts/part-ownership-check.mjs). |
+| Item | Definition, usage, typed usage | Qualified model and library types in supported owners |
+| Attribute | Definition, usage, typed usage | Includes data-bearing action, state, requirement, case, and calculation owners. Properties can edit supported values. |
+| Port | Definition, usage, typed usage | Eligible structural owners. Native port definitions and conjugation constrain compatible relationships. |
+| Interface | Definition and binary interface usage | Choose compatible conjugate port occurrences to create the usage. Custom interface typing uses Code. |
+| Enumeration | Definition | Writable namespace. Configure enumerated values in Code. |
+| Requirement | Definition, usage, typed usage | Eligible namespace, part, and requirement owners. Contextual actions link satisfaction, derivation, or verification where legal. |
+| Concern | Definition, usage, typed usage | Writable namespace |
+| Constraint | Definition, usage, typed usage | Writable namespace. Inspect the declaration in Model or Code and use Code for constraint expressions. |
+| Verification case | Definition, usage, typed usage | Writable namespace. An established case objective enables contextual verification links. |
+| Action | Definition, usage, typed usage | Also creates action usages in eligible action or part owners. Linear succession uses the relationship command. |
+| State | Definition, usage, typed usage | Also creates state usages in eligible state or part owners. Transition authoring is tracked in [#95](https://github.com/Rexus/SkyView/issues/95). |
+| Use case | Definition, usage, typed usage | Writable namespace. Specialized role and variation workflows are tracked in [#137](https://github.com/Rexus/SkyView/issues/137) and [#94](https://github.com/Rexus/SkyView/issues/94). |
+| Occurrence | Definition, usage, typed usage | Writable namespace. Part usages also offer an event occurrence for eligible messages. |
+| Calculation | Definition, usage, typed usage | Writable namespace. Edit expressions in Code. |
+| Analysis case | Definition, usage, typed usage | Writable namespace |
+| View and viewpoint | Definitions, usages, and typed usages | Writable namespace. Execution of native exposure and viewpoint conditions belongs to [#51](https://github.com/Rexus/SkyView/issues/51). |
+| Comment and metadata | Named comment, marker definition, typed marker application | Eligible namespace and structural owners. Context actions can annotate an existing declaration. |
 
 ## Coverage and remaining gaps
 

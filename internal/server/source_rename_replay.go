@@ -85,7 +85,7 @@ func (s *Server) replayProjectChange(w http.ResponseWriter, r *http.Request, edi
 	if receipt.runner != nil {
 		runner, err := s.projectRunner()
 		if err != nil || runner != receipt.runner {
-			writeError(w, http.StatusConflict, "The project standards bundle changed after the rename.", nil)
+			writeError(w, http.StatusConflict, "The project standards bundle changed after the "+change+".", nil)
 			return
 		}
 	}
@@ -127,6 +127,10 @@ func (s *Server) writeRenameResponse(w http.ResponseWriter, receipt *renameRecei
 	if receipt.edit {
 		result.ProjectEditToken = receipt.token
 		result.AffectedViewFiles = receipt.viewFiles
+		result.MovedElementID = receipt.files.newElementID
+		if reverse {
+			result.MovedElementID = receipt.files.oldElementID
+		}
 	} else {
 		result.RenameUndoToken = receipt.token
 		result.RenamedElementID = receipt.files.newElementID

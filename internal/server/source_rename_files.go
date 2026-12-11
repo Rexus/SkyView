@@ -151,24 +151,6 @@ func renameByteOffset(source string, target int) int {
 // A projected declaration is matched by its own file, declaration start and
 // kind. The native rename is the only allowed source change between snapshots.
 func renameDeclarations(before, after *sysml.Model, files map[string]string, edits map[string][]renameSite) func(*sysml.Element) *sysml.Element {
-	type anchor struct {
-		file, kind string
-		offset     int
-	}
-	newAnchors := make(map[anchor]*sysml.Element)
-	for _, group := range [][]*sysml.Element{after.Elements, after.External} {
-		for _, e := range group {
-			if e.Implicit || e.Kind == "root" {
-				continue
-			}
-			key := anchor{e.File, e.Kind, e.Spans.Decl.Start}
-			if _, duplicate := newAnchors[key]; duplicate {
-				newAnchors[key] = nil
-			} else {
-				newAnchors[key] = e
-			}
-		}
-	}
 	// Translate native UTF-16 ranges to byte offsets only once per edited file.
 	byteEdits := make(map[string][]sysml.Edit, len(edits))
 	for name, sites := range edits {
@@ -194,21 +176,49 @@ func renameDeclarations(before, after *sysml.Model, files map[string]string, edi
 			})
 		}
 	}
-	return func(e *sysml.Element) *sysml.Element {
-		if e == nil || e.Implicit || e.Kind == "root" || before.Element(e.ID) != e {
-			return nil
-		}
-		start, delta := e.Spans.Decl.Start, 0
-		for _, edit := range byteEdits[e.File] {
+	return declarationsByOffset(before, after, func(file string, start int) (int, bool) {
+		delta := 0
+		for _, edit := range byteEdits[file] {
 			if start <= edit.Start {
 				break
 			}
 			if start < edit.End {
-				return nil
+				return 0, false
 			}
 			delta += len(edit.Text) - (edit.End - edit.Start)
 		}
-		return newAnchors[anchor{e.File, e.Kind, start + delta}]
+		return start + delta, true
+	})
+}
+
+func declarationsByOffset(before, after *sysml.Model, offset func(string, int) (int, bool)) func(*sysml.Element) *sysml.Element {
+	type anchor struct {
+		file, kind string
+		offset     int
+	}
+	newAnchors := make(map[anchor]*sysml.Element)
+	for _, group := range [][]*sysml.Element{after.Elements, after.External} {
+		for _, e := range group {
+			if e.Implicit || e.Kind == "root" {
+				continue
+			}
+			key := anchor{e.File, e.Kind, e.Spans.Decl.Start}
+			if _, duplicate := newAnchors[key]; duplicate {
+				newAnchors[key] = nil
+			} else {
+				newAnchors[key] = e
+			}
+		}
+	}
+	return func(e *sysml.Element) *sysml.Element {
+		if e == nil || e.Implicit || e.Kind == "root" || before.Element(e.ID) != e {
+			return nil
+		}
+		next, ok := offset(e.File, e.Spans.Decl.Start)
+		if !ok {
+			return nil
+		}
+		return newAnchors[anchor{e.File, e.Kind, next}]
 	}
 }
 
@@ -216,67 +226,103 @@ func (s *Server) prepareRenameLayouts(name string, before, after *sysml.Model, m
 	rebase := func(key string) (string, error) {
 		return sysml.RebaseViewIdentity(before, after, key, translate)
 	}
+	_, err := s.prepareRebasedLayouts(name, files, presentationRebase{
+		action: "renaming",
+		views:  func(raw []byte) ([]byte, error) { return rebaseViewConfig(raw, models, rebase) },
+		model:  func(raw []byte) ([]byte, error) { return rebaseModelLayout(raw, before, after, translate) },
+	})
+	return err
+}
+
+type presentationRebase struct {
+	action        string
+	guardNextBase bool
+	views         func([]byte) ([]byte, error)
+	model         func([]byte) ([]byte, error)
+}
+
+func (s *Server) prepareRebasedLayouts(name string, files *renameFiles, change presentationRebase) (bool, error) {
 	base, basePost := "", ""
+	changed := false
 	for _, relative := range []string{sharedViewFileName(name), legacyViewFileName(name)} {
 		path, err := s.projectDirectory().Resolve(relative)
 		if err != nil {
-			return err
+			return false, err
 		}
 		raw, err := s.renameFileBytes(path, maxLayoutSize)
 		if err != nil {
-			return fmt.Errorf("Could not check the saved views in %s: %w", relative, err)
+			return false, fmt.Errorf("Could not check the saved views in %s: %w", relative, err)
 		}
-		next, err := rebaseViewConfig(raw, models, rebase)
+		next, err := change.views(raw)
 		if err != nil {
-			return fmt.Errorf("Could not rename the saved views in %s: %w", relative, err)
+			return false, fmt.Errorf("Could not preserve the saved views in %s while %s: %w", relative, change.action, err)
 		}
 		if base == "" && raw != nil {
 			base, basePost = revisionOf(string(raw)), revisionOf(string(next))
 		}
 		if err := files.addMetadata(path, relative, maxLayoutSize, raw, next); err != nil {
-			return err
+			return false, err
 		}
+		changed = changed || !bytes.Equal(raw, next)
 	}
 	draftPath, err := s.viewDraftPath(name)
 	if err != nil {
-		return err
+		return false, err
 	}
 	rawDraft, err := s.renameFileBytes(draftPath, maxLayoutSize+128)
 	if err != nil {
-		return fmt.Errorf("Could not check the diagram draft for %s: %w", name, err)
+		return false, fmt.Errorf("Could not check the diagram draft for %s: %w", name, err)
 	}
 	if rawDraft != nil {
 		var draft viewDraft
 		if err := json.Unmarshal(rawDraft, &draft); err != nil {
-			return fmt.Errorf("Resolve the unreadable diagram draft for %s before renaming.", name)
+			return false, fmt.Errorf("Resolve the unreadable diagram draft for %s before %s.", name, change.action)
 		}
-		if draft.Base == base {
-			next, err := rebaseViewConfig(draft.Config, models, rebase)
+		if draft.Base == base || change.guardNextBase && draft.Base == basePost {
+			next, err := change.views(draft.Config)
 			if err != nil || base != basePost || !bytes.Equal(next, draft.Config) {
-				return fmt.Errorf("Save or discard the diagram draft for %s before renaming.", name)
+				return false, fmt.Errorf("Save or discard the diagram draft for %s before %s.", name, change.action)
 			}
 		}
 	}
 	if err := files.addMetadata(draftPath, "diagram draft for "+name, maxLayoutSize+128, rawDraft, rawDraft); err != nil {
-		return err
+		return false, err
 	}
 
 	path, err := s.statePath(s.layoutPath(name))
 	if err != nil {
-		return err
+		return false, err
 	}
 	layout, err := s.renameFileBytes(path, maxLayoutSize)
 	if err != nil {
-		return fmt.Errorf("Could not check the Model diagram layout for %s: %w", name, err)
+		return false, fmt.Errorf("Could not check the Model diagram layout for %s: %w", name, err)
 	}
-	next, err := rebaseModelLayout(layout, before, after, translate)
+	next, err := change.model(layout)
 	if err != nil {
-		return fmt.Errorf("Could not rename the Model diagram layout for %s: %w", name, err)
+		return false, fmt.Errorf("Could not preserve the Model diagram layout for %s while %s: %w", name, change.action, err)
 	}
-	return files.addMetadata(path, "Model diagram layout for "+name, maxLayoutSize, layout, next)
+	return changed || !bytes.Equal(layout, next), files.addMetadata(path, "Model diagram layout for "+name, maxLayoutSize, layout, next)
 }
 
 func rebaseViewConfig(raw []byte, models func(views.View) (*sysml.Model, *sysml.Model), rebase func(string) (string, error)) ([]byte, error) {
+	config, err := rebaseViewSelections(raw, models, rebase)
+	if err != nil {
+		return nil, err
+	}
+	if config == nil {
+		return raw, nil
+	}
+	next, err := json.MarshalIndent(config, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	if len(next)+1 > maxLayoutSize {
+		return nil, fmt.Errorf("the updated saved views exceed the size limit")
+	}
+	return append(next, '\n'), nil
+}
+
+func rebaseViewSelections(raw []byte, models func(views.View) (*sysml.Model, *sysml.Model), rebase func(string) (string, error)) (*views.Config, error) {
 	if raw == nil {
 		return nil, nil
 	}
@@ -355,16 +401,9 @@ func rebaseViewConfig(raw []byte, models func(views.View) (*sysml.Model, *sysml.
 		}
 	}
 	if !changed {
-		return raw, nil
+		return nil, nil
 	}
-	next, err := json.MarshalIndent(config, "", "  ")
-	if err != nil {
-		return nil, err
-	}
-	if len(next)+1 > maxLayoutSize {
-		return nil, fmt.Errorf("the updated saved views exceed the size limit")
-	}
-	return append(next, '\n'), nil
+	return config, nil
 }
 
 func (s *Server) replaceRenameFiles(files renameFiles, reverse bool) error {

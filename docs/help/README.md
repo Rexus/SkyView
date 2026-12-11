@@ -113,13 +113,20 @@ A port declared by a part's type can appear as a feature of that usage. Use
 `part.port` with a dot for composed features and `Package::Name` with double colons for a
 qualified SysML name.
 
+Drag from a declaration’s relationship handle to a highlighted declaration to
+preview a link. Drop to choose one of the relationship kinds available for that
+pair. Press **Escape** to cancel. You can also choose a relationship and its
+endpoints from the keyboard-accessible **Relationships** menu.
+
 For other links, open **Relationships** and choose a connection between parts, dependency,
 allocation, attribute binding, or satisfaction link. A verification case with an existing
 objective can link that objective to a requirement. On a part, **Satisfies requirement…**
 sets the selected part as the satisfier. Search for the other end by its name or qualified
 name and select it from the list. When both ends are already in a compatible saved view
 and their group can be edited, the new link appears in that view's draft. Save the view to
-keep its presentation. Use **Add existing relationship** to place a model link later.
+keep its presentation. In saved views, select **Show missing endpoints in this view** while creating
+a compatible relationship to place its endpoints and connector. Use **Add existing relationship**
+to place a link that already exists in the model.
 
 Use **Add typed flow** in **Relationships** to transfer an item from an output to a
 compatible input. The picker shows the feature path and payload type. After you select
@@ -147,9 +154,11 @@ the action sequence linear. The **Action Flow** projection shows the resulting o
 
 ## Edit relationship endpoints
 
-Select an editable relationship and choose **Edit endpoints** in Properties, or open
-the same action from its diagram context menu. Pick new ends and select **Apply
-endpoints**. SkyView checks the endpoint roles against the current source revision.
+Select an editable relationship and choose **Edit endpoints** in Properties. Its
+searchable endpoint fields open in the inspector. Pick compatible ends and choose
+**Apply endpoints**, or close the draft with **Cancel**. The diagram context menu
+also offers **Edit endpoints**, which opens the same editor in Properties. SkyView checks the roles
+against the current source revision.
 SkyView saves the new connection in each affected saved view and keeps moved labels
 relative to the route. Undo and redo restore the source and saved diagrams together.
 For a relationship outside the current diagram, select its row in **Grid** and open
@@ -158,6 +167,20 @@ Properties there.
 If a named saved view needs the new endpoint on its canvas, add the endpoint to that
 view, save it, and retry. You can also omit the connector from that view before
 retrying. Save or discard any affected diagram draft when prompted.
+
+## Move a part into or out of an owner
+
+Hold **Shift** and drag a named part onto a highlighted sibling part to nest it
+in the SysML model. Shift-drag a nested part onto **Move out to…** to lift it
+one level. You can also use **Model organization** in the part’s context menu
+to choose a destination with the keyboard. Ordinary dragging moves the box on
+the canvas.
+
+The move keeps the declaration in its current file. SkyView checks its native
+references, updates resolvable references and compatible saved diagrams, and
+saves the changes together. Undo and redo restore the source and layouts
+together during the current session. If a draft or an incompatible saved
+diagram prevents the move, SkyView identifies what needs attention.
 
 ## Annotate the model
 

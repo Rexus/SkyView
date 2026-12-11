@@ -34,6 +34,7 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		{"POST", "/files/{name}/element", (*Server).handleAddElement},
 		{"POST", "/files/{name}/element-name", (*Server).handleElementName},
 		{"PATCH", "/files/{name}/element", (*Server).handlePatchElement},
+		{"PATCH", "/files/{name}/part-owner", (*Server).handleMovePart},
 		{"GET", "/files/{name}/element/delete-impact", (*Server).handleElementDeletionImpact},
 		{"DELETE", "/files/{name}/element", (*Server).handleDeleteElement},
 		{"POST", "/files/{name}/connection", (*Server).handleAddConnection},

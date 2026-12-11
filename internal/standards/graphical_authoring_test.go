@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Rexus/SkyView/internal/sysml"
@@ -27,18 +28,32 @@ func TestNativeGraphicalDeclarations(t *testing.T) {
 		{"Example::System", sysml.ElementDeclaration{Kind: "port"}},
 		{"Example::System", sysml.ElementDeclaration{Kind: "attribute", Type: "Integer", Value: "2", Doc: "Sample count"}},
 	}
-	for _, kind := range []string{"port", "attribute", "requirement", "action", "state", "item",
-		"enum", "interface", "constraint", "calc", "use case", "analysis", "verification", "occurrence", "concern", "view", "viewpoint"} {
+	usageKinds := []string{"part", "port", "attribute", "requirement", "action", "state", "item",
+		"constraint", "calc", "use case", "analysis", "verification", "occurrence", "concern", "view", "viewpoint"}
+	for _, kind := range usageKinds[1:] {
 		cases = append(cases, struct {
 			owner string
 			req   sysml.ElementDeclaration
 		}{"Example", sysml.ElementDeclaration{Kind: kind, IsDef: true}})
-		if kind != "enum" && kind != "interface" {
-			cases = append(cases, struct {
-				owner string
-				req   sysml.ElementDeclaration
-			}{"Example", sysml.ElementDeclaration{Kind: kind}})
-		}
+		cases = append(cases, struct {
+			owner string
+			req   sysml.ElementDeclaration
+		}{"Example", sysml.ElementDeclaration{Kind: kind}})
+	}
+	for _, kind := range []string{"enum", "interface"} {
+		cases = append(cases, struct {
+			owner string
+			req   sysml.ElementDeclaration
+		}{"Example", sysml.ElementDeclaration{Kind: kind, IsDef: true}})
+	}
+	projected := make(map[string]string, len(cases))
+	definitions := make(map[string]string, len(usageKinds))
+	nativeKinds := map[string]string{
+		"part": "Part", "item": "Item", "attribute": "Attribute", "port": "Port",
+		"enum": "Enumeration", "interface": "Interface", "requirement": "Requirement",
+		"action": "Action", "state": "State", "constraint": "Constraint", "calc": "Calculation",
+		"use case": "UseCase", "analysis": "AnalysisCase", "verification": "VerificationCase",
+		"occurrence": "Occurrence", "concern": "Concern", "view": "View", "viewpoint": "Viewpoint",
 	}
 	for _, c := range cases {
 		var id string
@@ -47,8 +62,51 @@ func TestNativeGraphicalDeclarations(t *testing.T) {
 		if err != nil {
 			t.Fatalf("create %+v in %s: %v", c.req, c.owner, err)
 		}
-		if element := sysml.Parse(source).Element(id); element == nil || element.ParentID != c.owner {
-			t.Fatalf("round trip lost %s in %s", id, c.owner)
+		definition := c.req.IsDef || c.req.Kind == "package"
+		if element := sysml.Parse(source).Element(id); element == nil || element.ParentID != c.owner ||
+			element.Kind != c.req.Kind || element.IsDef != definition {
+			t.Fatalf("round trip changed the kind, declaration form or owner of %s: %+v", id, element)
+		}
+		switch {
+		case c.req.Kind == "package":
+			projected[id] = "Package"
+		case definition:
+			projected[id] = nativeKinds[c.req.Kind] + "Definition"
+			definitions[c.req.Kind] = id
+		default:
+			projected[id] = nativeKinds[c.req.Kind] + "Usage"
+		}
+	}
+	typedUses := make(map[string]string, len(usageKinds))
+	for _, kind := range usageKinds {
+		definition := definitions[kind]
+		if definition == "" {
+			t.Fatalf("no test definition for %s", kind)
+		}
+		request := sysml.ElementDeclaration{Kind: kind, Type: definition}
+		var id string
+		var err error
+		source, model, id, err = sysml.CreateElement(source, model, "Example", request)
+		if err != nil {
+			t.Fatalf("create typed %s: %v", kind, err)
+		}
+		if added := sysml.Parse(source).Element(id); added == nil || added.Kind != kind || added.IsDef ||
+			added.ParentID != "Example" || added.TypeID != definition {
+			t.Fatalf("wrong typed %s after source round trip: %+v", kind, added)
+		}
+		projected[id] = nativeKinds[kind] + "Usage"
+		typedUses[id] = definition
+
+		request.Type = definitions["port"]
+		if kind == "port" {
+			request.Type = definitions["part"]
+		}
+		if _, _, _, err := sysml.CreateElement(source, model, "Example", request); err == nil || !strings.Contains(err.Error(), "incompatible") {
+			t.Errorf("expected incompatible type refusal for %s with type %s, got %v", kind, request.Type, err)
+		}
+		request.Type = definition
+		if _, _, _, err := sysml.CreateElement(source, model, definitions["attribute"], request); err == nil || !strings.Contains(err.Error(), "supported native container") {
+			t.Errorf("expected illegal owner refusal for %s in an attribute definition, got %v", kind, err)
 		}
 	}
 	for _, c := range []struct{ owner, kind, name string }{
@@ -138,12 +196,26 @@ func TestNativeGraphicalDeclarations(t *testing.T) {
 		}
 	}
 
-	got, err := NewRunner(DefaultHome(), "java").Check(context.Background(), map[string]string{"Example.sysml": source})
+	const file = "Example.sysml"
+	got, index, err := NewRunner(DefaultHome(), "java").CheckSource(context.Background(), map[string]string{file: source}, file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Status != "passed" {
 		t.Fatalf("native validator rejected generated declarations:\n%s\n%+v", source, got.Diagnostics)
+	}
+	for name, kind := range projected {
+		position := slices.IndexFunc(index.Symbols, func(symbol SourceSymbol) bool {
+			return symbol.QualifiedName == name && symbol.Kind == kind && symbol.Location != nil &&
+				!symbol.Location.Library && symbol.Location.File == file
+		})
+		if position < 0 {
+			t.Errorf("native checker did not find %s as a %s in %s", name, kind, file)
+			continue
+		}
+		if definition := typedUses[name]; definition != "" && !slices.Contains(index.Symbols[position].Types, definition) {
+			t.Errorf("native checker did not resolve %s to its authored definition %s: %v", name, definition, index.Symbols[position].Types)
+		}
 	}
 }
 

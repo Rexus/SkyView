@@ -19,6 +19,8 @@ import { verifyCapturedSource, verifyReloadedSource } from './source-highlight-c
 import { verifySourceIndexRetry } from './source-index-retry-check.mjs'
 import { verifyStructuralAuthoring } from './structural-authoring-check.mjs'
 import { verifyRelationshipAuthoring } from './relationship-authoring-check.mjs'
+import { verifyRelationshipDrawing } from './relationship-drawing-check.mjs'
+import { verifyPartOwnership } from './part-ownership-check.mjs'
 import { verifyTypedFlowAuthoring } from './typed-flow-authoring-check.mjs'
 import { verifyAnnotationAuthoring } from './annotation-authoring-check.mjs'
 import { verifyPortGestureAuthoring } from './port-gesture-check.mjs'
@@ -167,7 +169,7 @@ try {
     await verifyRelationshipAuthoring(relationshipsPage, base)
     assert.deepEqual(errors, [], 'expected no browser errors during cross-file relationship authoring')
     await relationshipsPage.close()
-    for (const check of [verifyTypedFlowAuthoring, verifyAnnotationAuthoring, verifyPortGestureAuthoring,
+    for (const check of [verifyPartOwnership, verifyTypedFlowAuthoring, verifyAnnotationAuthoring, verifyPortGestureAuthoring, verifyRelationshipDrawing,
       verifyInterfaceAndSuccession, verifyMessageAuthoring, verifyDerivationAuthoring, verifyPropertiesProjectRename]) {
       const authoringPage = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
       authoringPage.on('pageerror', error => errors.push(error.message))
