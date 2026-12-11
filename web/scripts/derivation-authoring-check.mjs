@@ -91,7 +91,8 @@ export async function verifyDerivationAuthoring(page, base) {
  assert.equal(await edge.evaluate(path => getComputedStyle(path).markerEnd), 'none')
 
  await relationshipCommand(diagram.locator(`.react-flow__edge[data-id="${relation.id}"]`), 'Edit endpoints…')
- const editor = page.getByRole('dialog', { name: 'Edit relationship endpoints', exact: true })
+ const editor = page.getByRole('complementary', { name: 'Element properties', exact: true })
+  .getByRole('region', { name: 'Edit relationship endpoints', exact: true })
  await chooseDerived(editor, 'refinedGoal')
  const amended = await submit(editor, 'Apply endpoints', 'PATCH')
  const updated = amended.model.elements.find(item => item.id === relation.id)

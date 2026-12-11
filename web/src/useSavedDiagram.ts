@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useNodesState, useEdgesState, type Node, type Edge } from '@xyflow/react'
-import type { DiagramScene } from './diagramScene'
+import type { DiagramScene, SceneNode } from './diagramScene'
 import { parentFirst, relativePosition, sceneNodeId } from './diagramScene'
 import { lockedParent, boxesOf, boxKey, interiorLocked } from './sharedViews'
 import type { SharedView } from './sharedViews'
@@ -22,14 +22,22 @@ export function useSavedDiagram(scene: DiagramScene | null, view: SharedView | u
   const locks = draftView ?? view
   const boxes = new Map(boxesOf(locks).map(box => [boxKey(box), box]))
   setNodes(current => {
-   const positions = sameScene ? new Map(current.map(node => [node.id, node.position])) : new Map()
+   const previousNodes = new Map(current.map(node => [node.id, node]))
    return parentFirst(scene.nodes).map(n => {
+    const id = sceneNodeId(n)
+    const previous = previousNodes.get(id)
+    const previousGlyph = previous?.data.glyph as SceneNode | undefined
+    // React Flow uses measured dimensions to retain handle bounds across controlled updates.
+    const sameGeometry = previousGlyph && previousGlyph.width === n.width && previousGlyph.height === n.height &&
+     previousGlyph.annotation === n.annotation && previousGlyph.ports.length === n.ports.length &&
+     previousGlyph.ports.every((port, index) => port.id === n.ports[index].id && port.y === n.ports[index].y)
     const parent = byKey.get(n.parent || ''), element = elements.get(n.declarationId || n.elementId || '')
     const box = boxes.get(n.key)
     const inherited = lockedParent(locks, n.key)
     const ownLock = interiorLocked(box?.layout)
-    return {id:sceneNodeId(n),type:n.annotation?'boundary':'sysml',parentId:parent?sceneNodeId(parent):undefined,
-     position:positions.get(sceneNodeId(n)) ?? relativePosition(n,scene),width:n.width,height:n.height,style:{width:n.width,height:n.height},
+    return {id,type:n.annotation?'boundary':'sysml',parentId:parent?sceneNodeId(parent):undefined,
+     position:(sameScene ? previous?.position : undefined) ?? relativePosition(n,scene),width:n.width,height:n.height,style:{width:n.width,height:n.height},
+     measured:sameGeometry ? previous?.measured : undefined,
      selected:picked.includes(n.key) || (!!visible && visible === n.elementId),draggable:!busy&&!inherited&&!box?.layout?.positionLocked,deletable:false,
      data:{element,glyph:n,ports:[],attributes:[],doc:'',diagnostics:0,viewKey:n.key,settingsLabel: box && 'label' in box ? box.label : element?.name || n.label || n.key,
       layoutTarget: layoutTarget === n.key, ownLock, inheritedLock: inherited, onToggleLock: box ? onToggleLock : undefined}}
