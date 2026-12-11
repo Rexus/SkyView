@@ -7,7 +7,7 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build -- --outDir dist
 
-FROM docker.io/library/golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build
+FROM docker.io/library/golang:1.27.5-alpine@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS build
 RUN apk add --no-cache git ca-certificates
 WORKDIR /src
 COPY go.mod ./
@@ -27,7 +27,7 @@ ARG SKYVIEW_RELEASE_TAG=""
 ARG SKYVIEW_BUILD_TIME=""
 ARG SKYVIEW_VALIDATION_LOCK_SHA256=""
 RUN package=github.com/Rexus/SkyView; \
-    CGO_ENABLED=0 GOOS=linux go build -trimpath -buildvcs=false \
+    CGO_ENABLED=0 GOOS=linux go build -tags skyview_container -trimpath -buildvcs=false \
     -ldflags="-s -w -X $package.stampedRevision=$SKYVIEW_REVISION -X $package.stampedSourceState=$SKYVIEW_SOURCE_STATE -X $package.stampedSourceTime=$SKYVIEW_SOURCE_TIME -X $package.stampedReleaseTag=$SKYVIEW_RELEASE_TAG -X $package.stampedBuildTime=$SKYVIEW_BUILD_TIME -X $package.stampedValidationLockSHA256=$SKYVIEW_VALIDATION_LOCK_SHA256" \
     -o /out/skyview ./cmd/skyview
 
@@ -52,7 +52,9 @@ RUN --mount=type=cache,target=/tmp/sysml-downloads \
 
 FROM docker.io/library/eclipse-temurin:21-jdk-jammy@sha256:d8f38a1b0dd10ea48bfdd161614157d29ef6154ca86371446dcd54cadcda8faf
 WORKDIR /app
+# Refresh the glibc packages already installed in the pinned Jammy base.
 RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade libc-bin libc6 locales \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/skyview /app/skyview

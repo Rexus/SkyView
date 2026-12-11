@@ -312,7 +312,7 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     const toolbar = host.querySelector('.split-panes .diagram-toolbar')
     const commands = toolbar.querySelectorAll('.diagram-picker > button, .view-history > button, .diagram-commands > button, .diagram-commands summary, .diagram-auto-layout > button')
     assert.deepEqual([...commands].map(button => button.getAttribute('aria-label')),
-      ['New saved view', 'Undo', 'Redo', 'Reset to last save', 'Save views', 'Auto layout', 'Layout arrangement', 'Element properties', 'View content', 'Diagram actions'])
+      ['New saved view', 'Undo', 'Redo', 'Reset to last save', 'Save views', 'Auto layout', 'Layout arrangement', 'Element properties', 'Add model element', 'View content', 'Diagram actions'])
     assert.ok(toolbar.querySelector('[aria-label="Save views"]').disabled, 'clean saved views keep an inactive Save button')
     const map = () => host.querySelector('.diagram-canvas [aria-label="Overview map"]')
     assert.equal(map().getAttribute('aria-pressed'), 'true')

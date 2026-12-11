@@ -70,7 +70,7 @@ func linearActionChain(m *sysml.Model, scope *sysml.Element) (actionChain, error
 				return actionChain{}, fmt.Errorf("Action flow does not support a succession body at line %d", member.Line)
 			}
 			relations = append(relations, member)
-		case "first", "attribute", "reference", "constraint", "item", "port":
+		case "first", "attribute", "reference", "constraint", "item", "port", "comment", "metadata":
 			// These declarations do not add an execution step or relationship.
 		default:
 			return actionChain{}, fmt.Errorf("Action flow does not support %s at line %d", member.Kind, member.Line)

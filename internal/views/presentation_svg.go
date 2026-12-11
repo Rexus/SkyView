@@ -90,7 +90,8 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		e, _ := m.Select(edge.Element)
 		points := slices.Clone(edge.Points)
 		var fromVisible, toVisible bool
-		source, target := m.Element(e.SourceID), m.Element(e.TargetID)
+		sourceAttachment, targetAttachment := relationshipAttachments(e)
+		source, target := m.Element(sourceAttachment), m.Element(targetAttachment)
 		sourceIsPort, targetIsPort := source != nil && source.Kind == "port", target != nil && target.Kind == "port"
 		label := e.Name
 		if e.Kind == "connection" && e.Spans.Name.Start == e.Spans.Name.End {
@@ -108,13 +109,40 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			}
 			label = strings.TrimSpace("«bind» " + label)
 		}
-		if e.Kind == "binding" || e.Kind == "connection" || e.Kind == "flow" {
+		if e.Kind == "interface" {
+			if e.Spans.Name.Start == e.Spans.Name.End {
+				label = e.ShortName
+			}
+			label = strings.TrimSpace("«interface» " + label)
+		}
+		if e.Kind == "satisfy" {
+			label = "«satisfy»"
+			if e.Negated {
+				label = "«not satisfy»"
+			}
+		}
+		if e.Kind == "verify" {
+			label = "«verify»"
+		}
+		if e.Kind == "derivation" {
+			label = "«derivation» " + e.Name
+		}
+		if e.Kind == "message" {
+			if e.Spans.Name.Start == e.Spans.Name.End {
+				label = e.ShortName
+			}
+			label = strings.TrimSpace("«message» "+label) + " of " + e.Type
+		}
+		if e.Kind == "flow" && e.Type != "" {
+			label = strings.TrimSpace("«flow» "+label) + " of " + e.Type
+		}
+		if e.Kind == "binding" || e.Kind == "connection" || e.Kind == "interface" || e.Kind == "flow" {
 			clear := func(a, b [2]float64) bool {
 				return !edge.RouteMoved && portCorridorClear(v.Nodes, parents, edge.From, edge.To, a, b)
 			}
-			points, fromVisible = attachPort(points, glyphs[edge.From], e.SourceID, x, x+v.Width, clear)
+			points, fromVisible = attachPort(points, glyphs[edge.From], sourceAttachment, x, x+v.Width, clear)
 			slices.Reverse(points)
-			points, toVisible = attachPort(points, glyphs[edge.To], e.TargetID, x, x+v.Width, clear)
+			points, toVisible = attachPort(points, glyphs[edge.To], targetAttachment, x, x+v.Width, clear)
 			slices.Reverse(points)
 			var suppressedPorts []string
 			if !fromVisible && sourceIsPort {
@@ -133,7 +161,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		points = attachApproach(points, glyphs[edge.To], v)
 		slices.Reverse(points)
 		if fromVisible && toVisible && !edge.RouteMoved {
-			collectPortBranches(portGroups, len(edges), edge, points, e.SourceID, e.TargetID, glyphs)
+			collectPortBranches(portGroups, len(edges), edge, points, sourceAttachment, targetAttachment, glyphs)
 		}
 		edges = append(edges, SceneEdge{
 			Key: edge.Element, ElementID: e.ID, From: edge.From, To: edge.To, Points: points, Label: label,
@@ -162,8 +190,9 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		from, to := glyphs[edge.From], glyphs[edge.To]
 		route := &routes[i]
 		route.source, route.target = from, to
-		route.sourcePort = slices.ContainsFunc(from.Ports, func(p ScenePort) bool { return p.ID == element.SourceID })
-		route.targetPort = slices.ContainsFunc(to.Ports, func(p ScenePort) bool { return p.ID == element.TargetID })
+		sourceAttachment, targetAttachment := relationshipAttachments(element)
+		route.sourcePort = slices.ContainsFunc(from.Ports, func(p ScenePort) bool { return p.ID == sourceAttachment })
+		route.targetPort = slices.ContainsFunc(to.Ports, func(p ScenePort) bool { return p.ID == targetAttachment })
 		route.obstacles = savedObstacles(v, parents, scene)
 		route.clear = clearSavedRoute(scene.Points, route.obstacles, scene)
 		route.preserve = edge.RouteMoved || inLockedInterior(parents, locked, edge.From, edge.To)
@@ -308,6 +337,17 @@ func connectorLabelLeader(points [][2]float64, position [2]float64, label string
 
 // Saved routes govern placement, but only the native endpoint determines the
 // port. Keep the stored bends and join them from the actual boundary symbol.
+func relationshipAttachments(e *sysml.Element) (source, target string) {
+	source, target = e.SourceID, e.TargetID
+	if e.SourcePortID != "" {
+		source = e.SourcePortID
+	}
+	if e.TargetPortID != "" {
+		target = e.TargetPortID
+	}
+	return source, target
+}
+
 func attachPort(points [][2]float64, node SceneNode, portID string, leftBound, rightBound float64, clear func(a, b [2]float64) bool) ([][2]float64, bool) {
 	for _, port := range node.Ports {
 		if port.ID != portID {

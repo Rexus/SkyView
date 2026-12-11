@@ -7,17 +7,24 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rexus/SkyView/internal/standards"
 	"github.com/Rexus/SkyView/internal/sysml"
 )
 
 // FileResponse is the complete document state returned to the client.
 type FileResponse struct {
-	Name           string             `json:"name"`
-	Content        string             `json:"content"`
-	Model          *sysml.Model       `json:"model"`
-	Diagnostics    []sysml.Diagnostic `json:"diagnostics"`
-	Revision       string             `json:"revision"`
-	AddedElementID string             `json:"addedElementId,omitempty"`
+	Name                string             `json:"name"`
+	Content             string             `json:"content"`
+	Model               *sysml.Model       `json:"model"`
+	Diagnostics         []sysml.Diagnostic `json:"diagnostics"`
+	Revision            string             `json:"revision"`
+	AddedElementID      string             `json:"addedElementId,omitempty"`
+	AddedRelationshipID string             `json:"addedRelationshipId,omitempty"`
+	RenameUndoToken     string             `json:"renameUndoToken,omitempty"`
+	RenamedElementID    string             `json:"renamedElementId,omitempty"`
+	ProjectEditToken    string             `json:"projectEditToken,omitempty"`
+	AffectedViewFiles   []string           `json:"affectedViewFiles,omitempty"`
+	MovedElementID      string             `json:"movedElementId,omitempty"`
 }
 
 func (s *Server) makeFileResponse(name, content string) FileResponse {
@@ -43,6 +50,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	if progress := s.indexProgress.Load(); progress != nil {
 		status := *progress
+		status.addElapsed(time.Now())
 		status.NativeRuns = s.indexRuns.Load()
 		status.IndexedFiles = s.indexFiles.Load()
 		status.WatchEvents = s.indexWatchEvents.Load()
@@ -52,6 +60,8 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 			status.InventoryCount = len(inventory.Files)
 		}
 		response["sourceIndex"] = status
+	} else if s.indexWake != nil && len(files) > 0 {
+		response["sourceIndex"] = projectIndexProgress{State: "queued", Phase: standards.SourceIndexQueue}
 	}
 	if s.defaultView != nil {
 		response["defaultView"] = s.defaultView
@@ -161,7 +171,9 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	s.mu.Lock()
 	content, err := s.readFile(name)
+	s.mu.Unlock()
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
@@ -181,11 +193,16 @@ func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Content *string `json:"content"`
+		Content      *string `json:"content"`
+		IncludeModel bool    `json:"includeModel"`
 	}
 	if r.ContentLength != 0 {
 		if err := decodeJSON(r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error(), nil)
+			return
+		}
+		if req.IncludeModel && r.Header.Get("If-Match") != revisionOf(content) {
+			writeError(w, http.StatusConflict, "The saved source changed. Reopen it before reviewing this draft.", nil)
 			return
 		}
 		if req.Content != nil {
@@ -195,6 +212,10 @@ func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
 	resp := s.makeFileResponse(name, content)
 	w.Header().Set("Server-Timing", fmt.Sprintf("model;dur=%.6f", time.Since(started).Seconds()*1000))
+	if req.IncludeModel {
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"diagnostics": resp.Diagnostics,
 		"revision":    resp.Revision,
@@ -204,11 +225,17 @@ func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var req struct {
-		Parent string `json:"parent"`
+		Parent   string `json:"parent"`
+		LinkTo   string `json:"linkTo"`
+		LinkKind string `json:"linkKind"`
 		sysml.ElementDeclaration
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), nil)
+		return
+	}
+	if req.LinkKind != "" && req.LinkTo == "" {
+		writeError(w, http.StatusUnprocessableEntity, "select an existing element for the requested link", nil)
 		return
 	}
 	s.mu.Lock()
@@ -218,7 +245,9 @@ func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
-	if expected := r.Header.Get("If-Match"); expected != "" && expected != revisionOf(src) {
+	kind := strings.TrimSpace(req.Kind)
+	if expected := r.Header.Get("If-Match"); (expected != "" || req.LinkTo != "" || kind == "comment" ||
+		kind == "metadata" || req.About != "") && expected != revisionOf(src) {
 		writeError(w, http.StatusConflict, "source changed; reopen the model before adding an element", nil)
 		return
 	}
@@ -232,12 +261,21 @@ func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), outModel.Diagnostics)
 		return
 	}
+	var relation string
+	if req.LinkTo != "" {
+		out, outModel, relation, err = sysml.AddCreatedRelationship(out, outModel, req.Parent, added, req.LinkTo, req.LinkKind)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error(), outModel.Diagnostics)
+			return
+		}
+	}
 	if err := s.writeFile(name, out); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error(), nil)
 		return
 	}
 	response := s.makeFileResponse(name, out)
 	response.AddedElementID = added
+	response.AddedRelationshipID = relation
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -273,11 +311,13 @@ func (s *Server) handleElementName(w http.ResponseWriter, r *http.Request) {
 }
 
 type patchElementRequest struct {
-	ID    string  `json:"id"`
-	Name  *string `json:"name"`
-	Type  *string `json:"type"`
-	Doc   *string `json:"doc"`
-	Value *string `json:"value"`
+	ID           string  `json:"id"`
+	Name         *string `json:"name"`
+	Type         *string `json:"type"`
+	Doc          *string `json:"doc"`
+	CommentText  *string `json:"commentText"`
+	Value        *string `json:"value"`
+	Multiplicity *string `json:"multiplicity"`
 }
 
 func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
@@ -298,10 +338,19 @@ func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
+	if expected := r.Header.Get("If-Match"); (expected != "" || req.CommentText != nil) && expected != revisionOf(src) {
+		writeError(w, http.StatusConflict, "source changed; reopen the model before editing an element", nil)
+		return
+	}
+	original := src
 	m := s.projectModel(name, src)
 	e := m.Element(req.ID)
 	if !m.Owns(req.ID) {
 		writeError(w, http.StatusNotFound, "element not found", nil)
+		return
+	}
+	if (e.Kind == "comment" || e.Kind == "metadata") && r.Header.Get("If-Match") == "" {
+		writeError(w, http.StatusConflict, "source revision is required before editing an annotation", nil)
 		return
 	}
 	if req.Name != nil && *req.Name != e.Name && m.SiblingUses(req.ID) {
@@ -324,9 +373,21 @@ func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
 
 	// Apply non-identity edits first: renaming changes the element id, so it
 	// must come last.
-	if req.Type != nil {
+	if req.Type != nil && *req.Type != src[e.Spans.Type.Start:e.Spans.Type.End] {
 		if err := apply(func(s string, mm *sysml.Model) (string, error) {
 			return sysml.SetType(s, mm, req.ID, *req.Type)
+		}); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
+			return
+		}
+		if err := sysml.CheckAuthoringType(m, req.ID); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
+			return
+		}
+	}
+	if req.Multiplicity != nil {
+		if err := apply(func(s string, mm *sysml.Model) (string, error) {
+			return sysml.SetMultiplicity(s, mm, req.ID, *req.Multiplicity)
 		}); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
 			return
@@ -335,6 +396,14 @@ func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
 	if req.Doc != nil && *req.Doc != e.Doc {
 		if err := apply(func(s string, mm *sysml.Model) (string, error) {
 			return sysml.SetDoc(s, mm, req.ID, *req.Doc)
+		}); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
+			return
+		}
+	}
+	if req.CommentText != nil {
+		if err := apply(func(s string, mm *sysml.Model) (string, error) {
+			return sysml.SetCommentText(s, mm, req.ID, *req.CommentText)
 		}); err != nil {
 			writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
 			return
@@ -356,51 +425,13 @@ func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.writeFile(name, src); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), nil)
-		return
+	if src != original {
+		if err := s.writeFile(name, src); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error(), nil)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, s.makeFileResponse(name, src))
-}
-
-func (s *Server) handleDeleteElement(w http.ResponseWriter, r *http.Request) {
-	name := r.PathValue("name")
-	id := r.URL.Query().Get("id")
-	if id == "" {
-		writeError(w, http.StatusBadRequest, "element id is required", nil)
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	src, err := s.readFile(name)
-	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error(), nil)
-		return
-	}
-	m := s.projectModel(name, src)
-	if id != "" && !m.Owns(id) {
-		writeError(w, 422, "Select an element in this model file", nil)
-		return
-	}
-	if m.SiblingUses(id) {
-		writeError(w, 422, "Update references in other project files before deleting this element.", nil)
-		return
-	}
-	out, err := sysml.DeleteElement(src, m, id)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error(), m.Diagnostics)
-		return
-	}
-	outModel, err := sysml.ValidateEdit(m, out)
-	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, err.Error(), outModel.Diagnostics)
-		return
-	}
-	if err := s.writeFile(name, out); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), nil)
-		return
-	}
-	writeJSON(w, http.StatusOK, s.makeFileResponse(name, out))
 }
 
 type addConnectionRequest struct {
@@ -499,6 +530,10 @@ func (s *Server) handleAddSatisfy(w http.ResponseWriter, r *http.Request) {
 	src, err := s.readFile(name)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
+		return
+	}
+	if expected := r.Header.Get("If-Match"); expected != "" && expected != revisionOf(src) {
+		writeError(w, http.StatusConflict, "source changed; reopen the model before adding a satisfaction link", nil)
 		return
 	}
 	m := s.projectModel(name, src)

@@ -24,7 +24,12 @@ package SharedPresentation {
             saved-view validation and undo history. Set compartment visibility for a saved view
             with optional element overrides. Hidden compartments retain their native members and
             connector endpoints. Supplementary labels and captions preserve native identifiers,
-            shapes and relationship notation. Add annotation boundaries; drag groups,
+            shapes and relationship notation. Review indicators compare semantic source projections
+            against a saved review baseline or the current Code draft. The review display belongs
+            to the browser. Shared view storage and ordinary SVG use the saved scene.
+            Named model comments and their annotated elements retain native identities when
+            selected into a saved view. Presentation boundaries and layout notes belong to
+            the view. Add annotation boundaries; drag groups,
             choose per-container Flow, Horizontal, Vertical or Grid; pin boxes relative to their
             containing layout, lock interiors; preview and save. Auto layout arranges unlocked
             interiors around pinned siblings before arranging enclosing groups. Independent

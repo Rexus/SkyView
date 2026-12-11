@@ -340,7 +340,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
           <div><strong>{example.name}</strong>{example.description && <p>{example.description}</p>}</div>
           <button className="btn" disabled={busy} onClick={() => void run(() => createProject(example.name, example.id, projectDestination))}>Use example</button>
         </div>)}
-      </div> : mode === 'local' ? <LocalFolderPicker disabled={busy || saving}
+      </div> : mode === 'local' ? <LocalFolderPicker disabled={busy || saving} readOnly={!!activeWorkspace?.readOnly}
         onOpen={(root, path, title) => void run(() => openLocalFolder(root, path, title, projectDestination))} /> : <form className="project-form" onSubmit={submit}>
         <label className="field"><span className="field-label">Project name{mode === 'upload' ? ' (optional for exported projects)' : ''}</span>
           <input className="input" value={name} maxLength={120} required={mode !== 'upload'} disabled={busy} onChange={e => setName(e.target.value)} placeholder="My project" /></label>

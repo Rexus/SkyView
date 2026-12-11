@@ -77,3 +77,210 @@ func TestGraphicalAuthoringUsesNativeScopeAndRevision(t *testing.T) {
 		t.Fatalf("rename did not release the name: %s", reused.AddedElementID)
 	}
 }
+
+func TestStructuralMutationRejectsInvalidEditsAndStaleRevisions(t *testing.T) {
+	root := t.TempDir()
+	const file = "Structural.sysml"
+	const source = `package Plant {
+    private import ScalarValues::*;
+    part def 'Sénsor';
+    port def Signal;
+    part controller : Plant :: 'Sénsor';
+    attribute samples : Integer ordered nonunique;
+}`
+	if err := os.WriteFile(filepath.Join(root, file), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := New(root)
+	handler := server.Handler()
+	const url = "/api/files/" + file
+	mutate := func(method, suffix, revision, request string, status int) FileResponse {
+		t.Helper()
+		r := httptest.NewRequest(method, url+suffix, strings.NewReader(request))
+		if revision != "" {
+			r.Header.Set("If-Match", revision)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s: %d, want %d: %s", method, w.Code, status, w.Body)
+		}
+		var result FileResponse
+		if status == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	revision := revisionOf(source)
+	mutate("POST", "/element", revision, `{"parent":"Plant::Signal","kind":"part","name":"wrongOwner"}`, 422)
+	mutate("POST", "/element", revision, `{"parent":"Plant","kind":"part","name":"wrongType","type":"Signal"}`, 422)
+	mutate("PATCH", "/element", revision, `{"id":"Plant::controller","type":"Signal","doc":"Must not be written."}`, 422)
+	mutate("PATCH", "/element", revision, `{"id":"Plant::samples","multiplicity":"6..1"}`, 422)
+	mutate("PATCH", "/element", revision, `{"id":"Plant::Sénsor","multiplicity":"2"}`, 422)
+	unchanged := mutate("PATCH", "/element", revision, `{"id":"Plant::controller","type":"Plant :: 'Sénsor'"}`, 200)
+	if unchanged.Revision != revision || unchanged.Content != source {
+		t.Fatal("an unchanged type did not preserve the original source bytes")
+	}
+	if got, err := server.readFile(file); err != nil || got != source {
+		t.Fatalf("an invalid change modified source: %s, %v", got, err)
+	}
+	if history, err := server.listHistory(file); err != nil || len(history) != 0 {
+		t.Fatalf("an invalid change modified history: %v, %v", history, err)
+	}
+	patched := mutate("PATCH", "/element", revision, `{"id":"Plant::samples","multiplicity":"1..3","value":"3"}`, 200)
+	if !strings.Contains(patched.Content, "samples : Integer [1..3] ordered nonunique = 3;") {
+		t.Fatalf("combined change lost source notation: %s", patched.Content)
+	}
+	mutate("PATCH", "/element", revision, `{"id":"Plant::samples","multiplicity":""}`, 409)
+	mutate("DELETE", "/element?id=Plant::samples", revision, "", 409)
+	removed := mutate("DELETE", "/element?id=Plant::samples", patched.Revision, "", 200)
+	if strings.Contains(removed.Content, "samples") {
+		t.Fatalf("delete did not remove the usage: %s", removed.Content)
+	}
+	payload, err := json.Marshal(saveFileRequest{Content: patched.Content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo := mutate("PUT", "", removed.Revision, string(payload), 200)
+	if undo.Content != patched.Content {
+		t.Fatalf("undo did not restore the authored source: %s", undo.Content)
+	}
+	cleared := mutate("PATCH", "/element", "", `{"id":"Plant::samples","multiplicity":""}`, 200)
+	if !strings.Contains(cleared.Content, "samples : Integer ordered nonunique = 3;") {
+		t.Fatalf("legacy client could not clear the bounds: %s", cleared.Content)
+	}
+}
+
+func TestCreateElementAndSatisfactionAreOneSourceMutation(t *testing.T) {
+	root := t.TempDir()
+	const file = "Compound.sysml"
+	const source = "package Compound { part device; port wrongRole; }\n"
+	if err := os.WriteFile(filepath.Join(root, file), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(root)
+	handler := s.Handler()
+	create := func(revision, payload string, status int) FileResponse {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/files/"+file+"/element", strings.NewReader(payload))
+		r.Header.Set("If-Match", revision)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("create and link: got %d want %d: %s", w.Code, status, w.Body)
+		}
+		var result FileResponse
+		if status == 200 {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return result
+	}
+	initial := revisionOf(source)
+	create("", `{"parent":"Compound","kind":"requirement","linkTo":"Compound::device"}`, 409)
+	create(initial, `{"parent":"Compound","kind":"requirement","linkTo":"Compound::wrongRole"}`, 422)
+	if got, err := s.readFile(file); err != nil || got != source {
+		t.Fatalf("a refused compound edit changed its source: %q, %v", got, err)
+	}
+	if history, err := s.listHistory(file); err != nil || len(history) != 0 {
+		t.Fatalf("a refused compound edit changed history: %v, %v", history, err)
+	}
+	requirement := create(initial, `{"parent":"Compound","kind":"requirement","linkTo":"Compound::device"}`, 200)
+	if requirement.AddedElementID != "Compound::myRequirement1" ||
+		!strings.Contains(requirement.Content, "satisfy myRequirement1 by device;") {
+		t.Fatalf("creation did not include both declarations: %+v", requirement)
+	}
+	var found bool
+	for _, relation := range requirement.Model.Elements {
+		found = found || relation.ID == requirement.AddedRelationshipID && relation.Kind == "satisfy" &&
+			relation.SourceID == "Compound::device" && relation.TargetID == requirement.AddedElementID
+	}
+	if !found {
+		t.Fatal("returned satisfaction did not resolve from the selected part to the new requirement")
+	}
+	create(initial, `{"parent":"Compound","kind":"part","linkTo":"Compound::myRequirement1"}`, 409)
+	part := create(requirement.Revision, `{"parent":"Compound","kind":"part","linkTo":"Compound::myRequirement1"}`, 200)
+	if !strings.Contains(part.Content, "satisfy myRequirement1 by myPart1;") || part.AddedRelationshipID == "" {
+		t.Fatal("creation from a selected requirement did not resolve the new satisfying part")
+	}
+	if history, err := s.listHistory(file); err != nil || len(history) != 2 {
+		t.Fatalf("each compound operation must create one history entry: %v, %v", history, err)
+	}
+}
+
+func TestCreateElementAndLinkAreOneSourceMutation(t *testing.T) {
+	const file = "Compound.sysml"
+	const source = `package Compound {
+    action assemble;
+    requirement originalGoal;
+    verification check { objective { doc /* Verify the design. */ } }
+    verification incomplete;
+    package elsewhere { requirement otherGoal; }
+}`
+	for _, step := range []struct {
+		link, kind, existing, wrong string
+	}{
+		{link: "allocation", kind: "part", existing: "assemble", wrong: "originalGoal"},
+		{link: "derivation", kind: "requirement", existing: "originalGoal", wrong: "elsewhere::otherGoal"},
+		{link: "verify", kind: "requirement", existing: "check", wrong: "incomplete"},
+	} {
+		t.Run(step.link, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.WriteFile(filepath.Join(root, file), []byte(source), 0600); err != nil {
+				t.Fatal(err)
+			}
+			server := New(root)
+			handler := server.Handler()
+			create := func(revision, existing string, want int) FileResponse {
+				t.Helper()
+				payload, err := json.Marshal(map[string]string{
+					"parent": "Compound", "kind": step.kind, "linkKind": step.link, "linkTo": existing,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest("POST", "/api/files/"+file+"/element", strings.NewReader(string(payload)))
+				req.Header.Set("If-Match", revision)
+				recorder := httptest.NewRecorder()
+				handler.ServeHTTP(recorder, req)
+				if recorder.Code != want {
+					t.Fatalf("got %d want %d: %s", recorder.Code, want, recorder.Body)
+				}
+				var response FileResponse
+				if want == 200 {
+					if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return response
+			}
+			revision := revisionOf(source)
+			create(revision, "", 422)
+			create("stale", "Compound::"+step.existing, 409)
+			create(revision, "Compound::"+step.wrong, 422)
+			if actual, err := server.readFile(file); err != nil || actual != source {
+				t.Fatalf("a refused compound edit changed the source: %q, %v", actual, err)
+			}
+			if history, err := server.listHistory(file); err != nil || len(history) != 0 {
+				t.Fatalf("a refused compound edit created history: %v, %v", history, err)
+			}
+			response := create(revision, "Compound::"+step.existing, 200)
+			var found bool
+			for _, element := range response.Model.Elements {
+				if element.ID == response.AddedRelationshipID && element.Kind == step.link &&
+					element.SourceID == "Compound::"+step.existing && element.TargetID == response.AddedElementID {
+					found = true
+				}
+			}
+			if !found || response.AddedElementID == "" {
+				t.Fatalf("the response has no resolved %s or its authored target: %+v", step.link, response)
+			}
+			if history, err := server.listHistory(file); err != nil || len(history) != 1 {
+				t.Fatalf("expected one source history entry for the compound edit: %v, %v", history, err)
+			}
+		})
+	}
+}

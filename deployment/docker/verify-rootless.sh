@@ -98,6 +98,17 @@ printf 'package Picker;' > "$scratch/approved/Cart/Picker.sysml"
 printf 'package Frozen;' > "$scratch/read-only/Frozen/Frozen.sysml"
 ln -s /data "$scratch/approved/outside"
 
+if timeout 10s podman run --rm "$updated" -addr 127.0.0.1:0 -local-folder-approvals >"$scratch/approval-flag.log" 2>&1; then
+  echo 'The container accepted native local folder approvals.' >&2
+  exit 1
+fi
+grep -q 'requires a native single-user build' "$scratch/approval-flag.log"
+if podman run --rm "$updated" local-folder authorize -workspace /data -name unsafe -directory /app >"$scratch/approval-cli.log" 2>&1; then
+  echo 'The container published a native local folder approval.' >&2
+  exit 1
+fi
+grep -q 'disabled in this container build' "$scratch/approval-cli.log"
+
 run_picker() {
   podman run -d --name "$name" --network host --userns=keep-id:uid=65532,gid=65532 --user 65532:65532 \
     -v "$volume-restored:/data:U" -v "$scratch/approved:/projects:Z" \
@@ -108,8 +119,9 @@ run_picker() {
 }
 
 run_picker
-curl -fsS "$base/api/local-folders" | jq -e '.roots == ["models", "reference"]' >/dev/null
+curl -fsS "$base/api/local-folders" | jq -e '.roots == ["models", "reference"] and .localApprovals == false' >/dev/null
 curl -fsS "$base/api/local-folders?root=models" | jq -e '.folders == ["Cart"]' >/dev/null
+curl -fsS "$base/api/local-folders?root=reference" | jq -e '.folders == ["Frozen"] and .readOnly == true' >/dev/null
 [[ $(curl -sS -o /dev/null -w '%{http_code}' "$base/api/local-folders?root=models&path=/data") == 400 ]]
 [[ $(curl -sS -o /dev/null -w '%{http_code}' "$base/api/local-folders?root=models&path=outside") == 404 ]]
 id=$(curl -fsS "$base/api/projects/local" --json '{"root":"models","path":"/projects/Cart"}' | jq -er '.id')

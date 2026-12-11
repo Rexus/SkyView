@@ -2,7 +2,7 @@ import { useState } from 'react'
 import type { DiagramScene } from '../diagramScene'
 import type { SysmlElement, SysmlModel } from '../types'
 import { relationshipMembers } from '../viewContent'
-import { isSavedRelationship, relationshipName } from '../viewSelection'
+import { isDiagramRelationship, relationshipName } from '../viewSelection'
 import Modal from './Modal'
 
 export default function ViewRelationshipPicker({ model, scene, onAdd, onClose }: {
@@ -15,7 +15,7 @@ export default function ViewRelationshipPicker({ model, scene, onAdd, onClose }:
  const [id, setID] = useState('')
  const attached = new Set(scene.nodes.map(node => node.elementId))
  const included = new Set(scene.edges.map(edge => edge.elementId))
- const options = [...model.elements, ...(model.external ?? [])].filter(isSavedRelationship).map(relation => {
+ const options = [...model.elements, ...(model.external ?? [])].filter(relation => isDiagramRelationship(model, relation)).map(relation => {
   const [source, target] = relationshipMembers(model, relation)
   const matchingText = [relationshipName(relation), relation.qname, relation.kind, relation.file, source?.name, target?.name]
   return { relation, source, target, matchingText }

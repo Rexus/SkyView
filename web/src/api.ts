@@ -54,6 +54,8 @@ export async function listFiles(signal?: AbortSignal): Promise<FileInfo[]> {
 
 export type ProjectIndexProgress = {
   state: 'queued' | 'stale' | 'preparing' | 'ready' | 'unavailable'
+  phase?: 'inventory' | 'queue' | 'native' | 'processing' | 'publication'
+  failure?: { code: 'timeout' | 'unavailable'; message: string }
   completed: number
   total: number
 }
@@ -90,10 +92,12 @@ const pendingFileReads = new Map<string, Promise<FileResponse>>()
 export function getFileForNavigation(name: string): Promise<FileResponse> {
   const pending = pendingFileReads.get(name)
   if (pending) return pending
-  const task = getFile(name).finally(() => pendingFileReads.delete(name))
+  const task = getFile(name).finally(() => { if (pendingFileReads.get(name) === task) pendingFileReads.delete(name) })
   pendingFileReads.set(name, task)
   return task
 }
+
+export const invalidateFileNavigationReads = () => pendingFileReads.clear()
 
 export async function getFileRevision(name: string, signal?: AbortSignal) {
   const response = await fetch(`${API_BASE}/files/${encodeURIComponent(name)}`, { method: 'HEAD', signal, cache: 'no-store' })
@@ -113,7 +117,7 @@ export function evaluateCalculation(file: string, content: string | undefined, n
 
 
 export function getSourceIndex(name: string, content: string, signal: AbortSignal): Promise<SourceIndex> {
-  return retrySourceIndex(() => request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
+  return retryNativeBusy(() => request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
     method: 'POST', body: JSON.stringify({ content }), signal,
   }), signal)
 }
@@ -135,7 +139,7 @@ export async function getLibraryCatalog(signal: AbortSignal): Promise<LibraryCat
 }
 
 export function getLibrarySourceIndex(file: string, signal: AbortSignal): Promise<SourceIndex> {
-  return retrySourceIndex(async () => {
+  return retryNativeBusy(async () => {
     const response = await fetch(`${PROJECT_ID ? API_BASE : api}/standards/library-index?file=${encodeURIComponent(file)}`, { signal })
     const body = await response.json()
     if (!response.ok) throw new ApiError(body.error ?? 'Library references are unavailable.', response.status)
@@ -143,36 +147,48 @@ export function getLibrarySourceIndex(file: string, signal: AbortSignal): Promis
   }, signal)
 }
 
-async function retrySourceIndex(load: () => Promise<SourceIndex>, signal: AbortSignal) {
-  // A saved index may still be running after the original editor was closed.
-  const retryUntil = Date.now() + 120_000
+async function retryNativeBusy<T>(load: () => Promise<T>, signal?: AbortSignal, retryMs = 120_000): Promise<T> {
+  const retryUntil = Date.now() + retryMs
   for (;;) {
-    signal.throwIfAborted()
+    signal?.throwIfAborted()
     try { return await load() }
     catch (error) {
       if (!(error instanceof ApiError) || error.status !== 429 || Date.now() >= retryUntil) throw error
-      signal.throwIfAborted()
+      signal?.throwIfAborted()
       await new Promise<void>(resolve => {
         const timer = setTimeout(wake, 1000)
         function wake() {
           clearTimeout(timer)
-          signal.removeEventListener('abort', wake)
+          signal?.removeEventListener('abort', wake)
           resolve()
         }
-        signal.addEventListener('abort', wake, { once: true })
+        signal?.addEventListener('abort', wake, { once: true })
       })
     }
   }
 }
 
-export function previewSourceRename(file: string, revision: string, line: number, column: number, name: string, signal: AbortSignal) {
-  return request<SourceRenamePreview>(`/files/${encodeURIComponent(file)}/rename-preview`, {
-    method: 'POST', headers: { 'If-Match': revision }, body: JSON.stringify({ line, column, name }), signal,
-  })
+export function previewSourceRename(file: string, revision: string, target: { line: number; column: number } | { id: string },
+  name: string, signal: AbortSignal) {
+  return retryNativeBusy(() => request<SourceRenamePreview>(`/files/${encodeURIComponent(file)}/rename-preview`, {
+    method: 'POST', headers: { 'If-Match': revision }, body: JSON.stringify({ ...target, name }), signal,
+  }), signal)
 }
 
 export function applySourceRename(file: string, token: string) {
   return request<FileResponse>(`/files/${encodeURIComponent(file)}/rename`, { method: 'POST', body: JSON.stringify({ token }) })
+}
+
+export function replaySourceRename(file: string, token: string, direction: 'undo' | 'redo') {
+  return request<FileResponse>(`/files/${encodeURIComponent(file)}/rename-replay`, {
+    method: 'POST', body: JSON.stringify({ token, direction }),
+  })
+}
+
+export function replayProjectEdit(file: string, token: string, direction: 'undo' | 'redo') {
+  return request<FileResponse>(`/files/${encodeURIComponent(file)}/project-edit/replay`, {
+    method: 'POST', body: JSON.stringify({ token, direction }),
+  })
 }
 
 export async function readReferenceSource(location: SourceLocation, signal: AbortSignal): Promise<string> {
@@ -212,13 +228,16 @@ export interface ElementPatch {
   id: string
   name?: string
   type?: string
+  multiplicity?: string
   doc?: string
+  commentText?: string
   value?: string
 }
 
-export function patchElement(name: string, patch: ElementPatch): Promise<FileResponse> {
+export function patchElement(name: string, patch: ElementPatch, revision: string): Promise<FileResponse> {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}/element`, {
     method: 'PATCH',
+    headers: { 'If-Match': revision },
     body: JSON.stringify(patch),
   })
 }
@@ -227,6 +246,10 @@ export interface NewElement {
   parent: string
   kind: string
   isDef: boolean
+  linkTo?: string
+  linkKind?: 'satisfy' | 'allocation' | 'derivation' | 'verify'
+  about?: string
+  commentText?: string
   name?: string
   withDefinition?: boolean
   type?: string
@@ -250,11 +273,20 @@ export async function suggestElementName(file: string, content: string, offset: 
   return result.name
 }
 
-export function deleteElement(name: string, id: string): Promise<FileResponse> {
-  return request<FileResponse>(
+export function deleteElement(name: string, id: string, revision: string): Promise<FileResponse> {
+  return retryNativeBusy(() => request<FileResponse>(
     `/files/${encodeURIComponent(name)}/element?id=${encodeURIComponent(id)}`,
-    { method: 'DELETE' },
-  )
+    { method: 'DELETE', headers: { 'If-Match': revision } },
+  ))
+}
+
+export type ElementDeletionImpact = { ownedDeclarations: number; blockers: string[]; omittedEntries?: number }
+
+export function getElementDeletionImpact(name: string, id: string, revision: string, signal: AbortSignal) {
+  return retryNativeBusy(() => request<ElementDeletionImpact>(
+    `/files/${encodeURIComponent(name)}/element/delete-impact?id=${encodeURIComponent(id)}`,
+    { headers: { 'If-Match': revision }, signal },
+  ), signal)
 }
 
 export interface NewConnection {
@@ -280,23 +312,85 @@ export function addPortConnection(name: string, revision: string, connection: Di
   })
 }
 
+export interface NewRelationship {
+  kind: string
+  parent: string
+  sourceId: string
+  targetId: string
+  payloadId?: string
+  sourceNodeId?: string
+  targetNodeId?: string
+  from?: DiagramPortConnection['from']
+  to?: DiagramPortConnection['to']
+}
+
+export interface FlowEndpoint {
+  id: string
+  path: string
+  nodeId: string
+  payloadId: string
+  payloadName: string
+  direction: 'in' | 'out' | 'inout'
+}
+
+interface FlowEndpointSelection {
+  endpoints: FlowEndpoint[]
+  sourceId?: string
+  targetId?: string
+  payloadId?: string
+}
+
+export function getFlowEndpoints(name: string, revision: string, parent: string, relationship: string | undefined, signal: AbortSignal) {
+  const query = new URLSearchParams({ parent })
+  if (relationship) query.set('relationship', relationship)
+  return request<FlowEndpointSelection>(`/files/${encodeURIComponent(name)}/flow-endpoints?${query}`, {
+    headers: { 'If-Match': revision }, signal,
+  })
+}
+
+export function addRelationship(name: string, relationship: NewRelationship, revision: string): Promise<FileResponse> {
+  return request<FileResponse>(`/files/${encodeURIComponent(name)}/relationship`, {
+    method: 'POST',
+    headers: { 'If-Match': revision },
+    body: JSON.stringify(relationship),
+  })
+}
+
+export function retargetRelationship(name: string, id: string, relationship: NewRelationship, revision: string): Promise<FileResponse> {
+  const { sourceId, targetId, from, to } = relationship
+  return request<FileResponse>(`/files/${encodeURIComponent(name)}/relationship`, {
+    method: 'PATCH',
+    headers: { 'If-Match': revision },
+    body: JSON.stringify({ id, sourceId, targetId, from, to }),
+  })
+}
+
+export function movePartOwner(name: string, id: string, parentId: string, revision: string): Promise<FileResponse> {
+  return retryNativeBusy(() => request<FileResponse>(`/files/${encodeURIComponent(name)}/part-owner`, {
+    method: 'PATCH', headers: { 'If-Match': revision }, body: JSON.stringify({ id, parentId }),
+  }), undefined, 360_000)
+}
+
 export interface NewSatisfy {
   parent: string
   requirement: string
   satisfier: string
 }
 
-export function addSatisfy(name: string, link: NewSatisfy): Promise<FileResponse> {
+export function addSatisfy(name: string, link: NewSatisfy, revision: string): Promise<FileResponse> {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}/satisfy`, {
     method: 'POST',
+    headers: { 'If-Match': revision },
     body: JSON.stringify(link),
   })
 }
 
 const layoutWrites = new Map<string, Promise<void>>()
 
+export const waitForModelLayout = (name: string) => layoutWrites.get(name) ?? Promise.resolve()
+
 export async function getLayout(name: string): Promise<LayoutFile> {
-  await layoutWrites.get(name)?.catch(() => {})
+  await waitForModelLayout(name).catch(() => {})
   return request<LayoutFile>(`/files/${encodeURIComponent(name)}/layout`)
 }
 
@@ -343,6 +437,12 @@ export async function validateFile(name: string, content: string): Promise<Diagn
     { method: 'POST', body: JSON.stringify({ content }) },
   )
   return data.diagnostics ?? []
+}
+
+export function inspectSourceDraft(name: string, content: string, revision: string, signal: AbortSignal) {
+  return request<FileResponse>(`/files/${encodeURIComponent(name)}/validate`, {
+    method: 'POST', headers: { 'If-Match': revision }, body: JSON.stringify({ content, includeModel: true }), signal,
+  })
 }
 
 export function downloadUrl(name: string): string {

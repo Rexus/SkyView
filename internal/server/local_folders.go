@@ -28,23 +28,12 @@ type localFolderRecord struct {
 	Workspace string `json:"workspace"`
 }
 
-func expandLocalPath(name string) (string, error) {
-	if name != "~" && !strings.HasPrefix(name, "~/") && !strings.HasPrefix(name, `~\`) {
-		return name, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || name == "~" {
-		return home, err
-	}
-	return filepath.Join(home, filepath.FromSlash(name[2:])), nil
-}
-
 // ConfigureProjectRoot authorizes one operator-selected directory in standalone mode.
 func (s *Server) ConfigureProjectRoot(name, directory string) error {
 	if !projects.ValidID(name) || s.localRoots[name].Root != nil || len(s.localRoots) >= maxLocalFolders {
 		return fmt.Errorf("invalid or duplicate project root name")
 	}
-	directory, err := expandLocalPath(directory)
+	directory, err := projects.ExpandHomePath(directory)
 	if err != nil {
 		return err
 	}
@@ -75,7 +64,7 @@ func (s *Server) ConfigureProjectRoot(name, directory string) error {
 }
 
 func (s *Server) LoadLocalFolders() error {
-	if len(s.localRoots) == 0 {
+	if !s.localApprovals && len(s.localRoots) == 0 {
 		return nil
 	}
 	s.localRecords = make(map[string]localFolderRecord)
@@ -92,14 +81,21 @@ func (s *Server) LoadLocalFolders() error {
 	if s.localRecords == nil {
 		s.localRecords = make(map[string]localFolderRecord)
 	}
+	s.restoreLocalFolderRegistrations()
+	return nil
+}
+
+func (s *Server) restoreLocalFolderRegistrations() {
 	for id, record := range s.localRecords {
+		if _, active := s.localProjects[id]; active {
+			continue
+		}
 		folder, err := s.selectedFolder(record.Root, record.Path)
 		if err != nil || localFolderID(folder.Path) != id {
 			continue
 		}
 		s.localProjects[id] = localProject{root: folder.Path, info: localProjectInfo(id, record.Name, record.Workspace, "local-folder"), folder: &folder}
 	}
-	return nil
 }
 
 func localProjectInfo(id, name, workspace, kind string) projects.Info {
@@ -122,7 +118,7 @@ func (s *Server) selectedFolder(rootName, input string) (projects.Directory, err
 		return projects.Directory{}, fmt.Errorf("choose a folder inside an approved root")
 	}
 	input = strings.TrimSpace(input)
-	name, err := expandLocalPath(input)
+	name, err := projects.ExpandHomePath(input)
 	if err != nil || strings.HasPrefix(name, "~") {
 		return projects.Directory{}, fmt.Errorf("could not resolve the server home directory")
 	}
@@ -148,19 +144,26 @@ func (s *Server) selectedFolder(rootName, input string) (projects.Directory, err
 }
 
 func (s *Server) handleLocalFolders(w http.ResponseWriter, r *http.Request) {
-	if len(s.localRoots) == 0 {
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	if !s.localApprovals && len(s.localRoots) == 0 {
 		writeError(w, 404, "No approved local folder roots are configured", nil)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	rootName := r.URL.Query().Get("root")
 	if rootName == "" {
+		warnings, err := s.refreshLocalFolderApprovals()
+		if err != nil {
+			writeError(w, 500, "Could not read the private local folder approvals", nil)
+			return
+		}
 		roots := make([]string, 0, len(s.localRoots))
 		for name := range s.localRoots {
 			roots = append(roots, name)
 		}
 		slices.Sort(roots)
-		writeJSON(w, 200, map[string]any{"roots": roots})
+		writeJSON(w, 200, map[string]any{"roots": roots, "localApprovals": s.localApprovals, "approvalWarnings": warnings})
 		return
 	}
 	folder, err := s.selectedFolder(rootName, r.URL.Query().Get("path"))
@@ -186,11 +189,17 @@ func (s *Server) handleLocalFolders(w http.ResponseWriter, r *http.Request) {
 			folders = append(folders, path.Join(folder.Child, name))
 		}
 	}
-	writeJSON(w, 200, map[string]any{"path": folder.Child, "folders": folders})
+	writeJSON(w, 200, struct {
+		Path     string   `json:"path"`
+		Folders  []string `json:"folders"`
+		ReadOnly bool     `json:"readOnly,omitempty"`
+	}{folder.Child, folders, localFolderReadOnly(dir)})
 }
 
 func (s *Server) handleOpenLocalFolder(w http.ResponseWriter, r *http.Request) {
-	if len(s.localRoots) == 0 {
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	if !s.localApprovals && len(s.localRoots) == 0 {
 		writeError(w, 404, "No approved local folder roots are configured", nil)
 		return
 	}
@@ -219,8 +228,6 @@ func (s *Server) handleOpenLocalFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "Project name must be at most 120 characters", nil)
 		return
 	}
-	s.catalogMu.Lock()
-	defer s.catalogMu.Unlock()
 	for _, existing := range s.localProjects {
 		if localFolderID(existing.root) == localFolderID(folder.Path) {
 			writeJSON(w, 200, existing.info)

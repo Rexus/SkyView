@@ -68,6 +68,9 @@ relative directory structure is retained without removing a meaningful model fol
 
 Each import creates a new project ID. It never replaces an existing project. Switching projects asks
 before discarding an unsaved source draft and clears the previous model's undo and validation state.
+In single-user mode the browser tab remembers the last model, diagram and workbench mode of recently
+opened projects. SkyView reads the project's current files when you return and falls back to its
+available models if the last file was removed.
 
 The Examples workspace is built in and read-only. Upgrades show the new release's embedded
 examples automatically. Copies and previously imported projects live in the account workspace and
@@ -79,13 +82,42 @@ Git workflow for authentication, cloning, commits and synchronization.
 
 ## Local folders
 
-A local folder is on the **server running SkyView**. In standalone mode the operator can approve a
-base directory once. Visit SkyView at its loopback address, then choose **Add project → Local folder**.
-Pick a root, browse its subfolders, or enter a relative, absolute or `~/` path inside that root.
-Relative paths start at the selected root. SkyView remembers the folder in the chosen workspace, edits
-its files directly, and keeps drafts, source history and index caches in the server's data directory.
-Portable view and layout files belong to the project. Removing the project from the picker retains its
-files. Hosted mode uses its account workspaces.
+A local folder is on the **computer running SkyView**. In WSL this is the Linux environment.
+For example, a Windows folder under `C:\Users` is available under `/mnt/c/Users` in a standard
+WSL setup. A browser on another computer can upload its project as a ZIP.
+
+1. Run the standalone service at its loopback address, then choose **Add project → Local folder**.
+2. Select an approved location and open its child folders from the list. Use the breadcrumbs or
+   **Parent folder** to go back. Type a path and press Enter to browse to it. Relative paths start
+   at the approved root. Absolute and `~/` paths must stay inside that root.
+3. Choose **Open folder** to register the displayed directory in the selected workspace. Saves edit
+   its files directly, and SkyView keeps the registration, drafts, source history and index caches
+   in the server's data directory. Portable view and layout files belong to the project.
+
+### Approve a directory on the native host
+
+Start the native single-user binary with `-local-folder-approvals` and the workspace you want
+to use. On the same host, run the approval command in a second terminal. The workspace must
+already exist. For example, from the repository root on Linux or WSL:
+
+```sh
+go run ./cmd/skyview -addr 127.0.0.1:8081 -workspace ./workspace -local-folder-approvals
+```
+
+```sh
+go run ./cmd/skyview local-folder authorize -workspace ./workspace -name models -directory "${HOME}/models"
+```
+
+In the picker, choose **Refresh approved locations** and then **models**. Keep the same workspace
+and flag when restarting SkyView. Use `skyview.exe` and Windows paths for a native Windows install.
+The host terminal grants an exact directory. The browser only browses and opens approved locations.
+Hosted mode uses its account workspaces. Container deployments use explicitly mounted roots.
+
+To withdraw an approval, stop SkyView, remove that approval's record from the workspace's
+`.skyview/local-folder-approvals/` directory, then restart. For the example above the record is
+`models.json`. This removes access through that approval and retains the project files.
+
+### Keep a fixed set of roots
 
 ```sh
 go run ./cmd/skyview -addr 127.0.0.1:8081 -project-root models="${HOME}/models"
@@ -103,7 +135,8 @@ go run ./cmd/skyview -addr 127.0.0.1:8081 -project cart=./examples/inverted-pend
 Choose `cart` in the **Default workspace** project selector. Repeat `-project NAME=PATH` for more folders. Names use letters,
 digits, dashes or underscores. This opens the actual directory: saves change its files directly,
 including files in an existing Git checkout. Use **Examples** when you want an independent copy.
-The picker accepts only paths under approved roots. Symbolic links in folder paths are rejected.
+The picker accepts paths under approved roots and rejects symbolic links in subfolder paths.
+Removing the project from the picker retains its files.
 
 For standalone Podman on Linux or WSL, bind-mount the authorized host directory and approve its
 **container** path. Use host networking and an explicit loopback `-addr` so SkyView sees local

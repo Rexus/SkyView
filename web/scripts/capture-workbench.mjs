@@ -9,13 +9,28 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { verifyArchitectureJourney } from './architecture-check.mjs'
 import { verifyHelpJourney } from './help-check.mjs'
-import { verifyFirstModelDiagram } from './model-diagram-check.mjs'
+import { verifyFirstModelDiagram, verifyModelDiagramRelationships } from './model-diagram-check.mjs'
 import { verifyActionFlowJourney } from './action-flow-check.mjs'
 import { verifyCompartmentVisibility } from './compartment-visibility-check.mjs'
 import { verifyLayoutResize } from './layout-resize-check.mjs'
 import { verifyPresentationFields } from './presentation-fields-check.mjs'
 import { verifySavedViewPlacement } from './saved-view-placement-check.mjs'
 import { verifyCapturedSource, verifyReloadedSource } from './source-highlight-check.mjs'
+import { verifySourceIndexRetry } from './source-index-retry-check.mjs'
+import { verifyStructuralAuthoring } from './structural-authoring-check.mjs'
+import { verifyRelationshipAuthoring } from './relationship-authoring-check.mjs'
+import { verifyRelationshipDrawing } from './relationship-drawing-check.mjs'
+import { verifyPartOwnership } from './part-ownership-check.mjs'
+import { verifyTypedFlowAuthoring } from './typed-flow-authoring-check.mjs'
+import { verifyAnnotationAuthoring } from './annotation-authoring-check.mjs'
+import { verifyPortGestureAuthoring } from './port-gesture-check.mjs'
+import { verifyInterfaceAndSuccession } from './core-relationship-check.mjs'
+import { verifyMessageAuthoring } from './message-authoring-check.mjs'
+import { verifyDerivationAuthoring } from './derivation-authoring-check.mjs'
+import { verifyPropertiesProjectRename } from './properties-rename-check.mjs'
+import { verifyDiagramChangeReview } from './diagram-change-review-check.mjs'
+import { prepareLocalFolderPickerFixture, verifyLiveFolderApproval, verifyLocalFolderPicker } from './local-folder-picker-check.mjs'
+import { verifyRecentProjectsNavigation } from './recent-projects-check.mjs'
 
 const [binary, directory] = process.argv.slice(2)
 if (!binary || !directory) throw new Error('Usage: capture-workbench.mjs SERVER OUTPUT_DIRECTORY')
@@ -31,8 +46,10 @@ await once(portProbe, 'listening')
 const { port } = portProbe.address()
 await new Promise((done, reject) => portProbe.close(error => error ? reject(error) : done()))
 const base = new URL('http://' + host + ':' + port)
-const workspace = await mkdtemp(join(tmpdir(), 'skyview-screenshot-'))
-const server = spawn(resolve(binary), ['-addr', base.host, '-workspace', workspace], { stdio: 'inherit' })
+const fixtureDirectory = await mkdtemp(join(tmpdir(), 'skyview-screenshot-'))
+const workspace = join(fixtureDirectory, 'workspace')
+const localFolderFixture = await prepareLocalFolderPickerFixture(workspace, fixtureDirectory)
+const server = spawn(resolve(binary), ['-addr', base.host, '-workspace', workspace, ...localFolderFixture.args], { stdio: 'inherit' })
 const stopped = new Promise(done => {
   server.once('close', done)
   server.once('error', error => {
@@ -99,38 +116,92 @@ try {
     const screenshot = await capture(page)
     await verifyReloadedSource(page)
     assert.deepEqual(errors, [], 'expected no browser errors during the screenshot and syntax checks')
+    await page.close()
     const architecture = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
     architecture.on('pageerror', error => errors.push(error.message))
     await verifyArchitectureJourney(architecture, base)
     assert.deepEqual(errors, [], 'expected no browser errors during the architecture project checks')
+    await architecture.close()
     const help = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce', hasTouch: true })
     help.on('pageerror', error => errors.push(error.message))
     await verifyHelpJourney(help, base, build.version)
     assert.deepEqual(errors, [], 'expected no browser errors during the Help checks')
-    const modelDiagram = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
-    modelDiagram.on('pageerror', error => errors.push(error.message))
-    await verifyFirstModelDiagram(modelDiagram, base)
-    assert.deepEqual(errors, [], 'expected no browser errors during first-open Model diagram checks')
+    await help.close()
+    for (const check of [verifyFirstModelDiagram, verifyModelDiagramRelationships]) {
+      const modelDiagram = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+      modelDiagram.on('pageerror', error => errors.push(error.message))
+      await check(modelDiagram, base)
+      assert.deepEqual(errors, [], `expected no browser errors during ${check.name}`)
+      await modelDiagram.close()
+    }
     const actionFlow = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
     actionFlow.on('pageerror', error => errors.push(error.message))
     await verifyActionFlowJourney(actionFlow, base)
     assert.deepEqual(errors, [], 'expected no browser errors during Action flow checks')
+    await actionFlow.close()
     const placement = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
     placement.on('pageerror', error => errors.push(error.message))
     await verifySavedViewPlacement(placement, base)
     assert.deepEqual(errors, [], 'expected no browser errors during multi-file saved-view checks')
+    await placement.close()
     const resize = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
     resize.on('pageerror', error => errors.push(error.message))
     await verifyLayoutResize(resize, base)
     assert.deepEqual(errors, [], 'expected no browser errors during saved-view resizing')
+    await resize.close()
     const compartments = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
     compartments.on('pageerror', error => errors.push(error.message))
     await verifyCompartmentVisibility(compartments, base)
     assert.deepEqual(errors, [], 'expected no browser errors during compartment visibility checks')
+    await compartments.close()
     const presentation = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
     presentation.on('pageerror', error => errors.push(error.message))
     await verifyPresentationFields(presentation, base)
     assert.deepEqual(errors, [], 'expected no browser errors during saved presentation field checks')
+    await presentation.close()
+    const authoring = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
+    authoring.on('pageerror', error => errors.push(error.message))
+    await verifyStructuralAuthoring(authoring, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during graphical authoring')
+    await authoring.close()
+    const relationshipsPage = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+    relationshipsPage.on('pageerror', error => errors.push(error.message))
+    await verifyRelationshipAuthoring(relationshipsPage, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during cross-file relationship authoring')
+    await relationshipsPage.close()
+    for (const check of [verifyPartOwnership, verifyTypedFlowAuthoring, verifyAnnotationAuthoring, verifyPortGestureAuthoring, verifyRelationshipDrawing,
+      verifyInterfaceAndSuccession, verifyMessageAuthoring, verifyDerivationAuthoring, verifyPropertiesProjectRename]) {
+      const authoringPage = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+      authoringPage.on('pageerror', error => errors.push(error.message))
+      await check(authoringPage, base)
+      assert.deepEqual(errors, [], `expected no browser errors during ${check.name}`)
+      await authoringPage.close()
+    }
+    const changeReview = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
+    changeReview.on('pageerror', error => errors.push(error.message))
+    await verifyDiagramChangeReview(changeReview, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during diagram change review')
+    await changeReview.close()
+    for (const check of [verifyLocalFolderPicker, verifyRecentProjectsNavigation]) {
+      const localProjects = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
+      localProjects.on('pageerror', error => errors.push(error.message))
+      await check(localProjects, base)
+      assert.deepEqual(errors, [], `expected no browser errors during ${check.name}`)
+      await localProjects.close()
+    }
+    const approvalPage = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
+    approvalPage.on('pageerror', error => errors.push(error.message))
+    await verifyLiveFolderApproval(approvalPage, base, { binary: resolve(binary), workspace, approvalFolder: localFolderFixture.approvalFolder })
+    assert.deepEqual(errors, [], 'expected no browser errors during live folder approval')
+    await approvalPage.close()
+    for (const view of ['Code', 'Split']) {
+      const references = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+      references.on('pageerror', error => errors.push(error.message))
+      await verifySourceIndexRetry(references, base, view)
+      assert.deepEqual(errors, [], `expected no browser errors during ${view} reference index retry`)
+      await references.close()
+      await references.close()
+    }
     await mkdir(output, { recursive: true })
     await writeFile(join(output, 'skyview-workbench.jpg'), screenshot)
     await writeFile(join(output, 'provenance.json'), JSON.stringify({
@@ -155,5 +226,5 @@ try {
       await stopped
     }
   }
-  await rm(workspace, { recursive: true, force: true })
+  await rm(fixtureDirectory, { recursive: true, force: true })
 }

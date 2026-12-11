@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ReactFlow, Background, BackgroundVariant, MiniMap, Panel, ViewportPortal,
   getNodesBounds, useNodesInitialized, useReactFlow, useStore, useStoreApi,
-  type Node, type Edge, type ReactFlowProps, type ReactFlowInstance, type NodeProps, type NodePositionChange, type Rect,
+  type Node, type Edge, type Connection, type ReactFlowProps, type ReactFlowInstance, type NodeProps, type NodePositionChange, type Rect,
 } from '@xyflow/react'
-import { Box, Hand, Map, Maximize, Minus, MousePointer2, Plus } from 'lucide-react'
+import { Hand, Map as MapIcon, Maximize, Minus, MousePointer2, Plus } from 'lucide-react'
 import SysmlNode, { GlyphNode, type SysmlNodeData } from './SysmlNode'
 import NoteNode from './NoteNode'
 import RelationshipEdge from './RelationshipEdge'
@@ -13,11 +13,15 @@ import type { Point } from '../sharedViews'
 import { snapPlacement, type PlacementGuide } from '../layoutGuides'
 import type { RouteBox } from '../sharedRouting'
 import type { ChangeConnectorLabel, ChangeConnectorRoute } from '../connectorRoutes'
-import { elementDragType, readElementDrag, type DropPosition } from '../elementDrag'
+import { elementDragType, partDragType, readElementDrag, type DropPosition } from '../elementDrag'
 import type { DiagramCreation, MenuItem } from '../diagramAuthoring'
+import { relationshipFromHandle, relationshipToHandle } from '../diagramConnections'
+import { isPartOwnershipCandidate, partOwnerName, type PartOwnerChoices } from '../partOwnership'
+import { isDirectRelationshipNode, relationshipLabel, type DirectRelationship, type RelationshipDrawing } from '../relationshipAuthoring'
 import type { SysmlElement } from '../types'
 import { ContextMenu } from './SourceSymbolMenu'
 import type { NodeResizeControls } from './DiagramNodeResize'
+import { DiagramChangeReviewButton, DiagramChangeReviewContext, DiagramChangeReviewPanel } from './DiagramChangeReview'
 
 function BoundaryNode({ data, selected }: NodeProps) {
   return <GlyphNode data={data as Partial<SysmlNodeData>} selected={selected} annotation />
@@ -27,8 +31,9 @@ const edgeTypes = { relationship: RelationshipEdge }
 const overviewMapKey = 'skyview-overview-map'
 const minZoom = .0001
 const maxZoom = 2.5
-const partDragType = 'application/x-skyview-new-part'
 const reducesMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+type PartOwnerDrag = { part: string; card: string; choices: PartOwnerChoices }
+type RelationshipDrag = { key: string; node: string; choices: ReadonlyMap<string, DirectRelationship[]> }
 
 function boundsEqual(a: Rect, b: Rect) {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
@@ -155,8 +160,10 @@ function CanvasTools({ title, frameBounds, fitRevision, split, hand, onHand, inc
         <button type="button" className="icon-button tooltip" aria-label="Fit diagram to window" data-tip="Fit to window"
           onClick={() => fit()} disabled={!measured || !contentFrame}><Maximize size={15} /></button>
         <button type="button" className="icon-button tooltip" aria-label="Overview map" data-tip="Overview map"
-          aria-pressed={map} onClick={() => setMap(value => !value)}><Map size={15} /></button>
+          aria-pressed={map} onClick={() => setMap(value => !value)}><MapIcon size={15} /></button>
+        <DiagramChangeReviewButton />
       </div>
+      <DiagramChangeReviewPanel />
     </Panel>
     {title && frame && <ViewportPortal>
       <div aria-hidden="true" className="diagram-scope-frame" style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height }}>
@@ -172,7 +179,7 @@ function CanvasTools({ title, frameBounds, fitRevision, split, hand, onHand, inc
 /** One interactive canvas, viewport and scope frame for automatic and saved views. */
 export default function DiagramCanvas<N extends Node = Node, E extends Edge = Edge>({
   frameTitle, frameBounds, fitRevision = 0, split = false, elementDrop, includeRoutes = false, onConnectorRouteChange,
-  onConnectorLabelChange, onClearSelection, onElementsInView, creation, nativeElement, emptyMessage, nodeResize, ...props
+  onConnectorLabelChange, onClearSelection, onElementsInView, creation, relationshipDrawing, nativeElement, emptyMessage, nodeResize, ...props
 }: ReactFlowProps<N, E> & {
   frameTitle?: string
   frameBounds?: Rect
@@ -185,16 +192,23 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
   split?: boolean
   elementDrop?: { file: string; place: (id: string, position: DropPosition) => void }
   creation?: DiagramCreation
+  relationshipDrawing?: RelationshipDrawing
   nativeElement?: (id: string) => SysmlElement | undefined
   emptyMessage?: string
   nodeResize?: NodeResizeControls
 }) {
   const instance = useRef<ReactFlowInstance<N, E> | null>(null)
+  const canvas = useRef<HTMLDivElement>(null)
+  const marks = useContext(DiagramChangeReviewContext)?.marks
   const [hand, setHand] = useState(false)
   const [guides, setGuides] = useState<PlacementGuide[]>([])
-  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; focus: HTMLElement | SVGElement }>()
+  const [ownerDrag, setOwnerDrag] = useState<PartOwnerDrag>()
+  const [ownerHover, setOwnerHover] = useState<string>()
+  const relationshipDrag = useRef<RelationshipDrag | undefined>(undefined)
+  const [relationshipTargets, setRelationshipTargets] = useState<RelationshipDrag>()
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[]; focus: HTMLElement | SVGElement; label?: string }>()
   const dismissMenu = useCallback(() => setMenu(undefined), [])
-  const canvasItem = '.react-flow__node, .react-flow__edge, .connector-label-editable'
+  const canvasItem = '.react-flow__node, .react-flow__edge, .connector-label-editable, [data-diagram-port]'
   const openMenu = (target: Element, anchor: HTMLElement | SVGElement, x: number, y: number) => {
     const flow = instance.current
     if (!creation || !flow || hand) return false
@@ -203,15 +217,22 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
     const edge = edgeId ? flow.getEdge(edgeId) : undefined
     const node = nodeId ? flow.getNode(nodeId)?.data as Partial<SysmlNodeData> | undefined : undefined
     const relation = edge?.data?.elementId
-    const element = nodeId ? node?.element
-      : typeof relation === 'string' ? nativeElement?.(relation) : undefined
-    const nodeKey = typeof node?.viewKey === 'string' ? node.viewKey : undefined
+    const portId = target.closest('[data-diagram-port]')?.getAttribute('data-diagram-port')
+    const port = portId && node?.glyph?.ports.some(item => item.id === portId) ? nativeElement?.(portId) : undefined
+    if (portId && port?.kind !== 'port') return false
+    const element = port ?? (nodeId ? node?.element : typeof relation === 'string' ? nativeElement?.(relation) : undefined)
+    const nodeKey = port?.id ?? (typeof node?.viewKey === 'string' ? node.viewKey : undefined)
     const edgeKey = typeof edge?.data?.viewKey === 'string' ? edge.data.viewKey : undefined
     if ((nodeId || edgeId) && !element && !nodeKey && !edgeKey) return false
     const point = flow.screenToFlowPosition({ x, y }, { snapToGrid: false })
-    const items = creation.menu({ element, nodeKey, edgeKey, point })
+    const readOnly = !!port && (port.parentId !== node?.element?.id || !!node?.glyph?.declarationId)
+    const items = creation.menu({ element, nodeKey, edgeKey, point, readOnly })
     if (!items.length) return false
-    setMenu({ x, y, items, focus: anchor })
+    const focus = port && anchor.getAttribute('tabindex') === null
+      ? target.closest<HTMLElement>('.react-flow__node')?.querySelector<HTMLElement>(
+        `[data-diagram-port="${CSS.escape(port.id)}"][tabindex="0"]`) ?? anchor
+      : anchor
+    setMenu({ x, y, items, focus })
     return true
   }
   const reportedElements = useRef<ReadonlySet<string> | undefined>(undefined)
@@ -241,12 +262,76 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
     reportedElements.current = shown
     onElementsInView(shown)
   }, [onElementsInView, props.nodes, props.edges])
-  const drag = useRef<{ initial: NodePositionChange[]; cancelled: boolean } | undefined>(undefined)
+  const drag = useRef<{ initial: NodePositionChange[]; cancelled: boolean; ownership?: PartOwnerDrag } | undefined>(undefined)
   const connectionCancelled = useRef(false)
+  const clearRelationshipDrag = () => {
+    relationshipDrag.current = undefined
+    setRelationshipTargets(undefined)
+  }
+  useEffect(() => {
+    clearRelationshipDrag()
+    setMenu(current => current?.label === 'Choose a relationship' ? undefined : current)
+  }, [relationshipDrawing?.key, hand])
+  const relationshipElement = (nodeId: string | null) => {
+    const node = nodeId && instance.current?.getNode(nodeId)
+    if (!node || node.type !== 'sysml' || node.hidden) return
+    const { element, glyph } = node.data as Partial<SysmlNodeData>
+    if (isDirectRelationshipNode(element) && glyph && !glyph.declarationId && (!element.file || element.file === relationshipDrawing?.file)) return element
+  }
+  const beginConnection = (params: { nodeId: string | null; handleId: string | null }) => {
+    connectionCancelled.current = false
+    clearRelationshipDrag()
+    if (hand || params.handleId !== relationshipFromHandle || !params.nodeId || !relationshipDrawing) return
+    const origin = relationshipElement(params.nodeId)
+    if (!origin) return
+    const drawing = { key: relationshipDrawing.key, node: params.nodeId, choices: relationshipDrawing.options(origin) }
+    relationshipDrag.current = drawing
+    setRelationshipTargets(drawing)
+  }
+  const directChoices = (connection: Connection | E) => {
+    const drawing = relationshipDrag.current
+    const target = relationshipElement(connection.target)
+    return connection.sourceHandle === relationshipFromHandle && connection.targetHandle === relationshipToHandle &&
+      drawing && drawing.node === connection.source && drawing.key === relationshipDrawing?.key && target
+      ? drawing.choices.get(target.id) : undefined
+  }
+  const connect = (connection: Connection) => {
+    if (connectionCancelled.current) return
+    if (connection.sourceHandle !== relationshipFromHandle && connection.targetHandle !== relationshipToHandle) {
+      props.onConnect?.(connection)
+      return
+    }
+    const choices = directChoices(connection)
+    if (!choices?.length || !relationshipDrawing) return
+    const source = canvas.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(connection.source)}"]`)
+    const target = canvas.current?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(connection.target)}"] .relationship-drop-handle`)
+    const bounds = target?.getBoundingClientRect()
+    if (!source || !bounds) return
+    setMenu({ x: bounds.right, y: bounds.bottom, focus: source, label: 'Choose a relationship', items: choices.map(change => ({
+      label: `Add ${relationshipLabel(change.kind).toLowerCase()}`,
+      description: `${nativeElement?.(change.sourceId)?.qname ?? change.sourceId} ${change.kind === 'binding' ? '=' : '→'} ${nativeElement?.(change.targetId)?.qname ?? change.targetId}`,
+      run: () => relationshipDrawing.create(change),
+    })) })
+  }
+  const endOwnerDrag = () => { setOwnerDrag(undefined); setOwnerHover(undefined) }
+  const ownerTarget = (event: MouseEvent | TouchEvent, moving: PartOwnerDrag) => {
+    if (!('clientX' in event)) return
+    const stack = document.elementsFromPoint(event.clientX, event.clientY).filter(item => canvas.current?.contains(item))
+    if (moving.choices.out && stack.some(item => item.closest('[data-part-owner-out]'))) return moving.choices.out
+    const card = stack.map(item => item.closest('.react-flow__node'))
+      .find(item => item && item.getAttribute('data-id') !== moving.card)
+    const nodeId = card?.getAttribute('data-id')
+    if (!nodeId) return
+    const { element, glyph } = (instance.current?.getNode(nodeId)?.data ?? {}) as Partial<SysmlNodeData>
+    if (!element || glyph?.declarationId) return
+    return moving.choices.into.find(owner => owner.id === element.id) ??
+      (moving.choices.out?.id === element.id ? moving.choices.out : undefined)
+  }
   const cancelDrag = () => {
     if (!drag.current || drag.current.cancelled) return false
     drag.current.cancelled = true
     setGuides([])
+    endOwnerDrag()
     props.onNodesChange?.(drag.current.initial)
     return true
   }
@@ -276,25 +361,56 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
       props.onNodesChange?.([{ id: node.id, type: 'position', position: adjusted.position, dragging }])
     }
   }
+  const ownershipFile = creation?.ownership?.file
+  const relationshipFile = relationshipDrawing?.file
+  const drawTargets = relationshipTargets?.key === relationshipDrawing?.key ? relationshipTargets?.choices : undefined
   const nodes = useMemo(() => {
-    if (hand) return props.nodes?.map(node => ({ ...node, draggable: false, connectable: false, selectable: false }))
-    if (!nodeResize || props.nodesDraggable === false) return props.nodes
-    const selected = props.nodes?.filter(node => node.selected && !node.hidden)
-    if (selected?.length !== 1) return props.nodes
+    const decorated = marks?.size || ownerDrag || ownershipFile || relationshipFile ? props.nodes?.map(node => {
+      if (node.type !== 'sysml') return node
+      const { element, glyph } = node.data as Partial<SysmlNodeData>
+      const change = marks?.get(glyph?.declarationId ?? element?.id ?? node.id)
+      const portChanges = marks?.size ? new Map((glyph?.ports ?? []).flatMap(port => {
+        const change = marks.get(port.id)
+        return change ? [[port.id, change] as const] : []
+      })) : undefined
+      const possibleOwner = element && !glyph?.declarationId && ownerDrag &&
+        (ownerDrag.choices.out?.id === element.id || ownerDrag.choices.into.some(owner => owner.id === element.id))
+      // ReactFlow otherwise captures Shift on the pane for marquee selection. Authorized cards keep their drag gesture.
+      const ownerDraggable = ownershipFile && node.draggable !== false && !glyph?.declarationId &&
+        isPartOwnershipCandidate(element) && (!element.file || element.file === ownershipFile)
+      const relationshipHandle = !!relationshipFile && !hand && !!glyph && !glyph.declarationId &&
+        isDirectRelationshipNode(element) && (!element.file || element.file === relationshipFile)
+      const relationshipTarget = relationshipHandle && drawTargets?.has(element.id)
+      if (!change && !portChanges?.size && !possibleOwner && !ownerDraggable && !relationshipHandle) return node
+      return { ...node, data: { ...node.data, change, portChanges, relationshipHandle, relationshipTarget }, className: [node.className,
+        ownerDraggable && 'nokey', possibleOwner && 'part-owner-candidate',
+        possibleOwner && element.id === ownerHover && 'part-owner-hover',
+      ].filter(Boolean).join(' ') }
+    }) : props.nodes
+    if (hand) return decorated?.map(node => ({ ...node, draggable: false, connectable: false, selectable: false }))
+    if (!nodeResize || props.nodesDraggable === false) return decorated
+    const selected = decorated?.filter(node => node.selected && !node.hidden)
+    if (selected?.length !== 1) return decorated
     const [node] = selected
     const { viewKey, ownLock, inheritedLock } = node.data as Partial<SysmlNodeData>
-    if (node.type !== 'sysml' || node.draggable === false || !viewKey || ownLock || inheritedLock) return props.nodes
+    if (node.type !== 'sysml' || node.draggable === false || !viewKey || ownLock || inheritedLock) return decorated
     const limits = nodeResize.limits(viewKey)
-    if (!limits) return props.nodes
-    return props.nodes?.map(item => item.id === node.id
+    if (!limits) return decorated
+    return decorated?.map(item => item.id === node.id
       ? { ...item, data: { ...item.data, resize: { limits, onChange: size => nodeResize.onChange(viewKey, size) } satisfies SysmlNodeData['resize'] } }
       : item)
-  }, [hand, nodeResize, props.nodes, props.nodesDraggable])
-  const edges = useMemo(() => onConnectorRouteChange && !hand ? props.edges?.map(edge =>
-    edge.type === 'relationship' && edge.data?.routeEditable !== false
-      ? { ...edge, data: { ...edge.data, onRouteChange: onConnectorRouteChange, onLabelChange: onConnectorLabelChange } } : edge
-  ) : props.edges, [props.edges, onConnectorRouteChange, onConnectorLabelChange, hand])
-  return <div className={'diagram-canvas' + (hand ? ' pan-mode' : '')} aria-label="Interactive SysML diagram" tabIndex={0}
+  }, [hand, marks, nodeResize, ownerDrag, ownerHover, ownershipFile, relationshipFile, drawTargets, props.nodes, props.nodesDraggable])
+  const edges = useMemo(() => props.edges?.map(edge => {
+    if (edge.type !== 'relationship') return edge
+    const change = typeof edge.data?.elementId === 'string' ? marks?.get(edge.data.elementId) : undefined
+    const editing = onConnectorRouteChange && !hand && edge.data?.routeEditable !== false
+    if (!change && !editing) return edge
+    return { ...edge, data: { ...edge.data, change,
+      ...(editing && { onRouteChange: onConnectorRouteChange, onLabelChange: onConnectorLabelChange }),
+    } }
+  }), [props.edges, marks, onConnectorRouteChange, onConnectorLabelChange, hand])
+  return <div ref={canvas} className={'diagram-canvas' + (hand ? ' pan-mode' : '')} aria-label="Interactive SysML diagram" tabIndex={0}
+    data-drawing-relationship={drawTargets ? true : undefined}
     onContextMenuCapture={event => {
       if (!(event.target instanceof Element) || event.target.closest('button, .react-flow__panel') ||
         !event.target.closest(`.react-flow__pane, ${canvasItem}`)) return
@@ -334,6 +450,8 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
       elementDrop.place(item.id, position)
     }}>
     <ReactFlow<N, E> {...props} nodes={nodes} edges={edges}
+      onNodesChange={changes => props.onNodesChange?.(drag.current?.ownership
+        ? changes.filter(change => change.type !== 'position') : changes)}
       onInit={flow => { instance.current = flow; props.onInit?.(flow) }}
       onPaneClick={event => { props.onPaneClick?.(event); onClearSelection?.() }}
       onNodeClick={hand ? undefined : props.onNodeClick} onEdgeClick={hand ? undefined : props.onEdgeClick}
@@ -351,13 +469,22 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
           { duration: reducesMotion() ? 0 : 160 })
       }}
       onNodeDragStart={(event, node, dragged) => {
+        const { element, glyph } = node.data as Partial<SysmlNodeData>
+        const choices = event.shiftKey && dragged.length <= 1 && node.type === 'sysml' && element &&
+          !glyph?.declarationId ? creation?.ownership?.choices(element.id) : undefined
+        const ownership = choices && element ? { part: element.id, card: node.id, choices } : undefined
         drag.current = { initial: (dragged.length ? dragged : [node]).map(item => ({
           id: item.id, type: 'position', position: { ...item.position }, dragging: false,
-        })), cancelled: false }
+        })), cancelled: false, ownership }
+        if (ownership) { setOwnerDrag(ownership); return }
         props.onNodeDragStart?.(event, node, dragged)
       }}
       onNodeDrag={(event, node, dragged) => {
         if (drag.current?.cancelled) { props.onNodesChange?.(drag.current.initial); return }
+        if (drag.current?.ownership) {
+          setOwnerHover(ownerTarget(event, drag.current.ownership)?.id)
+          return
+        }
         const adjusted = guidedPosition(node, dragged, !!event.altKey)
         setGuides(adjusted.guides)
         applyPosition(node, adjusted.node, true)
@@ -367,33 +494,39 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
         const completed = drag.current
         drag.current = undefined
         if (completed?.cancelled) { props.onNodesChange?.(completed.initial); return }
+        if (completed?.ownership) {
+          const target = ownerTarget(event, completed.ownership)
+          endOwnerDrag()
+          props.onNodesChange?.(completed.initial)
+          if (target) creation?.ownership?.move(completed.ownership.part, target.id)
+          return
+        }
         const adjusted = guidedPosition(node, dragged, !!event.altKey)
         setGuides([])
         applyPosition(node, adjusted.node, false)
         props.onNodeDragStop?.(event, adjusted.node, dragged.map(item => item.id === node.id ? adjusted.node : item))
       }}
-      onConnectStart={(event, params) => { connectionCancelled.current = false; props.onConnectStart?.(event, params) }}
-      onClickConnectStart={(event, params) => { connectionCancelled.current = false; props.onClickConnectStart?.(event, params) }}
-      onConnect={connection => { if (!connectionCancelled.current) props.onConnect?.(connection) }}
+      onConnectStart={(event, params) => { beginConnection(params); props.onConnectStart?.(event, params) }}
+      onClickConnectStart={(event, params) => { beginConnection(params); props.onClickConnectStart?.(event, params) }}
+      onConnectEnd={(event, params) => { clearRelationshipDrag(); props.onConnectEnd?.(event, params) }}
+      onClickConnectEnd={(event, params) => { clearRelationshipDrag(); props.onClickConnectEnd?.(event, params) }}
+      isValidConnection={connection => !hand && !connectionCancelled.current &&
+        (connection.sourceHandle === relationshipFromHandle || connection.targetHandle === relationshipToHandle
+          ? !!directChoices(connection)?.length : props.isValidConnection?.(connection) ?? true)}
+      onConnect={connect}
       panOnDrag={hand ? true : [1, 2]} elementsSelectable={!hand}
       nodeTypes={nodeTypes} edgeTypes={edgeTypes}
       minZoom={minZoom} maxZoom={maxZoom} proOptions={{ hideAttribution: true }} deleteKeyCode={null}
       defaultEdgeOptions={{ type: 'smoothstep' }}>
       <Background variant={BackgroundVariant.Lines} gap={40} lineWidth={.65} color="var(--grid-line)" />
-      {emptyMessage && <div className="diagram-empty-message">{emptyMessage}</div>}
-      {creation?.addPart && !hand && <Panel position="top-left">
-        <button type="button" className="icon-button tooltip" aria-label="Add part or drag it onto the canvas"
-          data-tip="Add or drag a part" draggable
-          onDragStart={event => {
-            event.dataTransfer.setData(partDragType, 'part')
-            event.dataTransfer.effectAllowed = 'copy'
-          }}
-          onClick={event => {
-            const button = event.currentTarget
-            const rect = button.getBoundingClientRect()
-            openMenu(button, button, rect.left, rect.bottom + 4)
-          }}><Box size={15} /></button>
+      {ownerDrag && <Panel position="bottom-left" className="part-owner-drop" role="status">
+        {ownerDrag.choices.into.length > 0 ? <span>Drop onto a highlighted sibling part</span>
+          : !ownerDrag.choices.out && <span>No eligible owner in this file</span>}
+        {ownerDrag.choices.out && <span data-part-owner-out className={ownerHover === ownerDrag.choices.out.id ? 'active' : undefined}>
+          Move out to {partOwnerName(ownerDrag.choices.out)}
+        </span>}
       </Panel>}
+      {emptyMessage && <div className="diagram-empty-message">{emptyMessage}</div>}
       {!!guides.length && <ViewportPortal><svg className="placement-guides" aria-hidden="true">
         {guides.map(({ kind, from: [x1, y1], to: [x2, y2] }, index) => {
           const dx = x1 === x2 ? 4 : 0, dy = y1 === y2 ? 4 : 0
@@ -407,8 +540,8 @@ export default function DiagramCanvas<N extends Node = Node, E extends Edge = Ed
         })}
       </svg></ViewportPortal>}
       <CanvasTools split={split} title={frameTitle} frameBounds={frameBounds} fitRevision={fitRevision} hand={hand} onHand={setHand} includeRoutes={includeRoutes}
-        onClearSelection={onClearSelection} cancelDrag={cancelDrag} cancelConnection={() => { connectionCancelled.current = true }} />
+        onClearSelection={onClearSelection} cancelDrag={cancelDrag} cancelConnection={() => { connectionCancelled.current = true; clearRelationshipDrag() }} />
     </ReactFlow>
-    {menu && <ContextMenu target={menu} label="Diagram actions" onDismiss={dismissMenu} restoreFocus={() => menu.focus.focus()} />}
+    {menu && <ContextMenu target={menu} label={menu.label ?? 'Diagram actions'} onDismiss={dismissMenu} restoreFocus={() => menu.focus.focus()} />}
   </div>
 }

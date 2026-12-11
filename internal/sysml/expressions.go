@@ -46,7 +46,8 @@ body:
 }
 
 // This expression parser covers literals, feature references, parentheses,
-// unary not/signs, arithmetic, comparisons, boolean operators and a finite set of SI quantity forms.
+// unary not/signs, arithmetic, comparisons, Boolean and conditional operators,
+// and a finite set of SI quantity forms.
 // It checks shape and references, but does not execute or prove a constraint.
 type expressionParser struct {
 	p           *parser
@@ -125,6 +126,11 @@ func precedence(op string) int {
 }
 
 func (x *expressionParser) expression(min int) string {
+	// The conditional test has the lowest precedence. Parentheses make a
+	// conditional available as an operand of a stronger operator.
+	if min == 0 && x.accept("if") {
+		return x.conditional()
+	}
 	left := x.primary()
 	for !x.failed && precedence(x.cur().Text) >= min {
 		op := x.next().Text
@@ -151,6 +157,68 @@ func (x *expressionParser) expression(min int) string {
 	return left
 }
 
+func (x *expressionParser) conditional() string {
+	condition := x.expression(0)
+	if !x.expectConditionalDelimiter("?", "Expected '?' after the conditional test") {
+		return "Unknown"
+	}
+	if condition != "Boolean" && condition != "Unknown" {
+		x.problem("Conditional test requires a Boolean condition")
+		return "Unknown"
+	}
+	x.next()
+	whenTrue := x.expression(0)
+	if !x.expectConditionalDelimiter("else", "Expected 'else' after the conditional branch") {
+		return "Unknown"
+	}
+	x.next()
+	whenFalse := x.expression(0)
+	if x.failed {
+		return "Unknown"
+	}
+	if x.cur().Kind != TokEOF && x.conditionalBoundary() == "" {
+		x.unsupported("Expression form is not yet supported in a conditional operand")
+		return "Unknown"
+	}
+	if whenTrue == whenFalse {
+		return whenTrue
+	}
+	return "Unknown"
+}
+
+func (x *expressionParser) expectConditionalDelimiter(delimiter, expected string) bool {
+	if x.failed {
+		return false
+	}
+	boundary := x.conditionalBoundary()
+	if boundary == delimiter {
+		return true
+	}
+	if boundary != "" || x.cur().Kind == TokEOF {
+		x.problem(expected)
+	} else {
+		x.unsupported("Expression form is not yet supported in a conditional operand")
+	}
+	return false
+}
+
+func (x *expressionParser) conditionalBoundary() string {
+	t := x.cur()
+	if !t.Quoted {
+		switch t.Text {
+		case ")", "else":
+			return t.Text
+		case "?":
+			// The projection lexer emits the unsupported null-coalescing operator
+			// as two adjacent question marks. Neither starts a conditional branch.
+			if !strings.HasPrefix(x.p.src[x.offset+t.Start:], "??") {
+				return t.Text
+			}
+		}
+	}
+	return ""
+}
+
 func (x *expressionParser) primary() string {
 	t := x.cur()
 	if x.accept("not") || x.accept("!") {
@@ -169,7 +237,7 @@ func (x *expressionParser) primary() string {
 	}
 	if x.accept("(") {
 		kind := x.expression(0)
-		if !x.accept(")") {
+		if !x.accept(")") && !x.failed {
 			x.problem("Expected ')' in expression")
 		}
 		return kind
@@ -204,7 +272,11 @@ func (x *expressionParser) primary() string {
 		return "Boolean"
 	}
 	if t.Kind == TokIdent {
-		if !t.Quoted && precedence(t.Text) >= 0 {
+		if !t.Quoted && t.Text == "if" {
+			x.unsupported("An unparenthesized conditional operand is not projected")
+			return "Unknown"
+		}
+		if !t.Quoted && (precedence(t.Text) >= 0 || t.Text == "else") {
 			x.problem("Expected an expression operand")
 			x.next()
 			return "Unknown"

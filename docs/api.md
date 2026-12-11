@@ -24,14 +24,73 @@ and [the frontend client](../web/src/api.ts).
 | GET | `/api/files/{name}/download` | Download model source |
 | POST | `/api/files/{name}/element` | Add an element |
 | PATCH | `/api/files/{name}/element` | Edit element fields |
+| GET | `/api/files/{name}/element/delete-impact?id=` | Preview semantic deletion against the saved source revision |
 | DELETE | `/api/files/{name}/element?id=` | Delete an element by ID |
 | POST | `/api/files/{name}/connection` | Add a connection |
+| GET | `/api/files/{name}/flow-endpoints?parent=` | List resolved streaming endpoints in an owning scope |
+| POST | `/api/files/{name}/relationship` | Add a supported native relationship by endpoint IDs |
+| PATCH | `/api/files/{name}/relationship` | Change the endpoints of an existing native relationship |
+| PATCH | `/api/files/{name}/part-owner` | Nest a named part in an eligible sibling or lift it to the enclosing owner |
+| POST | `/api/files/{name}/project-edit/replay` | Undo or redo a source edit with its saved diagrams |
 | POST | `/api/files/{name}/satisfy` | Add a satisfaction link |
 | GET/PUT | `/api/files/{name}/layout` | Read diagram layout and scope arrangements, or save layout geometry and notes |
 | PATCH | `/api/files/{name}/layout` | Remember a Model diagram arrangement for one scope |
 | GET | `/api/files/{name}/history` | List model snapshots |
 | POST | `/api/files/{name}/restore` | Restore a model snapshot |
 | POST | `/api/files/{name}/validate` | Parse submitted source and return diagnostics |
+
+Deletion impact takes the saved source revision in `If-Match` and returns
+`{ownedDeclarations, blockers}`. The impact includes `omittedEntries` when confirming would clear
+saved omissions. Deletion rechecks resolved inbound references, selections in saved views and
+layout drafts before it writes. Resolve each blocker before retrying.
+
+Relationship creation takes `{kind, parent, sourceId, targetId}` and the saved revision in
+`If-Match`. It validates roles and scope and returns the new declaration's
+`addedElementId` with the updated file. Compound creation on `/element` accepts a
+compatible local sibling `linkTo` endpoint and returns `addedRelationshipId` alongside the new
+element. `linkKind` defaults to `satisfy`. Use `allocation` for a new part linked from an action,
+`derivation` for a new derived requirement linked from the original requirement, or `verify` for a
+new requirement linked from a verification case with one explicit objective.
+For `kind: "interface"`, send `{kind, parent, from, to}`. Each end identifies its part
+and port as `{nodeId, portId}`.
+
+For `kind: "flow"`, use the occurrence IDs from `GET /flow-endpoints?parent=…` for
+`sourceId` and `targetId` and include the shared `payloadId` for both endpoints. The catalogue
+includes directions and resolved payload types. An
+optional `relationship` query parameter also returns the selected endpoints and payload of an
+existing typed flow. Send the saved revision in `If-Match` when requesting the catalogue.
+
+For `kind: "message"`, send the explicit event IDs as `sourceId` and `targetId` and the
+item definition's ID as `payloadId`. The server verifies their participant roles and scope.
+
+For `kind: "derivation"`, send the original requirement usage as `sourceId` and the
+derived requirement usage as `targetId`. Both must be direct members of the selected
+writable package. SkyView writes the standard Requirement Derivation metadata and end roles.
+
+Endpoint edits send `{id, sourceId, targetId}` with `If-Match`. Port connections can instead
+use `{id, from, to}` with port feature paths. The write preserves the relationship ID and
+payload type. Saved connectors that can be attached to the new ends are updated along with the
+source. When a saved view cannot accommodate the edit or a current draft would be affected, the
+request identifies the view or file before writing.
+
+Endpoint edits and relationship deletion return `projectEditToken`. When saved presentation
+files change, `affectedViewFiles` lists their owning source paths. Send `{token, direction}` to
+the replay route, with `direction` set to `"undo"` or `"redo"`. Replay restores the exact source
+and saved presentation bytes within the current server session. Conflicting intervening changes
+return HTTP 409.
+
+Part moves send `{id, parentId}` with the saved source revision in `If-Match`. SkyView checks
+the original bindings against the pinned native checker and verifies them after the move.
+It can update qualified references in other project SysML files while the declaration remains
+in its owning file. A successful response includes `movedElementId` and `projectEditToken`.
+Use the same replay route to undo or redo the move. Replay returns the part identity for the
+restored state and the owning files of any affected layouts.
+
+To create a named comment, send `{kind: "comment", parent, about, commentText}` to
+`POST /element`. To create a marker application, send `{kind: "metadata", parent, about, type}`
+with a visible marker metadata definition. `about` identifies the target by element ID.
+`PATCH /element` accepts `{id, commentText}` for an existing named comment. Annotation
+mutations require the saved revision in `If-Match`.
 
 ## Access
 
@@ -56,8 +115,8 @@ All file routes above and shared-view routes below also exist under
 
 | Method | Path | Body / result |
 | --- | --- | --- |
-| GET | `/api/projects` | Workspaces and projects, including the read-only Examples workspace. Built-in entries include `readOnly: true`. `localFolders` indicates configured standalone roots. |
-| GET | `/api/local-folders` | `{roots}` without a query. With `root` and optional `path`, returns the selected approved `{path, folders}`. |
+| GET | `/api/projects` | Workspaces and projects, including the read-only Examples workspace. Built-in entries include `readOnly: true`. `localFolders` indicates that the standalone picker is available. |
+| GET | `/api/local-folders` | `{roots, localApprovals, approvalWarnings}` without a query. With `root` and optional `path`, returns the selected approved `{path, folders}` and `readOnly: true` for a detected read-only mount. |
 | GET | `/api/projects/{project}/source-index/inventory` | Background inventory `{state, files: [{name, kind, size, modified}]}`. Model and supporting files are distinguished. Supporting file contents are excluded. |
 | POST | `/api/projects/{project}/source-index/retry` | Queues a background recheck and repair of the current source index. Returns 202. |
 | POST | `/api/projects/local` | JSON `{root, path, name?, workspace?}` opens the original folder and persists a catalog registration. Returns 200 for a folder already registered. |
@@ -70,6 +129,9 @@ All file routes above and shared-view routes below also exist under
 | DELETE | `/api/workspaces/{workspace}` | Removes an empty named workspace. A populated workspace returns `409` |
 | PATCH | `/api/projects/{project}` | JSON `{name?, workspaceId?}` changes a managed project's settings and preserves its ID |
 | DELETE | `/api/projects/{project}` | Removes a managed project from the catalog and retains its files |
+
+The local folder routes operate on approved standalone directories. For native approvals,
+use the host-terminal workflow in the [local folder guide](projects.md#local-folders).
 | PATCH | `/api/projects/{project}/workspace` | JSON `{workspaceId}` reassigns a managed project and returns its metadata |
 | POST | `/api/projects` | JSON `{name, example?, workspaceId?}` creates an independent project, optionally copied from a bundled example |
 | POST | `/api/projects/upload` | Multipart `file` (ZIP), `name`, `directory`, optional `workspaceId`; name optional when ZIP has a manifest |
@@ -77,11 +139,20 @@ All file routes above and shared-view routes below also exist under
 | GET | `/api/projects/{project}/export` | ZIP of saved source, views, layouts, assets and manifest |
 | GET | `/api/projects/{project}/palette` | Effective language keyword colours, overrides and revision |
 | PUT | `/api/projects/{project}/palette` | Save `{version: 1, colours: {keyword: "#rrggbb"}}` with the current `If-Match` revision |
+| GET | `/api/examples` | `{examples: [{id, version, name, origin}]}` |
+
+`sourceIndex.phase` can be `inventory`, `queue`, `native`, `processing`, or `publication`.
+The phase is optional when no work or failure is being reported. The optional `queueMs`,
+`nativeMs`, `processingMs`, and `publicationMs` report elapsed time by phase for the current
+preparation. `nativeBudgetMs` describes the effective checker deadline after slot acquisition.
+An unavailable index can include `failure: {code, message}`. A `timeout` remains associated
+with the saved snapshot until a Retry request or a change to the source or toolchain inputs.
+Index status describes availability of reference data. Validation findings come from the
+separate validation endpoints.
 
 The diagram node and saved view preview endpoints accept an optional `SkyView-Preview-Palette`
 header with the same JSON format. It colours the returned drawing for the request. A `PUT` to the
 project palette publishes the colours used by subsequent requests.
-| GET | `/api/examples` | `{examples: [{id, version, name, origin}]}` |
 
 Creation returns 201 with metadata. A missing `workspaceId` selects `default`, and an unknown
 workspace ID returns 404. Existing project IDs and file routes are stable across reassignment.
@@ -178,11 +249,16 @@ return `429` with `Retry-After` while the shared native checker is busy.
 in the same read-only source format. The legacy `/api/files/{name}` namespace supports both project
 file routes.
 
-`POST /api/projects/{project}/files/{name}/rename-preview` accepts `{line, column, name}` and the
-active file revision in `If-Match`. The preview returns a token and the declaration and reference
-edits after native validation. `POST /api/projects/{project}/files/{name}/rename` accepts `{token}`
-and returns the active file after saving the previewed project changes. A changed project snapshot,
-changed saved view, or expired preview returns a conflict. The legacy file routes are also available.
+`POST /api/projects/{project}/files/{name}/rename-preview` accepts `{line, column, name}` or
+`{id, name}` for an owned declaration. Send the active file revision in `If-Match`. The preview
+returns a token and the declaration and reference edits after native validation. A busy native
+checker returns `429` with `Retry-After`.
+`POST /api/projects/{project}/files/{name}/rename` accepts `{token}` and returns the active file
+after saving previewed source and layout changes, with `renameUndoToken` and `renamedElementId`
+when applicable. `POST /api/projects/{project}/files/{name}/rename-replay` accepts
+`{token, direction}` with the undo token and `undo` or `redo`. Replays are kept in a bounded
+project history for the running service. A changed project snapshot, incompatible layout change,
+or expired receipt returns a conflict. The legacy file routes are also available.
 
 `GET /api/projects/{project}/standards` returns the effective `release`, `bundle` and its structured
 editions, the project pin, choices configured by the administrator, `lockSHA256`, `adapterSHA256`,

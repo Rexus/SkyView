@@ -9,7 +9,7 @@ import {
 import { layoutArrangement, type LayoutChoice } from '../flowLayout'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
 import { visibleOwner } from '../sourceNavigation'
-import { isSavedRelationship, relationshipEnds, relationshipName } from '../viewSelection'
+import { isDiagramRelationship, isSavedRelationship, relationshipEnds, relationshipName } from '../viewSelection'
 import { routeModelEdges } from '../modelDiagramRouting'
 import { routeMidpoint } from '../relationshipLabels'
 import { attachmentSide, clearConnector, samePoint, type RouteEdits } from '../connectorRoutes'
@@ -42,7 +42,8 @@ import type { SysmlNodeData } from './SysmlNode'
 import type { SceneNode } from '../diagramScene'
 import DiagramCanvas from './DiagramCanvas'
 import DiagramToolbar from './DiagramToolbar'
-import { connectModelPorts, type AddDiagramConnection } from '../diagramConnections'
+import { connectModelPorts, resolveDiagramPortConnection, type AddDiagramConnection } from '../diagramConnections'
+import { directRelationshipTargets, type RelationshipDrawing } from '../relationshipAuthoring'
 import { type NoteFlowNode } from './NoteNode'
 
 type SysmlFlowNode = Node<SysmlNodeData, 'sysml'>
@@ -57,6 +58,7 @@ interface Props {
   historyControls?: ReactNode
   propertiesControl?: ReactNode
   placementHistories?: Record<string, PlacementHistory>
+  placementRevision?: number
   onPlacementHistoryChange: (file: string, scope: string, update: (history: PlacementHistory) => PlacementHistory) => void
   onPlacementActions: (actions: MoveHistoryActions | null) => void
   requestedScope?: { element: string }
@@ -153,9 +155,14 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
     for (const child of childrenOf(model, scope.id)) {
       if (isDiagramNode(child)) nodeEls.push(child)
     }
-    edgeEls.push(...childrenOf(model, scope.id).filter(isSavedRelationship))
-    for (const allocation of edgeEls.filter(edge => edge.kind === 'allocation')) {
-      for (const id of relationshipEnds(allocation)) {
+    edgeEls.push(...childrenOf(model, scope.id).filter(element => isDiagramRelationship(model, element) ||
+      scope.kind === 'action' && element.kind === 'succession' && !element.implicit && element.spans.bodyOpen < 0 &&
+      element.spans.name.end > element.spans.name.start))
+    const cases = new Set(nodeEls.filter(element => element.kind === 'verification' || element.kind === 'verification case')
+      .map(element => element.id))
+    edgeEls.push(...model.elements.filter(element => element.kind === 'verify' && element.sourceId && cases.has(element.sourceId)))
+    for (const relationship of edgeEls.filter(edge => ['allocation', 'satisfy', 'verify'].includes(edge.kind))) {
+      for (const id of relationshipEnds(relationship)) {
         const endpoint = id && (model.occurrences?.[id] ?? byId(model, id))
         if (endpoint && isDiagramNode(endpoint) && !nodeEls.some(node => node.id === id)) nodeEls.push(endpoint)
       }
@@ -189,8 +196,8 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
     for (const conn of edgeEls) {
       const [source, target] = relationshipEnds(conn)
       if (!source || !target || !nodeIds.has(source) || !nodeIds.has(target)) continue
-      const sourcePort = byId(model, conn.sourceId)
-      const targetPort = byId(model, conn.targetId)
+      const sourcePort = byId(model, conn.sourcePortId ?? conn.sourceId)
+      const targetPort = byId(model, conn.targetPortId ?? conn.targetId)
       const sourceMatch = sourcePort
         ? portsByNode.get(source)?.find((p) => p.id === sourcePort.id)
         : undefined
@@ -198,7 +205,10 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
         ? portsByNode.get(target)?.find((p) => p.id === targetPort.id)
         : undefined
       const name = relationshipName(conn)
-      const label = [name, !sourceMatch && sourcePort?.kind === 'port' && conn.source,
+      const caption = conn.kind === 'flow' && conn.type
+        ? [`«flow»`, name, `of ${conn.type}`].filter(Boolean).join(' ')
+        : name
+      const label = [caption, !sourceMatch && sourcePort?.kind === 'port' && conn.source,
         !targetMatch && targetPort?.kind === 'port' && conn.target].filter(Boolean).join(' · ')
       edges.push({
         id: conn.id,
@@ -233,6 +243,7 @@ export default function DiagramView({
   historyControls,
   propertiesControl,
   placementHistories,
+  placementRevision,
   onPlacementHistoryChange,
   onPlacementActions,
   requestedScope,
@@ -300,7 +311,7 @@ export default function DiagramView({
   const defaultProjection = useMemo(() => {
     if (!scope) return 'containment'
     const children = childrenOf(model, scope.id)
-    return children.some(item => isSavedRelationship(item) ||
+    return children.some(item => isDiagramRelationship(model, item) ||
       (scope.kind === 'package' && isDiagramNode(item))) ? 'interconnection' : 'containment'
   }, [model, scope])
   const mode = projection?.scope === scopeId ? projection.mode : rememberedProjection ?? defaultProjection
@@ -343,6 +354,7 @@ export default function DiagramView({
   useEffect(() => {
     let cancelled = false
     setLayoutLoaded(false)
+    setRouteOverride(undefined)
     getLayout(file.name)
       .then((l) => {
         if (!cancelled) {
@@ -359,7 +371,7 @@ export default function DiagramView({
     return () => {
       cancelled = true
     }
-  }, [file.name])
+  }, [file.name, placementRevision])
 
   const graph = useMemo(() => {
     if (!scope) return { nodes: [], edges: [] }
@@ -752,6 +764,18 @@ export default function DiagramView({
   }
   const creation = diagramCreation({ file, owner: scope, actions: authoring, openConnection: onOpenAddConnection,
     create: !readOnly && layoutLoaded && authoring?.create ? create : undefined })
+  const relationshipDrawing: RelationshipDrawing | undefined = !readOnly && layoutLoaded && authoring?.drawRelationship ? {
+    key: JSON.stringify([file.name, file.revision, scopeId, mode]), file: file.name,
+    options: origin => directRelationshipTargets(file, scope, origin),
+    create: change => {
+      authoring.drawRelationship?.(change)
+      if (mode !== 'interconnection') {
+        setMode('interconnection')
+        setFitRevision(revision => revision + 1)
+      }
+    },
+  } : undefined
+  const selectedNode = graph.nodes.some(node => node.id === selectedId) ? byId(model, selectedId ?? undefined) : undefined
 
   if (!scope) {
     return (
@@ -774,6 +798,7 @@ export default function DiagramView({
   return (
     <>
       <DiagramToolbar navigation={navigation} historyControls={historyControls} propertiesControl={propertiesControl}
+        modelCommands={readOnly ? undefined : creation.commands(selectedNode)} canDragPart={!!creation.addPart}
         onAutoLayout={readOnly ? undefined : autoLayout}
         arrangement={readOnly ? undefined : { choice: arrangement, onChange: choice => setArrangementDraft({ scope: scopeId, choice }) }}
         autoLayoutDisabled={!layoutLoaded} scopeControls={<>
@@ -787,9 +812,7 @@ export default function DiagramView({
           <option value="containment">Containment</option>
         </select>
       </>}>
-          {!readOnly && <><button onClick={() => onAddElement(scope.id)}>Add part</button>
-          <button onClick={() => onOpenAddConnection(scope.id)}>Add connection</button>
-          <button onClick={addNote} disabled={graph.nodes.length === 0}>Add note</button>
+          {!readOnly && <><button onClick={addNote} disabled={graph.nodes.length === 0}>Add note</button>
           {saved && <button onClick={() => {
             onPlacementHistoryChange(file.name, scopeKey, current => ({ ...current, positions: saved }))
             setRouteOverride({ key: scopeKey, routes: savedRoutes })
@@ -805,11 +828,11 @@ export default function DiagramView({
             <DiagramCanvas onConnectorRouteChange={readOnly ? undefined : rerouteConnector} onConnectorLabelChange={readOnly ? undefined : moveConnectorLabel}
               onElementsInView={onElementsInView}
               elementDrop={readOnly ? undefined : { file: file.name, place: placeElement }} split={split}
-              creation={creation} nativeElement={id => byId(model, id)}
+              creation={creation} relationshipDrawing={relationshipDrawing} nativeElement={id => byId(model, id)}
               emptyMessage={!graph.nodes.length ? 'This scope has no drawable elements.' : undefined}
               frameTitle={scope.kind === 'root' ? 'Entire model' : displayName(scope)} fitRevision={fitRevision} includeRoutes
               nodes={nodes}
-              nodesDraggable={!readOnly && layoutLoaded} nodesConnectable={!readOnly}
+              nodesDraggable={!readOnly && layoutLoaded && !authoring?.movingPart} nodesConnectable={!readOnly}
               edges={edges}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
@@ -824,6 +847,7 @@ export default function DiagramView({
                 onSelect(data?.connection?.id ?? null)
               }}
               onNodeDragStop={onNodeDragStop}
+              isValidConnection={params => !readOnly && !!resolveDiagramPortConnection(model, params)}
               onConnect={handleConnect}
             />
       </div>

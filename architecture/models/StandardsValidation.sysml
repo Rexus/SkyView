@@ -36,7 +36,11 @@ package StandardsValidation {
             dependent resources regenerate semantic fragments. Unaffected fragments are reused from
             a bounded on-disk index. Reassemble the project's references for the chosen file. Verify
             the source snapshot and selected toolchain before publishing new native results.
-            Keep draft indexes transient. An editor may stop waiting while a saved-file run continues. */
+            Keep draft indexes transient. An editor may stop waiting while a saved-file run continues.
+            Report queueing, native execution, index processing and publication separately. A timed-out
+            saved-file run stays unavailable for its inputs until explicit retry or an input change.
+            Restore navigation in the open editor when the current saved index is ready. Index
+            availability is independent of the model's native validation result. */
     }
     part def StandardsCatalogue {
         doc /* Resolve the project's portable bundle lock from operator-provisioned tools.

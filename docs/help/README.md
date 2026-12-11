@@ -59,21 +59,33 @@ its declaration in Code.
 
 Right-click a symbol in Code to go to its definition or find its references. Hover
 over an import or reference for resolution details. Library source is available under
-**Standard libraries**. If links are unavailable while the reference index is being
-prepared, wait for the indexing notice to clear. **Project actions → Check source index**
-rechecks the project's saved files.
+**Standard libraries**. The indexing notice in Code and Split shows whether the project
+is waiting for the checker, running the checker, processing results, or publishing the
+index. Use **Open code now** to edit while links are still being prepared. If indexing
+fails, use **Retry project indexing** for the saved files. Links return in the open
+editor when the current index is ready. **Project actions → Check source index** also
+rechecks the saved files. Model validation runs through the separate **Validation** menu.
 
 If an open file changes on disk, use **Reload file** in Code to read the new version.
 SkyView keeps unsaved edits open. Copy edits you want to keep before reverting and reloading.
 
 ## Create elements and connections
 
-In an editable diagram, right-click open space to add a part, a part definition, or both.
-A **Definition** is a reusable type. A **Usage** is a particular part that can use that type.
-**Part and new definition** creates both in one edit. An untyped part uses the SysML base type.
+In an editable diagram, open **Add model element** in the toolbar or right-click the
+canvas. Use Shift+F10 to open the context menu from the keyboard. The current scope and
+selection determine which groups appear. Expand **Structure**, **Requirements**, **Behavior**,
+**Analysis**, or **Model organization** to choose a declaration. Use the arrow keys to navigate
+the canvas menu and Right Arrow or Enter to expand a group.
+
+Right-click a port's label or handle to work with that port. From the keyboard,
+focus its handle and press Shift+F10. Inherited ports open their declaration in Code.
+
+A **Definition** is a reusable type. A **Usage** can use that type. **Add part and new
+definition** creates both in one edit. An untyped part uses the SysML base type.
 
 1. In a copy of the bundled Inverted pendulum project, open **System overall**.
-2. Use **Add part** in the canvas menu or drag **Add or drag a part** to place a new part.
+2. Use **Add part** in the canvas menu, or drag **Add model element** from the toolbar
+   onto the canvas to place a new part in the current scope.
    Create another part in the same model container.
 3. Right-click each part and choose **Add port**. From the first part's menu, choose
    **Connect ports**. Select one port on each part and choose **Create connection**.
@@ -81,9 +93,10 @@ A **Definition** is a reusable type. A **Usage** is a particular part that can u
 4. Open **Element properties** to review names, types and documentation. Use its save
    button to apply property edits to the SysML file. Arrange and save the view separately.
 
-The context menu on a part definition can create a typed usage. The menu on a part can add
-a child or port. Add element creates SysML. Dragging an existing element from **Model**
-into a saved view adds its representation to the view. See
+The context menu on a definition can create a typed usage. The menu on a part can add
+owned features. **From library** lets you choose a compatible type from the indexed standard
+libraries. The creation commands write a SysML declaration. Dragging an existing
+element from **Model** into a saved view adds its representation to that view. See
 [how to choose endpoints](#choose-connection-endpoints) for the connection picker.
 
 ## Choose connection endpoints
@@ -100,14 +113,108 @@ A port declared by a part's type can appear as a feature of that usage. Use
 `part.port` with a dot for composed features and `Package::Name` with double colons for a
 qualified SysML name.
 
+Drag from a declaration’s relationship handle to a highlighted declaration to
+preview a link. Drop to choose one of the relationship kinds available for that
+pair. Press **Escape** to cancel. You can also choose a relationship and its
+endpoints from the keyboard-accessible **Relationships** menu.
+
+For other links, open **Relationships** and choose a connection between parts, dependency,
+allocation, attribute binding, or satisfaction link. A verification case with an existing
+objective can link that objective to a requirement. On a part, **Satisfies requirement…**
+sets the selected part as the satisfier. Search for the other end by its name or qualified
+name and select it from the list. When both ends are already in a compatible saved view
+and their group can be edited, the new link appears in that view's draft. Save the view to
+keep its presentation. In saved views, select **Show missing endpoints in this view** while creating
+a compatible relationship to place its endpoints and connector. Use **Add existing relationship**
+to place a link that already exists in the model.
+
+Use **Add typed flow** in **Relationships** to transfer an item from an output to a
+compatible input. The picker shows the feature path and payload type. After you select
+the source, the target list shows inputs that accept that payload. Trace the arrow
+from the sending feature to the receiving feature.
+
+Use **Add message** for a discrete item transfer between explicit events on sibling
+participants. Choose the payload item definition, sender event and receiver event.
+Use **Add event occurrence** under **Behavior** on each participant part to create
+the events from the diagram. The named message remains linked to its events when
+placed in a saved diagram.
+
+Use **Add requirement derivation** to link an original requirement to a derived
+requirement in the same package. Choose two requirement usages in their respective
+roles. The diagram follows the original-to-derived direction.
+
+On an action, original requirement or verification case with one explicit objective,
+the creation menu can add a sibling declaration and its allocation, derivation or
+verification relationship in one undoable edit.
+
+Use **Add interface between ports** to connect two sibling parts through conjugate
+ports with the same resolved port definition. In an action scope, **Add linear
+succession** orders one action before another. Select two sibling actions that keep
+the action sequence linear. The **Action Flow** projection shows the resulting order.
+
+## Edit relationship endpoints
+
+Select an editable relationship and choose **Edit endpoints** in Properties. Its
+searchable endpoint fields open in the inspector. Pick compatible ends and choose
+**Apply endpoints**, or close the draft with **Cancel**. The diagram context menu
+also offers **Edit endpoints**, which opens the same editor in Properties. SkyView checks the roles
+against the current source revision.
+SkyView saves the new connection in each affected saved view and keeps moved labels
+relative to the route. Undo and redo restore the source and saved diagrams together.
+For a relationship outside the current diagram, select its row in **Grid** and open
+Properties there.
+
+If a named saved view needs the new endpoint on its canvas, add the endpoint to that
+view, save it, and retry. You can also omit the connector from that view before
+retrying. Save or discard any affected diagram draft when prompted.
+
+## Move a part into or out of an owner
+
+Hold **Shift** and drag a named part onto a highlighted sibling part to nest it
+in the SysML model. Shift-drag a nested part onto **Move out to…** to lift it
+one level. You can also use **Model organization** in the part’s context menu
+to choose a destination with the keyboard. Ordinary dragging moves the box on
+the canvas.
+
+The move keeps the declaration in its current file. SkyView checks its native
+references, updates resolvable references and compatible saved diagrams, and
+saves the changes together. Undo and redo restore the source and layouts
+together during the current session. If a draft or an incompatible saved
+diagram prevents the move, SkyView identifies what needs attention.
+
+## Annotate the model
+
+Open **Annotations** in the Diagram creation palette or an element's context menu. A
+named comment can describe a model element and records its target in SysML. Edit its
+text in Properties. Use a marker metadata definition and a typed metadata usage when
+the annotation represents a machine-readable classification. Use the existing
+**Documentation** field for documentation owned by the selected declaration.
+
+Use view notes and boundaries for presentation context. Their text and placement live
+in the diagram settings. Native comments and metadata live in the source file.
+
 ## Edit element properties
 
-Use **Element properties** to edit the selected element's Name, Type or Documentation
-where available. Saving updates the SysML declaration. Use the diagram toolbar for
-placement, locks and connectors' visual routing.
+Use **Element properties** to edit the selected element's Type, Multiplicity or
+Documentation where available. Saving updates the SysML declaration. For a structural
+usage, enter a simple multiplicity such as `1`, `1..3` or `0..*` without brackets. Leave
+the field empty to clear the explicit bounds. Use Code to edit symbolic bounds.
 
-The **Model** sidebar's element details describe model metadata. To rename a symbol and
-its resolved references together, use **Rename symbol** from the Code context menu.
+Use the diagram toolbar for placement, locks and connector routing. Removing an element
+from a saved view changes that view. **Delete from model** opens a preview of the source
+change, including owned declarations it would remove. Resolve inbound references and remove
+active selections from the listed saved views or layout drafts before confirming. Deleting a
+relationship also clears its saved omissions. Undo restores those omissions with the source.
+You can also open the preview with **Delete element** in Properties.
+
+To rename a declaration, choose **Rename symbol** beside its name in Properties, use the
+element's diagram menu, or open the Code context menu. Enter the new name, select **Preview
+changes**, and review the affected files before applying it. For a name with spaces, enter
+the quoted SysML name, such as `'Intake controller'`. Save or discard open diagram edits
+before applying a project rename. Workbench Undo and Redo replay the source and saved-view
+changes together while the file stays open and the project remains compatible with that change.
+
+The **Model** sidebar's element details describe model metadata.
 See [type references](#choose-a-sysml-type) for qualified names and suggestions.
 
 ## Choose a SysML type
@@ -120,6 +227,19 @@ In **Element properties** and editable **Grid** type cells, start typing to filt
 suggestions. Choose a match with the mouse or with the arrow keys and Enter. In Grid,
 Enter applies the edit and Escape cancels it. When a name cannot be resolved, check the
 declaration, package and imports, then [validate the project](#validate-the-model).
+
+## Review diagram changes
+
+Select **Review diagram changes** in the canvas controls. The review marks added and modified
+elements and lists removed declarations. **Saved since review baseline** compares the current
+file with the saved version from when it became active. Use **Reset saved review baseline**
+to compare against the current saved version instead. Switching between Diagram and Split or
+opening another view of the same file preserves that comparison. Opening a different file or
+reloading the app establishes a fresh baseline.
+
+In Split, **Unsaved Code changes** compares the editor draft with the latest saved file.
+New draft declarations appear in the list until saved. The diagram and ordinary SVG use
+the saved model. Layout changes have their own view history.
 
 ## Arrange and save views
 
@@ -182,14 +302,15 @@ unavailable, compare the pinned bundle with the configured bundles before retryi
 
 ## Open a local folder
 
-In **Add project → Local folder**, choose an approved root and a relative folder. Use
-`.` for the root itself or a path such as `projects/pendulum`. This opens the existing
-files in place on the SkyView server.
+In **Add project → Local folder**, choose an approved location and navigate its folder list
+or enter a path inside it. Press Enter to browse to the typed path. **Open folder** opens
+the displayed folder in place on the computer running SkyView.
 
-Local folder access requires a standalone deployment with roots configured by its
-operator. Use **Upload ZIP** if the files are on another machine and no approved root
-contains them. In a local Git checkout, **Git status** shows the branch and file changes
-without committing or pushing. Use your Git client for those operations.
+In native single-user mode, follow **Authorize a server location** to approve a new directory
+from the host terminal, then refresh approved locations. For containers, ask the operator for an
+approved mount. Use **Upload ZIP** when the files are only on the browser's computer.
+**Git status** shows the branch and file changes of a local checkout. Use your Git client to
+commit or push.
 
 ## Work with Git
 

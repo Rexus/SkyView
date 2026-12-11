@@ -1,8 +1,8 @@
-import { visibleSymbols, type SourceIndex, type SourceSymbol } from './sourceIntelligence'
-import { keywords } from './sourceLanguage'
+import { visibleSymbols, type SourceIndex, type SourceSymbol } from './sourceIntelligence.ts'
+import { keywords } from './sourceLanguage.ts'
 import type { Span, SysmlElement, SysmlModel } from './types'
 
-export type TypeCandidate = { name: string; reference: string }
+export type TypeCandidate = { name: string; reference: string; file?: string }
 
 const typeKinds: Record<string, string> = {
   enum: 'EnumerationDefinition',
@@ -10,6 +10,7 @@ const typeKinds: Record<string, string> = {
   analysis: 'AnalysisCaseDefinition',
   verification: 'VerificationCaseDefinition',
   'event occurrence': 'OccurrenceDefinition',
+  metadata: 'MetadataDefinition',
 }
 
 function definitionKind(kind: string) {
@@ -18,7 +19,12 @@ function definitionKind(kind: string) {
 
 function compatible(kind: string, definition: string) {
   return definition === definitionKind(kind) ||
-    kind === 'attribute' && ['DataType', 'EnumerationDefinition'].includes(definition)
+    kind === 'item' && definition === 'PartDefinition' ||
+    kind === 'attribute' && ['DataType', 'EnumerationDefinition'].includes(definition) ||
+    kind === 'requirement' && ['ConcernDefinition', 'ViewpointDefinition'].includes(definition) ||
+    kind === 'constraint' && ['RequirementDefinition', 'ConcernDefinition', 'ViewpointDefinition'].includes(definition) ||
+    kind === 'occurrence' && ['PartDefinition', 'ItemDefinition', 'ActionDefinition', 'StateDefinition',
+      'UseCaseDefinition', 'AnalysisCaseDefinition', 'VerificationCaseDefinition'].includes(definition)
 }
 
 export function referenceName(name: string) {
@@ -39,24 +45,29 @@ export function typeText(element: SysmlElement, content?: string) {
 }
 
 export function modelTypes(model: SysmlModel, element: SysmlElement, content?: string,
-  index?: SourceIndex, scalarLibrary?: SourceIndex): TypeCandidate[] {
+  index?: SourceIndex, scalarLibrary?: SourceIndex, libraryOnly = false): TypeCandidate[] {
   const entries = new Map<string, TypeCandidate>()
-  const add = (name: string, reference: string) => {
-    if (!entries.has(reference)) entries.set(reference, { name, reference })
+  const add = (name: string, reference: string, file?: string) => {
+    if (!entries.has(reference)) entries.set(reference, { name, reference, ...(file && { file }) })
   }
   const addSymbol = (symbol: SourceSymbol) => {
-    if (symbol.qualifiedName && symbol.location && compatible(element.kind, symbol.kind)) {
-      add(symbol.name, symbol.qualifiedName)
+    if (symbol.qualifiedName && symbol.location && (!libraryOnly || symbol.location.library) && compatible(element.kind, symbol.kind)) {
+      add(symbol.name, symbol.qualifiedName, symbol.location.file)
     }
   }
-  if (index && content !== undefined) {
+  if (index && content !== undefined && element.kind !== 'metadata') {
     const bytePosition = element.spans.type?.start || element.spans.name?.end || element.spans.decl?.start || 0
     const offset = decoder.decode(encoder.encode(content).subarray(0, bytePosition)).length
     visibleSymbols(index, offset).forEach(addSymbol)
   }
+  if (libraryOnly) {
+    scalarLibrary?.symbols.filter(symbol => symbol.qualifiedName?.startsWith('ScalarValues::')).forEach(addSymbol)
+    return [...entries.values()]
+  }
   const byId = new Map(model.elements.map(e => [e.id, e]))
   const local = model.elements.filter(candidate =>
     candidate.id !== element.id && candidate.isDef && candidate.name &&
+    (element.kind !== 'metadata' || !candidate.specializes && !candidate.children?.length) &&
     compatible(element.kind, definitionKind(candidate.kind)))
   local.sort((a, b) => Number(b.parentId === element.parentId) - Number(a.parentId === element.parentId))
   for (const candidate of local) {

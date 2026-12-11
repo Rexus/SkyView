@@ -1934,6 +1934,27 @@ a {
   gap: 12px;
 }
 
+.inspector-relationship-form {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.inspector-relationship-form .modal-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.inspector-relationship-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 .modal-foot {
   display: flex;
   align-items: center;
@@ -2618,11 +2639,34 @@ button.diag-item:hover, button.diag-item:focus-visible { background: var(--bg-ho
 .native-diagram-node:not(.annotation):hover { --diagram-paper: var(--diagram-hover); }
 .native-diagram-node:not(.annotation):hover .diagram-card-outline { stroke: var(--accent); }
 .native-diagram-node.selected:hover { outline-color: var(--focus); }
+.part-owner-candidate .native-diagram-node { outline: 2px dashed var(--accent); outline-offset: 3px; }
+.part-owner-hover .native-diagram-node { outline-style: solid; outline-width: 3px; }
+.part-owner-drop {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 8px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+.part-owner-drop [data-part-owner-out] { padding: 5px 8px; border: 1px dashed var(--accent); pointer-events: auto; }
+.part-owner-drop [data-part-owner-out].active { border-style: solid; background: var(--accent-soft); }
 .node-glyph { width: 100%; height: 100%; pointer-events: none; }
 .node-glyph svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.node-glyph [data-diagram-port] { pointer-events: visiblePainted; }
 .native-diagram-node .react-flow__handle { width: 9px; height: 9px; background: var(--accent); border: 1px solid var(--diagram-ink); opacity: .25; }
 .native-diagram-node:hover .react-flow__handle, .native-diagram-node.selected .react-flow__handle { opacity: 1; }
 .native-diagram-node .generic-handle { opacity: 0 !important; width: 1px; height: 1px; pointer-events: none; }
+.native-diagram-node .relationship-drag-handle { width: 11px; height: 11px; border-radius: 2px; cursor: crosshair; }
+.native-diagram-node .relationship-drop-handle { opacity: 0; }
+.native-diagram-node:hover .relationship-drop-handle:not([data-compatible]),
+.native-diagram-node.selected .relationship-drop-handle:not([data-compatible]) { opacity: 0; }
+.native-diagram-node .relationship-drop-handle[data-compatible] { opacity: 1; outline: 2px solid var(--accent); outline-offset: 2px; }
+.diagram-canvas[data-drawing-relationship] .react-flow__pane,
+.diagram-canvas[data-drawing-relationship] .react-flow__node { cursor: crosshair; }
+.diagram-canvas[data-drawing-relationship] .react-flow__connection-path { stroke: var(--accent); stroke-width: 2; }
 .node-layout-lock {
   position: absolute;
   inset-block-start: 4px;

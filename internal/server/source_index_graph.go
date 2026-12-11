@@ -101,6 +101,7 @@ func (s *Server) buildSourceGraph(ctx context.Context, key sourceIndexKey, files
 	if runner, err := s.projectRunner(); err != nil || runner != key.runner {
 		return nil, errSourceIndexChanged
 	}
+	standards.ReportSourceIndexPhase(ctx, standards.SourceIndexPublication, 0)
 	if err := key.writeSourceGraph(ctx, graph); err != nil {
 		return nil, err
 	}

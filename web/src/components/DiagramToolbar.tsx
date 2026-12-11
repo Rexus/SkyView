@@ -1,13 +1,16 @@
 import type { ReactNode } from 'react'
-import { Wand2 } from 'lucide-react'
+import { Box, ChevronDown, Wand2 } from 'lucide-react'
 import type { LayoutChoice } from '../flowLayout'
+import type { MenuItem } from '../diagramAuthoring'
+import { partDragType } from '../elementDrag'
 import ActionMenu from './ActionMenu'
 import { ArrangementMenu } from './ArrangementSelect'
 import ToolbarButton from './ToolbarButton'
 import { ContextHelp } from './HelpCenter'
+import ModelMenuItems from './ModelMenuItems'
 
 export default function DiagramToolbar({ navigation, scopeControls, historyControls, resetControl, saveControl,
-  onAutoLayout, autoLayoutDisabled, arrangement, propertiesControl, contentControl, children }: {
+  onAutoLayout, autoLayoutDisabled, arrangement, propertiesControl, modelCommands, canDragPart, contentControl, children }: {
   navigation?: ReactNode
   scopeControls?: ReactNode
   historyControls?: ReactNode
@@ -17,10 +20,12 @@ export default function DiagramToolbar({ navigation, scopeControls, historyContr
   autoLayoutDisabled?: boolean
   arrangement?: { choice: LayoutChoice; onChange: (choice: LayoutChoice) => void; disabled?: boolean }
   propertiesControl?: ReactNode
+  modelCommands?: MenuItem[]
+  canDragPart?: boolean
   contentControl?: ReactNode
   children?: ReactNode
 }) {
-  const commands = historyControls || resetControl || saveControl || onAutoLayout || propertiesControl || contentControl || children
+  const commands = historyControls || resetControl || saveControl || onAutoLayout || propertiesControl || modelCommands || contentControl || children
   return <div className={'view-toolbar diagram-toolbar' + (scopeControls ? ' model-diagram-toolbar' : '')}>
     {navigation}
     {scopeControls}
@@ -34,6 +39,16 @@ export default function DiagramToolbar({ navigation, scopeControls, historyContr
         <ContextHelp label="Auto layout" topic="arrange-and-save-views" />
       </div>}
       {propertiesControl}
+      {modelCommands && <ActionMenu label="Add model element" iconOnly className="diagram-model-menu"
+        trigger={<><Box size={16} /><ChevronDown size={10} aria-hidden="true" /></>}
+        description={canDragPart ? 'Open the menu or drag a new part into the current scope' : undefined}
+        onDragStart={canDragPart ? event => {
+          event.dataTransfer.setData(partDragType, 'part')
+          event.dataTransfer.effectAllowed = 'copy'
+        } : undefined}
+        floating restoreFocus disabled={!modelCommands.length}>
+        <ModelMenuItems items={modelCommands} />
+      </ActionMenu>}
       {contentControl}
       {children && <ActionMenu label="Diagram actions" iconOnly>{children}</ActionMenu>}
     </div>}

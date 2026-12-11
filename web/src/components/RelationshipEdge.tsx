@@ -6,12 +6,14 @@ import { followRoute, labelBounds, labelLeader, placeRouteLabels, routeHandlePos
 import type { RouteSegment } from '../sharedRouting'
 import ConnectorAttachments from './ConnectorAttachments'
 import ConnectorLabel from './ConnectorLabel'
+import { diagramChangeDescription, diagramChangeSymbol, type DiagramChangeMark } from '../diagramChanges'
 
 type Point = [number, number]
 type RelationshipGeometry = {
   kind: string; points?: Point[]; editPoints?: Point[]; labelPosition?: Point; anchors?: [Point, Point]; gaps?: Point[]; labelLeader?: RouteSegment
   labelMoved?: boolean; unrouted?: boolean; onRouteChange?: ChangeConnectorRoute; onLabelChange?: ChangeConnectorLabel
   movableAttachments?: { source: boolean; target: boolean }
+  change?: DiagramChangeMark
 }
 
 function pathBounds(points: Point[]) {
@@ -49,6 +51,7 @@ export default function RelationshipEdge(props: EdgeProps) {
   const shownLabel = preview && geometry.labelMoved && drawing ? followRoute(labelPosition, drawing, preview)
     : movedLabel ? movedLabel.position : labelPosition
   const bounds = text ? labelBounds(text, shownLabel) : undefined
+  const changeBadgeX = bounds ? bounds.x - 9 : shownLabel[0]
   const leader = preview && geometry.labelMoved && bounds ? labelLeader(preview, bounds)
     : preview ? movedLabel && movedLabel.leader || undefined : useRoute ? geometry.labelLeader : undefined
   const save = (next: Point[]) => {
@@ -60,12 +63,13 @@ export default function RelationshipEdge(props: EdgeProps) {
     '--ownership-start': `url(#${marker}-ownership)`,
   } as CSSProperties
   return (
-    <g className="diagram-relationship" data-selected={props.selected || undefined} data-kind={geometry.kind} style={markers}>
+    <g className="diagram-relationship" data-selected={props.selected || undefined} data-kind={geometry.kind}
+      data-diagram-change={geometry.change?.kind} style={markers}>
       <defs>
         {(geometry.kind === 'flow' || geometry.kind === 'succession') && <marker id={`${marker}-flow`} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
           <path className="relationship-arrow" d="M0 0 L8 4 L0 8 Z" />
         </marker>}
-        {(geometry.kind === 'dependency' || geometry.kind === 'allocation') && <marker id={`${marker}-dependency`} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+        {['dependency', 'allocation', 'satisfy', 'verify', 'message'].includes(geometry.kind) && <marker id={`${marker}-dependency`} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
           <path className="relationship-open-arrow" d="M1 1 L7 4 L1 7" />
         </marker>}
         {geometry.kind === 'containment' && <marker id={`${marker}-ownership`} markerWidth="9" markerHeight="9" refX="1" refY="4.5" orient="auto">
@@ -76,8 +80,15 @@ export default function RelationshipEdge(props: EdgeProps) {
           {gaps?.map(([cx, cy]) => <circle key={`${cx},${cy}`} cx={cx} cy={cy} r={4.5} fill="black" />)}
         </mask>}
       </defs>
+      {geometry.change && <path className="diagram-change-edge-halo" d={path} mask={gaps?.length ? `url(#${marker}-crossings)` : undefined} />}
       <path className="relationship-line" d={path} mask={gaps?.length ? `url(#${marker}-crossings)` : undefined} />
       <path className="react-flow__edge-interaction" d={path} stroke="transparent" strokeWidth={18} fill="none" />
+      {geometry.change && <g className="diagram-change-edge-badge" transform={`translate(${changeBadgeX} ${shownLabel[1]})`}
+        role="img" aria-label={diagramChangeDescription(geometry.change, text || geometry.kind)}
+        data-diagram-draft-change={geometry.change.draft || undefined}>
+        <rect x={-7} y={-7} width={14} height={14} rx={2} />
+        <text aria-hidden="true">{diagramChangeSymbol(geometry.change.kind)}</text>
+      </g>}
       {text && <ConnectorLabel id={props.id} text={text} position={shownLabel} points={display} leader={leader} selected={props.selected}
         onChange={useRoute && geometry.onLabelChange
           ? position => geometry.onLabelChange?.(props.id, position) : undefined} />}

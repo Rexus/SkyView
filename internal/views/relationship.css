@@ -3,7 +3,10 @@
   stroke: var(--relationship-stroke, #627581);
   stroke-width: 1.5;
 }
-.diagram-relationship[data-kind="dependency"] .relationship-line {
+.diagram-relationship[data-kind="dependency"] .relationship-line,
+.diagram-relationship[data-kind="satisfy"] .relationship-line,
+.diagram-relationship[data-kind="verify"] .relationship-line,
+.diagram-relationship[data-kind="message"] .relationship-line {
   stroke-dasharray: 6 4;
   marker-end: var(--dependency-end);
 }

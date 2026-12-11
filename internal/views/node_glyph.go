@@ -24,16 +24,27 @@ func DetailedNodesWithPalette(source string, palette Palette) map[string]SceneNo
 func ModelNodes(m *sysml.Model, palette Palette) map[string]SceneNode {
 	result := map[string]SceneNode{}
 	for _, e := range m.Elements {
-		if strings.Contains("|root|port|attribute|binding|connection|flow|satisfy|dependency|message|succession|first|verify|constraint|entry|", "|"+e.Kind+"|") || e.Kind == "allocation" && !e.IsDef {
+		if strings.Contains("|root|port|attribute|binding|connection|flow|satisfy|dependency|message|succession|first|verify|constraint|entry|", "|"+e.Kind+"|") ||
+			(e.Kind == "allocation" || e.Kind == "interface") && !e.IsDef {
 			continue
 		}
 		result[e.ID] = nativeNode(m, e, palette, 224, 0, 0, compartmentModes{})
 	}
 	for _, relation := range m.Elements {
-		if relation.Kind != "allocation" || relation.IsDef {
+		if relation.IsDef {
 			continue
 		}
-		for _, id := range []string{relation.SourceID, relation.TargetID, relation.SourceOccurrenceID, relation.TargetOccurrenceID} {
+		var endpoints []string
+		switch relation.Kind {
+		case "allocation":
+			endpoints = []string{relation.SourceID, relation.TargetID, relation.SourceOccurrenceID, relation.TargetOccurrenceID}
+		case "satisfy", "verify":
+			source, target := relationshipEndpoints(relation)
+			endpoints = []string{source, target}
+		default:
+			continue
+		}
+		for _, id := range endpoints {
 			if _, drawn := result[id]; drawn {
 				continue
 			}
@@ -60,10 +71,14 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 	var body strings.Builder
 	ports := []ScenePort{}
 	textLimit := textHeight
-	text := func(row glyphRow) bool {
+	text := func(row glyphRow, port string) bool {
 		available := row.available(width)
 		lines := wrap(row.text, available)
 		written := false
+		attributes := ""
+		if port != "" {
+			attributes = fmt.Sprintf(` data-diagram-port="%s"`, html.EscapeString(port))
+		}
 		for i, line := range lines {
 			if i >= row.lines || (textLimit > 0 && y+row.size+2 > textLimit) {
 				break
@@ -72,7 +87,7 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 			if len(runes) > available || (i == row.lines-1 && i < len(lines)-1) {
 				line = string(runes[:min(len(runes), available-1)]) + "…"
 			}
-			fmt.Fprintf(&body, `<text x="12" y="%g" font-size="%g" style="font-family:Arial,sans-serif;text-anchor:start;fill:%s;stroke:none">%s</text>`, y+row.size, row.size, ink, html.EscapeString(line))
+			fmt.Fprintf(&body, `<text x="12" y="%g" font-size="%g" style="font-family:Arial,sans-serif;text-anchor:start;fill:%s;stroke:none"%s>%s</text>`, y+row.size, row.size, ink, attributes, html.EscapeString(line))
 			y += row.size + 4
 			written = true
 		}
@@ -89,11 +104,11 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 		}
 		fmt.Fprintf(&body, `<path d="M1 %g H%g" stroke="var(--diagram-rule, #cbd3cf)"/>`, y+1, width-1)
 		y += 5
-		return text(glyphRow{label, 10, 1})
+		return text(glyphRow{label, 10, 1}, "")
 	}
 	identity := identityRows(e)
 	for _, row := range identity {
-		text(row)
+		text(row, "")
 	}
 	identityBottom := y + 1
 	rows, members := compartmentRows(m, e, modes)
@@ -102,6 +117,9 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 		reserved += rows.requiredHeight(index, width, modes)
 	}
 	headings := [...]string{"attributes", "ports", "doc"}
+	if e.Kind == "comment" {
+		headings[documentationCompartment] = "comment text"
+	}
 	for index, group := range rows {
 		if len(group) == 0 {
 			continue
@@ -119,11 +137,11 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 			if index == portsCompartment {
 				member := members[i]
 				anchor := y + 7
-				if !heading || !text(row) {
+				if !heading || !text(row, member.ID) {
 					anchor = 5 + (height-10)*float64(i+1)/float64(len(members)+1)
 				}
 				ports = append(ports, ScenePort{ID: member.ID, Name: member.Name, Type: member.Type, Y: anchor})
-			} else if !heading || !text(row) {
+			} else if !heading || !text(row, "") {
 				break
 			}
 		}
@@ -138,8 +156,8 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 	for i, port := range ports {
 		portStyle := palette.keywordStyle(languageKeyword(members[i]))
 		for _, x := range []float64{1, width - 6} {
-			fmt.Fprintf(&body, `<rect class="diagram-card-port" x="%g" y="%g" width="5" height="5" rx="1" fill="%s" stroke="%s"/>`,
-				x, port.Y-2.5, portStyle.Fill, portStyle.Stroke)
+			fmt.Fprintf(&body, `<rect class="diagram-card-port" data-diagram-port="%s" x="%g" y="%g" width="5" height="5" rx="1" fill="%s" stroke="%s"/>`,
+				html.EscapeString(port.ID), x, port.Y-2.5, portStyle.Fill, portStyle.Stroke)
 		}
 	}
 	var drawing strings.Builder

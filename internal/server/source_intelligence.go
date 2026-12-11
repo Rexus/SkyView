@@ -148,6 +148,10 @@ func writeSourceIndexError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusTooManyRequests, "The project index is being updated. Try again shortly.", nil)
 		return
 	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		writeError(w, http.StatusServiceUnavailable, indexFailure(standards.SourceIndexNative, err).Message, nil)
+		return
+	}
 	writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
 }
 

@@ -509,16 +509,76 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     let projectIndexRetries = 0
     const renderProjectIndex = projectIndex => act(async () => root.render(createElement(SourceView, {
       ...props, projectIndex, key: 'project-index/Example.sysml',
-      onRetryProjectIndex: async () => { projectIndexRetries++ },
+      onRetryProjectIndex: async () => { projectIndexRetries++; return true },
     })))
-    await renderProjectIndex({ state: 'preparing', completed: 2, total: 4 })
+    await renderProjectIndex({ state: 'preparing', phase: 'inventory', completed: 0, total: 4 })
+    assert.match(notice().textContent, /Finding project model files/)
+    await renderProjectIndex({ state: 'preparing', phase: 'queue', completed: 0, total: 4 })
+    assert.match(notice().textContent, /Waiting for the SysML checker/)
+    assert.doesNotMatch(notice().textContent, /0 of 4 model files prepared/)
+    await renderProjectIndex({ state: 'preparing', phase: 'native', completed: 0, total: 4 })
+    assert.match(notice().textContent, /Indexing references with the SysML checker/)
+    assert.doesNotMatch(notice().textContent, /0 of 4 model files prepared/)
+    await renderProjectIndex({ state: 'preparing', phase: 'processing', completed: 2, total: 4 })
+    assert.match(notice().textContent, /Preparing reference links/)
     assert.match(notice().textContent, /2 of 4 model files prepared/)
-    await renderProjectIndex({ state: 'unavailable', completed: 2, total: 4 })
+    await renderProjectIndex({ state: 'preparing', phase: 'publication', completed: 2, total: 4 })
+    assert.match(notice().textContent, /Saving the reference index/)
+    await renderProjectIndex({ state: 'unavailable', phase: 'native', completed: 2, total: 4,
+      failure: { code: 'timeout', message: 'The SysML checker timed out. Retry indexing after current checks finish.' } })
     assert.match(notice().textContent, /Project indexing unavailable/)
+    assert.match(notice().textContent, /The SysML checker timed out/)
     await act(async () => notice().querySelector('button').click())
     assert.equal(projectIndexRetries, 1)
     await renderProjectIndex({ state: 'ready', completed: 4, total: 4 })
     assert.equal(notice(), null)
+
+    const renderRecovering = (key, projectIndex) => act(async () => root.render(createElement(SourceView, {
+      ...props, key, projectIndex, linkedElement: null, waitForReferences: true,
+      file: { ...props.file, content: importing }, onIndexSource: delayedIndex,
+      onRetryProjectIndex: async () => { projectIndexRetries++; return true },
+    })))
+    const readyProject = { state: 'ready', completed: 4, total: 4 }
+    const failedProject = { state: 'unavailable', phase: 'native', completed: 0, total: 4 }
+    await renderRecovering('retry-saved/Example.sysml', readyProject)
+    await pause(25)
+    await act(async () => rejectIndex(new Error('Native reference check timed out')))
+    assert.match(notice().textContent, /Reference index unavailable/)
+    assert.ok(host.querySelector('.source-editor[inert]'))
+    await act(async () => [...notice().querySelectorAll('button')]
+      .find(button => button.textContent === 'Retry project indexing').click())
+    assert.equal(projectIndexRetries, 2, 'a saved-file failure queues a project retry before progress polling catches up')
+    await act(async () => resolveIndex(importIndex))
+    assert.equal(host.querySelector('.source-editor[inert], .source-index-notice'), null)
+    assert.ok(host.querySelector('.cm-source-import'))
+
+    await renderRecovering('project-recovered/Example.sysml', failedProject)
+    await pause(25)
+    await act(async () => rejectIndex(new Error('Native reference check timed out')))
+    await renderRecovering('project-recovered/Example.sysml', readyProject)
+    await act(async () => resolveIndex(importIndex))
+    assert.equal(host.querySelector('.source-editor[inert], .source-index-notice'), null,
+      'background recovery attaches the saved document at the same revision')
+    assert.ok(host.querySelector('.cm-source-import'))
+
+    const retryAccepted = Promise.withResolvers()
+    const requestedDocuments = []
+    await act(async () => root.render(createElement(SourceView, {
+      ...props, key: 'edit-during-retry/Example.sysml', linkedElement: null, projectIndex: failedProject,
+      file: { ...props.file, content: importing }, onIndexSource: document => {
+        requestedDocuments.push(document)
+        return delayedIndex()
+      }, onRetryProjectIndex: () => retryAccepted.promise,
+    })))
+    await pause(25)
+    await act(async () => rejectIndex(new Error('Native reference check timed out')))
+    await act(async () => notice().querySelector('button').click())
+    view = EditorView.findFromDOM(host.querySelector('.cm-editor'))
+    const comment = '\n// Unsaved reference work\n'
+    await act(async () => view.dispatch({ changes: { from: view.state.doc.length, insert: comment }, userEvent: 'input.type' }))
+    await act(async () => retryAccepted.resolve(true))
+    assert.equal(view.state.doc.toString(), importing + comment)
+    assert.deepEqual(requestedDocuments, [importing], 'the saved retry must not restart after the user edits the draft')
 
     const saved = 'package Example {\n  part removed;\n  part kept;\n  part changed;\n  part alsoKept;\n}'
     await act(async () => root.render(createElement(SourceView, {

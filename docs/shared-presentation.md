@@ -73,6 +73,10 @@ applied arrangement for that scope in its model layout metadata and reuses it ac
 view switches, and project reopening. Your browser remembers your scope selection for each model and
 your projection choice for each scope. Links and tabs for a specific scope open that scope. A link with
 `?view=` opens the named saved diagram directly.
+In **Interconnection**, a resolved satisfaction or verification link can show a requirement
+from another project file. Open **Show in Code** on its card to go to the declaration in
+that file. Include the same relationship in a saved view to download it as SVG.
+
 Dragging a box records a placement step for that model scope and projection. Use **Undo** or
 **Redo** in the diagram toolbar to move the affected boxes back or forward in Diagram or Split.
 Placement history lasts for the workbench session and changes are saved as model layout metadata.

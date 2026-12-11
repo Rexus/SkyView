@@ -7,9 +7,14 @@ type endpoint struct {
 	span Span
 }
 
+// IsRelationship reports whether the declaration uses relationship syntax.
+func (e *Element) IsRelationship() bool { return isRelationship(e) }
+
 func isRelationship(e *Element) bool {
 	switch e.Kind {
-	case "flow", "connection", "binding", "allocation", "dependency", "satisfy", "verify", "message", "succession", "first":
+	case "interface":
+		return !e.IsDef
+	case "flow", "connection", "binding", "allocation", "dependency", "satisfy", "verify", "derivation", "message", "succession", "first":
 		return true
 	}
 	return false
@@ -222,8 +227,18 @@ func (p *parser) resolveBehavior() {
 				}
 			}
 		case "verify":
-			if req, _ := p.resolveFeature(scope, e.Requirement, e.RequirementSpan); req != nil && req.Kind == "requirement" {
+			if req, reqNode := p.resolveFeature(scope, e.Requirement, e.RequirementSpan); req != nil && req.Kind == "requirement" {
 				e.RequirementID = req.ID
+				if scope != nil && scope.Kind == "objective" {
+					if verification := p.model.Element(scope.ParentID); verification != nil &&
+						(verification.Kind == "verification" || verification.Kind == "verification case") {
+						e.SourceID, e.SourceNodeID = verification.ID, verification.ID
+						e.TargetID = req.ID
+						if reqNode != nil {
+							e.TargetNodeID = reqNode.ID
+						}
+					}
+				}
 			} else {
 				p.diagAt(SeverityWarning, "Unresolved verification requirement '"+e.Requirement+"'", e.RequirementSpan.Start, e.ID)
 			}

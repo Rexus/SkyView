@@ -1,11 +1,28 @@
 package server
 
-import "github.com/Rexus/SkyView/internal/sysml"
+import (
+	"slices"
+	"strings"
+
+	"github.com/Rexus/SkyView/internal/sysml"
+)
+
+const (
+	maxSavedProjections = 3
+	maxProjectionSource = 4 << 20
+	maxProjectionWeight = 24 << 20
+)
 
 type projectProjection struct {
+	name   string
+	model  *sysml.Model
+	weight int
+}
+
+type projectProjections struct {
 	snapshot [32]byte
-	name     string
-	model    *sysml.Model
+	entries  []projectProjection
+	weight   int
 }
 
 // The caller holds the project lock. Only the active source is replaced by a
@@ -16,6 +33,7 @@ func (s *Server) projectModel(name, content string) *sysml.Model {
 	}
 	files, err := s.nativeSnapshotLocked("", nil)
 	if err != nil {
+		s.projections = projectProjections{}
 		model := sysml.Parse(content)
 		model.Diagnostics = append(model.Diagnostics, sysml.Diagnostic{
 			Severity: sysml.SeverityWarning, Line: 1, Column: 1,
@@ -23,14 +41,46 @@ func (s *Server) projectModel(name, content string) *sysml.Model {
 		})
 		return model
 	}
-	if files[name] != content {
+	saved, present := files[name]
+	if !present || saved != content || !strings.HasSuffix(name, ".sysml") {
+		return sysml.ParseProject(name, content, files)
+	}
+	sourceBytes := 0
+	for _, source := range files {
+		sourceBytes += len(source)
+	}
+	if sourceBytes > maxProjectionSource {
+		s.projections = projectProjections{}
 		return sysml.ParseProject(name, content, files)
 	}
 	snapshot := sourceIndexSnapshot(files)
-	if saved := s.projection; saved.name == name && saved.snapshot == snapshot && saved.model != nil {
-		return saved.model
+	if s.projections.snapshot != snapshot {
+		s.projections = projectProjections{snapshot: snapshot}
+	}
+	cache := &s.projections
+	for i, entry := range cache.entries {
+		if entry.name == name {
+			// The first entry is the most recently used.
+			copy(cache.entries[1:i+1], cache.entries[:i])
+			cache.entries[0] = entry
+			return entry.model
+		}
 	}
 	model := sysml.ParseProject(name, content, files)
-	s.projection = projectProjection{snapshot: snapshot, name: name, model: model}
+	// Each model owns a linked set of declarations. Charge the source buffers
+	// and an estimate for the projection to keep this cache bounded on dense
+	// models as well as on projects with large source files.
+	weight := sourceBytes + 1024*(len(model.Elements)+len(model.External)+len(model.Occurrences)) +
+		64*len(model.References) + 256*(len(model.Diagnostics)+len(model.Unsupported))
+	if weight > maxProjectionWeight {
+		return model
+	}
+	for len(cache.entries) == maxSavedProjections || cache.weight+weight > maxProjectionWeight {
+		last := len(cache.entries) - 1
+		cache.weight -= cache.entries[last].weight
+		cache.entries = slices.Delete(cache.entries, last, last+1)
+	}
+	cache.entries = slices.Insert(cache.entries, 0, projectProjection{name, model, weight})
+	cache.weight += weight
 	return model
 }

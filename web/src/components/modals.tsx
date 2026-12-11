@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   CheckCheck,
   CircleAlert,
@@ -665,13 +665,15 @@ export function ConfirmModal({
   title,
   message,
   confirmLabel = 'Delete',
+  confirmDisabled = false,
   danger = true,
   onClose,
   onConfirm,
 }: {
   title: string
-  message: string
+  message: ReactNode
   confirmLabel?: string
+  confirmDisabled?: boolean
   danger?: boolean
   onClose: () => void
   onConfirm: () => Promise<void>
@@ -689,7 +691,7 @@ export function ConfirmModal({
           <button className="btn" disabled={busy} onClick={close}>Cancel</button>
           <button
             className={danger ? 'btn btn-danger' : 'btn btn-primary'}
-            disabled={busy}
+            disabled={busy || confirmDisabled}
             onClick={async () => {
               setBusy(true)
               try {
@@ -707,7 +709,7 @@ export function ConfirmModal({
         </>
       }
     >
-      <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: 13 }}>{message}</p>
+      <div style={{ margin: 0, color: 'var(--text-muted)', fontSize: 13 }}>{message}</div>
       {error && <div role="alert" className="form-error">{error}</div>}
     </Modal>
   )

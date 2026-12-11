@@ -315,18 +315,21 @@ export function elementDiagnostics(model: SysmlModel, elementId: string) {
 }
 
 export function isRelationship(el: SysmlElement): boolean {
-  return (el.kind === 'allocation' && !el.isDef) || ['binding', 'connection', 'dependency', 'satisfy', 'verify', 'message', 'succession', 'first'].includes(el.kind)
+  return (['allocation', 'interface'].includes(el.kind) && !el.isDef) || ['binding', 'connection', 'dependency', 'flow', 'satisfy', 'verify', 'derivation', 'message', 'succession', 'first'].includes(el.kind)
 }
 
 // Keep UI affordances aligned with the source editor's supported operations.
 export function editCapabilities(el: SysmlElement) {
-  const type = !isRelationship(el) && !['root', 'package', 'constraint', 'entry'].includes(el.kind)
+  const type = !isRelationship(el) && !['root', 'package', 'entry', 'comment'].includes(el.kind)
+    && (el.kind !== 'constraint' || el.name !== '' && !el.constraintRole)
+    && (el.kind !== 'metadata' || el.spans.bodyOpen < 0)
     && (el.spans.name.end > el.spans.name.start || el.spans.type.end > el.spans.type.start)
   return {
     name: el.kind !== 'root' && !el.implicit && el.spans.name.end > el.spans.name.start,
     type,
-    value: type && (el.kind === 'attribute' || el.value !== undefined),
-    doc: !el.implicit && !['root', 'first', 'succession', 'verify', 'entry', 'dependency'].includes(el.kind),
+    value: type && el.kind !== 'metadata' && (el.kind === 'attribute' || el.value !== undefined),
+    doc: !el.implicit && !['root', 'first', 'succession', 'verify', 'derivation', 'entry', 'dependency', 'comment'].includes(el.kind) &&
+      (el.kind !== 'metadata' || el.isDef),
     delete: el.kind !== 'root' && !el.implicit,
   }
 }

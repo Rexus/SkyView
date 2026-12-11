@@ -1,8 +1,8 @@
-import { useCallback, useEffect, type ReactNode } from 'react'
+import { useCallback, useEffect, type DragEventHandler, type ReactNode } from 'react'
 import { ChevronDown, Ellipsis } from 'lucide-react'
 import { useDisclosureDismissal } from '../useDisclosureDismissal'
 
-export default function ActionMenu({ label, description, iconOnly, className, trigger, disabled, restoreFocus, floating, children }: {
+export default function ActionMenu({ label, description, iconOnly, className, trigger, disabled, restoreFocus, floating, onDragStart, children }: {
   label: string
   description?: string
   iconOnly?: boolean
@@ -11,6 +11,7 @@ export default function ActionMenu({ label, description, iconOnly, className, tr
   disabled?: boolean
   restoreFocus?: boolean
   floating?: boolean
+  onDragStart?: DragEventHandler<HTMLElement>
   children: ReactNode
 }) {
   const { ref, close, onKeyDown } = useDisclosureDismissal()
@@ -40,6 +41,7 @@ export default function ActionMenu({ label, description, iconOnly, className, tr
     data-floating={floating || undefined} onToggle={floating ? position : undefined}>
     <summary className={iconOnly ? 'icon-button' : 'btn btn-sm'} aria-label={label}
       aria-disabled={disabled || undefined} tabIndex={disabled ? -1 : undefined}
+      draggable={onDragStart ? !disabled : undefined} onDragStart={onDragStart}
       onKeyDown={event => {
         // Keep native Space activation when a diagram listens for Space to pan.
         if (event.key === ' ') event.stopPropagation()

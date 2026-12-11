@@ -25,13 +25,17 @@ package ProjectWorkspaces {
         doc /* Choose a workspace in the header and a project in the Projects panel. Both selectors use the same add and management controls.
             Upload ZIP, request a Git snapshot, copy an example, export for review.
             Refresh the catalog and project listings without switching the active project or replacing an open draft.
-            Project switching unloads drafts, diagnostics and undo state after an unsaved-edit check. */
+            Project switching unloads drafts, diagnostics and undo state after an unsaved-edit check.
+            A native browser tab can remember the last file, diagram scope and editor mode for each
+            project. Opening the project checks its current catalog before restoring that location. */
     }
     part def ProjectCatalog {
         doc /* Catalog managed project directories and explicitly configured server-local directories.
             Legacy root models remain accessible in the default workspace. Renaming retains catalog IDs. Removing a managed project retains its saved directory.
             Only empty named workspaces can be removed. Standalone local selections stay within
-            an operator-approved filesystem root and persist under the workspace data directory. */
+            an operator-approved filesystem root and persist under the workspace data directory.
+            An opt-in native loopback service can also load exact folder grants from its workspace
+            after local terminal approval. Browsing and registration stay within authorized roots. */
     }
     part def ProjectStore {
         doc /* Native files remain authoritative; preserve nested relative paths and binary assets.
@@ -51,7 +55,29 @@ package ProjectWorkspaces {
     part def ModelWorkbench {
         doc /* All source, view, layout, history and download calls carry project identity.
             The project tree shows relative folders and files. A diagram retains its owning model
-            file and can resolve supported references against sibling models in the same project. */
+            file and can resolve supported references against sibling models in the same project.
+            Model interconnections include external endpoints of resolved satisfaction and
+            verification relationships. Code navigation opens the endpoint's owning file.
+            The shared graphical command catalogue creates supported native declarations and
+            resolves compatible relationship ends in an authorized project. A typed flow transfers
+            a selected item type between resolved output and input features. A named message
+            transfers an item between explicit sender and receiver events. A requirement
+            derivation links original and derived usages using standard end roles. Endpoint edits
+            retain the native relationship identity and update compatible saved selections.
+            A part can move into an owned sibling or up one level within its source file.
+            Before writing, the pinned checker confirms that resolved references retain their
+            declarations. Source and compatible diagrams share one guarded undo and redo step.
+            Contextual property edits, named comments and marker metadata apply to the
+            selected source revision. Native rename previews resolved references and commits
+            source and saved selections together, with guarded undo and redo. Deletion
+              previews owned declarations, blocks inbound references and active saved selections,
+              and checks uncertain references with the pinned checker before writing. Owners can
+              preview compatible relationships by dragging between declarations, and retarget
+              supported endpoints in Properties. Relationship deletion removes its saved omissions.
+              These relationship edits retain exact source and presentation preimages for guarded undo and redo.
+            Removing a selection from a saved view changes only the presentation. Saved model
+            projections are reusable within the exact project source snapshot. Drafts are evaluated
+            independently and external source changes invalidate a cached projection. */
     }
     part def WorkspaceService {
         part catalog : ProjectCatalog;

@@ -1,9 +1,16 @@
 import type { SysmlElement } from './types'
 
 export const elementDragType = 'application/x-skyview-element'
+export const partDragType = 'application/x-skyview-new-part'
+
+const drawableKinds = new Set([
+ 'part', 'item', 'package', 'requirement', 'action', 'state', 'use case', 'occurrence',
+ 'analysis', 'analysis case', 'verification', 'verification case', 'calc',
+ 'enum', 'view', 'viewpoint', 'concern', 'comment', 'metadata',
+])
 
 export const canPlaceElement = (element: SysmlElement) =>
- !element.implicit && ['part', 'item', 'package', 'requirement'].includes(element.kind)
+ !element.implicit && (drawableKinds.has(element.kind) || element.kind === 'interface' && element.isDef)
 
 type ElementDrag = { project: string; file: string; id: string }
 export type DropPosition = { x: number; y: number }

@@ -5,7 +5,11 @@ export const setSavedSource = StateEffect.define<string>()
 type ChangeMark = { kind?: 'added' | 'modified'; deleted?: 'above' | 'below' }
 
 class SourceChangeMarker extends GutterMarker {
-  constructor(private mark: ChangeMark) { super() }
+  private readonly mark: ChangeMark
+  constructor(mark: ChangeMark) {
+    super()
+    this.mark = mark
+  }
   eq(other: SourceChangeMarker) {
     return this.mark.kind === other.mark.kind && this.mark.deleted === other.mark.deleted
   }
@@ -20,12 +24,18 @@ class SourceChangeMarker extends GutterMarker {
   }
 }
 
-function changesFrom(saved: Text, current: Text) {
-  if (saved.eq(current)) return ChangeSet.empty(saved.length)
-  const before = saved.toString(), after = current.toString()
+export function sourceDifference(before: string, after: string) {
+  if (before === after) return undefined
   let from = 0, to = before.length, end = after.length
   while (from < to && from < end && before[from] === after[from]) from++
   while (to > from && end > from && before[to - 1] === after[end - 1]) { to--; end-- }
+  return { from, to, end }
+}
+
+function changesFrom(saved: Text, current: Text) {
+  const difference = sourceDifference(saved.toString(), current.toString())
+  if (!difference) return ChangeSet.empty(saved.length)
+  const { from, to, end } = difference
   return ChangeSet.of({ from, to, insert: current.slice(from, end) }, saved.length)
 }
 

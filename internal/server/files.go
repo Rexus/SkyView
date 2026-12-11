@@ -234,9 +234,7 @@ func (s *Server) historyDir(name string) string {
 
 func (s *Server) snapshot(name, content string) error {
 	history := s.historyDir(name)
-	ts := time.Now().UTC().Format("20060102T150405.000000000")
-	rev := ts + "-" + randomSuffix(3) + ".sysml"
-	if err := s.writeWorkspaceFile(filepath.Join(history, rev), []byte(content)); err != nil {
+	if err := s.writeWorkspaceFile(filepath.Join(history, newHistoryRevision()), []byte(content)); err != nil {
 		return err
 	}
 	dir, err := s.openWorkspaceDirectory(history)
@@ -245,6 +243,11 @@ func (s *Server) snapshot(name, content string) error {
 	}
 	defer dir.Close()
 	return pruneHistory(dir, maxHistoryKeep)
+}
+
+func newHistoryRevision() string {
+	ts := time.Now().UTC().Format("20060102T150405.000000000")
+	return ts + "-" + randomSuffix(3) + ".sysml"
 }
 
 func (s *Server) openWorkspaceDirectory(full string) (*os.Root, error) {

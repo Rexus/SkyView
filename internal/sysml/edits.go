@@ -26,7 +26,15 @@ func validType(kind, name string) bool {
 	if kind == "port" {
 		name = strings.TrimSpace(strings.TrimPrefix(name, "~"))
 	}
-	return typeRe.MatchString(name)
+	if !typeRe.MatchString(name) {
+		return false
+	}
+	for _, token := range Lex(name) {
+		if token.Kind == TokIdent && (token.Quoted && token.Text == "" || !token.Quoted && !validSimpleName(token.Text)) {
+			return false
+		}
+	}
+	return true
 }
 
 // ApplyEdits applies non-overlapping edits to src.
@@ -91,10 +99,22 @@ func SetType(src string, m *Model, id, typ string) (string, error) {
 	if e == nil {
 		return "", fmt.Errorf("element not found")
 	}
-	if isRelationship(e) || e.Kind == "root" || e.Kind == "package" || e.Kind == "constraint" || e.Kind == "entry" {
+	if isRelationship(e) || e.Kind == "root" || e.Kind == "package" || e.Kind == "entry" || e.Kind == "comment" ||
+		e.Kind == "constraint" && (e.Name == "" || e.ConstraintRole != "") {
 		return "", fmt.Errorf("cannot set a type on a %s", e.Kind)
 	}
+	if e.IsDef {
+		return "", fmt.Errorf("type applies to usages. Edit definition specialization in Code")
+	}
 	typ = strings.TrimSpace(typ)
+	if e.Kind == "metadata" {
+		if e.Spans.BodyOpen >= 0 {
+			return "", fmt.Errorf("edit the type of metadata with a body in Code")
+		}
+		if typ == "" {
+			return "", fmt.Errorf("a metadata annotation requires a metadata type")
+		}
+	}
 	if typ != "" && !validType(e.Kind, typ) {
 		return "", fmt.Errorf("invalid type %q", typ)
 	}
@@ -128,7 +148,8 @@ func SetValue(src string, m *Model, id, value string) (string, error) {
 	if e == nil {
 		return "", fmt.Errorf("element not found")
 	}
-	if isRelationship(e) || e.Kind == "root" || e.Kind == "package" || e.Kind == "constraint" || e.Kind == "entry" {
+	if isRelationship(e) || e.Kind == "root" || e.Kind == "package" || e.Kind == "constraint" || e.Kind == "entry" ||
+		e.Kind == "comment" || e.Kind == "metadata" {
 		return "", fmt.Errorf("cannot set a value on a %s", e.Kind)
 	}
 	value = strings.TrimSpace(value)
@@ -151,10 +172,7 @@ func SetValue(src string, m *Model, id, value string) (string, error) {
 	if e.Spans.Value.Start < e.Spans.Value.End {
 		return ApplyEdits(src, []Edit{{Start: e.Spans.Value.Start, End: e.Spans.Value.End, Text: value}})
 	}
-	insert := e.Spans.Name.End
-	if e.Spans.Type.Start < e.Spans.Type.End {
-		insert = e.Spans.Type.End
-	}
+	insert := max(e.Spans.Name.End, e.Spans.Type.End, e.RedefinitionSpan.End, e.multiplicityDecl.End, e.Spans.Ordered.End, e.Spans.Nonunique.End)
 	if insert == 0 {
 		return "", fmt.Errorf("element has no anchor")
 	}
@@ -167,8 +185,11 @@ func SetDoc(src string, m *Model, id, doc string) (string, error) {
 	if e == nil {
 		return "", fmt.Errorf("element not found")
 	}
-	if e.Implicit || e.Kind == "first" || e.Kind == "succession" || e.Kind == "verify" || e.Kind == "entry" || e.Kind == "dependency" {
+	if e.Implicit || e.Kind == "first" || e.Kind == "succession" || e.Kind == "verify" || e.Kind == "derivation" || e.Kind == "entry" || e.Kind == "dependency" {
 		return "", fmt.Errorf("edit this behavior declaration in source")
+	}
+	if e.Kind == "comment" || e.Kind == "metadata" && !e.IsDef {
+		return "", fmt.Errorf("edit the comment body or metadata annotation instead")
 	}
 	doc = trimDocLines(doc)
 	if strings.Contains(doc, "*/") {
@@ -221,18 +242,27 @@ func formatDocComment(doc, indent string) string {
 
 // DeleteElement removes an element (including its body and children).
 func DeleteElement(src string, m *Model, id string) (string, error) {
+	edit, err := PlanElementDeletion(src, m, id)
+	if err != nil {
+		return "", err
+	}
+	return ApplyEdits(src, []Edit{edit})
+}
+
+// PlanElementDeletion identifies the exact range removed by DeleteElement.
+func PlanElementDeletion(src string, m *Model, id string) (Edit, error) {
 	e := m.Element(id)
 	if e == nil {
-		return "", fmt.Errorf("element not found")
+		return Edit{}, fmt.Errorf("element not found")
 	}
 	if e.Implicit {
-		return "", fmt.Errorf("implicit succession belongs to its following declaration; edit it in source")
+		return Edit{}, fmt.Errorf("implicit succession belongs to its following declaration; edit it in source")
 	}
 	if e.Kind == "root" {
-		return "", fmt.Errorf("the root cannot be deleted")
+		return Edit{}, fmt.Errorf("the root cannot be deleted")
 	}
 	start, end := expandLineRange(src, e.Spans.Decl.Start, e.Spans.Decl.End)
-	return ApplyEdits(src, []Edit{{Start: start, End: end, Text: ""}})
+	return Edit{Start: start, End: end}, nil
 }
 
 // AddElement inserts a new declaration into a container.
@@ -245,8 +275,11 @@ func AddElement(src string, m *Model, parentID, kind string, isDef bool, name, t
 	if kind == "" {
 		return "", fmt.Errorf("element kind is required")
 	}
-	if !identRe.MatchString(kind) && kind != "use case" && kind != "analysis case" && kind != "verification case" {
+	if !identRe.MatchString(kind) && kind != "use case" && kind != "analysis case" && kind != "verification case" && kind != "event occurrence" {
 		return "", fmt.Errorf("invalid element kind %q", kind)
+	}
+	if kind == "event occurrence" && (!canCreateDeclaration(parent, kind, isDef) || strings.TrimSpace(typ) != "" || strings.TrimSpace(value) != "") {
+		return "", fmt.Errorf("add a simple event occurrence to a part usage; edit event types and values in Code")
 	}
 	if kind == "connection" || kind == "satisfy" {
 		return "", fmt.Errorf("use the connection or satisfy endpoints for %s", kind)
@@ -285,6 +318,9 @@ func AddElement(src string, m *Model, parentID, kind string, isDef bool, name, t
 		b.WriteString("package " + name)
 	} else if isDef {
 		b.WriteString(kind + " def " + name)
+		if kind == "interface" {
+			b.WriteString(" specializes Interfaces::BinaryInterface")
+		}
 	} else {
 		b.WriteString(kind + " " + name)
 		if typ != "" {
@@ -294,11 +330,15 @@ func AddElement(src string, m *Model, parentID, kind string, isDef bool, name, t
 			b.WriteString(" = " + value)
 		}
 	}
-	if kind == "package" || doc != "" {
+	if kind == "package" || kind == "interface" && isDef || doc != "" {
 		b.WriteString(" {")
+		bodyIndent := childIndent + "    "
 		if doc != "" {
-			docIndent := childIndent + "    "
-			b.WriteString("\n" + docIndent + "doc " + formatDocComment(doc, docIndent))
+			b.WriteString("\n" + bodyIndent + "doc " + formatDocComment(doc, bodyIndent))
+		}
+		if kind == "interface" && isDef {
+			b.WriteString("\n" + bodyIndent + "end port firstPort redefines Interfaces::BinaryInterface::source;")
+			b.WriteString("\n" + bodyIndent + "end port secondPort redefines Interfaces::BinaryInterface::target;")
 		}
 		b.WriteString("\n" + childIndent + "}")
 	} else {

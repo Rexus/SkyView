@@ -254,7 +254,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: go run ./cmd/skyview standards-setup -report bin/sysml-validation/setup.json
-      - run: SKYVIEW_NATIVE_TESTS=1 go test -timeout 300s ./internal/standards ./internal/server
+      - run: SKYVIEW_NATIVE_TESTS=1 go test -v -timeout 10m ./internal/standards ./internal/server
       - name: Validate the pinned SysML and KerML scope
         env:
           SOURCE_REVISION: ${{ inputs.revision || github.sha }}
