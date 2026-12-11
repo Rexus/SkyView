@@ -52,7 +52,9 @@ RUN --mount=type=cache,target=/tmp/sysml-downloads \
 
 FROM docker.io/library/eclipse-temurin:21-jdk-jammy@sha256:d8f38a1b0dd10ea48bfdd161614157d29ef6154ca86371446dcd54cadcda8faf
 WORKDIR /app
+# Refresh the glibc packages already installed in the pinned Jammy base.
 RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade libc-bin libc6 locales \
     && apt-get install -y --no-install-recommends git \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/skyview /app/skyview
