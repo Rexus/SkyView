@@ -34,8 +34,10 @@ export async function verifyAnnotationAuthoring(page, base) {
  await controller.waitFor()
  await diagram.getByRole('button', { name: 'Review diagram changes', exact: true }).press('Enter')
  const review = diagram.getByRole('region', { name: 'Diagram change review' })
- const openAnnotations = async card => {
-  await card.click({ button: 'right' })
+ const readyToolbar = page.locator('summary[aria-label="Add model element"]:not([aria-disabled="true"])')
+ const openAnnotations = async openMenu => {
+  await readyToolbar.waitFor()
+  await openMenu()
   await page.getByRole('menuitem', { name: 'Annotations', exact: true }).press('ArrowRight')
  }
  const create = async label => {
@@ -47,7 +49,7 @@ export async function verifyAnnotationAuthoring(page, base) {
   const result = await response.json()
   return result.model.elements.find(item => item.id === result.addedElementId)
  }
- await openAnnotations(controller)
+ await openAnnotations(() => controller.click({ button: 'right' }))
  const comment = await create('Add SysML comment about this element')
  assert.equal(comment.kind, 'comment')
  assert.deepEqual(comment.annotation.targets.map(target => target.id), [part])
@@ -72,15 +74,14 @@ export async function verifyAnnotationAuthoring(page, base) {
  await review.getByText('Saved since review baseline (1)', { exact: true }).waitFor()
  await card.locator('[aria-label^="Modified since the saved review baseline"]').waitFor()
 
- await diagram.locator('.react-flow__pane').click({ button: 'right', position: { x: 35, y: 140 } })
- await page.getByRole('menuitem', { name: 'Annotations', exact: true }).press('ArrowRight')
+ const pane = diagram.locator('.react-flow__pane')
+ await openAnnotations(() => pane.click({ button: 'right', position: { x: 35, y: 140 } }))
  const marker = await create('Add metadata definition')
  assert.equal(marker.kind, 'metadata')
  assert.equal(marker.isDef, true)
  await diagram.locator(`[data-view-key="${marker.id}"]`).waitFor()
  const controllerNode = diagram.locator('.react-flow__node').filter({ has: page.locator(`[data-view-key="${part}"]`) })
- await controllerNode.press('Shift+F10')
- await page.getByRole('menuitem', { name: 'Annotations', exact: true }).press('ArrowRight')
+ await openAnnotations(() => controllerNode.press('Shift+F10'))
  const applied = await create(`Apply metadata: ${marker.name}`)
  assert.equal(applied.kind, 'metadata')
  assert.equal(applied.typeId, marker.id)
