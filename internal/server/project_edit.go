@@ -15,6 +15,8 @@ import (
 
 type projectEdit struct {
 	file      string
+	result    string
+	newFile   bool
 	source    map[string]string
 	viewFiles []string
 	changes   renameFiles
@@ -220,6 +222,8 @@ func (s *Server) applyProjectEdit(w http.ResponseWriter, plan *projectEdit) erro
 	}
 	receipt := s.rememberProjectChange(renameReceipt{
 		file:      plan.file,
+		result:    plan.result,
+		newFile:   plan.newFile,
 		files:     plan.changes,
 		runner:    plan.runner,
 		edit:      true,
@@ -227,6 +231,6 @@ func (s *Server) applyProjectEdit(w http.ResponseWriter, plan *projectEdit) erro
 	})
 	s.renamePreview = nil
 	s.invalidateSourceIndex()
-	s.writeRenameResponse(w, receipt, plan.file, false, plan.source)
+	s.writeRenameResponse(w, receipt, receipt.resultFile(false), false, plan.source)
 	return nil
 }

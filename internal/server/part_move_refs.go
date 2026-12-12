@@ -159,8 +159,12 @@ func (p partMovePositions) anchor(old partMoveAnchor) (next partMoveAnchor, qual
 		}
 		next.span = span
 	}
+	return translateMoveReference(next, p.rewrites[old.file])
+}
+
+func translateMoveReference(next partMoveAnchor, rewrites []partMoveRewrite) (partMoveAnchor, bool, bool) {
 	span, delta := next.span, 0
-	for _, rewrite := range p.rewrites[old.file] {
+	for _, rewrite := range rewrites {
 		edit := rewrite.edit
 		if span.Start >= edit.End {
 			delta += len(edit.Text) - (edit.End - edit.Start)
@@ -169,7 +173,7 @@ func (p partMovePositions) anchor(old partMoveAnchor) (next partMoveAnchor, qual
 		if span.End <= edit.Start {
 			break
 		}
-		if old.decl || span.Start < edit.Start || span.End > edit.End {
+		if next.decl || span.Start < edit.Start || span.End > edit.End {
 			return next, false, false
 		}
 		if span != rewrite.leaf {
@@ -226,8 +230,12 @@ func samePartMoveBinding(old, target int, before, after partMoveIndex, mapped ma
 }
 
 func (p partMovePositions) planRewrites(files map[string]string, before, after partMoveIndex) map[string][]partMoveRewrite {
+	return planMoveReferenceRewrites(files, before, after, p.declarationMap(before, after), p.anchor)
+}
+
+func planMoveReferenceRewrites(files map[string]string, before, after partMoveIndex, mapped map[int]int,
+	translate func(partMoveAnchor) (partMoveAnchor, bool, bool)) map[string][]partMoveRewrite {
 	rewrites := make(map[string][]partMoveRewrite)
-	mapped := p.declarationMap(before, after)
 	tokens := make(map[string][]sysml.Token)
 	candidates := make(map[partMoveAnchor]partMoveSite, len(before.references))
 	for _, reference := range before.references {
@@ -239,7 +247,7 @@ func (p partMovePositions) planRewrites(files map[string]string, before, after p
 		if site.native.Alias || !strings.HasSuffix(name, ".sysml") {
 			continue
 		}
-		anchor, _, ok := p.anchor(site.anchor)
+		anchor, _, ok := translate(site.anchor)
 		if !ok || samePartMoveBinding(site.native.Symbol, after.sites[anchor], before, after, mapped) {
 			continue
 		}
@@ -268,12 +276,12 @@ func (p partMovePositions) planRewrites(files map[string]string, before, after p
 		if !ok || files[name][path.Start:path.End] == symbol.QualifiedName {
 			continue
 		}
-		newPath, _, pathOK := p.anchor(key)
-		newLeaf, _, leafOK := p.anchor(leaf.anchor)
-		if !pathOK || !leafOK {
+		newPath, _, pathOK := translate(key)
+		newLeaf, _, leafOK := translate(leaf.anchor)
+		if !pathOK || !leafOK || newPath.file != newLeaf.file {
 			continue
 		}
-		rewrites[name] = append(rewrites[name], partMoveRewrite{
+		rewrites[newPath.file] = append(rewrites[newPath.file], partMoveRewrite{
 			edit: sysml.Edit{Start: newPath.span.Start, End: newPath.span.End, Text: symbol.QualifiedName},
 			leaf: newLeaf.span, newLeafAt: leafAt,
 		})

@@ -71,7 +71,8 @@ SysML v2 models. Use this guide to find the owning component and the checks for 
 ## Projects, deployment, and builds
 
 - Keep files and model operations within the selected project and account workspace. Preserve portable
-  project paths and source when importing or exporting. Current Git imports are snapshots.
+  project paths and source when importing or exporting. Keep snapshot imports and authorized
+  standalone Git working checkouts distinct.
 - Keep the single-user Go and container paths and the authenticated hosted path usable. Store local
   workspaces, private overrides, and credentials outside version control.
 - Follow the [version workflow](CONTRIBUTING.md#version-and-release-workflow) for `.version`,

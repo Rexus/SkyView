@@ -69,7 +69,8 @@ def serve(binary, project, workspace, secondary=None):
         command.extend(("-project", f"inactive={secondary}"))
     with tempfile.TemporaryFile(mode="w+b") as log:
         with subprocess.Popen(
-            command, stdout=log, stderr=subprocess.STDOUT,
+            command, env={**os.environ, "SKYVIEW_TRANSPORT": "http"},
+            stdout=log, stderr=subprocess.STDOUT,
         ) as process:
             try:
                 deadline = time.monotonic() + 20

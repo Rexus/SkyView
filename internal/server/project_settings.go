@@ -50,6 +50,10 @@ func (s *Server) updateProject(w http.ResponseWriter, id string, settings projec
 		return
 	}
 	if record, ok := s.localRecords[id]; ok {
+		if record.Removed {
+			writeError(w, 404, "project not found", nil)
+			return
+		}
 		s.updateLocalFolder(w, id, record, settings, remove)
 		return
 	}

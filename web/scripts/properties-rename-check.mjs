@@ -32,7 +32,7 @@ export async function verifyPropertiesProjectRename(page, base) {
  const address = new URL(base)
  address.search = new URLSearchParams({ project: id, file: declaration })
  await page.goto(address.href)
- await page.getByRole('button', { name: 'Skip', exact: true }).click()
+ await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
  await page.getByLabel('Diagram view', { exact: true }).selectOption({ label: view.title })
  const diagram = page.getByLabel('Interactive SysML diagram')
  const card = key => diagram.locator(`[data-view-key="${key}"]`)

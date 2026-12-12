@@ -34,7 +34,7 @@ export async function verifyDiagramChangeReview(page, base) {
  const address = new URL(base)
  address.search = new URLSearchParams({ project: id, file: name })
  await page.goto(address.href)
- await page.getByRole('button', { name: 'Skip', exact: true }).click()
+ await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
  const views = page.getByLabel('Diagram view', { exact: true })
  await views.selectOption('model')
  await page.getByLabel('Model scope').selectOption({ label: rig })

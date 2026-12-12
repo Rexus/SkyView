@@ -4,7 +4,10 @@ package cli
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -82,7 +85,8 @@ func run(args []string, out, errOut io.Writer) error {
 	viewsOut := f.String("views-out", "", "export shared-view JSON to this new file")
 	name := f.String("name", "", "workspace .sysml filename")
 	project := f.String("project", "", "project ID for import/export; omit for legacy workspace")
-	base := f.String("url", "http://127.0.0.1:8081", "SkyView server URL")
+	base := f.String("url", "https://127.0.0.1:8081", "SkyView server URL")
+	caFile := f.String("ca-file", "", "PEM certificate to trust in addition to the system roots for import/export")
 	check := f.Bool("check", false, "render: fail if the output differs, without writing")
 	palettePath := f.String("palette", "", "optional project palette (for example .skyview.palette.json) for offline SVG rendering")
 	projectDir := f.String("project-dir", "", "render: project root containing -in and optional -views and -palette paths")
@@ -95,6 +99,16 @@ func run(args []string, out, errOut io.Writer) error {
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
+	}
+	var client *http.Client
+	if cmd == "import" || cmd == "export" {
+		var err error
+		client, err = exchangeHTTPClient(*base, *caFile)
+		if err != nil {
+			return err
+		}
+	} else if *caFile != "" {
+		return fmt.Errorf("-ca-file applies to import and export")
 	}
 	if *projectDir != "" || *validateNative {
 		if cmd != "render" || *projectDir == "" {
@@ -171,13 +185,13 @@ func run(args []string, out, errOut io.Writer) error {
 			return err
 		}
 		endpoint := apiBase + "/files/" + url.PathEscape(*name)
-		current, status, err := request("GET", endpoint+"/download", nil, "")
+		current, status, err := request(client, "GET", endpoint+"/download", nil, "")
 		if err != nil {
 			return err
 		}
 		if status == 404 {
 			payload, _ := json.Marshal(map[string]string{"name": *name, "content": string(b)})
-			_, status, err = request("POST", apiBase+"/files", payload, "")
+			_, status, err = request(client, "POST", apiBase+"/files", payload, "")
 			if err != nil {
 				return err
 			}
@@ -191,7 +205,7 @@ func run(args []string, out, errOut io.Writer) error {
 		}
 		if c != nil {
 			hash := fmt.Sprintf("%x", sha256.Sum256(b))
-			body, status, err := request("PUT", endpoint+"/views", cb, hash[:16])
+			body, status, err := request(client, "PUT", endpoint+"/views", cb, hash[:16])
 			if err != nil {
 				return err
 			}
@@ -221,7 +235,7 @@ func run(args []string, out, errOut io.Writer) error {
 			return fmt.Errorf("model and view outputs must differ")
 		}
 		endpoint := apiBase + "/files/" + url.PathEscape(*name)
-		b, status, err := request("GET", endpoint+"/download", nil, "")
+		b, status, err := request(client, "GET", endpoint+"/download", nil, "")
 		if err != nil {
 			return err
 		}
@@ -230,7 +244,7 @@ func run(args []string, out, errOut io.Writer) error {
 		}
 		var cb []byte
 		if *viewsOut != "" {
-			cb, status, err = request("GET", endpoint+"/views", nil, "")
+			cb, status, err = request(client, "GET", endpoint+"/views", nil, "")
 			if err != nil {
 				return err
 			}
@@ -284,7 +298,33 @@ func writeNew(p string, b []byte) error {
 	}
 	return closeErr
 }
-func request(method, endpoint string, b []byte, revision string) ([]byte, int, error) {
+func exchangeHTTPClient(base, caFile string) (*http.Client, error) {
+	client := &http.Client{Timeout: 30 * time.Second}
+	if caFile == "" {
+		return client, nil
+	}
+	destination, err := url.Parse(base)
+	if err != nil || destination.Scheme != "https" || destination.Hostname() == "" {
+		return nil, fmt.Errorf("-ca-file requires an HTTPS -url")
+	}
+	certificates, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("read -ca-file: %w", err)
+	}
+	roots, err := x509.SystemCertPool()
+	if err != nil {
+		return nil, fmt.Errorf("read system TLS roots: %w", err)
+	}
+	if !roots.AppendCertsFromPEM(certificates) {
+		return nil, fmt.Errorf("-ca-file contains no PEM certificates")
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	client.Transport = transport
+	return client, nil
+}
+
+func request(client *http.Client, method, endpoint string, b []byte, revision string) ([]byte, int, error) {
 	req, err := http.NewRequest(method, endpoint, bytes.NewReader(b))
 	if err != nil {
 		return nil, 0, err
@@ -293,9 +333,12 @@ func request(method, endpoint string, b []byte, revision string) ([]byte, int, e
 	if revision != "" {
 		req.Header.Set("If-Match", revision)
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
 	res, err := client.Do(req)
 	if err != nil {
+		var verification *tls.CertificateVerificationError
+		if errors.As(err, &verification) {
+			return nil, 0, fmt.Errorf("verify SkyView HTTPS certificate (for a local certificate, verify its fingerprint and pass -ca-file): %w", err)
+		}
 		return nil, 0, err
 	}
 	defer res.Body.Close()

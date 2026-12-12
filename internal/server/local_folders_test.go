@@ -33,7 +33,14 @@ func TestLocalFolderInPlaceAndPersistentRegistration(t *testing.T) {
 		if err := s.ConfigureProjectRoot("engineering", "~"); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { s.localRoots["engineering"].Root.Close(); s.localStateRoot.Close() })
+		if err := s.ConfigureProjectRoot("cart", filepath.Join(approved, "Cart")); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			s.localRoots["engineering"].Root.Close()
+			s.localRoots["cart"].Root.Close()
+			s.localStateRoot.Close()
+		})
 		if err := s.LoadLocalFolders(); err != nil {
 			t.Fatal(err)
 		}
@@ -78,6 +85,12 @@ func TestLocalFolderInPlaceAndPersistentRegistration(t *testing.T) {
 		t.Fatalf("invalid project registration: %+v, %v", info, err)
 	}
 	api := "/api/projects/" + info.ID
+	alias := call(a, "POST", "/api/projects/local", localFolderRecord{Root: "cart", Path: ".", Name: "Duplicate"}, 200)
+	if !strings.Contains(alias.Body.String(), `"id":"`+info.ID+`"`) || strings.Contains(alias.Body.String(), `"Duplicate"`) {
+		t.Fatal("an alternate approved root registered or renamed the same project")
+	}
+	call(a, "POST", "/api/projects/local", localFolderRecord{Root: "cart", Path: "models"}, 201)
+	call(a, "PATCH", api, map[string]string{"name": "Cart engineering"}, 200)
 	endpoint := api + "/files/" + url.PathEscape(file)
 	const changed = "package Main { part changed; }"
 	call(a, "PUT", endpoint, map[string]string{"content": changed}, 200)
@@ -88,7 +101,11 @@ func TestLocalFolderInPlaceAndPersistentRegistration(t *testing.T) {
 		t.Fatal("private history was written into the checkout")
 	}
 	restarted := start()
-	call(restarted, "GET", endpoint+"/history", nil, 200)
+	history := call(restarted, "GET", endpoint+"/history", nil, 200)
+	var saved struct{ Revisions []Revision }
+	if err := json.Unmarshal(history.Body.Bytes(), &saved); err != nil || len(saved.Revisions) == 0 {
+		t.Fatalf("expected saved source history before unregistering: %s (%v)", history.Body, err)
+	}
 	call(restarted, "GET", endpoint, nil, 200)
 	head := call(restarted, "HEAD", endpoint, nil, 200)
 	if head.Body.Len() != 0 || head.Header().Get("SkyView-Source-Revision") != revisionOf(changed) {
@@ -108,9 +125,18 @@ func TestLocalFolderInPlaceAndPersistentRegistration(t *testing.T) {
 		t.Fatal("external file was missing from the registered folder")
 	}
 	call(restarted, "DELETE", api, nil, 200)
-	call(start(), "GET", endpoint, nil, 404)
+	unregistered := start()
+	call(unregistered, "GET", endpoint, nil, 404)
 	if _, err := os.Stat(filepath.Join(approved, "Cart", filepath.FromSlash(file))); err != nil {
 		t.Fatal("removing a registration deleted its source")
+	}
+	reopened := call(unregistered, "POST", "/api/projects/local", localFolderRecord{Root: "cart", Path: "."}, 201)
+	if !strings.Contains(reopened.Body.String(), `"id":"`+info.ID+`"`) || !strings.Contains(reopened.Body.String(), `"Cart engineering"`) {
+		t.Fatal("reopening a folder did not restore its project identity and name")
+	}
+	reopenedHistory := call(start(), "GET", endpoint+"/history", nil, 200)
+	if reopenedHistory.Body.String() != history.Body.String() {
+		t.Fatal("the reopened project lost its saved history")
 	}
 }
 

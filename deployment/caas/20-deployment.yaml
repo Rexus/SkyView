@@ -39,6 +39,11 @@ spec:
               value: /data
             - name: SKYVIEW_MODE
               value: multi-user
+            - name: SKYVIEW_TRANSPORT
+              value: proxy
+            - name: SKYVIEW_TRUSTED_PROXIES
+              # Set to the network of the immediate ingress-controller peers.
+              value: 10.244.0.0/16
             - name: SKYVIEW_PUBLIC_URL
               value: https://skyview.example.com
             - name: SKYVIEW_ACCOUNTS_FILE

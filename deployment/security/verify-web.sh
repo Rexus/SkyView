@@ -40,7 +40,7 @@ base=https://127.0.0.1:18100
 phase='starting the test server'
 loopback=(curl --disable --silent --show-error --noproxy '*')
 : >"$scratch/app.log"
-SKYVIEW_ACCOUNTS_FILE="$scratch/accounts.json" SKYVIEW_PUBLIC_URL="$base" SKYVIEW_SYSML_PROFILES= \
+SKYVIEW_TRANSPORT=proxy SKYVIEW_ACCOUNTS_FILE="$scratch/accounts.json" SKYVIEW_PUBLIC_URL="$base" SKYVIEW_SYSML_PROFILES= \
   SKYVIEW_SYSML_HOME="$scratch/uninstalled-standards" \
   "$binary" -mode multi-user -addr 127.0.0.1:0 -base-path / -workspace "$scratch/workspace" >"$scratch/app.log" 2>&1 &
 app_pid=$!

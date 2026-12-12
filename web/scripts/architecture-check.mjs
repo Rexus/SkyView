@@ -7,7 +7,7 @@ export async function verifyArchitectureJourney(page, base) {
   await page.route('**/*', route =>
     new URL(route.request().url()).origin === location.origin ? route.continue() : route.abort())
   await page.goto(location.href)
-  await page.getByRole('button', { name: 'Skip', exact: true }).click()
+  await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
   await page.getByText('Bundled example · Read only', { exact: true }).waitFor()
 
   const views = page.getByRole('combobox', { name: 'Diagram view', exact: true })

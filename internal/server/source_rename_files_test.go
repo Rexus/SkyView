@@ -257,7 +257,7 @@ func TestProjectRenameRollsBackPartialWritesAndHistory(t *testing.T) {
 	}
 	err := commitRenameWrites(writes,
 		func(path string, _ int64) ([]byte, error) { return disk[path], nil },
-		func(path string, data []byte) error {
+		func(path string, _, data []byte) error {
 			if path == "second" {
 				return injected
 			}

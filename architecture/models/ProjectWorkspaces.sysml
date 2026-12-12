@@ -23,7 +23,8 @@ package ProjectWorkspaces {
     }
     part def Browser {
         doc /* Choose a workspace in the header and a project in the Projects panel. Both selectors use the same add and management controls.
-            Upload ZIP, request a Git snapshot, copy an example, export for review.
+            Upload ZIP, request a Git snapshot, open a standalone Git checkout, copy an example,
+            or export for review.
             Refresh the catalog and project listings without switching the active project or replacing an open draft.
             Project switching unloads drafts, diagnostics and undo state after an unsaved-edit check.
             A native browser tab can remember the last file, diagram scope and editor mode for each
@@ -35,7 +36,10 @@ package ProjectWorkspaces {
             Only empty named workspaces can be removed. Standalone local selections stay within
             an operator-approved filesystem root and persist under the workspace data directory.
             An opt-in native loopback service can also load exact folder grants from its workspace
-            after local terminal approval. Browsing and registration stay within authorized roots. */
+            after local terminal approval. Browsing and registration stay within authorized roots.
+            Resolve repeated selections of the same model directory to the original project.
+            Renaming or unregistering does not destroy that identity or its private history.
+            Distinct model directories and Git worktrees retain their own registrations. */
     }
     part def ProjectStore {
         doc /* Native files remain authoritative; preserve nested relative paths and binary assets.
@@ -46,6 +50,15 @@ package ProjectWorkspaces {
         doc /* Public GitHub.com/GitLab.com HTTPS repositories, chosen ref and subdirectory.
             Resolve ref to a commit before downloading; retain repository/ref/commit/directory provenance.
             No credentials, hooks, checkout scripts, submodule execution, commits, pushes or automatic pulls. */
+    }
+    part def RepositoryWorkspace {
+        doc /* Standalone operators can open an approved checkout or clone an HTTPS or SSH
+            remote. The selected model directory remains the project boundary. Show its source,
+            Git origin, branch, pending changes and relationship to the upstream branch.
+            Stage, commit, fetch, fast-forward pull, switch and push only on explicit request.
+            Refuse unsafe branch changes, divergence and rejected pushes without discarding edits.
+            Use the standalone operator's approved Git credentials and verify the peer. Remote
+            writes are separate from archive/snapshot import and unavailable in hosted accounts. */
     }
     part def ExampleLibrary {
         doc /* Versioned first-party project directories embedded in native/container builds.
@@ -67,6 +80,12 @@ package ProjectWorkspaces {
             A part can move into an owned sibling or up one level within its source file.
             Before writing, the pinned checker confirms that resolved references retain their
             declarations. Source and compatible diagrams share one guarded undo and redo step.
+            Move to file relocates a supported named part or part definition to an existing
+            model file or a new file under an approved project folder. Preview shows the new
+            namespace, affected sources and saved views. The project edit publishes the
+            verified declaration, compatible reference changes and view selections together.
+            Undo and redo retain the source and destination preimages, including a new file's
+            absence before the move. Ambiguous bindings or unsafe view changes block publication.
             Contextual property edits, named comments and marker metadata apply to the
             selected source revision. Native rename previews resolved references and commits
             source and saved selections together, with guarded undo and redo. Deletion
@@ -83,6 +102,7 @@ package ProjectWorkspaces {
         part catalog : ProjectCatalog;
         part storage : ProjectStore;
         part snapshotImporter : SnapshotImporter;
+        part repositoryWorkspace : RepositoryWorkspace;
         part examples : ExampleLibrary;
         part workbench : ModelWorkbench;
     }
@@ -91,6 +111,7 @@ package ProjectWorkspaces {
     dependency chooseProject from browser to WorkspaceService::catalog;
     dependency persistFiles from WorkspaceService::catalog to WorkspaceService::storage;
     dependency importSnapshot from WorkspaceService::snapshotImporter to WorkspaceService::storage;
+    dependency locateCheckout from WorkspaceService::repositoryWorkspace to WorkspaceService::catalog;
     dependency copyExample from WorkspaceService::examples to WorkspaceService::storage;
     dependency openProject from WorkspaceService::workbench to WorkspaceService::storage;
     package Intent {
@@ -159,8 +180,22 @@ package ProjectWorkspaces {
             objective { doc /* Operator authorizes a directory or a mounted parent root. Browser
                 opens a selected folder in place over a loopback connection, sees it after restart,
                 and can remove its registration while retaining its files. History, drafts and index
-                caches remain in server state. Standalone Git status reads the selected checkout
-                with restricted configuration. */ }
+                caches remain in server state. Opening the same directory through an alternate
+                approved location returns the original project. */ }
+        }
+        use case synchronizeRepository {
+            subject system : WorkspaceService = service;
+            objective { doc /* Open or clone a working tree with its selected model directory.
+                Edit and save the original source, review branch and pending changes, and
+                explicitly stage, commit and synchronize. A diverged upstream leaves local
+                changes for external resolution. */ }
+        }
+        use case organizeModelFiles {
+            subject system : WorkspaceService = service;
+            objective { doc /* Select a supported authored declaration in the model tree or
+                diagram. Preview the move into an existing or new SysML file. Apply it, follow
+                a reference and reopen the same saved view. Undo restores the prior selection
+                and project files. */ }
         }
         use case startExample {
             subject system : WorkspaceService = service;

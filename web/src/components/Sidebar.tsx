@@ -12,6 +12,8 @@ import {
 import type { SysmlElement, SysmlModel } from '../types'
 import { PROJECT_ID } from '../api'
 import { canPlaceElement, startElementDrag } from '../elementDrag'
+import { canMoveToFile, moveFileOwners } from '../moveFile'
+import { ContextMenu } from './SourceSymbolMenu'
 import ModelKindIcon from './ModelKindIcon'
 import { diagnosticKind } from './DiagnosticDetails'
 import {
@@ -34,19 +36,23 @@ interface Props {
   fileKey: string
   selectedId: string | null
   onSelect: (id: string) => void
+  onMoveToFile?: (id: string) => void
 }
 
 const partTreeKinds = new Set(['root', 'package', 'part', 'item'])
 
-export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnly = false, controls, canDrag, diagramElementIds }: Props) {
+export default function Sidebar({ model, fileKey, selectedId, onSelect, onMoveToFile, partsOnly = false, controls, canDrag, diagramElementIds }: Props) {
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  const [menu, setMenu] = useState<{ file: string; id: string; x: number; y: number; trigger: HTMLElement }>()
   const root = model?.elements.find((e) => e.kind === 'root')
+  const moveOwners = useMemo(() => model && moveFileOwners(model), [model])
 
   useEffect(() => {
     if (!model || !root) return
     setExpanded(new Set([root.id, ...childrenOf(model, root.id).filter(isContainer).map((e) => e.id)]))
     setQuery('')
+    setMenu(undefined)
   }, [fileKey, model?.rootId])
 
   useEffect(() => {
@@ -127,6 +133,7 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
     const containsShown = hasKids && !open && branchesInView.has(el.id) && 'Contains elements shown in the current diagram'
     const description = [shown, containsShown, kind && `${kind.name}: ${firstIssue.message}`]
       .filter(Boolean).join('. ')
+    const movable = onMoveToFile && moveOwners && canMoveToFile(el, fileKey, moveOwners)
     return (
         <div
           key={el.id}
@@ -134,7 +141,21 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
           style={{ paddingLeft }}
           role="button" tabIndex={0} aria-pressed={el.id === selectedId}
           aria-description={description || undefined}
-          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelect(el.id) } }}
+          aria-haspopup={movable ? 'menu' : undefined}
+          onKeyDown={event => {
+            if (movable && (event.key === 'ContextMenu' || event.shiftKey && event.key === 'F10')) {
+              event.preventDefault()
+              const { left, bottom } = event.currentTarget.getBoundingClientRect()
+              setMenu({ file: fileKey, id: el.id, x: left, y: bottom, trigger: event.currentTarget })
+            } else if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              onSelect(el.id)
+            }
+          }}
+          onContextMenu={movable ? event => {
+            event.preventDefault()
+            setMenu({ file: fileKey, id: el.id, x: event.clientX, y: event.clientY, trigger: event.currentTarget })
+          } : undefined}
           onClick={() => onSelect(el.id)}
           title={el.qname}
           {...dragProps(el)}
@@ -210,7 +231,9 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, partsOnl
         {model && query && results.length === 0 && <div className="tree-empty">No matches for “{query}”.</div>}
         {model && query && results.map(({ el }) => renderRow(el, 6))}
       </div>
-
+      {menu?.file === fileKey && onMoveToFile && <ContextMenu label="Model element actions"
+        target={{ ...menu, items: [{ label: 'Move to file…', run: () => onMoveToFile(menu.id) }] }}
+        onDismiss={() => setMenu(undefined)} restoreFocus={() => menu.trigger.focus()} />}
     </aside>
   )
 }

@@ -28,8 +28,17 @@
 .local-folder-approval[open] > :is(p, code) { display: block; margin-top: 6px; }
 .local-folder-approval code { overflow-wrap: anywhere; }
 .local-folder-warnings { margin: 0; padding-inline-start: 18px; color: var(--text-dim); }
-.local-git-status { display: grid; gap: 3px; padding: 8px 12px; border-top: 1px solid var(--border); font-size: .85em; color: var(--text-muted); overflow-wrap: anywhere; }
-.local-git-branch { display: flex; align-items: center; gap: 6px; }
+.projects-panel:not([hidden]) { display: flex; flex-direction: column; overflow: hidden; }
+.project-navigation { flex: 1; min-height: 0; overflow: auto; }
+.repository-panel { display: grid; gap: 4px; max-height: 48%; overflow: auto; padding: 7px 10px 8px; border-top: 1px solid var(--border); color: var(--text-muted); overflow-wrap: anywhere; }
+.repository-heading, .repository-branch { display: flex; align-items: center; gap: 5px; }
+.repository-heading h3 { margin: 0 auto 0 0; font-size: 12px; color: var(--text); }
+.repository-heading .icon-button { min-width: 24px; min-height: 24px; padding: 2px; }
+.repository-branch strong { color: var(--text); }
+.repository-branch svg { flex: 0 0 auto; }
+.repository-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px; margin: 4px 0 0; }
+.repository-details dd, .repository-panel p { margin: 0; }
+.repository-details dd { color: var(--text); }
 .project-settings { padding: 8px 10px 12px; border-bottom: 1px solid var(--border); }
 .project-settings-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .project-settings-heading h3 { margin-inline-end: auto; }

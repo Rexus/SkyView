@@ -45,6 +45,7 @@ import {
   addElement,
   addRelationship,
   addSatisfy,
+  applyMoveFile,
   applySourceRename,
   createFile,
   deleteElement,
@@ -61,6 +62,7 @@ import {
   listProjectFiles,
   movePartOwner,
   patchElement,
+  previewMoveFile,
   previewSourceRename,
   readReferenceSource,
   replayProjectEdit,
@@ -76,6 +78,7 @@ import {
 } from './api'
 import type {
   ElementPatch,
+  MoveFilePreview,
   NewConnection,
   NewElement,
   NewRelationship,
@@ -118,6 +121,8 @@ import { relationshipCommands, relationshipEditStart, type RelationshipStart } f
 import RelationshipModal from './components/RelationshipModal'
 import PartOwnerDialog from './components/PartOwnerDialog'
 import { partOwnerChoices } from './partOwnership'
+import MoveFileDialog from './components/MoveFileDialog'
+import { canMoveToFile, moveFileOwners } from './moveFile'
 import RequirementsView from './components/RequirementsView'
 import SourceView from './components/SourceView'
 import SourceRename from './components/SourceRename'
@@ -153,7 +158,7 @@ type Snapshot = {
   selectedId: string | null
   order: number
   placement?: ViewPlacement
-  replay?: { kind: 'rename' | 'project-edit'; token: string }
+  replay?: { kind: 'rename' | 'project-edit'; token: string } | { kind: 'move-file'; token: string; sourceFile: string; createdFile?: string }
 }
 
 const MAX_UNDO = 50
@@ -177,6 +182,7 @@ type ModalState =
   | { type: 'add-connection'; parent?: string; sourcePart?: string }
   | { type: 'add-relationship'; start: RelationshipStart; file: string; revision: string; place?: PlaceRelationship }
   | { type: 'move-part-owner'; id: string; file: string; revision: string }
+  | { type: 'move-file'; id: string; file: string; revision: string; qualifiedName: string }
   | { type: 'rename-element'; id: string; name: string; qualifiedName: string; file: string; revision: string }
   | { type: 'add-satisfy'; requirement?: string; parent?: string }
   | ({ type: 'confirm-delete-element' } & ElementDeletionSelection)
@@ -528,6 +534,7 @@ export default function App() {
   const [redoStack, setRedoStack] = useState<Snapshot[]>([])
   const dragDepth = useRef(0)
   const toastId = useRef(0)
+  const [repositoryAvailable, setRepositoryAvailable] = useState(false)
 
   const pushToast = useCallback((kind: Toast['kind'], message: string) => {
     const id = ++toastId.current
@@ -592,6 +599,20 @@ export default function App() {
   }, [])
   useDirectoryRefresh(refreshFiles, !!PROJECT_ID && (!EXAMPLE_PROJECT || showsSource(tab)))
 
+  const reopenRepository = async () => {
+    const url = new URL(location.href)
+    const explicitFile = url.searchParams.get('file')
+    if (explicitFile) {
+      const currentFiles = await listFiles().catch(() => undefined)
+      if (currentFiles && !currentFiles.some(file => file.name === explicitFile)) {
+        for (const key of ['file', 'view', 'scope']) url.searchParams.delete(key)
+        history.replaceState(null, '', url)
+      }
+    }
+    // Reopen from the new branch so Code, diagrams, colours, history and the project tree all use the same revision.
+    location.reload()
+  }
+
   const retryIndex = async () => {
     try {
       await retryProjectSourceIndex()
@@ -653,6 +674,23 @@ export default function App() {
     setPlacementRevision(current => current + 1)
   }, [invalidateEditedViews])
 
+  const activateMovedFile = useCallback((result: FileResponse, priorFile: string, removedFile?: string) => {
+    ++openSequence.current
+    invalidatePartOwnership(priorFile, [result.name, ...(result.affectedViewFiles ?? [])])
+    const moved = byId(result.model, result.movedElementId)
+    const scope = moved && diagramScopes(result.model).find(element => element.id === moved.parentId)
+    setFile(result)
+    setSourceDirty(false)
+    setSourceDiskChange(undefined)
+    setSourceEditorRevision(revision => revision + 1)
+    if (removedFile) setModelTabs(tabs => ({
+      kept: tabs.kept.filter(item => item.file !== removedFile),
+      preview: tabs.preview?.file === removedFile ? undefined : tabs.preview,
+    }))
+    chooseDiagramView(null, result.name, { scope: scope?.id, title: scope && displayName(scope) })
+    selectElement(moved?.id ?? null)
+  }, [chooseDiagramView, invalidatePartOwnership, selectElement])
+
   const recordUndo = useCallback((content: string, selected: string | null, details?: Pick<Snapshot, 'placement' | 'replay'>) => {
     const snapshot = { content, selectedId: selected, order: performance.now(), ...details }
     setUndoStack((current) => [...current.slice(-(MAX_UNDO - 1)), snapshot])
@@ -685,7 +723,7 @@ export default function App() {
         setSourceDirty(false)
         setActiveTab('diagram')
       }
-      return true
+      return doc
     } catch (err) {
       if (request === openSequence.current) pushToast('error', err instanceof Error ? err.message : String(err))
       return false
@@ -1326,6 +1364,66 @@ export default function App() {
     setModal({ type: 'rename-element', id, name, qualifiedName: element.qname, file: file.name, revision: file.revision })
   }
 
+  const checkFileMove = (name: string, revision: string, id: string) => {
+    const before = currentFile.current
+    if (!before || before.name !== name || before.revision !== revision || loading ||
+        !canMoveToFile(byId(before.model, id), name, moveFileOwners(before.model))) {
+      throw new Error('The active model changed. Reopen Move to file to select a destination again.')
+    }
+    if (activeDraft.current.sourceDirty || activeDraft.current.viewDirty || activeDraft.current.saving ||
+        paletteDirty || layoutSaving || authoringPending.current || pendingConnection.current) {
+      throw new Error('Save or discard pending workbench edits before moving this declaration.')
+    }
+    return before
+  }
+
+  const openFileMove = (id: string, fromFile?: string) => {
+    if (!file || EXAMPLE_PROJECT || !PROJECT_ID || PROJECT_ID === 'workspace') return
+    const show = (source: FileResponse) => {
+      const element = source.model.elements.find(item => item.id === id)
+      if (canMoveToFile(element, source.name, moveFileOwners(source.model))) {
+        setModal({ type: 'move-file', id, file: source.name, revision: source.revision, qualifiedName: element.qname })
+      } else pushToast('info', 'This declaration is no longer available to move.')
+    }
+    if (fromFile && fromFile !== file.name) {
+      if (activeDraft.current.sourceDirty || activeDraft.current.viewDirty || activeDraft.current.saving ||
+          paletteDirty || layoutSaving || authoringPending.current || pendingConnection.current || loading) {
+        pushToast('info', 'Save or discard pending workbench edits before moving this declaration.')
+        return
+      }
+      void loadFile(fromFile, null, id).then(source => { if (source) show(source) })
+    } else {
+      try { checkFileMove(file.name, file.revision, id); show(file) }
+      catch (error) { pushToast('info', error instanceof Error ? error.message : String(error)) }
+    }
+  }
+
+  const saveFileMove = async (target: Extract<ModalState, { type: 'move-file' }>, plan: MoveFilePreview, createsFile: boolean) => {
+    const before = checkFileMove(target.file, target.revision, target.id)
+    authoringPending.current = true
+    setSaving(true)
+    try {
+      const affected = new Set([before.name, plan.file, ...plan.affectedFiles])
+      await Promise.all([waitForViewDrafts(), ...[...affected].map(waitForModelLayout)])
+      const moved = await applyMoveFile(before.name, before.revision, plan.token)
+      if (moved.projectEditToken) {
+        recordUndo(before.content, target.id, {
+          replay: { kind: 'move-file', token: moved.projectEditToken, sourceFile: before.name,
+            createdFile: createsFile ? moved.name : undefined },
+        })
+      } else {
+        setUndoStack([])
+        setRedoStack([])
+      }
+      activateMovedFile(moved, before.name)
+      void refreshFiles()
+      pushToast('success', `Moved declaration to ${moved.name}`)
+    } finally {
+      authoringPending.current = false
+      setSaving(false)
+    }
+  }
+
   const handleValidate = useCallback(
     async (content: string): Promise<import('./types').Diagnostic[]> => {
       if (!file) throw new Error('No model selected')
@@ -1375,7 +1473,10 @@ export default function App() {
       return result
     }
     await waitForModelLayout(file.name)
-    const result = await replayProjectEdit(file.name, token, direction)
+    const sourceFile = snapshot.replay.kind === 'move-file' ? snapshot.replay.sourceFile : file.name
+    if (sourceFile !== file.name) await waitForModelLayout(sourceFile)
+    const result = await replayProjectEdit(sourceFile, token, direction)
+    if (kind === 'move-file') return result
     if (result.movedElementId) invalidatePartOwnership(file.name, result.affectedViewFiles)
     else invalidateEditedViews(result.affectedViewFiles)
     return result
@@ -1396,9 +1497,12 @@ export default function App() {
       if (snapshot.placement) applyAuthoredPlacement(snapshot.placement.before, resp.revision)
       setRedoStack((prev) => [...prev.slice(-(MAX_UNDO - 1)), current])
       setUndoStack((prev) => prev.slice(0, -1))
-      setFile(resp)
-      const selection = resp.movedElementId ?? snapshot.selectedId
-      selectElement(selection && byId(resp.model, selection) ? selection : null)
+      if (snapshot.replay?.kind === 'move-file') activateMovedFile(resp, file.name, snapshot.replay.createdFile)
+      else {
+        setFile(resp)
+        const selection = resp.movedElementId ?? snapshot.selectedId
+        selectElement(selection && byId(resp.model, selection) ? selection : null)
+      }
       void refreshFiles()
       pushToast('info', 'Undo')
     } catch (err) {
@@ -1406,7 +1510,7 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [file, selectedId, undoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, undoMove, selectElement, applyAuthoredPlacement, restoreSnapshot])
+  }, [file, selectedId, undoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, undoMove, selectElement, activateMovedFile, applyAuthoredPlacement, restoreSnapshot])
 
   const redo = useCallback(async () => {
     if (layoutSaving) return
@@ -1424,9 +1528,12 @@ export default function App() {
       if (snapshot.placement) applyAuthoredPlacement(snapshot.placement.after, resp.revision)
       setUndoStack((prev) => [...prev.slice(-(MAX_UNDO - 1)), current])
       setRedoStack((prev) => prev.slice(0, -1))
-      setFile(resp)
-      const selection = resp.movedElementId ?? snapshot.selectedId
-      selectElement(selection && byId(resp.model, selection) ? selection : null)
+      if (snapshot.replay?.kind === 'move-file') activateMovedFile(resp, file.name)
+      else {
+        setFile(resp)
+        const selection = resp.movedElementId ?? snapshot.selectedId
+        selectElement(selection && byId(resp.model, selection) ? selection : null)
+      }
       void refreshFiles()
       pushToast('info', 'Redo')
     } catch (err) {
@@ -1434,7 +1541,7 @@ export default function App() {
     } finally {
       setSaving(false)
     }
-  }, [file, selectedId, redoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, redoMove, selectElement, applyAuthoredPlacement, restoreSnapshot])
+  }, [file, selectedId, redoStack, pushToast, refreshFiles, sourceBusy, layoutSaving, redoMove, selectElement, activateMovedFile, applyAuthoredPlacement, restoreSnapshot])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1497,6 +1604,7 @@ export default function App() {
     setSourceFocus({ id: element.id })
   }
 
+  const canOrganizeFiles = !!file && !!PROJECT_ID && PROJECT_ID !== 'workspace' && !EXAMPLE_PROJECT
   const diagramAuthoring: DiagramAuthoring = {
     create: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? createFromDiagram : undefined,
     deleteElement: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? id => openDeleteElement(id) : undefined,
@@ -1507,6 +1615,7 @@ export default function App() {
       ? (change, place) => void handleAddRelationship(change, file.name, file.revision, place).catch(error =>
         pushToast('error', error instanceof Error ? error.message : String(error))) : undefined,
     choosePartOwner: file ? id => setModal({ type: 'move-part-owner', id, file: file.name, revision: file.revision }) : undefined,
+    moveToFile: canOrganizeFiles ? openFileMove : undefined,
     movingPart: partOwnerPending,
     relationshipCommands: (owner, element, place) => {
       if (!file) return []
@@ -1881,12 +1990,15 @@ export default function App() {
         <WorkbenchSidebar
           hidden={!sidebarVisible} canDragElements={!EXAMPLE_PROJECT && diagramVisible && showsDiagram(tab)} panel={sidebarTab} onPanel={openPanel}
           diagramElementIds={diagramElementIds} onAddElement={!EXAMPLE_PROJECT && file && !sourceDirty && !saving && !layoutSaving ? openAddElement : undefined}
+          onMoveToFile={canOrganizeFiles ? openFileMove : undefined}
           propertiesDock={propertiesInSidebar ? sidebarPropertiesDock : undefined}
           view={diagramView} catalog={modelViews.data} catalogError={modelViews.error}
           settingsPage={settingsPage} onSettingsPage={setSettingsPage}
           files={files} file={file} selectedId={selectedId} onSelect={id => selectElement(id, false)}
           onShowDiagnostic={showDiagnosticInSource}
           onOpenFile={requestOpenFile} layoutDrafts={layoutDrafts} sourceDirty={sourceDirty} paletteDirty={paletteDirty} settingsHost={setSettingsHost}
+          repositoryAvailable={repositoryAvailable} projectWritesPending={sourceDirty || viewDirty || paletteDirty || saving || layoutSaving}
+          onWorktreeChange={reopenRepository}
           onOpenDocument={openProjectFile}
           onEvaluateFile={name => setModal({ type: 'project-calculation', name })}
           onOpenDiagram={(name, view, scope, keep) => requestOpenFile(name, view, scope, keep, true)}
@@ -1900,6 +2012,7 @@ export default function App() {
             paletteError ? <p className="panel-help" role="alert">{paletteError}</p> :
               PROJECT_ID ? <p className="panel-help">Loading project colours…</p> : null}
           projectBar={<ProjectBar ref={projectSettings} sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost}
+            onRepositoryAvailable={setRepositoryAvailable}
             onCheckSourceIndex={PROJECT_ID ? retryIndex : undefined}
             onValidateProject={file ? () => setModal({ type: 'project-validation', name: file.name }) : undefined}
             projectStandards={<ProjectStandards projectId={PROJECT_ID} sourceBusy={EXAMPLE_PROJECT || sourceDirty || saving} onIdentity={setStandards} onUpdates={setStandardsUpdates}
@@ -2204,6 +2317,12 @@ export default function App() {
         return part && choices?.into.length ? <PartOwnerDialog part={part} owners={choices.into} onClose={() => setModal(null)}
           onMove={parentId => handleMovePartOwner(part.id, parentId, modal.file, modal.revision)} /> : null
       })()}
+      {modal?.type === 'move-file' && createPortal(<MoveFileDialog key={`${modal.file}:${modal.id}`}
+        sourceFile={modal.file} elementId={modal.id} qualifiedName={modal.qualifiedName}
+        preview={(destination, signal) => {
+          checkFileMove(modal.file, modal.revision, modal.id)
+          return previewMoveFile(modal.file, modal.revision, modal.id, destination, signal)
+        }} apply={(plan, createsFile) => saveFileMove(modal, plan, createsFile)} onClose={() => setModal(null)} />, document.body)}
       {modal?.type === 'rename-element' && file?.name === modal.file && file.revision === modal.revision && createPortal(
         <SourceRename originalName={modal.name} qualifiedName={modal.qualifiedName}
           preview={(name, signal) => {
@@ -2287,7 +2406,8 @@ export default function App() {
         && <LibraryTypeDialog request={modal.request} file={file} standardsVersion={standards.lockSHA256}
           onClose={() => setModal(null)} />}
       {modal?.type === 'help' && <HelpModal onClose={() => setModal(null)} />}
-      {tour.visible && <GuidedTour step={tour.step} action={tourAction} onStep={tour.onStep} onClose={tour.onClose} />}
+      {tour.visible && <GuidedTour step={tour.step} action={tourAction} onStep={tour.onStep} onClose={tour.onClose}
+        onOptOut={tour.onOptOut} savingPreference={tour.savingPreference} preferenceError={tour.preferenceError} />}
       {modal?.type === 'about' && <AboutDialog about={about} standards={standards} projectId={PROJECT_ID}
         modelRevision={file?.revision} onClose={() => setModal(null)} />}
       {guide && <UserGuide key={guide} initialTopic={guide} onClose={() => setGuide(undefined)}

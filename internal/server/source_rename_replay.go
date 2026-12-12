@@ -14,11 +14,20 @@ const (
 
 type renameReceipt struct {
 	token, file string
+	result      string
+	newFile     bool
 	files       renameFiles
 	runner      *standards.Runner
 	applied     bool
 	edit        bool
 	viewFiles   []string
+}
+
+func (r renameReceipt) resultFile(reverse bool) string {
+	if !reverse && r.result != "" {
+		return r.result
+	}
+	return r.file
 }
 
 func (s *Server) rememberRename(plan *sourceRename) *renameReceipt {
@@ -75,7 +84,7 @@ func (s *Server) replayProjectChange(w http.ResponseWriter, r *http.Request, edi
 	defer s.mu.Unlock()
 	name := r.PathValue("name")
 	index := slices.IndexFunc(s.renameReceipts, func(entry renameReceipt) bool {
-		return entry.token == request.Token && entry.file == name && entry.edit == edit
+		return entry.token == request.Token && (entry.file == name || entry.result != "" && entry.result == name) && entry.edit == edit
 	})
 	if index < 0 {
 		writeError(w, http.StatusConflict, "This "+change+" is no longer available to undo or redo.", nil)
@@ -97,10 +106,16 @@ func (s *Server) replayProjectChange(w http.ResponseWriter, r *http.Request, edi
 	if reverse {
 		expected = receipt.files.after
 	}
-	files, err := s.nativeSnapshotLocked(name, nil)
+	files, err := s.nativeSnapshotLocked(receipt.file, nil)
 	if err != nil || standards.SnapshotHash(files) != expected {
 		writeError(w, http.StatusConflict, "Project source changed after the "+change+". Undo the intervening changes first.", nil)
 		return
+	}
+	if receipt.newFile && !reverse {
+		if err := s.checkMoveFileDestination(receipt.file, moveFileDestination{File: receipt.result, NewFile: true}, files); err != nil {
+			writeError(w, http.StatusConflict, err.Error(), nil)
+			return
+		}
 	}
 	if err := s.replaceRenameFiles(receipt.files, reverse); err != nil {
 		writeError(w, http.StatusConflict, err.Error(), nil)
@@ -109,7 +124,7 @@ func (s *Server) replayProjectChange(w http.ResponseWriter, r *http.Request, edi
 	receipt.applied = !reverse
 	s.renamePreview = nil
 	s.invalidateSourceIndex()
-	s.writeRenameResponse(w, receipt, name, reverse, files)
+	s.writeRenameResponse(w, receipt, receipt.resultFile(reverse), reverse, files)
 }
 
 func (s *Server) writeRenameResponse(w http.ResponseWriter, receipt *renameReceipt, name string, reverse bool, files map[string]string) {
