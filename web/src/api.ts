@@ -191,6 +191,44 @@ export function replayProjectEdit(file: string, token: string, direction: 'undo'
   })
 }
 
+export type MoveFileDestination = { file: string; ownerId?: string; newFile?: boolean; package?: string }
+export type MoveFileOptions = {
+  files: { file: string; owners: { id: string; name: string; qualifiedName: string }[] }[]
+  folders: string[]
+  fileName: string
+  sourceOwner?: string
+  suggestedPackage?: string
+}
+export type MoveFilePreview = {
+  token: string
+  sourceFile: string
+  file: string
+  oldQualifiedName: string
+  newQualifiedName: string
+  affectedFiles: string[]
+  affectedViews: string[]
+  referenceCount?: number
+  movedElementId: string
+}
+
+export function getMoveFileOptions(file: string, id: string, signal: AbortSignal) {
+  const query = new URLSearchParams({ id })
+  return request<MoveFileOptions>(`/files/${encodeURIComponent(file)}/move-file-options?${query}`, { signal, cache: 'no-store' })
+}
+
+export function previewMoveFile(file: string, revision: string, id: string, destination: MoveFileDestination,
+  signal: AbortSignal) {
+  return retryNativeBusy(() => request<MoveFilePreview>(`/files/${encodeURIComponent(file)}/move-file-preview`, {
+    method: 'POST', headers: { 'If-Match': revision }, body: JSON.stringify({ id, destination }), signal,
+  }), signal, 240_000)
+}
+
+export function applyMoveFile(file: string, revision: string, token: string) {
+  return request<FileResponse>(`/files/${encodeURIComponent(file)}/move-file-apply`, {
+    method: 'POST', headers: { 'If-Match': revision }, body: JSON.stringify({ token }),
+  })
+}
+
 export async function readReferenceSource(location: SourceLocation, signal: AbortSignal): Promise<string> {
   if (location.artifact) {
     return (await request<{ content: string }>('/artifact?' + new URLSearchParams({ path: location.file }), { signal })).content

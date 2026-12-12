@@ -66,6 +66,7 @@ type Server struct {
 	indexJobsMu         sync.Mutex
 	indexJobs           map[sourceIndexKey]*projectSourceIndexJob
 	renamePreview       *sourceRename
+	moveFilePreview     *moveFilePreview
 	renameReceipts      []renameReceipt
 }
 

@@ -80,6 +80,12 @@ package ProjectWorkspaces {
             A part can move into an owned sibling or up one level within its source file.
             Before writing, the pinned checker confirms that resolved references retain their
             declarations. Source and compatible diagrams share one guarded undo and redo step.
+            Move to file relocates a supported named part or part definition to an existing
+            model file or a new file under an approved project folder. Preview shows the new
+            namespace, affected sources and saved views. The project edit publishes the
+            verified declaration, compatible reference changes and view selections together.
+            Undo and redo retain the source and destination preimages, including a new file's
+            absence before the move. Ambiguous bindings or unsafe view changes block publication.
             Contextual property edits, named comments and marker metadata apply to the
             selected source revision. Native rename previews resolved references and commits
             source and saved selections together, with guarded undo and redo. Deletion
@@ -183,6 +189,13 @@ package ProjectWorkspaces {
                 Edit and save the original source, review branch and pending changes, and
                 explicitly stage, commit and synchronize. A diverged upstream leaves local
                 changes for external resolution. */ }
+        }
+        use case organizeModelFiles {
+            subject system : WorkspaceService = service;
+            objective { doc /* Select a supported authored declaration in the model tree or
+                diagram. Preview the move into an existing or new SysML file. Apply it, follow
+                a reference and reopen the same saved view. Undo restores the prior selection
+                and project files. */ }
         }
         use case startExample {
             subject system : WorkspaceService = service;

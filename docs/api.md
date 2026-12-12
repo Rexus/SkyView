@@ -31,6 +31,9 @@ and [the frontend client](../web/src/api.ts).
 | POST | `/api/files/{name}/relationship` | Add a supported native relationship by endpoint IDs |
 | PATCH | `/api/files/{name}/relationship` | Change the endpoints of an existing native relationship |
 | PATCH | `/api/files/{name}/part-owner` | Nest a named part in an eligible sibling or lift it to the enclosing owner |
+| GET | `/api/projects/{project}/files/{name}/move-file-options?id=` | List destinations for a supported declaration |
+| POST | `/api/projects/{project}/files/{name}/move-file-preview` | Verify a cross-file move and preview affected files and layouts |
+| POST | `/api/projects/{project}/files/{name}/move-file-apply` | Apply a verified cross-file move and return the destination document |
 | POST | `/api/files/{name}/project-edit/replay` | Undo or redo a source edit with its saved diagrams |
 | POST | `/api/files/{name}/satisfy` | Add a satisfaction link |
 | GET/PUT | `/api/files/{name}/layout` | Read diagram layout and scope arrangements, or save layout geometry and notes |
@@ -85,6 +88,18 @@ It can update qualified references in other project SysML files while the declar
 in its owning file. A successful response includes `movedElementId` and `projectEditToken`.
 Use the same replay route to undo or redo the move. Replay returns the part identity for the
 restored state and the owning files of any affected layouts.
+
+Move to file offers destinations with `GET /files/{name}/move-file-options?id=…`. It returns
+the existing files with their package and file-root choices, available project folders and a
+suggested filename. `POST /files/{name}/move-file-preview` accepts `{id, destination}` and the saved
+source revision in `If-Match`. For an existing file, send `{file, ownerId?}` as the destination.
+For a new file, send `{file, newFile: true, package?}`. An empty owner or package selects a file
+root. The preview includes old and new qualified names, rewritten reference count and affected
+file paths. Send `{token}` and the same `If-Match` to `POST /files/{name}/move-file-apply`.
+The returned document opens the destination and identifies the moved part. Use the existing
+project edit replay route on either file. Undo opens the original file and removes a newly
+created destination. Redo opens the destination. The server rechecks changed source, saved
+views and current drafts before publication.
 
 To create a named comment, send `{kind: "comment", parent, about, commentText}` to
 `POST /element`. To create a marker application, send `{kind: "metadata", parent, about, type}`

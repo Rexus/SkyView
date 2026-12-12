@@ -110,6 +110,15 @@ func WriteFile(root, name string, data []byte, mode, directoryMode os.FileMode) 
 }
 
 func (d Directory) WriteFile(name string, data []byte, mode, directoryMode os.FileMode) error {
+	return d.publishFile(name, data, mode, directoryMode, false)
+}
+
+// CreateFile publishes a complete file without replacing a concurrent creation.
+func (d Directory) CreateFile(name string, data []byte, mode, directoryMode os.FileMode) error {
+	return d.publishFile(name, data, mode, directoryMode, true)
+}
+
+func (d Directory) publishFile(name string, data []byte, mode, directoryMode os.FileMode, exclusive bool) error {
 	dir, err := d.Open()
 	if err != nil {
 		return err
@@ -149,6 +158,9 @@ func (d Directory) WriteFile(name string, data []byte, mode, directoryMode os.Fi
 	}
 	if err := checkWritablePath(dir, leaf); err != nil {
 		return err
+	}
+	if exclusive {
+		return dir.Link(tmp, leaf)
 	}
 	return dir.Rename(tmp, leaf)
 }

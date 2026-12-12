@@ -183,6 +183,24 @@ saves the changes together. Undo and redo restore the source and layouts
 together during the current session. If a draft or an incompatible saved
 diagram prevents the move, SkyView identifies what needs attention.
 
+## Move an element to another file
+
+Right-click a named part or part definition owned by a package or file root, then choose
+**Move to file…**. In Diagram, find it under **Model organization**. The Model tree and
+the **Parts** list under a model file in the Project map offer the same command. Focus an
+element and press **Shift+F10** to open its context menu with the keyboard.
+
+Choose an existing file and its destination owner, or choose **Create new file** and pick
+a folder. Review the suggested PascalCase file name and package name. Editing either changes
+the destination. A blank package name places the declaration at the new file's model root.
+A folder organizes files, while a package or root determines a declaration's qualified name.
+
+Choose **Preview move** to see the new qualified name and affected files and saved views.
+Choose **Move and save** to save the source and compatible layouts together. The destination
+opens with the moved part selected. Undo and redo restore the full move during the session.
+Cancel leaves the project unchanged. Save or discard pending edits before moving, and review
+the diagnostic if a collision, unresolved reference or incompatible saved view blocks the move.
+
 ## Annotate the model
 
 Open **Annotations** in the Diagram creation palette or an element's context menu. A
