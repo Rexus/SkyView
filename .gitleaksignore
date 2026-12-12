@@ -1,0 +1,3 @@
+# RFC 6455 section 1.3 publishes this WebSocket nonce as an example.
+# This fingerprint applies only to the fixture in the original workbench commit.
+8d11bc69d744059fc342ed740f149e35ccdc0395:cmd/skyview/transport_test.go:generic-api-key:233

@@ -3,8 +3,11 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
+	"crypto/sha1"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/http"
@@ -309,9 +312,18 @@ func TestTrustedTLSProxyPassesWebSocketUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		t.Fatal(err)
+	}
+	clientKey := base64.StdEncoding.EncodeToString(nonce[:])
+	// RFC 6455 specifies SHA-1 for the WebSocket handshake response.
+	acceptHash := sha1.Sum([]byte(clientKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	accept := base64.StdEncoding.EncodeToString(acceptHash[:])
 	backend.Config.Handler = config.wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Upgrade") != "websocket" || r.Header.Get("Origin") != config.public.String() {
-			http.Error(w, "missing upgrade or origin", http.StatusBadRequest)
+		if r.Header.Get("Upgrade") != "websocket" || r.Header.Get("Origin") != config.public.String() ||
+			r.Header.Get("Sec-WebSocket-Key") != clientKey {
+			http.Error(w, "incorrect WebSocket upgrade headers", http.StatusBadRequest)
 			return
 		}
 		connection, stream, err := w.(http.Hijacker).Hijack()
@@ -320,7 +332,7 @@ func TestTrustedTLSProxyPassesWebSocketUpgrade(t *testing.T) {
 			return
 		}
 		defer connection.Close()
-		fmt.Fprint(stream, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n")
+		fmt.Fprintf(stream, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: %s\r\n\r\n", accept)
 		if err := stream.Flush(); err != nil {
 			t.Error(err)
 		}
@@ -352,13 +364,15 @@ func TestTrustedTLSProxyPassesWebSocketUpgrade(t *testing.T) {
 	if err := client.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	fmt.Fprintf(client, "GET /synthetic-upgrade HTTP/1.1\r\nHost: %s\r\nOrigin: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", config.public.Host, config.public)
+	if _, err := fmt.Fprintf(client, "GET /synthetic-upgrade HTTP/1.1\r\nHost: %s\r\nOrigin: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: %s\r\nSec-WebSocket-Version: 13\r\n\r\n", config.public.Host, config.public, clientKey); err != nil {
+		t.Fatal(err)
+	}
 	response, err := http.ReadResponse(bufio.NewReader(client), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
-	if response.StatusCode != 101 || response.Header.Get("Sec-WebSocket-Accept") != "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" {
+	if response.StatusCode != http.StatusSwitchingProtocols || response.Header.Get("Sec-WebSocket-Accept") != accept {
 		t.Fatalf("TLS ingress did not preserve the synthetic WebSocket upgrade: %s", response.Status)
 	}
 }
