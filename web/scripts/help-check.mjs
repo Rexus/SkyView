@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-export async function verifyHelpJourney(page, base, version) {
+export async function verifyHelpJourney(page, base, version, restartServer) {
   const origin = new URL(base).origin
   await page.route('**/*', route =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort())
@@ -13,17 +13,22 @@ export async function verifyHelpJourney(page, base, version) {
     await helpMenu.click()
     await page.getByRole('button', { name: 'Guided tour', exact: true }).click()
   }
-  const setTourEnabled = async enabled => {
+  const loadPreference = window => window.waitForResponse(response => response.url().endsWith('/api/help/tour') &&
+    response.request().method() === 'GET' && response.ok())
+  const savePreference = async (enabled, action) => {
     const saved = page.waitForResponse(response => response.url().endsWith('/api/help/tour') &&
-      response.request().method() === 'PUT' && response.ok())
-    await tourSwitch.press('Space')
-    assert.equal((await (await saved).json()).enabled, enabled)
+      response.request().method() === 'PUT')
+    await action()
+    const response = await saved
+    assert.ok(response.ok(), `tour preference save returned ${response.status()}`)
+    assert.equal((await response.json()).enabled, enabled)
   }
-  const checkAnotherWindow = async enabled => {
+  const setTourEnabled = enabled => savePreference(enabled, () => tourSwitch.press('Space'))
+  const checkAnotherWindow = async (enabled, url = base) => {
     const window = await page.context().browser().newPage()
     try {
-      const loaded = window.waitForResponse(response => response.url().endsWith('/api/help/tour') && response.ok())
-      await window.goto(String(base))
+      const loaded = loadPreference(window)
+      await window.goto(String(url))
       assert.equal((await (await loaded).json()).enabled, enabled)
       const otherTour = window.getByRole('region', { name: 'SkyView guided tour' })
       if (enabled) await otherTour.getByRole('heading', { name: 'Explore SkyView' }).waitFor()
@@ -38,23 +43,42 @@ export async function verifyHelpJourney(page, base, version) {
     }
   }
 
-  await tour.getByRole('button', { name: 'Skip', exact: true }).click()
+  const peer = await page.context().newPage()
+  try {
+    await peer.goto(String(base))
+    const peerTour = peer.getByRole('region', { name: 'SkyView guided tour' })
+    await peerTour.getByRole('heading', { name: 'Explore SkyView' }).waitFor()
+    const changed = loadPreference(peer)
+    await savePreference(false, () => tour.getByRole('button', { name: 'Skip', exact: true }).click())
+    assert.equal((await (await changed).json()).enabled, false, 'the other tab refreshes the account preference')
+    await peerTour.waitFor({ state: 'hidden' })
+  } finally {
+    await peer.close()
+  }
+  await tour.waitFor({ state: 'hidden' })
+  const reloaded = loadPreference(page)
   await page.reload()
+  assert.equal((await (await reloaded).json()).enabled, false)
   assert.equal(await tour.count(), 0, 'a skipped tour stays dismissed after reload')
+  await checkAnotherWindow(false)
+  const otherProject = new URL(base)
+  otherProject.searchParams.set('workspace', 'examples')
+  otherProject.searchParams.set('project', 'example-inverted-pendulum')
+  await checkAnotherWindow(false, otherProject)
+  await restartServer()
+  await checkAnotherWindow(false)
   await helpMenu.click()
   await page.getByRole('button', { name: 'User guide', exact: true }).click()
   await guide.getByRole('heading', { name: 'Open a project', exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await guide.waitFor({ state: 'hidden' })
   await helpMenu.click()
-  assert.equal(await tourSwitch.isChecked(), true)
-  await setTourEnabled(false)
-  await checkAnotherWindow(false)
-  if (await tourSwitch.isVisible()) await helpMenu.click()
-  await openTour()
+  assert.equal(await tourSwitch.isChecked(), false)
+  await page.getByRole('button', { name: 'Guided tour', exact: true }).click()
   await tour.getByRole('button', { name: 'Next', exact: true }).click()
   await tour.getByRole('heading', { name: 'Explore the system' }).waitFor()
   await helpMenu.click()
+  assert.equal(await tourSwitch.isChecked(), false, 'manual replay leaves automatic tours off')
   await setTourEnabled(true)
   await tour.getByRole('heading', { name: 'Choose a practice project' }).waitFor()
   await checkAnotherWindow(true)
@@ -105,8 +129,9 @@ export async function verifyHelpJourney(page, base, version) {
   await tour.getByRole('button', { name: 'Next', exact: true }).click()
   await tour.getByRole('button', { name: 'Open project settings' }).click()
   await page.getByRole('heading', { name: 'Project settings', exact: true }).waitFor()
-  await tour.getByRole('button', { name: 'Finish', exact: true }).click()
+  await savePreference(false, () => tour.getByRole('button', { name: 'Finish', exact: true }).click())
   await tour.waitFor({ state: 'hidden' })
+  await checkAnotherWindow(false)
   await openTour()
   await tour.getByRole('heading', { name: 'Choose a practice project' }).waitFor()
   await tour.getByRole('button', { name: 'Close guided tour' }).click()
@@ -127,4 +152,10 @@ export async function verifyHelpJourney(page, base, version) {
   assert.equal(await repositoryHelp.evaluate(element => element === document.activeElement), true)
   await page.keyboard.press('Escape')
   await project.waitFor({ state: 'hidden' })
+
+  // The other capture journeys use this same disposable account.
+  await helpMenu.click()
+  await setTourEnabled(true)
+  if (await tourSwitch.isVisible()) await helpMenu.click()
+  await tour.getByRole('button', { name: 'Close guided tour', exact: true }).click()
 }

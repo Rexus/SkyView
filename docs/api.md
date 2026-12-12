@@ -31,6 +31,9 @@ and [the frontend client](../web/src/api.ts).
 | POST | `/api/files/{name}/relationship` | Add a supported native relationship by endpoint IDs |
 | PATCH | `/api/files/{name}/relationship` | Change the endpoints of an existing native relationship |
 | PATCH | `/api/files/{name}/part-owner` | Nest a named part in an eligible sibling or lift it to the enclosing owner |
+| GET | `/api/projects/{project}/files/{name}/move-file-options?id=` | List destinations for a supported declaration |
+| POST | `/api/projects/{project}/files/{name}/move-file-preview` | Verify a cross-file move and preview affected files and layouts |
+| POST | `/api/projects/{project}/files/{name}/move-file-apply` | Apply a verified cross-file move and return the destination document |
 | POST | `/api/files/{name}/project-edit/replay` | Undo or redo a source edit with its saved diagrams |
 | POST | `/api/files/{name}/satisfy` | Add a satisfaction link |
 | GET/PUT | `/api/files/{name}/layout` | Read diagram layout and scope arrangements, or save layout geometry and notes |
@@ -86,6 +89,18 @@ in its owning file. A successful response includes `movedElementId` and `project
 Use the same replay route to undo or redo the move. Replay returns the part identity for the
 restored state and the owning files of any affected layouts.
 
+Move to file offers destinations with `GET /files/{name}/move-file-options?id=…`. It returns
+the existing files with their package and file-root choices, available project folders and a
+suggested filename. `POST /files/{name}/move-file-preview` accepts `{id, destination}` and the saved
+source revision in `If-Match`. For an existing file, send `{file, ownerId?}` as the destination.
+For a new file, send `{file, newFile: true, package?}`. An empty owner or package selects a file
+root. The preview includes old and new qualified names, rewritten reference count and affected
+file paths. Send `{token}` and the same `If-Match` to `POST /files/{name}/move-file-apply`.
+The returned document opens the destination and identifies the moved part. Use the existing
+project edit replay route on either file. Undo opens the original file and removes a newly
+created destination. Redo opens the destination. The server rechecks changed source, saved
+views and current drafts before publication.
+
 To create a named comment, send `{kind: "comment", parent, about, commentText}` to
 `POST /element`. To create a marker application, send `{kind: "metadata", parent, about, type}`
 with a visible marker metadata definition. `about` identifies the target by element ID.
@@ -120,7 +135,8 @@ All file routes above and shared-view routes below also exist under
 | GET | `/api/projects/{project}/source-index/inventory` | Background inventory `{state, files: [{name, kind, size, modified}]}`. Model and supporting files are distinguished. Supporting file contents are excluded. |
 | POST | `/api/projects/{project}/source-index/retry` | Queues a background recheck and repair of the current source index. Returns 202. |
 | POST | `/api/projects/local` | JSON `{root, path, name?, workspace?}` opens the original folder and persists a catalog registration. Returns 200 for a folder already registered. |
-| GET | `/api/projects/{project}/git-status` | For a standalone local project, `{status}` with branch, upstream and change counts or `null` for ordinary folders. |
+| GET | `/api/projects/{project}/git-status` | Standalone checkout status, available branches, source kind, location, model directory, sanitized origin and action availability. Ordinary folders have `status: null`. |
+| POST | `/api/projects/{project}/git/actions` | JSON `{action, branch?, message?}`. Standalone actions are `stage-model`, `commit`, `switch`, `fetch`, `pull`, `push` and `publish`. Returns updated Git status. Pull only accepts a fast-forward. |
 | GET | `/api/projects/{project}/files` | Model files, optional `defaultView: {file, id}` for bundled examples and optional `sourceIndex` with `state`, `completed`, `total`, `nativeRuns`, `indexedFiles`, `watchEvents`, `watching`, `inventoryCount` and `inventoryState`. The three counters cover this project's native attempts, files processed for semantic indexing and coalesced filesystem notifications since startup. |
 | GET | `/api/projects/{project}/tree` | `{entries: [{name, kind, skyview?}]}` with actual project-relative paths and kinds `directory`, `model`, and `file`. `skyview: true` marks the manifest, palette and view sidecars, including legacy names. The UI can reveal dot-prefixed paths and these sidecars in place. |
 | GET | `/api/projects/{project}/artifact?path={path}` | Read a UTF-8 project file. Add `download=1` for an attachment. |
@@ -136,6 +152,7 @@ use the host-terminal workflow in the [local folder guide](projects.md#local-fol
 | POST | `/api/projects` | JSON `{name, example?, workspaceId?}` creates an independent project, optionally copied from a bundled example |
 | POST | `/api/projects/upload` | Multipart `file` (ZIP), `name`, `directory`, optional `workspaceId`; name optional when ZIP has a manifest |
 | POST | `/api/projects/git` | JSON `{name, repository, ref, directory, workspaceId?}`; resolves and imports a public snapshot |
+| POST | `/api/projects/git/clone` | JSON `{name, repository, ref?, directory?, workspaceId?}`; registers a standalone Git clone with the selected model directory. |
 | GET | `/api/projects/{project}/export` | ZIP of saved source, views, layouts, assets and manifest |
 | GET | `/api/projects/{project}/palette` | Effective language keyword colours, overrides and revision |
 | PUT | `/api/projects/{project}/palette` | Save `{version: 1, colours: {keyword: "#rrggbb"}}` with the current `If-Match` revision |

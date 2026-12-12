@@ -1,27 +1,31 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, Ellipsis, File, FileCode2, Folder, FolderTree, Network, Package, PanelsTopLeft } from 'lucide-react'
+import { Box, ChevronDown, ChevronRight, Ellipsis, File, FileCode2, Folder, FolderTree, Network, Package, PanelsTopLeft } from 'lucide-react'
 import { EXAMPLE_PROJECT, PROJECT_ID, artifactDownload, downloadUrl, getFileForNavigation, listProjectTree, type ProjectEntry } from '../api'
 import { useDirectoryRefresh } from '../useDirectoryRefresh'
 import { useModelViews, type ModelViews } from '../modelViews'
 import type { FileInfo, FileResponse, SysmlElement, SysmlModel } from '../types'
 import { layoutDirty, type LayoutDraft } from '../diagramTabs'
 import { ACTION_FLOW_VIEW, actionFlowScopes } from '../actionFlow'
+import { canMoveToFile, moveFileOwners } from '../moveFile'
 import UnsavedDot from './UnsavedDot'
 import ActionMenu from './ActionMenu'
+import { ContextMenu } from './SourceSymbolMenu'
 
 export type OpenModel = (file: string, view?: string | null, element?: string, newTab?: boolean) => void
-type ProjectTarget = { file: string; view?: string; element?: string; modelFile?: boolean; artifact?: boolean }
+type ProjectTarget = { file: string; view?: string; element?: string; modelFile?: boolean; artifact?: boolean; moveFile?: boolean }
 type ProjectMenu = ProjectTarget & { x: number; y: number; trigger: HTMLButtonElement }
 const isModelSource = ({ kind, name }: ProjectEntry) => kind === 'model' || (kind === 'file' && name.endsWith('.kerml'))
 type ModelPackage = Pick<SysmlElement, 'id' | 'name' | 'qname' | 'parentId'>
-type ModelTree = { rootId: string; packages: ModelPackage[]; actionFlow: boolean }
+type ModelTree = { rootId: string; packages: ModelPackage[]; parts: ModelPackage[]; actionFlow: boolean }
 
-function modelTree(model: SysmlModel): ModelTree {
+function modelTree(model: SysmlModel, file: string): ModelTree {
+  const treeElement = ({ id, name, qname, parentId }: SysmlElement) => ({ id, name, qname, parentId })
+  const moveOwners = moveFileOwners(model)
   return {
     rootId: model.rootId,
-    packages: model.elements.filter(element => element.kind === 'package')
-      .map(({ id, name, qname, parentId }) => ({ id, name, qname, parentId })),
+    packages: model.elements.filter(element => element.kind === 'package').map(treeElement),
+    parts: model.elements.filter(element => canMoveToFile(element, file, moveOwners)).map(treeElement),
     actionFlow: actionFlowScopes(model).length > 0,
   }
 }
@@ -44,7 +48,7 @@ function tabActions(target: ProjectTarget, onMenu: (menu: ProjectMenu) => void, 
   }
 }
 
-function ModelEntry({ name, path, stamp, active, view, views, viewError, draft, sourceDirty, onOpen, onOpenDiagram, onMenu, actionsOpen }: {
+function ModelEntry({ name, path, stamp, active, view, views, viewError, draft, sourceDirty, onOpen, onOpenDiagram, onMenu, actionsOpen, canMove }: {
   name: string
   path: string
   stamp?: string
@@ -58,12 +62,13 @@ function ModelEntry({ name, path, stamp, active, view, views, viewError, draft, 
   onOpenDiagram: OpenModel
   onMenu: (menu: ProjectMenu | null) => void
   actionsOpen: boolean
+  canMove?: boolean
 }) {
   const [open, setOpen] = useState(Boolean(active))
   const [summary, setSummary] = useState<{ stamp?: string; tree: ModelTree }>()
   const [error, setError] = useState('')
   const activeModel = active?.model
-  const activeTree = useMemo(() => activeModel ? modelTree(activeModel) : undefined, [activeModel])
+  const activeTree = useMemo(() => activeModel ? modelTree(activeModel, path) : undefined, [activeModel, path])
   const stampAtRender = useRef(stamp)
   stampAtRender.current = stamp
   useEffect(() => {
@@ -80,7 +85,7 @@ function ModelEntry({ name, path, stamp, active, view, views, viewError, draft, 
     let current = true
     setError('')
     getFileForNavigation(path).then(file => {
-      if (current) setSummary({ stamp, tree: modelTree(file.model) })
+      if (current) setSummary({ stamp, tree: modelTree(file.model, path) })
     })
       .catch(() => { if (current) setError('Packages could not be loaded.') })
     return () => { current = false }
@@ -136,6 +141,15 @@ function ModelEntry({ name, path, stamp, active, view, views, viewError, draft, 
         </div>
       </details>
       {tree && <Packages tree={tree} file={path} onOpen={onOpenDiagram} onMenu={onMenu} />}
+      {canMove && !!tree?.parts.length && <details>
+        <summary className="explorer-row project-model-group"><Box size={14} aria-hidden="true" /> Parts</summary>
+        <div className="project-tree-level">{tree.parts.map(part => <button key={part.id} type="button"
+          className="explorer-row" title={part.qname} aria-haspopup="menu"
+          onClick={() => onOpenDiagram(path, null, part.id)}
+          {...tabActions({ file: path, element: part.id, moveFile: true }, onMenu, onOpenDiagram)}>
+          <Box size={14} aria-hidden="true" /><span>{part.qname || part.name}</span>
+        </button>)}</div>
+      </details>}
       {error && !tree && <p className="explorer-message" role="status">{error}</p>}
     </div>}
   </div>
@@ -191,7 +205,7 @@ function Packages({ tree, file, onOpen, onMenu }: {
   </details> : null
 }
 
-export default function ProjectMap({ files, file, view, views, viewError, layoutDrafts, sourceDirtyFile, onOpen, onOpenDiagram = onOpen, onOpenDocument, onEvaluate, actions }: {
+export default function ProjectMap({ files, file, view, views, viewError, layoutDrafts, sourceDirtyFile, onOpen, onOpenDiagram = onOpen, onOpenDocument, onEvaluate, onMoveToFile, actions }: {
   files: FileInfo[]
   file: FileResponse | null
   view: string | null
@@ -203,6 +217,7 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
   onOpenDiagram?: OpenModel
   onOpenDocument?: (file: string) => void
   onEvaluate?: (file: string) => void
+  onMoveToFile?: (id: string, file: string) => void
   actions?: ReactNode
 }) {
   const [menu, setMenu] = useState<ProjectMenu | null>(null)
@@ -236,7 +251,7 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
   if (sourceDirtyFile) changedFiles.push(sourceDirtyFile)
   const menuRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!menu) return
+    if (!menu || menu.moveFile) return
     menuRef.current?.querySelector('button')?.focus()
     const outside = (event: PointerEvent) => {
       const target = event.target as Node
@@ -255,6 +270,7 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
       document.removeEventListener('keydown', escape)
     }
   }, [menu])
+  const canMove = !!onMoveToFile && !EXAMPLE_PROJECT
   const menuItems = menu?.modelFile ? 2 + Number(!!onOpenDocument) + Number(!!onEvaluate) : menu?.artifact ? 2 : 1
   const entries = new Map<string, ProjectEntry>()
   const modelFolders = new Set<string>()
@@ -311,7 +327,7 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
           active={file?.name === path ? file : undefined}
           view={view} views={views} viewError={viewError} draft={layoutDrafts?.[path]}
           sourceDirty={sourceDirtyFile === path} onOpen={onOpen} onOpenDiagram={onOpenDiagram} onMenu={setMenu}
-          actionsOpen={Boolean(menu?.modelFile && menu.file === path)} />
+          actionsOpen={Boolean(menu?.modelFile && menu.file === path)} canMove={canMove} />
     })}</>
   }
   return <section className="project-tree" aria-label="Project map">
@@ -327,7 +343,12 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
       {tree?.length ? 'No visible files in this project.' : 'No files in this project.'}
     </p>}
     {treeError && <p className="explorer-message" role="status">{treeError}</p>}
-    {menu && createPortal(<div ref={menuRef} className="diagram-tab-menu project-tab-menu" role="menu"
+    {menu?.moveFile && menu.element && onMoveToFile && <ContextMenu label="Part actions" onDismiss={() => setMenu(null)}
+      restoreFocus={() => menu.trigger.focus()} target={{ ...menu, items: [
+        { label: 'Open in new tab', run: () => onOpenDiagram(menu.file, null, menu.element, true) },
+        { label: 'Move to file…', run: () => { if (menu.element) onMoveToFile(menu.element, menu.file) } },
+      ] }} />}
+    {menu && !menu.moveFile && createPortal(<div ref={menuRef} className="diagram-tab-menu project-tab-menu" role="menu"
       aria-label={menu.modelFile || menu.artifact ? 'File actions' : 'Project diagram actions'}
       style={{ left: Math.max(4, Math.min(menu.x, window.innerWidth - 168)),
         top: Math.max(4, Math.min(menu.y, window.innerHeight - (menuItems * 29 + 16))) }}>

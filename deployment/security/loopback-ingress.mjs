@@ -15,7 +15,7 @@ const ingress = createServer({
     port,
     method: incoming.method,
     path: incoming.url,
-    headers: incoming.headers,
+    headers: { ...incoming.headers, 'x-forwarded-proto': 'https' },
   }, response => {
     outgoing.writeHead(response.statusCode, response.headers)
     response.pipe(outgoing)

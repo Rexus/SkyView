@@ -9,9 +9,10 @@ import ActionMenu from './ActionMenu'
 import ProjectMap, { type OpenModel } from './ProjectMap'
 import Sidebar from './Sidebar'
 import { canPlaceElement } from '../elementDrag'
+import { canMoveToFile, moveFileOwners } from '../moveFile'
 import UnsavedDot from './UnsavedDot'
 import LibraryNavigator from './LibraryNavigator'
-import LocalGitStatus from './LocalGitStatus'
+import RepositoryPanel from './RepositoryPanel'
 import ModelKindIcon from './ModelKindIcon'
 import { ElementDiagnostics } from './DiagnosticDetails'
 
@@ -24,6 +25,7 @@ interface Props {
   canDragElements?: boolean
   diagramElementIds?: ReadonlySet<string>
   onAddElement?: (parent?: string) => void
+  onMoveToFile?: (id: string, file?: string) => void
   panel: NavigatorPanel
   onPanel: (panel: NavigatorPanel) => void
   files: FileInfo[]
@@ -34,6 +36,9 @@ interface Props {
   layoutDrafts?: Record<string, LayoutDraft>
   sourceDirty?: boolean
   paletteDirty?: boolean
+  projectWritesPending?: boolean
+  repositoryAvailable?: boolean
+  onWorktreeChange?: () => Promise<void>
   selectedId: string | null
   onSelect: (id: string) => void
   onShowDiagnostic?: (diagnostic: Diagnostic) => void
@@ -57,7 +62,7 @@ const panels = [
 ] as const
 
 export default function WorkbenchSidebar({
-  hidden, canDragElements, diagramElementIds, onAddElement, panel, onPanel, files, file, view, catalog, catalogError, layoutDrafts, sourceDirty, paletteDirty, selectedId, onSelect, onOpenFile,
+  hidden, canDragElements, diagramElementIds, onAddElement, onMoveToFile, panel, onPanel, files, file, view, catalog, catalogError, layoutDrafts, sourceDirty, paletteDirty, projectWritesPending, repositoryAvailable, onWorktreeChange, selectedId, onSelect, onOpenFile,
   settingsHost, settingsPage, onSettingsPage, actions, projectBar, modelActions, colourSettings, propertiesDock, onOpenLibrary, onOpenDocument, onOpenDiagram, onEvaluateFile, standardsVersion, onShowDiagnostic,
 }: Props) {
   const [partsOnly, setPartsOnly] = useState(false)
@@ -80,15 +85,19 @@ export default function WorkbenchSidebar({
         })}
       </nav>
       <div className="workbench-panel projects-panel" hidden={panel !== 'projects'}>
-        {projectBar}
-        <ProjectMap files={files} file={file} view={view} actions={modelActions} views={catalog} viewError={catalogError} onOpenDocument={onOpenDocument} onEvaluate={onEvaluateFile}
-          layoutDrafts={layoutDrafts} sourceDirtyFile={sourceDirty ? file?.name : undefined} onOpen={onOpenFile} onOpenDiagram={onOpenDiagram} />
-        {onOpenLibrary && <LibraryNavigator onOpen={onOpenLibrary} version={standardsVersion} />}
-        <LocalGitStatus visible={panel === 'projects' && !hidden} />
+        <div className="project-navigation">
+          {projectBar}
+          <ProjectMap files={files} file={file} view={view} actions={modelActions} views={catalog} viewError={catalogError} onOpenDocument={onOpenDocument} onEvaluate={onEvaluateFile}
+            layoutDrafts={layoutDrafts} sourceDirtyFile={sourceDirty ? file?.name : undefined} onOpen={onOpenFile} onOpenDiagram={onOpenDiagram}
+            onMoveToFile={onMoveToFile} />
+          {onOpenLibrary && <LibraryNavigator onOpen={onOpenLibrary} version={standardsVersion} />}
+        </div>
+        <RepositoryPanel visible={!!repositoryAvailable && panel === 'projects' && !hidden}
+          draftsPending={!!projectWritesPending} onWorktreeChange={onWorktreeChange} />
       </div>
       <div className="workbench-panel elements-panel" hidden={!openElements}>
         <Sidebar canDrag={canDragElements} model={file?.model ?? null} fileKey={file?.name ?? ''} selectedId={selectedId}
-          diagramElementIds={diagramElementIds} onSelect={onSelect} partsOnly={partsOnly} controls={<>
+          diagramElementIds={diagramElementIds} onSelect={onSelect} onMoveToFile={onMoveToFile} partsOnly={partsOnly} controls={<>
             <button type="button" className="icon-button tooltip" aria-label="Add element" data-tip="Add element"
               disabled={!onAddElement} onClick={() => onAddElement?.(selected && (isContainer(selected) ? selected.id : selected.parentId))}>
               <Plus size={15} aria-hidden="true" />
@@ -99,6 +108,8 @@ export default function WorkbenchSidebar({
               </button>
               <button disabled={!actions?.addElement || !selected || !canPlaceElement(selected) || diagramElementIds?.has(selected.id)}
                 onClick={() => selected && actions?.addElement?.(selected.id)}><Box size={14} /> Place selected in view</button>
+              {onMoveToFile && file && canMoveToFile(selected, file.name, moveFileOwners(file.model)) && <button type="button"
+                onClick={() => onMoveToFile(selected.id)}>Move to file…</button>}
             </ActionMenu>
           </>} />
         {openElements && file && <Relationships model={file.model} onSelect={onSelect} />}

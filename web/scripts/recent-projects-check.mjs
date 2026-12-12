@@ -28,7 +28,7 @@ export async function verifyRecentProjectsNavigation(page, base) {
   const url = new URL(base)
   url.search = new URLSearchParams({ project, file: 'Zeta.sysml', view: view.id })
   await page.goto(url.href)
-  await page.getByRole('button', { name: 'Skip', exact: true }).click()
+  await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
   const picker = page.getByLabel('Diagram view', { exact: true })
   const diagram = page.getByLabel('Interactive SysML diagram')
   const split = page.getByRole('button', { name: 'Split', exact: true })

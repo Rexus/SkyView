@@ -16,11 +16,30 @@ export type LocalGitStatus = {
   branch: string; revision?: string; upstream?: string; ahead?: number; behind?: number;
   staged: number; modified: number; untracked: number; conflicts: number
 }
+export type RepositoryWorkspace = {
+  status: LocalGitStatus | null
+  currentSource?: 'local' | 'local-folder' | 'git-clone'
+  location?: string
+  repository?: string
+  modelRoot?: string
+  branches?: string[]
+  remoteBranches?: string[]
+  writable?: boolean
+  writeBlocked?: string
+  fetchAvailable?: boolean
+  canPublish?: boolean
+}
+export type RepositoryAction = 'fetch' | 'pull' | 'push' | 'publish' | 'commit' | 'switch' | 'stage-model'
+
+export class ProjectRequestError extends Error {
+  constructor(message: string, readonly status: number) { super(message) }
+}
 
 export async function projectRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(appPath(`/api/${path}`), init)
-  const data = await response.json()
-  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`)
+  const data = await response.json().catch(() => undefined)
+  if (!response.ok) throw new ProjectRequestError(data?.error || `Request failed (${response.status})`, response.status)
+  if (data === undefined) throw new Error('SkyView returned an invalid response.')
   return data as T
 }
 export function createProject(name: string, example?: string, workspaceId?: string) {
@@ -44,7 +63,38 @@ export function openLocalFolder(root: string, path: string, name: string, worksp
 }
 
 export function getLocalGitStatus(project: string, signal: AbortSignal) {
-  return projectRequest<{ status: LocalGitStatus | null }>(`projects/${encodeURIComponent(project)}/git-status`, { signal, cache: 'no-store' })
+  return projectRequest<RepositoryWorkspace>(`projects/${encodeURIComponent(project)}/git-status`, { signal, cache: 'no-store' })
+}
+
+export function updateRepository(project: string, action: RepositoryAction, fields: { branch?: string; message?: string } = {}) {
+  return projectRequest<RepositoryWorkspace>(`projects/${encodeURIComponent(project)}/git/actions`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...fields }),
+  })
+}
+
+export function cloneRepository(name: string, repository: string, ref: string, directory: string, workspaceId?: string) {
+  return projectRequest<ProjectInfo>('projects/git/clone', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, repository, ref, directory, workspaceId }),
+  })
+}
+
+export function repositoryDisplayOrigin(value?: string): string | undefined {
+  if (!value) return undefined
+  const address = value.trim()
+  if (!/^[a-z][a-z\d+.-]*:\/\//i.test(address)) {
+    const scp = /^(?:[\w.%+-]+@)?([\w.-]+):([^?#\s]+)$/.exec(address)
+    return scp ? `${scp[1]}:${scp[2]}` : undefined
+  }
+  try {
+    const url = new URL(address)
+    if (!['https:', 'ssh:'].includes(url.protocol)) return undefined
+    url.username = ''
+    url.password = ''
+    url.search = ''
+    url.hash = ''
+    return url.href
+  } catch { return undefined }
 }
 export function importRepository(name: string, repository: string, ref: string, directory: string, workspaceId?: string) {
   return projectRequest<ProjectInfo>('projects/git', {

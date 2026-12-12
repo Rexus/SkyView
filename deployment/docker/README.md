@@ -13,19 +13,38 @@ Java and the native SysML checker. Podman uses the same image as Docker and host
 2. Set `IMAGE` to the tag from the release you want, then run SkyView.
 
    ```sh
-   IMAGE=ghcr.io/rexus/skyview:v0.6.0
+   IMAGE=ghcr.io/rexus/skyview:v0.15.0
    podman pull "$IMAGE"
    podman run -d --name skyview \
      --userns=keep-id:uid=65532,gid=65532 --user 65532:65532 \
      -p 127.0.0.1:8081:8080 -v skyview-workspace:/data:U "$IMAGE"
    ```
 
-3. Open [SkyView](http://127.0.0.1:8081). Use `podman logs skyview`, `podman stop skyview`
+3. [Verify and trust your certificate](#trust-the-local-certificate), then open
+   [SkyView](https://127.0.0.1:8081). Use `podman logs skyview`, `podman stop skyview`
    and `podman start skyview` to manage the container.
 
-`8081` is the host port. `8080` is the image’s HTTP port. The loopback binding keeps
+`8081` is the host port. `8080` is the port inside the image. The loopback binding keeps
 single-user mode local. For the Podman VM, use its localhost forwarding on the desktop host.
 Pods and containers require neither privileged execution nor access to an engine socket.
+
+## Trust the local certificate
+
+SkyView generates a self-signed HTTPS certificate by default and stores it in the named volume.
+Run on the Podman host or client after the container starts:
+
+```sh
+podman logs skyview
+podman cp skyview:/data/.skyview/tls/certificate.pem ./skyview-certificate.pem
+openssl x509 -in ./skyview-certificate.pem -noout -fingerprint -sha256
+curl --cacert ./skyview-certificate.pem https://127.0.0.1:8081/api/health
+```
+
+Confirm the fingerprint matches `TLS SHA-256` in the logs and that the health response has
+`"status":"ok"`. Explicitly trust the verified certificate in your browser or operating system
+before opening the workbench, or mount a certificate pair already trusted by your browser.
+Export only `certificate.pem`. The associated private key stays in the volume. The same volume
+preserves the certificate across restarts and image upgrades. Releases before v0.15 use HTTP by default.
 
 ## Mount an existing project
 
@@ -100,18 +119,31 @@ by the deployment and reports artifact verification separately.
 
 | Purpose | Flag or environment variable | Image default |
 | --- | --- | --- |
-| HTTP address inside the container | `-addr` or `SKYVIEW_ADDR` | `0.0.0.0:8080` |
+| Listen address inside the container | `-addr` or `SKYVIEW_ADDR` | `0.0.0.0:8080` |
 | Writable workspace | `-workspace` or `SKYVIEW_WORKSPACE` | `/data` |
 | Access mode | `-mode` or `SKYVIEW_MODE` | `single-user` |
+| Transport | `-transport` or `SKYVIEW_TRANSPORT` | `https` |
+| Supply a mounted PEM certificate and key | `-tls-cert` / `-tls-key` or `SKYVIEW_TLS_CERT` / `SKYVIEW_TLS_KEY` | Generated pair |
+| Public HTTPS origin for redirect | `-public-origin` or `SKYVIEW_PUBLIC_URL` | Unset |
+| Separate HTTP redirect listener | `-http-redirect-addr` or `SKYVIEW_HTTP_REDIRECT_ADDR` | Off |
+| HSTS with a supplied trusted certificate | `-hsts` or `SKYVIEW_HSTS` | Off |
 | Authorize a mounted project | Repeatable `-project NAME=PATH` | No external projects |
 | Optional URL prefix (v0.6+) | `-base-path` or `SKYVIEW_BASE_PATH` | Root URL |
 | Native checker installation | `SKYVIEW_SYSML_HOME` | `/opt/sysml` |
 | Optional displayed digest (v0.6+) | `SKYVIEW_IMAGE_DIGEST` | Unset |
 
-Use loopback HTTP for standalone access. For shared access use
-[hosted multi-user mode](../caas/) behind a TLS-terminating reverse proxy or ingress.
+Keep single-user access published on loopback. For shared access use
+[hosted multi-user mode](../caas/) with trusted TLS.
+For a local bridge-networked container with HTTPS published as `127.0.0.1:8081:8080`, add
+`-e SKYVIEW_PUBLIC_URL=https://127.0.0.1:8081 -e SKYVIEW_HTTP_REDIRECT_ADDR=0.0.0.0:8082`
+and `-p 127.0.0.1:8082:8082` to expose an optional redirect on port 8082. Keep the public origin at
+the client-facing HTTPS port. Use the HTTPS URL directly for credentials and project data.
 The [local folder picker setup](../../docs/projects.md#local-folders) uses host networking and an
 explicit loopback address.
+Live Git uses a direct loopback connection to a standalone instance. Use the [native installation](../go/),
+or on Linux replace the port publishing flag with `--network host -e SKYVIEW_ADDR=127.0.0.1:8081`.
+In that mode the process binds directly to the host's loopback interface. The standard bridge-networked
+container keeps snapshot import and project editing available.
 When using a URL prefix, forward the prefix intact and adjust health probes to the prefixed path.
 
 ## Docker and Compose
@@ -126,7 +158,7 @@ The equivalent managed-volume Compose file for Docker is:
 ```yaml
 services:
   skyview:
-    image: ghcr.io/rexus/skyview:v0.6.0
+    image: ghcr.io/rexus/skyview:v0.15.0
     ports:
       - "127.0.0.1:8081:8080"
     volumes:
@@ -141,7 +173,8 @@ volumes:
 From the repository root, `SYSML_CHANNEL=locked CONTAINER_ENGINE=podman bash deployment/docker/build.sh -t localhost/skyview:local`
 builds the same image recipe with the recorded toolchain. Use a disposable workspace to test a development build.
 Run `bash deployment/docker/verify-rootless.sh` with `curl` and `jq` to test upgrades,
-mounted folder access, in-place editing and catalog persistence. Pass the original and replacement
+mounted folder access, in-place editing and catalog persistence. HTTPS probes use the exact
+public certificate copied from the tested container. Pass the original and replacement
 image references to test a specific upgrade.
 See the [Go development guide](../go/) for source builds and [maintainer releases](../../docs/maintainer-releases.md)
 for publishing.

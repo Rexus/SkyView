@@ -15,9 +15,10 @@ Users move models between accounts by exporting and importing project ZIPs.
 
 Set the hostname in `20-deployment.yaml` and `40-ingress.yaml`. Set the registry image in
 `20-deployment.yaml` and `skaffold.yaml`, the storage class in `10-pvc.yaml`, and the ingress class,
-HTTPS entrypoint and certificate issuer in `40-ingress.yaml` for your cluster. Point the hostname
-at the ingress and confirm it has a trusted certificate. Keep the SkyView Service internal to
-the cluster so browser traffic passes through the HTTPS ingress.
+HTTPS entrypoint and certificate issuer in `40-ingress.yaml` for your cluster. Set the trusted
+proxy addresses and network policy described in [TLS and proxy trust](#tls-and-proxy-trust).
+Point the hostname at the ingress and confirm it has a trusted certificate. Keep the SkyView
+Service internal to the cluster so browser traffic passes through the HTTPS ingress.
 
 Run these commands from the repository root. Create the namespace first.
 
@@ -72,6 +73,43 @@ from the repository root. Its build uses Docker and Skopeo. Authenticate Skopeo 
 before running it, for example with `skopeo login registry.example.com`. Use `SKAFFOLD_FLAGS` for
 site-specific Skaffold options. `make deploy-dev` keeps the namespace and volume on exit.
 A registry with a private CA should be trusted by the builder and cluster.
+
+## TLS and proxy trust
+
+The manifests explicitly use `SKYVIEW_TRANSPORT=proxy`. The Ingress terminates public TLS with
+the `skyview-tls` Secret. [Kubernetes Ingress TLS](https://kubernetes.io/docs/concepts/services-networking/ingress/#tls)
+describes the Secret format. If a separate process manages certificates, remove the example issuer
+annotation and load the Secret from the operator-provided PEM pair:
+
+```sh
+kubectl -n skyview create secret tls skyview-tls \
+  --cert=/secure/path/fullchain.pem --key=/secure/path/tls.key
+```
+
+The ingress controller must preserve the configured public `Host` and replace incoming
+`X-Forwarded-Proto` with `https` on its TLS listener. Set `SKYVIEW_PUBLIC_URL` to that HTTPS
+origin, without a trailing slash. Set `SKYVIEW_TRUSTED_PROXIES` to the immediate peers' CIDRs,
+not the client IP ranges. The manifest's `10.244.0.0/16` is an example pod network. Update the
+namespace and pod selectors in `50-network-policy.yaml` to match your controller, for example
+Traefik pods in `traefik`. The policy requires a CNI that enforces Kubernetes NetworkPolicy.
+This keeps the HTTP backend private and lets only the selected ingress reach application routes.
+The application additionally rejects incorrect peer, host or transport information. Its unauthenticated
+GET/HEAD health endpoint remains available to probes without forwarding headers.
+
+Configure the ingress controller or Gateway HTTP listener to redirect the configured public hostname
+to the HTTPS listener, preserving the request path and query. Route only the HTTPS listener to the
+SkyView Service. The HTTP redirect belongs at that edge, since proxy mode expects an already-secure
+public request. Enable HSTS at the edge only after the public certificate and HTTPS routing are trusted.
+
+For a Gateway API listener or another reverse proxy, apply the same certificate, origin,
+forwarding and backend isolation requirements. Preserve standard HTTP Upgrade and WebSocket
+headers if routing WebSocket traffic. The public connection remains `wss://` when upgraded at a TLS listener.
+
+To terminate TLS at SkyView instead, remove the proxy-mode and trusted-proxy settings, mount a
+`kubernetes.io/tls` Secret read-only, and set `SKYVIEW_TLS_CERT` and `SKYVIEW_TLS_KEY` to its
+`tls.crt` and `tls.key`. Configure probes and the upstream proxy for HTTPS. If the gateway
+connects to SkyView over TLS, configure it to verify the backend's certificate and hostname.
+Keep private key material in the Secret and restart SkyView after replacing the mounted pair.
 
 ## Rotate credentials and back up data
 

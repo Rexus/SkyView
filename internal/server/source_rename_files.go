@@ -23,6 +23,7 @@ type renameFiles struct {
 	before, after              string
 	oldElementID, newElementID string
 	retainedBytes              int
+	exclusiveCreation          bool
 }
 
 type renameFileGuard struct {
@@ -192,6 +193,13 @@ func renameDeclarations(before, after *sysml.Model, files map[string]string, edi
 }
 
 func declarationsByOffset(before, after *sysml.Model, offset func(string, int) (int, bool)) func(*sysml.Element) *sysml.Element {
+	return declarationsBySourceAnchor(before, after, func(file string, at int) (string, int, bool) {
+		next, ok := offset(file, at)
+		return file, next, ok
+	})
+}
+
+func declarationsBySourceAnchor(before, after *sysml.Model, offset func(string, int) (string, int, bool)) func(*sysml.Element) *sysml.Element {
 	type anchor struct {
 		file, kind string
 		offset     int
@@ -214,11 +222,11 @@ func declarationsByOffset(before, after *sysml.Model, offset func(string, int) (
 		if e == nil || e.Implicit || e.Kind == "root" || before.Element(e.ID) != e {
 			return nil
 		}
-		next, ok := offset(e.File, e.Spans.Decl.Start)
+		file, next, ok := offset(e.File, e.Spans.Decl.Start)
 		if !ok {
 			return nil
 		}
-		return newAnchors[anchor{e.File, e.Kind, next}]
+		return newAnchors[anchor{file, e.Kind, next}]
 	}
 }
 
@@ -426,15 +434,22 @@ func (s *Server) replaceRenameFiles(files renameFiles, reverse bool) error {
 		if err != nil || fingerprintRenameFile(raw) != fingerprintRenameFile(file.before) {
 			return fmt.Errorf("A project file changed while checking the edit.")
 		}
-		if file.source != "" {
+		if file.source != "" && file.before != nil {
 			path := filepath.Join(s.historyDir(file.source), newHistoryRevision())
 			changes = append(changes, renameWrite{path: path, after: file.before})
 		}
 		changes = append(changes, file)
 	}
-	apply := func(path string, data []byte) error {
+	apply := func(path string, before, data []byte) error {
 		if data == nil {
 			return s.removeWorkspacePath(path, false)
+		}
+		if files.exclusiveCreation && before == nil {
+			name, err := s.workspaceName(path)
+			if err != nil {
+				return err
+			}
+			return s.workspaceDirectory(name).CreateFile(name, data, 0o644, 0o755)
 		}
 		return s.writeWorkspaceFile(path, data)
 	}
@@ -453,7 +468,7 @@ func (s *Server) replaceRenameFiles(files renameFiles, reverse bool) error {
 	return nil
 }
 
-func commitRenameWrites(changes []renameWrite, read func(string, int64) ([]byte, error), apply func(string, []byte) error) error {
+func commitRenameWrites(changes []renameWrite, read func(string, int64) ([]byte, error), apply func(string, []byte, []byte) error) error {
 	for i, change := range changes {
 		raw, err := read(change.path, int64(max(len(change.before), len(change.after))))
 		switch {
@@ -461,7 +476,7 @@ func commitRenameWrites(changes []renameWrite, read func(string, int64) ([]byte,
 		case fingerprintRenameFile(raw) != fingerprintRenameFile(change.before):
 			err = fmt.Errorf("a project file changed during the edit")
 		default:
-			err = apply(change.path, change.after)
+			err = apply(change.path, change.before, change.after)
 		}
 		if err != nil {
 			var rollback []error
@@ -469,7 +484,7 @@ func commitRenameWrites(changes []renameWrite, read func(string, int64) ([]byte,
 				raw, failure := read(saved.path, int64(max(len(saved.before), len(saved.after))))
 				if failure == nil {
 					if fingerprintRenameFile(raw) == fingerprintRenameFile(saved.after) {
-						failure = apply(saved.path, saved.before)
+						failure = apply(saved.path, saved.after, saved.before)
 					} else {
 						failure = fmt.Errorf("a concurrently changed project file could not be rolled back")
 					}

@@ -36,11 +36,8 @@ func NewHostedWithIndexing(ctx context.Context, workspace, accountsFile, publicU
 }
 
 func newHosted(ctx context.Context, workspace, accountsFile, publicURL string) (http.Handler, error) {
-	origin, err := url.Parse(publicURL)
-	if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || origin.User != nil ||
-		origin.Path != "" || origin.RawQuery != "" || origin.ForceQuery || origin.Fragment != "" ||
-		publicURL != "https://"+origin.Host {
-		return nil, fmt.Errorf("SKYVIEW_PUBLIC_URL must be an HTTPS origin without a trailing slash")
+	if _, err := PublicHTTPSOrigin(publicURL); err != nil {
+		return nil, err
 	}
 	if accountsFile == "" {
 		return nil, fmt.Errorf("SKYVIEW_ACCOUNTS_FILE is required in multi-user mode")
@@ -108,6 +105,15 @@ func newHosted(ctx context.Context, workspace, accountsFile, publicURL string) (
 		startSourceIndexing(ctx, apps)
 	}
 	return newHostedAccess(accounts, publicURL), nil
+}
+
+// PublicHTTPSOrigin validates the operator-selected origin independently of request headers.
+func PublicHTTPSOrigin(value string) (*url.URL, error) {
+	origin, err := url.Parse(value)
+	if err != nil || origin.Scheme != "https" || origin.Hostname() == "" || value != "https://"+origin.Host {
+		return nil, fmt.Errorf("-public-origin (SKYVIEW_PUBLIC_URL) must be an HTTPS origin without a trailing slash")
+	}
+	return origin, nil
 }
 
 func seedHostedWorkspace(catalog *os.Root, name string) error {

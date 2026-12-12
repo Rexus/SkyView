@@ -41,8 +41,8 @@ export async function prepareLocalFolderPickerFixture(workspace, fixtureDirector
 
 export async function verifyLiveFolderApproval(page, base, { binary, workspace, approvalFolder }) {
  await page.goto(base.href)
- const skip = page.getByRole('button', { name: 'Skip', exact: true })
- if (await skip.isVisible()) await skip.click()
+ const closeTour = page.getByRole('button', { name: 'Close guided tour', exact: true })
+ if (await closeTour.isVisible()) await closeTour.click()
  await page.getByRole('button', { name: 'Add project', exact: true }).click()
  const dialog = page.getByRole('dialog', { name: 'Add project', exact: true })
  await dialog.getByRole('tab', { name: 'Local folder', exact: true }).press('Enter')
@@ -72,8 +72,8 @@ export async function verifyLiveFolderApproval(page, base, { binary, workspace, 
 
 export async function verifyLocalFolderPicker(page, base) {
  await page.goto(base.href)
- const skip = page.getByRole('button', { name: 'Skip', exact: true })
- if (await skip.isVisible()) await skip.click()
+ const closeTour = page.getByRole('button', { name: 'Close guided tour', exact: true })
+ if (await closeTour.isVisible()) await closeTour.click()
  const addProject = page.getByRole('button', { name: 'Add project', exact: true })
  await addProject.click()
  const dialog = page.getByRole('dialog', { name: 'Add project', exact: true })

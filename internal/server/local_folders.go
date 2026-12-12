@@ -1,17 +1,14 @@
 package server
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -20,12 +17,14 @@ import (
 
 const localCatalog = ".skyview/local-folders.json"
 const maxLocalFolders = 128
+const maxLocalCatalogBytes = 2 << 20
 
 type localFolderRecord struct {
 	Root      string `json:"root"`
 	Path      string `json:"path"`
 	Name      string `json:"name"`
 	Workspace string `json:"workspace"`
+	Removed   bool   `json:"removed,omitempty"`
 }
 
 // ConfigureProjectRoot authorizes one operator-selected directory in standalone mode.
@@ -68,14 +67,14 @@ func (s *Server) LoadLocalFolders() error {
 		return nil
 	}
 	s.localRecords = make(map[string]localFolderRecord)
-	data, err := projects.ReadFile(s.workspace, localCatalog, 256<<10)
+	data, err := projects.ReadFile(s.workspace, localCatalog, maxLocalCatalogBytes)
 	if os.IsNotExist(err) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(data, &s.localRecords); err != nil || len(s.localRecords) > maxLocalFolders {
+	if err := json.Unmarshal(data, &s.localRecords); err != nil || s.activeLocalRegistrations() > maxLocalFolders {
 		return fmt.Errorf("invalid saved local-folder catalog")
 	}
 	if s.localRecords == nil {
@@ -87,7 +86,7 @@ func (s *Server) LoadLocalFolders() error {
 
 func (s *Server) restoreLocalFolderRegistrations() {
 	for id, record := range s.localRecords {
-		if _, active := s.localProjects[id]; active {
+		if _, active := s.localProjects[id]; active || record.Removed {
 			continue
 		}
 		folder, err := s.selectedFolder(record.Root, record.Path)
@@ -98,18 +97,20 @@ func (s *Server) restoreLocalFolderRegistrations() {
 	}
 }
 
+func (s *Server) activeLocalRegistrations() int {
+	count := 0
+	for _, record := range s.localRecords {
+		if !record.Removed {
+			count++
+		}
+	}
+	return count
+}
+
 func localProjectInfo(id, name, workspace, kind string) projects.Info {
 	return projects.Info{ID: id, Manifest: projects.Manifest{
 		Version: 1, Name: name, WorkspaceID: workspace, Origin: projects.Origin{Kind: kind},
 	}}
-}
-
-func localFolderID(directory string) string {
-	if runtime.GOOS == "windows" {
-		directory = strings.ToLower(directory)
-	}
-	digest := sha256.Sum256([]byte(directory))
-	return fmt.Sprintf("local-folder-%x", digest[:12])
 }
 
 func (s *Server) selectedFolder(rootName, input string) (projects.Directory, error) {
@@ -213,14 +214,36 @@ func (s *Server) handleOpenLocalFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error(), nil)
 		return
 	}
-	dir, err := folder.Open()
+	identity, err := openedFolderIdentity(folder)
 	if err != nil {
 		writeError(w, 404, "The folder is unavailable or cannot be opened", nil)
 		return
 	}
-	dir.Close()
-	record.Path = folder.Child
+	if existing, found := s.existingLocalFolder(folder, identity); found {
+		writeJSON(w, 200, existing.info)
+		return
+	}
+	if !s.checkWorkspace(w, record.Workspace) {
+		return
+	}
+	id, previous, registeredFolder := s.previousLocalFolder(folder, identity)
+	if _, active := s.localProjects[id]; active {
+		writeError(w, 409, "This local project ID is already in use for a different directory", nil)
+		return
+	}
+	if _, recorded := s.localRecords[id]; (!recorded || previous.Removed) && s.activeLocalRegistrations() >= maxLocalFolders {
+		writeError(w, 400, "The local folder catalog is full", nil)
+		return
+	}
+	if registeredFolder.Path != folder.Path {
+		record.Root = previous.Root
+	}
+	record.Path = registeredFolder.Child
+	record.Removed = false
 	record.Name = strings.TrimSpace(record.Name)
+	if record.Name == "" {
+		record.Name = previous.Name
+	}
 	if record.Name == "" {
 		record.Name = filepath.Base(folder.Path)
 	}
@@ -228,43 +251,23 @@ func (s *Server) handleOpenLocalFolder(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "Project name must be at most 120 characters", nil)
 		return
 	}
-	for _, existing := range s.localProjects {
-		if localFolderID(existing.root) == localFolderID(folder.Path) {
-			writeJSON(w, 200, existing.info)
-			return
-		}
-	}
-	if !s.checkWorkspace(w, record.Workspace) {
-		return
-	}
-	if len(s.localRecords) >= maxLocalFolders {
-		writeError(w, 400, "The local folder catalog is full", nil)
-		return
-	}
-	id := localFolderID(folder.Path)
-	if _, exists := s.localProjects[id]; exists {
-		writeError(w, 409, "This local project ID is already in use", nil)
-		return
-	}
-	if err := s.storeLocalFolder(id, &record); err != nil {
+	if err := s.storeLocalFolder(id, record); err != nil {
 		writeError(w, 500, "Could not save the local project registration", nil)
 		return
 	}
 	info := localProjectInfo(id, record.Name, record.Workspace, "local-folder")
-	s.localProjects[id] = localProject{root: folder.Path, info: info, folder: &folder}
+	s.localProjects[id] = localProject{root: registeredFolder.Path, info: info, folder: &registeredFolder}
 	s.wakeSourceIndex()
 	writeJSON(w, 201, info)
 }
 
 // The caller holds catalogMu. Removing a registration leaves the folder and saved work intact.
-func (s *Server) storeLocalFolder(id string, record *localFolderRecord) error {
+func (s *Server) storeLocalFolder(id string, record localFolderRecord) error {
 	if s.localRecords == nil {
 		s.localRecords = make(map[string]localFolderRecord)
 	}
 	old, exists := s.localRecords[id]
-	if record == nil {
-		delete(s.localRecords, id)
-	} else {
+	if !record.Removed {
 		state := s.localProjectState(id)
 		if err := state.Root.MkdirAll(state.Child, 0o700); err != nil {
 			return err
@@ -274,9 +277,12 @@ func (s *Server) storeLocalFolder(id string, record *localFolderRecord) error {
 			return err
 		}
 		opened.Close()
-		s.localRecords[id] = *record
 	}
+	s.localRecords[id] = record
 	data, err := json.Marshal(s.localRecords)
+	if err == nil && len(data) > maxLocalCatalogBytes {
+		err = fmt.Errorf("local folder catalog exceeds its storage limit")
+	}
 	if err == nil {
 		err = projects.WriteFile(s.workspace, localCatalog, data, 0o600, 0o700)
 	}
@@ -309,11 +315,8 @@ func (s *Server) updateLocalFolder(w http.ResponseWriter, id string, record loca
 		}
 		record.Workspace = *settings.WorkspaceID
 	}
-	next := &record
-	if remove {
-		next = nil
-	}
-	if err := s.storeLocalFolder(id, next); err != nil {
+	record.Removed = remove
+	if err := s.storeLocalFolder(id, record); err != nil {
 		writeError(w, 500, "Could not save the local project registration", nil)
 		return
 	}
@@ -354,8 +357,11 @@ func sameOriginBrowserRequest(r *http.Request) bool {
 		return false
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
-		parsed, err := url.Parse(origin)
-		return err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host == r.Host
+		scheme := "http://"
+		if r.TLS != nil {
+			scheme = "https://"
+		}
+		return origin == scheme+r.Host
 	}
 	return true
 }

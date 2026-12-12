@@ -11,8 +11,8 @@ identifies the snapshot's source, and the project manifest records its repositor
 standards models. The source-adjacent saved views select elements from that model. The pipeline
 qualifies and publishes the application from outside the running workbench. Standalone and hosted
 deployments use the same project service with different access boundaries. The workbench can import
-Git snapshots and report changes in an approved local checkout. Commit and push remain outside the
-workbench. Follow the [standalone Git work](https://github.com/Rexus/SkyView/issues/9),
+Git snapshots, and the standalone operator can manage an approved working checkout. Follow the
+[standalone Git work](https://github.com/Rexus/SkyView/issues/9),
 [advanced Git and shared projects](https://github.com/Rexus/SkyView/issues/21), and
 [enterprise release roadmap](https://github.com/Rexus/SkyView/milestones) for planned capabilities.
 
@@ -24,7 +24,7 @@ From a SkyView Git checkout, start a separate local workbench for the architectu
 go run ./cmd/skyview -self-model -addr 127.0.0.1:8082
 ```
 
-Open [the standalone workbench](http://127.0.0.1:8082). It opens **SkyView architecture
+Open [the standalone workbench](https://127.0.0.1:8082). It opens **SkyView architecture
 (checkout)**. If starting outside that checkout, pass
 `-self-model-path /path/to/skyview/architecture` with `-self-model`. Save Code and view changes
 to update the checked-out model and its layout sidecar. History, drafts and index caches are kept
@@ -47,12 +47,13 @@ go test ./cmd/skyview ./internal/server ./architecture -run 'Test.*(Architecture
 | --- | --- | --- |
 | PW-06 protects the release snapshot and makes copies independent | [Example catalogue](../examples/examples.go), [bundled project routes](../internal/server/project_tree.go), [bundled architecture #32](https://github.com/Rexus/SkyView/issues/32) | [Architecture example round trip](../internal/server/self_model_test.go) checks the read-only example, copy, and reopened ZIP. |
 | PW-01 and SP-02 preserve saved geometry and source paths | [Project archive](../internal/projects/archive.go), [saved view service](../internal/server/views.go) | The round trip checks both saved views, their native edge identities, and matching SVG exports. |
-| PW-02 confines in-place editing to approved roots | [Native approval records](../internal/projects/local_approvals.go), [local folder service](../internal/server/local_folders.go) | [Approval checks](../internal/server/local_folder_approvals_test.go) cover native loopback, isolation, live approval, in-place editing and restart. |
+| PW-02 confines in-place editing to approved roots | [Native approval records](../internal/projects/local_approvals.go), [local folder service](../internal/server/local_folders.go) | [Approval checks](../internal/server/local_folder_approvals_test.go) cover native loopback, isolation, live approval, in-place editing and restart. [Registration checks](../internal/server/local_folders_test.go) verify alternate approved roots, distinct model directories and returning to the same project history. |
 | PW-01 preserves project location while loading current source | [Saved projection cache](../internal/server/project_model.go), [recent project locations](../web/src/recentProjects.ts) | [Source snapshot checks](../internal/server/project_model_test.go) exercise draft and project isolation. [Project switching](../web/scripts/recent-projects-check.mjs) verifies restoring a saved view and recovering after a file is removed. |
 | SP-01 and SP-02 preserve multi-file selections, relationship direction and saved layout | [View identity resolution](../internal/sysml/view_identity.go), [Project SVG rendering](../internal/cli/render_project.go) | [Placement round trip](../internal/server/multifile_views_test.go) checks contextual identity, native allocation endpoints, inherited ports, byte-identical API and offline SVG, and ZIP reopening. |
 | SP-01 and SP-02 preserve projected identities and authored view geometry | [Model projection](../internal/sysml/parser.go), [native card rendering](../internal/views/node_glyph.go) | [Projection round trip](../internal/server/projection_roundtrip_test.go) checks bound features, multiplicities and owned documentation across the model API, browser scene, and offline SVG. |
 | PW-01 and SP-02 preserve cross-file satisfaction and verification | [Model endpoint glyphs](../internal/views/node_glyph.go), [source navigation](../web/src/App.tsx) | [Model interconnection checks](../web/scripts/model-diagram-check.mjs) open external declarations and verify the corresponding saved SVG. |
 | PW-01 and SP-02 preserve same-file ownership edits | [Part move transaction](../internal/server/part_move.go), [reference checks](../internal/server/part_move_refs.go), [layout rebasing](../internal/server/part_move_layout.go) | [Native move regression](../internal/server/part_move_test.go) checks shadowed types, sibling references, exact replay and reopened SVG. |
+| PW-01, PW-02 and SP-02 preserve cross-file moves | [Move preview and apply](../internal/server/move_file.go), [native source planning](../internal/server/move_file_source.go), [saved view rebasing](../internal/server/move_file_views.go) | [Move to file regression](../internal/server/move_file_test.go) covers referenced declarations, existing and new destinations, layouts and guarded undo and redo. |
 | PW-01 and SP-02 preserve authoring identity and saved selections | [Endpoint editing](../internal/sysml/relationship_retarget.go), [guarded project edits](../internal/server/project_edit.go), [typed flows](../internal/sysml/flow_authoring.go), [messages](../internal/sysml/message_authoring.go), [requirement derivation](../internal/sysml/derivation.go), [annotations](../internal/sysml/annotations.go) | The [relationship journey](../web/scripts/relationship-authoring-check.mjs) exercises endpoint cancellation and retargeting in Properties, undo, saved views and SVG. [Saved selection checks](../internal/server/relationship_retarget_views_test.go) cover compatible retargeting and refusal when a diagram cannot accommodate the new ends. |
 | PW-01 and SP-02 preserve project rename identity and geometry | [Native rename](../internal/server/source_rename.go), [transaction replay](../internal/server/source_rename_replay.go) | The [Properties journey](../web/scripts/properties-rename-check.mjs) exercises preview, cross-file references, saved geometry and undo. |
 | SKY-01 confines explicit checkout editing | [Local startup](../cmd/skyview/self_model.go), [project routing](../internal/server/projects.go), [folder access #8](https://github.com/Rexus/SkyView/issues/8), [security #25](https://github.com/Rexus/SkyView/issues/25) | [Checkout tests](../cmd/skyview/self_model_test.go) and [request tests](../internal/server/self_model_test.go) verify path selection, in-place writes, and rejection of external access. |
@@ -91,7 +92,8 @@ are described in [model exchange](../docs/model-exchange.md) and the [API](../do
 The [user guide](../docs/help/README.md) is embedded in the binary and served from `/api/help`
 under the workbench base path. Hosted mode adds its account and deployment topics after sign-in.
 The browser uses the same topic IDs for the guide, field help and guided tour. The account's workspace
-store holds its automatic-tour preference. Each browser window remembers its own step and dismissal.
+store holds its automatic-tour preference. Skip and Finish persist the account preference as Off.
+Each browser window remembers its own step and temporary dismissal.
 The tour opens a bundled read-only model and uses the existing
 project-copy control for hands-on editing. Guidance has no separate project write path.
 
@@ -99,8 +101,12 @@ project-copy control for hands-on editing. Guidance has no separate project writ
 
 [Deployment.sysml](models/Deployment.sysml) defines the local and hosted access boundaries.
 The [Go](../deployment/go/) and [Docker or Podman](../deployment/docker/) deployment paths serve
-one local workspace each. In [hosted mode](../deployment/caas/), the ingress terminates HTTPS and
+one local workspace each, with HTTPS and a persistent certificate by default. In
+[hosted mode](../deployment/caas/), the trusted ingress can terminate HTTPS and
 `internal/server/hosted.go` checks accounts before handing requests to a separate workspace catalog.
+The optional native HTTP listener serves redirects to the configured HTTPS origin. Hosted ingress
+deployments own this redirect at the edge. [Transport tests](../cmd/skyview/transport_test.go) cover
+redirect scope, host and forwarding boundaries, HSTS opt-in and WebSocket upgrade.
 The initial `root` account adopts the existing volume workspace. The deployment operator owns account
 configuration. Account-bound Git writes remain a future capability.
 

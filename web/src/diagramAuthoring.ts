@@ -3,6 +3,7 @@ import type { DropPosition } from './elementDrag'
 import type { SharedView } from './sharedViews'
 import type { FileResponse, SysmlElement } from './types'
 import { partOwnerChoices, partOwnerName, type PartOwnerChoices } from './partOwnership.ts'
+import { canMoveToFile, moveFileOwners } from './moveFile.ts'
 import { byId, childrenOf, editCapabilities, portsOf } from './utils.ts'
 
 export type CreatedElement = { file: FileResponse; element: SysmlElement }
@@ -25,6 +26,7 @@ export type DiagramAuthoring = {
   deleteElement?: (id: string) => void
   movePart?: (id: string, parentId: string) => void
   choosePartOwner?: (id: string) => void
+  moveToFile?: (id: string) => void
   movingPart?: boolean
   chooseLibraryType?: (request: LibraryTypeRequest) => void
   relationshipCommands?: (owner: SysmlElement | undefined, element?: SysmlElement, place?: PlaceRelationship) => MenuItem[]
@@ -228,6 +230,9 @@ export function diagramCreation({ file, owner, actions, create, openConnection }
           const target = owners.out
           items.push({ group: 'Model organization', label: 'Move part out one level',
             description: `Move to ${partOwnerName(target)}`, run: () => ownership.move(element.id, target.id) })
+        }
+        if (actions.moveToFile && writable(element) && canMoveToFile(element, file.name, moveFileOwners(file.model))) {
+          items.push({ group: 'Model organization', label: 'Move to file…', run: () => actions.moveToFile?.(element.id) })
         }
         if (create && writable(element) && editCapabilities(element).doc && actions.openProperties) {
           items.push({ group: 'Annotations', label: 'Edit documentation in Properties',

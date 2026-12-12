@@ -72,13 +72,15 @@ Use the version from the [release you want to install](https://github.com/Rexus/
 The published Linux AMD64 OCI image includes the pinned native SysML checker and JDK 21.
 
 ```sh
+TAG=v0.15.0
 podman run -d --name skyview \
   --userns=keep-id:uid=65532,gid=65532 --user 65532:65532 \
   -p 127.0.0.1:8081:8080 -v skyview-workspace:/data:U \
-  ghcr.io/rexus/skyview:v0.6.0
+  "ghcr.io/rexus/skyview:$TAG"
 ```
 
-Open [SkyView](http://127.0.0.1:8081) and select the **Examples** workspace to browse the inspection
+Verify and trust your instance's [local certificate](deployment/docker/#trust-the-local-certificate),
+then open [SkyView](https://127.0.0.1:8081). Select the **Examples** workspace to browse the inspection
 drone, inverted pendulum, [SkyView architecture](architecture/), or starter system.
 Use **Project actions → Duplicate project** to create an editable copy in a workspace of your choice.
 The named volume keeps workspaces across container replacement. See the [standalone deployment guide](deployment/docker/)
@@ -104,7 +106,7 @@ npm --prefix web run build
 The frontend build writes to `internal/server/dist/`, which Go embeds in the application.
 Restart the Go server after rebuilding to serve the updated interface.
 
-For live frontend development, start the Go server with `-addr 127.0.0.1:8080` and start a second terminal
+For live frontend development, start the Go server with `-transport http -addr 127.0.0.1:8080` and start a second terminal
 at the repository root:
 
 ```sh

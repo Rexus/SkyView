@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, Upload, GitBranch, Download, Boxes, CircleCheck, Copy, FolderOpen, Lock, RefreshCw, Settings2, Trash2, X } from 'lucide-react'
+import { Plus, Upload, GitBranch, Download, Boxes, CircleCheck, Copy, FolderOpen, GitFork, Lock, RefreshCw, Settings2, Trash2, X } from 'lucide-react'
 import { API_BASE, PROJECT_ID, WORKSPACE_ID } from '../api'
 import { useDirectoryRefresh } from '../useDirectoryRefresh'
-import { createProject, createWorkspace, importRepository, openLocalFolder, projectRequest, removeProject, removeWorkspace, renameWorkspace, updateProject, uploadProject, type ExampleInfo, type ProjectInfo, type WorkspaceInfo } from '../projects'
+import { cloneRepository, createProject, createWorkspace, importRepository, openLocalFolder, projectRequest, removeProject, removeWorkspace, renameWorkspace, repositoryDisplayOrigin, updateProject, uploadProject, type ExampleInfo, type ProjectInfo, type WorkspaceInfo } from '../projects'
 import LocalFolderPicker from './LocalFolderPicker'
+import RepositoryCloneForm from './RepositoryCloneForm'
 import Modal from './Modal'
 import { ConfirmModal } from './modals'
 import ActionMenu from './ActionMenu'
@@ -12,7 +13,7 @@ import ToolbarButton from './ToolbarButton'
 import { ContextHelp, HelpLabel } from './HelpCenter'
 import './ProjectBar.css'
 
-type Mode = 'examples' | 'new' | 'upload' | 'git' | 'local'
+type Mode = 'examples' | 'new' | 'upload' | 'git' | 'local' | 'clone'
 type Selection = { workspaceId: string; projectId?: string }
 const defaultWorkspace: WorkspaceInfo = { id: 'default', name: 'Default workspace' }
 const projectWorkspace = (project: ProjectInfo) => project.workspaceId || defaultWorkspace.id
@@ -37,7 +38,7 @@ function CatalogControls({ kind, onAdd, addDisabled, menu, children }: {
   </div>
 }
 
-export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, workspaceHost, projectStandards, onValidateProject, onCheckSourceIndex }: {
+export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, workspaceHost, projectStandards, onValidateProject, onCheckSourceIndex, onRepositoryAvailable }: {
   ref?: Ref<{ openSettings: (trigger?: HTMLElement) => void; duplicateExample: () => void }>
   sourceDirty: boolean
   saving: boolean
@@ -45,12 +46,14 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
   projectStandards?: ReactNode
   onValidateProject?: () => void
   onCheckSourceIndex?: () => void
+  onRepositoryAvailable?: (available: boolean) => void
 }) {
   const repositoryId = useId()
   const [projects, setProjects] = useState<ProjectInfo[]>([])
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([defaultWorkspace])
   const [catalogReady, setCatalogReady] = useState(false)
   const [localFolders, setLocalFolders] = useState(false)
+  const [gitActions, setGitActions] = useState(false)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [removing, setRemoving] = useState<CatalogItem | null>(null)
   const [settingsName, setSettingsName] = useState('')
@@ -84,11 +87,12 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
   }, [dialog])
 
   const refreshCatalog = useCallback(async (signal: AbortSignal) => {
-    const catalog = await projectRequest<{ projects: ProjectInfo[]; workspaces?: WorkspaceInfo[]; localFolders?: boolean }>('projects', { signal, cache: 'no-store' })
+    const catalog = await projectRequest<{ projects: ProjectInfo[]; workspaces?: WorkspaceInfo[]; localFolders?: boolean; gitActions?: boolean }>('projects', { signal, cache: 'no-store' })
     if (signal.aborted) return
     setProjects(catalog.projects)
     setWorkspaces(catalog.workspaces ?? [defaultWorkspace])
     setLocalFolders(!!catalog.localFolders)
+    setGitActions(!!catalog.gitActions)
     setCatalogReady(true)
   }, [])
   useEffect(() => {
@@ -104,11 +108,17 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
   useDirectoryRefresh(refreshCatalog, !busy && !saving)
 
   const current = projects.find(p => p.id === PROJECT_ID)
+  const repositoryAvailable = ['local', 'local-folder', 'git-clone'].includes(current?.origin.kind ?? '')
+  useEffect(() => {
+    onRepositoryAvailable?.(repositoryAvailable)
+  }, [onRepositoryAvailable, repositoryAvailable])
   const workspaceId = current ? projectWorkspace(current) : WORKSPACE_ID || defaultWorkspace.id
   const activeWorkspace = workspaces.find(workspace => workspace.id === workspaceId)
   const workspaceProjects = projects.filter(project => projectWorkspace(project) === workspaceId)
   const projectDestination = workspaceId === defaultWorkspace.id ? undefined : workspaceId
   const managedProject = !!current && !current.readOnly && !['legacy', 'local'].includes(current.origin.kind)
+  const registeredFolder = current?.origin.kind === 'local-folder'
+  const removeProjectLabel = registeredFolder ? 'Unregister folder' : 'Remove project'
   const canRemoveWorkspace = !!activeWorkspace && !activeWorkspace.readOnly && workspaceId !== defaultWorkspace.id && !workspaceProjects.length
   const controlsDisabled = !catalogReady || busy || saving
   const navigate = ({ workspaceId, projectId }: Selection) => {
@@ -250,7 +260,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
           {onValidateProject && <button disabled={controlsDisabled} onClick={onValidateProject}>
             <CircleCheck size={14} /> Validate project
           </button>}
-          {current?.readOnly && <button disabled={controlsDisabled} onClick={() => openDialog('duplicateExample')}>
+          {current?.readOnly && current.origin.example && <button disabled={controlsDisabled} onClick={() => openDialog('duplicateExample')}>
             <Copy size={14} /> Duplicate project
           </button>}
           <button disabled={controlsDisabled || !current} onClick={() => openDialog('projectSettings')}>
@@ -262,9 +272,9 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
           <button disabled={controlsDisabled || !current} onClick={() => void exportSaved()}>
             <Download size={14} /> Export project
           </button>
-          <button className="menu-destructive" disabled={controlsDisabled || !managedProject || sourceDirty}
+          <button className="menu-destructive" disabled={controlsDisabled || (!managedProject && !registeredFolder) || sourceDirty}
             title={sourceDirty ? 'Save or discard your changes first' : undefined} onClick={() => setRemoving('project')}>
-            <Trash2 size={14} /> Remove project
+            <Trash2 size={14} /> {removeProjectLabel}
           </button>
         </>}>
         <select id="active-project" className="input" value={PROJECT_ID} disabled={controlsDisabled || !workspaceProjects.length} onChange={e => switchProject(e.target.value)}>
@@ -272,11 +282,11 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
           {workspaceProjects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
         </select>
       </CatalogControls>
-      {current?.origin.kind === 'git' && <span className="project-origin" title={`${current.origin.repository} · ${current.origin.commit}`}>
-        <GitBranch size={13} /> {current.origin.ref} · {current.origin.commit?.slice(0, 8)} · {current.origin.directory}
+      {current?.origin.kind === 'git' && <span className="project-origin" title={repositoryDisplayOrigin(current.origin.repository)}>
+        <GitBranch size={13} aria-hidden="true" /> Git snapshot · {current.origin.ref} · {current.origin.commit?.slice(0, 8)} · {current.origin.directory}
       </span>}
-      {current && ['local', 'local-folder'].includes(current.origin.kind) && <span className="project-origin">Server folder · edits saved directly</span>}
-      {current?.readOnly && <span className="project-origin"><Lock size={13} /> Bundled example · Read only</span>}
+      {current && ['local', 'local-folder'].includes(current.origin.kind) && <span className="project-origin">Server folder</span>}
+      {current?.readOnly && <span className="project-origin"><Lock size={13} aria-hidden="true" /> {current.origin.example ? 'Bundled example · Read only' : 'Read only'}</span>}
       {error && !dialog && <span role="alert" className="form-error">{error}</span>}
     </div>
     {dialog === 'duplicateExample' && current?.origin.example && <Modal title="Duplicate project"
@@ -331,7 +341,8 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
     </section>
     {dialog === 'addProject' && <Modal title="Add project" subtitle={`Add a project to ${activeWorkspace?.name ?? workspaceId}.`} wide onClose={close}>
       <div className="project-tabs" role="tablist" aria-label="Add a project">
-        {([['examples', Boxes, 'Examples'], ['new', Plus, 'New project'], ['local', FolderOpen, 'Local folder'], ['upload', Upload, 'Upload ZIP'], ['git', GitBranch, 'Git snapshot']] as const).filter(([value]) => value !== 'local' || localFolders).map(([value, Icon, title]) =>
+        {([['examples', Boxes, 'Examples'], ['new', Plus, 'New project'], ['local', FolderOpen, 'Local folder'], ['clone', GitFork, 'Clone Git'], ['upload', Upload, 'Upload ZIP'], ['git', GitBranch, 'Git snapshot']] as const)
+          .filter(([value]) => (value !== 'local' || localFolders) && (value !== 'clone' || gitActions)).map(([value, Icon, title]) =>
           <button type="button" role="tab" aria-selected={mode === value} className={`btn ${mode === value ? 'btn-primary' : ''}`} key={value} disabled={busy} onClick={() => { setMode(value); setError('') }}><Icon size={14} /> {title}</button>)}
       </div>
       {mode === 'examples' ? <div className="project-examples">
@@ -340,7 +351,9 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
           <div><strong>{example.name}</strong>{example.description && <p>{example.description}</p>}</div>
           <button className="btn" disabled={busy} onClick={() => void run(() => createProject(example.name, example.id, projectDestination))}>Use example</button>
         </div>)}
-      </div> : mode === 'local' ? <LocalFolderPicker disabled={busy || saving} readOnly={!!activeWorkspace?.readOnly}
+      </div> : mode === 'clone' ? <RepositoryCloneForm busy={busy} disabled={saving || !gitActions || !!activeWorkspace?.readOnly}
+        onClone={(title, remote, branch, root) => void run(() => cloneRepository(title, remote, branch, root, projectDestination))} /> :
+        mode === 'local' ? <LocalFolderPicker disabled={busy || saving} readOnly={!!activeWorkspace?.readOnly}
         onOpen={(root, path, title) => void run(() => openLocalFolder(root, path, title, projectDestination))} /> : <form className="project-form" onSubmit={submit}>
         <label className="field"><span className="field-label">Project name{mode === 'upload' ? ' (optional for exported projects)' : ''}</span>
           <input className="input" value={name} maxLength={120} required={mode !== 'upload'} disabled={busy} onChange={e => setName(e.target.value)} placeholder="My project" /></label>
@@ -380,10 +393,11 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
       </form>
     </Modal>}
     {removing && <ConfirmModal
-      title={removing === 'workspace' ? 'Remove workspace?' : 'Remove project?'}
-      confirmLabel={removing === 'workspace' ? 'Remove workspace' : 'Remove project'}
+      title={removing === 'workspace' ? 'Remove workspace?' : `${removeProjectLabel}?`}
+      confirmLabel={removing === 'workspace' ? 'Remove workspace' : removeProjectLabel}
       message={removing === 'workspace' ? `Remove “${activeWorkspace?.name}” from the workspace selector?` :
-        `Remove “${current?.name}” from this workspace? Saved files are retained on the server.`}
+        registeredFolder ? `Unregister “${current?.name}” from this workspace? Its model files and SkyView history are kept. Reopen the folder to use them again.` :
+          `Remove “${current?.name}” from this workspace? Saved files are retained on the server.`}
       onClose={() => setRemoving(null)} onConfirm={removeSelected} />}
     {pending && <ConfirmModal title="Discard unsaved changes?" message="Switching will discard the unsaved changes in the current project." confirmLabel="Discard and switch" danger={false} onClose={() => setPending(null)} onConfirm={async () => navigate(pending)} />}
   </>

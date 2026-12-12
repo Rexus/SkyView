@@ -65,7 +65,7 @@ export async function verifySourceIndexRetry(page, base, view) {
   address.search = new URLSearchParams({ project: id, file: sourceFile })
   await page.addInitScript(wait => localStorage.setItem('skyview-wait-for-reference-index', String(wait)), shouldWait)
   await page.goto(address.href)
-  await page.getByRole('button', { name: 'Skip', exact: true }).click()
+  await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
   const tab = page.getByRole('button', { name: view, exact: true })
   const notice = page.locator('.source-index-notice')
   const editor = page.locator('.source-editor .cm-content')

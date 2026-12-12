@@ -15,32 +15,29 @@ import (
 
 // Git status uses a private metadata directory so it cannot load checkout-owned
 // configuration when it checks worktree contents.
-func prepareGitStatus(ctx context.Context, git string, metadata *os.Root, snapshot string) error {
+func prepareGitStatus(ctx context.Context, git string, metadata, common *os.Root, snapshot string) error {
 	destination, err := os.OpenRoot(snapshot)
 	if err != nil {
 		return fmt.Errorf("Git status could not open temporary storage")
 	}
 	defer destination.Close()
-	copy := gitMetadataCopy{ctx: ctx, source: metadata, destination: destination, bytesLeft: 32 << 20, filesLeft: 8192}
+	copy := gitMetadataCopy{ctx: ctx, source: common, destination: destination, bytesLeft: 32 << 20, filesLeft: 8192}
 	if err := copy.file("config", "config.input", true); err != nil {
 		return err
 	}
 	if err := writeGitStatusConfig(ctx, git, snapshot); err != nil {
 		return err
 	}
-	if err := copy.file("HEAD", "HEAD", false); err != nil {
-		return err
-	}
 	if err := destination.Mkdir("refs", 0o700); err != nil {
 		return fmt.Errorf("Git status could not prepare temporary storage")
 	}
-	for _, name := range []string{"index", "packed-refs", "shallow", "info/exclude", "info/attributes"} {
+	for _, name := range []string{"packed-refs", "shallow", "info/exclude", "info/attributes"} {
 		if err := copy.file(name, name, true); err != nil {
 			return err
 		}
 	}
 	for _, tree := range []string{"refs", "reftable"} {
-		err := fs.WalkDir(metadata.FS(), tree, func(name string, entry fs.DirEntry, err error) error {
+		err := fs.WalkDir(common.FS(), tree, func(name string, entry fs.DirEntry, err error) error {
 			if err != nil || entry.IsDir() {
 				return err
 			}
@@ -49,6 +46,13 @@ func prepareGitStatus(ctx context.Context, git string, metadata *os.Root, snapsh
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("Git status could not snapshot %s: %w", tree, err)
 		}
+	}
+	copy.source = metadata
+	if err := copy.file("HEAD", "HEAD", false); err != nil {
+		return err
+	}
+	if err := copy.file("index", "index", true); err != nil {
+		return err
 	}
 	sharedIndexes, err := fs.Glob(metadata.FS(), "sharedindex.*")
 	if err != nil {

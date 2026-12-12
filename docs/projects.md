@@ -51,6 +51,7 @@ legacy files.
 | Examples workspace | Browse the drone, inverted pendulum and starter system shipped in this build. Use **Project actions → Duplicate project** to create an editable copy in any writable workspace. |
 | New project | Creates a project containing `System.sysml`. |
 | Local folder | On an approved standalone root, opens the original folder and remembers it in the chosen workspace. |
+| Clone Git | In standalone mode, creates a working checkout and opens a selected model directory. |
 | Upload ZIP | Imports a directory from a ZIP on your computer. Nested paths, binary assets, model text and view files are retained. |
 | Git snapshot | Imports a public GitHub.com or GitLab.com repository at a branch, tag or commit, optionally selecting a subdirectory. |
 | Export project | Downloads saved models, view files, layouts, supporting assets and a manifest as a ZIP for review or re-import. Save your source draft before exporting. |
@@ -77,8 +78,7 @@ examples automatically. Copies and previously imported projects live in the acco
 can be edited, moved, exported or removed independently. **Add project → Examples** is a shortcut
 to copying an example into the current editable workspace.
 
-Private and self-hosted repositories currently use ZIP upload or a local checkout. Use your terminal's
-Git workflow for authentication, cloning, commits and synchronization.
+Use a [Git checkout](#work-with-a-git-checkout) when you need to edit and synchronize a repository.
 
 ## Local folders
 
@@ -93,6 +93,11 @@ WSL setup. A browser on another computer can upload its project as a ZIP.
 3. Choose **Open folder** to register the displayed directory in the selected workspace. Saves edit
    its files directly, and SkyView keeps the registration, drafts, source history and index caches
    in the server's data directory. Portable view and layout files belong to the project.
+
+Opening the same model directory from another approved location returns the existing project. Its
+name, workspace and links stay the same. A different model directory, worktree or clone is a separate
+project. Removing a local registration leaves the original files and private history in place.
+Reopening the folder restores the project identity and makes that history available again.
 
 ### Approve a directory on the native host
 
@@ -154,13 +159,29 @@ to the mount. On SELinux systems `:Z` labels a mount for one container. Adding `
 browse and read the files, and the filesystem rejects saves to the mount. The ordinary named volume
 in the [run guide](local-development.md) suffices for uploads, snapshots and examples.
 
-### Git status for a local checkout
+### Work with a Git checkout
 
-Open the checkout root to see its branch, working-tree changes and the ahead/behind counts against
-the locally recorded upstream under **Projects**. The default container image includes Git.
-For a native install, install Git on the SkyView host. SkyView reads a bounded copy of checkout
-metadata with restricted Git settings. For linked worktrees, included Git configuration or
-external clean filters, check status in the terminal.
+1. In standalone mode, open an approved checkout or model folder with **Add project → Local folder**.
+   For a remote checkout, choose **Clone Git**, enter its HTTPS or SSH URL, optional branch and
+   model directory, then choose **Clone repository**. Native installs use the Git executable on
+   the server's `PATH` (`git.exe` on Windows). A standalone container uses the Git bundled in the
+   image. Use the loopback launch shown above for standalone repository operations in a Linux container.
+2. Before editing, review the project source, model directory, origin and current branch under
+   **Projects**. Ahead and behind refer to the locally recorded upstream. Fetch to refresh that
+   record. Saving a model writes the working files directly and refreshes the project index.
+3. Stage the intended model changes and enter a commit message. Review anything already staged in
+   the checkout before committing. Use **Pull** to accept an available fast-forward, **Push** to
+   publish commits explicitly, or the branch picker to switch among available branches.
+4. If a branch diverges or a change is rejected, finish the operation in the terminal. After
+   resolving it, refresh Git status in SkyView. The workbench preserves local files and commits.
+
+For private repositories, configure the account running SkyView on the host. For HTTPS, set
+`SKYVIEW_GIT_CREDENTIAL_HELPER` to an installed supported system helper such as `manager` or
+`libsecret`. Use `SKYVIEW_GIT_CA_FILE` when an HTTPS remote uses a private CA. For SSH, give the
+service access to its user's SSH agent (`SSH_AUTH_SOCK`) and known host keys. Set
+`SKYVIEW_GIT_SSH_KNOWN_HOSTS` when the service uses a separate known-hosts file. Enter repository
+URLs without passwords or tokens. Clone and sync actions are for the standalone operator. Hosted
+workspaces can continue to import snapshots and ZIPs.
 
 ## Directory format
 
