@@ -83,15 +83,15 @@ export async function verifyTypedFlowAuthoring(page, base) {
  assert.deepEqual([relation.kind, relation.parentId, relation.sourceNodeId, relation.targetNodeId], ['flow', subject, from, to])
  assert.deepEqual([relation.sourcePortId, relation.targetPortId], [`${from}::link`, `${to}::link`])
  assert.match(result.content, /flow\s+[\w]+\s+of\s+(?:TypedTransfer::)?Telemetry\s+from\s+sender\.link\.sample\s+to\s+receiver\.link\.incoming;/)
- const edge = diagram.locator('.diagram-relationship[data-kind="flow"] .relationship-line')
- await edge.waitFor({ state: 'attached' })
- assert.notEqual(await edge.evaluate(path => getComputedStyle(path).markerEnd), 'none')
+ const relationship = diagram.locator(`.react-flow__edge[data-id="${relation.id}"]`)
+ const edge = relationship.locator('.diagram-relationship[data-kind="flow"] .relationship-line')
+ await edge.waitForFunction(path => /^url\(.+-flow["']?\)$/.test(getComputedStyle(path).markerEnd),
+  undefined, { timeout: 30_000 })
  const [savedView] = await Promise.all([
   page.waitForResponse(item => item.url() === `${model}/views` && item.request().method() === 'PUT'),
   page.getByRole('button', { name: 'Save views', exact: true }).click(),
  ])
  assert.ok(savedView.ok(), await savedView.text())
- const relationship = diagram.locator(`.react-flow__edge[data-id="${relation.id}"]`)
  await readyToolbar.waitFor()
  await relationship.press('Shift+F10')
  await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('ArrowRight')

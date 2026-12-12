@@ -44,7 +44,6 @@ export async function verifyMessageAuthoring(page, base) {
  await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
  const views = page.getByLabel('Diagram view', { exact: true })
  const diagram = page.getByLabel('Interactive SysML diagram')
- const edge = diagram.locator('.diagram-relationship[data-kind="message"] .relationship-line')
  const readyToolbar = diagramAuthoringToolbar(page)
  const relationshipCommand = async (target, command) => {
   await readyToolbar.waitFor()
@@ -82,14 +81,16 @@ export async function verifyMessageAuthoring(page, base) {
  assert.deepEqual([relation.kind, relation.typeId, relation.sourceId, relation.targetId, relation.sourceNodeId, relation.targetNodeId],
   ['message', 'MessageTransfer::Command', `${sender}::sent`, `${receiver}::arrived`, sender, receiver])
  assert.match(authored.content, /message myMessage1 of MessageTransfer::Command from sender\.sent to receiver\.arrived;/)
- await edge.waitFor({ state: 'attached' })
- assert.notEqual(await edge.evaluate(path => getComputedStyle(path).markerEnd), 'none')
+ const relationshipEdge = diagram.locator(`.react-flow__edge[data-id="${relation.id}"]`)
+ const edge = relationshipEdge.locator('.diagram-relationship[data-kind="message"] .relationship-line')
+ await edge.waitForFunction(path => /^url\(.+-dependency["']?\)$/.test(getComputedStyle(path).markerEnd),
+  undefined, { timeout: 30_000 })
  const [savedView] = await Promise.all([
   page.waitForResponse(item => item.url() === `${model}/views` && item.request().method() === 'PUT'),
   page.getByRole('button', { name: 'Save views', exact: true }).click(),
  ])
  assert.ok(savedView.ok(), await savedView.text())
- await relationshipCommand(diagram.locator(`.react-flow__edge[data-id="${relation.id}"]`), 'Edit endpoints…')
+ await relationshipCommand(relationshipEdge, 'Edit endpoints…')
  const editor = page.getByRole('complementary', { name: 'Element properties', exact: true })
   .getByRole('region', { name: 'Edit relationship endpoints', exact: true })
  assert.equal(await editor.getByRole('combobox', { name: 'Payload item definition' }).isDisabled(), true)
