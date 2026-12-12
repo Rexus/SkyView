@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -100,11 +99,10 @@ func (s *Server) handleLocalGitStatus(w http.ResponseWriter, r *http.Request) {
 func prepareGitOperation(ctx context.Context, source string, checkout *gitCheckout) (gitCommand, gitProjectState, checkoutGitConfig, error) {
 	runner := gitCommand{directory: checkout.tree.Path, checkout: checkout}
 	state := gitProjectState{Source: source, Location: checkout.tree.Path, ModelRoot: checkout.modelRoot}
-	git, err := exec.LookPath("git")
+	git, err := findGitExecutable()
 	if err != nil {
 		return runner, state, checkoutGitConfig{}, fmt.Errorf("install Git on the SkyView server to use repository controls")
 	}
-	runner.binary = git
 	status, err := checkout.readStatus(ctx, git)
 	if err != nil {
 		return runner, state, checkoutGitConfig{}, err

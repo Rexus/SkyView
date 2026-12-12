@@ -6,9 +6,10 @@ Open **Help → Guided tour** to start a tour of the workbench. The switch besid
 controls whether it appears in each new SkyView window. Your account remembers the switch across
 sign-ins. Turning it back on starts the tour from the first step.
 
-Use **Skip**, **Close** or **Finish** to dismiss the tour in the current window. You can open it
-manually from Help at any time. The tour starts in a read-only example and lets you choose to make
-an editable practice copy.
+**Skip** and **Finish** turn automatic onboarding off for your account. **Close** dismisses the
+tour in the current window. Open the tour manually from Help any time, or turn the switch back on
+to show it automatically again. The tour uses a read-only example and lets you make an editable
+practice copy.
 
 ## Open a project
 
@@ -334,10 +335,11 @@ server, so you can reopen it later.
 
 ## Work with Git
 
-On standalone SkyView, open a checkout with **Add project → Local folder** or use **Clone
-Git** with an HTTPS or SSH repository address. Choose a branch and, if needed, a model
-directory such as `architecture`. For private repositories, the SkyView server needs a
-credential helper or SSH agent with permission to access the repository.
+On standalone SkyView, open a checkout with **Add project → Local folder** in an
+[approved local folder](#open-a-local-folder), or use **Clone Git** with an HTTPS or SSH repository
+address. Choose a branch and, if needed, a model directory such as `architecture`. For private
+repositories, the SkyView server needs a credential helper or SSH agent with permission to access
+the repository.
 
 The **Repository** panel shows the source location, branch, status and upstream. Save or
 discard workbench drafts first. Use **Git actions** to switch branches, fetch, pull

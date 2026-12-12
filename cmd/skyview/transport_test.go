@@ -144,6 +144,128 @@ func TestConfiguredCertificateDiagnostics(t *testing.T) {
 	}
 }
 
+func TestGeneratedCertificateInNestedConfiguredDirectory(t *testing.T) {
+	workspace := t.TempDir()
+	directory := filepath.Join(t.TempDir(), "nested", "tls")
+	_, certificate, err := loadLocalCertificate(workspace, directory, "localhost", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if certificate != filepath.Join(directory, publicPEM) {
+		t.Fatalf("certificate published outside the configured directory: %s", certificate)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, ".skyview", "tls")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected default TLS directory: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		for _, path := range []string{filepath.Dir(directory), directory} {
+			info, err := os.Stat(path)
+			if err != nil || info.Mode().Perm() != 0o700 {
+				t.Fatalf("expected private TLS directory %s, got %v: %v", path, info, err)
+			}
+		}
+	}
+}
+
+func TestHTTPSRedirectPreservesPathAndUsesConfiguredOrigin(t *testing.T) {
+	config, err := newTransport("https", "single-user", "https://test.skyview.invalid:8443", "", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	redirect, err := config.redirectServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, host, header, value string
+		status                    int
+	}{
+		{"configured host on HTTP port", "test.skyview.invalid:8080", "", "", http.StatusPermanentRedirect},
+		{"different host", "different.invalid", "", "", http.StatusBadRequest},
+		{"user info in host", "other.invalid@test.skyview.invalid", "", "", http.StatusBadRequest},
+		{"forwarded authority", "test.skyview.invalid", "Forwarded", "host=different.invalid", http.StatusBadRequest},
+		{"forwarded host", "test.skyview.invalid", "X-Forwarded-Host", "different.invalid", http.StatusBadRequest},
+		{"forwarded TLS request", "test.skyview.invalid", "X-Forwarded-Proto", "https", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/skyview/api/draft%2Fname?view=model%2Fcontext", strings.NewReader("unforwarded body"))
+			request.Host = tc.host
+			if tc.header != "" {
+				request.Header.Set(tc.header, tc.value)
+			}
+			response := httptest.NewRecorder()
+			redirect.Handler.ServeHTTP(response, request)
+			if response.Code != tc.status {
+				t.Fatalf("got HTTP %d want %d", response.Code, tc.status)
+			}
+			location := response.Header().Get("Location")
+			if tc.status == http.StatusPermanentRedirect {
+				if location != "https://test.skyview.invalid:8443/skyview/api/draft%2Fname?view=model%2Fcontext" || response.Body.Len() != 0 {
+					t.Fatalf("unexpected redirect destination or body: %q, %q", location, response.Body)
+				}
+			} else if location != "" {
+				t.Fatalf("rejected request received a redirect to %q", location)
+			}
+			if response.Header().Get("Set-Cookie") != "" || response.Header().Get("Strict-Transport-Security") != "" {
+				t.Fatal("the cleartext listener issued a cookie or HSTS header")
+			}
+		})
+	}
+}
+
+func TestHTTPSRedirectRequiresNativeTLSAndPublicOrigin(t *testing.T) {
+	for _, tc := range []struct{ mode, access, public string }{
+		{"https", "single-user", ""},
+		{"http", "single-user", "https://test.skyview.invalid"},
+		{"proxy", "multi-user", "https://test.skyview.invalid"},
+	} {
+		config, err := newTransport(tc.mode, tc.access, tc.public, "", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := config.redirectServer(); err == nil {
+			t.Errorf("unexpected redirect for mode %s with origin %q", tc.mode, tc.public)
+		}
+	}
+}
+
+func TestHSTSRequiresExplicitNativeCertificateAndDNSOrigin(t *testing.T) {
+	config, err := newTransport("https", "single-user", "https://test.skyview.invalid", "server.crt", "server.key", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	request := httptest.NewRequest(http.MethodGet, "https://test.skyview.invalid", nil)
+	response := httptest.NewRecorder()
+	config.wrap(handler, "").ServeHTTP(response, request)
+	if response.Header().Get("Strict-Transport-Security") != "" {
+		t.Fatal("HSTS was enabled by default")
+	}
+	if err := config.enableHSTS(); err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	config.wrap(handler, "").ServeHTTP(response, request)
+	if response.Header().Get("Strict-Transport-Security") != "max-age=31536000" {
+		t.Fatal("HSTS was not set after explicit enablement")
+	}
+	for _, tc := range []struct{ access, mode, public, cert, key string }{
+		{"single-user", "https", "https://test.skyview.invalid", "", ""},
+		{"single-user", "https", "https://localhost", "server.crt", "server.key"},
+		{"single-user", "https", "https://[::1]", "server.crt", "server.key"},
+		{"multi-user", "proxy", "https://test.skyview.invalid", "", ""},
+		{"single-user", "http", "https://test.skyview.invalid", "", ""},
+	} {
+		config, err := newTransport(tc.mode, tc.access, tc.public, tc.cert, tc.key, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := config.enableHSTS(); err == nil {
+			t.Errorf("unexpected HSTS with mode %s, origin %s and cert %q", tc.mode, tc.public, tc.cert)
+		}
+	}
+}
+
 func TestProxyKeepsTransportBoundary(t *testing.T) {
 	config, err := newTransport("proxy", "multi-user", "https://test.skyview.invalid", "", "", "", "192.0.2.0/24")
 	if err != nil {

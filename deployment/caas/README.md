@@ -96,6 +96,11 @@ This keeps the HTTP backend private and lets only the selected ingress reach app
 The application additionally rejects incorrect peer, host or transport information. Its unauthenticated
 GET/HEAD health endpoint remains available to probes without forwarding headers.
 
+Configure the ingress controller or Gateway HTTP listener to redirect the configured public hostname
+to the HTTPS listener, preserving the request path and query. Route only the HTTPS listener to the
+SkyView Service. The HTTP redirect belongs at that edge, since proxy mode expects an already-secure
+public request. Enable HSTS at the edge only after the public certificate and HTTPS routing are trusted.
+
 For a Gateway API listener or another reverse proxy, apply the same certificate, origin,
 forwarding and backend isolation requirements. Preserve standard HTTP Upgrade and WebSocket
 headers if routing WebSocket traffic. The public connection remains `wss://` when upgraded at a TLS listener.

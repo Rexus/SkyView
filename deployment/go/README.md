@@ -98,6 +98,24 @@ same trust identity. Use `-tls-dir /path/to/private-directory` to store the gene
 If the generated certificate expires or its hostname changes, stop SkyView, move the TLS directory aside,
 restart and verify the replacement fingerprint before updating client trust. The workspace models stay in place.
 
+### Redirect a legacy HTTP address
+
+Start a separate redirect listener and specify the HTTPS origin clients use. For example, from a checkout:
+
+```sh
+go run ./cmd/skyview -addr 127.0.0.1:8081 \
+  -public-origin https://127.0.0.1:8081 -http-redirect-addr 127.0.0.1:8082
+```
+
+`SKYVIEW_PUBLIC_URL` and `SKYVIEW_HTTP_REDIRECT_ADDR` are the equivalent environment settings.
+The listener returns `308` with the original path and query for the configured hostname. It rejects
+other hosts and forwarded redirect headers. The redirect listener has no workbench or sign-in routes.
+Start API calls and other requests containing credentials or project data at the HTTPS URL directly.
+
+Enable `-hsts` or `SKYVIEW_HSTS=true` only when clients already trust your supplied certificate and
+the configured DNS origin will remain HTTPS. HSTS is off by default and unavailable with the generated
+certificate or a loopback origin. With TLS terminated upstream, configure redirects and HSTS at the gateway.
+
 To run the Vite development proxy, pass `-transport http` to SkyView. Cleartext mode works only with a
 loopback address and single-user access. Hosted gateways use [explicit proxy mode](../caas/#tls-and-proxy-trust).
 

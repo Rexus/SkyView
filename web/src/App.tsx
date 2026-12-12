@@ -2406,7 +2406,8 @@ export default function App() {
         && <LibraryTypeDialog request={modal.request} file={file} standardsVersion={standards.lockSHA256}
           onClose={() => setModal(null)} />}
       {modal?.type === 'help' && <HelpModal onClose={() => setModal(null)} />}
-      {tour.visible && <GuidedTour step={tour.step} action={tourAction} onStep={tour.onStep} onClose={tour.onClose} />}
+      {tour.visible && <GuidedTour step={tour.step} action={tourAction} onStep={tour.onStep} onClose={tour.onClose}
+        onOptOut={tour.onOptOut} savingPreference={tour.savingPreference} preferenceError={tour.preferenceError} />}
       {modal?.type === 'about' && <AboutDialog about={about} standards={standards} projectId={PROJECT_ID}
         modelRevision={file?.revision} onClose={() => setModal(null)} />}
       {guide && <UserGuide key={guide} initialTopic={guide} onClose={() => setGuide(undefined)}

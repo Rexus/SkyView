@@ -23,6 +23,7 @@ type transport struct {
 	localDir string
 	proxies  []netip.Prefix
 	config   *tls.Config
+	hsts     bool
 }
 
 func newTransport(mode, accessMode, publicOrigin, certFile, keyFile, localDir, trustedProxies string) (transport, error) {
@@ -107,6 +108,12 @@ func (t *transport) prepare(workspace, configuredAddress string, bound net.Addr)
 }
 
 func (t transport) wrap(handler http.Handler, basePath string) http.Handler {
+	if t.hsts {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+			handler.ServeHTTP(w, r)
+		})
+	}
 	if t.mode != "proxy" {
 		return handler
 	}
@@ -127,6 +134,45 @@ func (t transport) wrap(handler http.Handler, basePath string) http.Handler {
 		}
 		handler.ServeHTTP(w, r)
 	})
+}
+
+func (t *transport) enableHSTS() error {
+	if t.mode != "https" || t.certFile == "" || t.public == nil {
+		return errors.New("-hsts requires native HTTPS, an operator-supplied certificate and -public-origin")
+	}
+	host := strings.TrimSuffix(strings.ToLower(t.public.Hostname()), ".")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || net.ParseIP(host) != nil {
+		return errors.New("-hsts requires a trusted public DNS hostname")
+	}
+	t.hsts = true
+	return nil
+}
+
+func (t transport) redirectServer() (*http.Server, error) {
+	if t.mode != "https" || t.public == nil {
+		return nil, errors.New("-http-redirect-addr requires -transport https and -public-origin")
+	}
+	return &http.Server{
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requestAuthority, err := url.Parse("http://" + r.Host)
+			if err != nil || requestAuthority.Host != r.Host || requestAuthority.User != nil ||
+				!strings.EqualFold(requestAuthority.Hostname(), t.public.Hostname()) ||
+				len(r.Header.Values("Forwarded")) != 0 || len(r.Header.Values("X-Forwarded-Host")) != 0 ||
+				len(r.Header.Values("X-Forwarded-Proto")) != 0 || len(r.Header.Values("X-Forwarded-Port")) != 0 {
+				http.Error(w, "connect directly to the configured HTTPS origin", http.StatusBadRequest)
+				return
+			}
+			target := *t.public
+			target.Path, target.RawPath = r.URL.Path, r.URL.RawPath
+			target.RawQuery, target.ForceQuery = r.URL.RawQuery, r.URL.ForceQuery
+			w.Header().Set("Location", target.String())
+			w.WriteHeader(http.StatusPermanentRedirect)
+		}),
+	}, nil
 }
 
 func (t transport) trustsProxy(peer string) bool {

@@ -163,9 +163,9 @@ in the [run guide](local-development.md) suffices for uploads, snapshots and exa
 
 1. In standalone mode, open an approved checkout or model folder with **Add project → Local folder**.
    For a remote checkout, choose **Clone Git**, enter its HTTPS or SSH URL, optional branch and
-   model directory, then choose **Clone repository**. Native installs use Git on the host running
-   SkyView. A standalone container uses the Git bundled in the image. Use the loopback launch
-   shown above for standalone repository operations in a Linux container.
+   model directory, then choose **Clone repository**. Native installs use the Git executable on
+   the server's `PATH` (`git.exe` on Windows). A standalone container uses the Git bundled in the
+   image. Use the loopback launch shown above for standalone repository operations in a Linux container.
 2. Before editing, review the project source, model directory, origin and current branch under
    **Projects**. Ahead and behind refer to the locally recorded upstream. Fetch to refresh that
    record. Saving a model writes the working files directly and refreshes the project index.

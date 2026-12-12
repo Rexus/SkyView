@@ -124,6 +124,9 @@ by the deployment and reports artifact verification separately.
 | Access mode | `-mode` or `SKYVIEW_MODE` | `single-user` |
 | Transport | `-transport` or `SKYVIEW_TRANSPORT` | `https` |
 | Supply a mounted PEM certificate and key | `-tls-cert` / `-tls-key` or `SKYVIEW_TLS_CERT` / `SKYVIEW_TLS_KEY` | Generated pair |
+| Public HTTPS origin for redirect | `-public-origin` or `SKYVIEW_PUBLIC_URL` | Unset |
+| Separate HTTP redirect listener | `-http-redirect-addr` or `SKYVIEW_HTTP_REDIRECT_ADDR` | Off |
+| HSTS with a supplied trusted certificate | `-hsts` or `SKYVIEW_HSTS` | Off |
 | Authorize a mounted project | Repeatable `-project NAME=PATH` | No external projects |
 | Optional URL prefix (v0.6+) | `-base-path` or `SKYVIEW_BASE_PATH` | Root URL |
 | Native checker installation | `SKYVIEW_SYSML_HOME` | `/opt/sysml` |
@@ -131,6 +134,10 @@ by the deployment and reports artifact verification separately.
 
 Keep single-user access published on loopback. For shared access use
 [hosted multi-user mode](../caas/) with trusted TLS.
+For a local bridge-networked container with HTTPS published as `127.0.0.1:8081:8080`, add
+`-e SKYVIEW_PUBLIC_URL=https://127.0.0.1:8081 -e SKYVIEW_HTTP_REDIRECT_ADDR=0.0.0.0:8082`
+and `-p 127.0.0.1:8082:8082` to expose an optional redirect on port 8082. Keep the public origin at
+the client-facing HTTPS port. Use the HTTPS URL directly for credentials and project data.
 The [local folder picker setup](../../docs/projects.md#local-folders) uses host networking and an
 explicit loopback address.
 Live Git uses a direct loopback connection to a standalone instance. Use the [native installation](../go/),

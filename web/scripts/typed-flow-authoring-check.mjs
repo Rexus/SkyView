@@ -49,7 +49,7 @@ export async function verifyTypedFlowAuthoring(page, base) {
  const address = new URL(base)
  address.search = new URLSearchParams({ project: id, file: name })
  await page.goto(address.href)
- await page.getByRole('button', { name: 'Skip', exact: true }).click()
+ await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
  await page.getByLabel('Diagram view', { exact: true }).selectOption({ label: view.title })
  const diagram = page.getByLabel('Interactive SysML diagram')
  const readyToolbar = diagramAuthoringToolbar(page)

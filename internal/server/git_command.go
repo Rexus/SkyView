@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -15,8 +17,26 @@ import (
 )
 
 func gitAvailable() bool {
-	_, err := exec.LookPath("git")
+	_, err := findGitExecutable()
 	return err == nil
+}
+
+func findGitExecutable() (string, error) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return "", err
+	}
+	return git, checkGitExecutable(git)
+}
+
+func checkGitExecutable(git string) error {
+	if !filepath.IsAbs(git) {
+		return fmt.Errorf("Git must be installed in an absolute directory on the server PATH")
+	}
+	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(git), ".exe") {
+		return fmt.Errorf("Git must be a native executable on the server PATH")
+	}
+	return nil
 }
 
 func validGitBranch(branch string) bool {
@@ -34,7 +54,6 @@ func validGitBranch(branch string) bool {
 }
 
 type gitCommand struct {
-	binary    string
 	directory string
 	checkout  *gitCheckout
 	stdin     string
@@ -57,7 +76,7 @@ func gitOperatorEnv() []string {
 		"GCM_INTERACTIVE=Never", "SSH_ASKPASS_REQUIRE=never")
 }
 
-func (runner gitCommand) run(ctx context.Context, network bool, args ...string) ([]byte, string, error) {
+func (runner gitCommand) run(ctx context.Context, operation gitOperation) ([]byte, string, error) {
 	settings := []string{
 		"core.hooksPath=" + os.DevNull, "core.fsmonitor=false", "core.attributesFile=" + os.DevNull,
 		"core.excludesFile=" + os.DevNull, "core.protectHFS=true", "core.protectNTFS=true",
@@ -67,8 +86,12 @@ func (runner gitCommand) run(ctx context.Context, network bool, args ...string) 
 		"credential.helper=", "credential.useHttpPath=true", "http.sslVerify=true", "http.followRedirects=false",
 		"http.lowSpeedLimit=1", "http.lowSpeedTime=30",
 	}
-	if len(args) > 0 && args[0] == "commit" {
-		personal, err := runner.personalConfig(ctx)
+	if operation.kind == gitCommit && runner.checkout != nil {
+		raw, err := runner.checkout.common.ReadFile("config", 128<<10)
+		if err != nil || sha256.Sum256(raw) != runner.config {
+			return nil, "", fmt.Errorf("Git configuration changed. Refresh Git status before retrying.")
+		}
+		personal, err := runner.personalConfig(ctx, raw)
 		if err != nil {
 			return nil, "", err
 		}
@@ -76,7 +99,7 @@ func (runner gitCommand) run(ctx context.Context, network bool, args ...string) 
 	}
 	env := append(gitOperatorEnv(), "GIT_CONFIG_GLOBAL="+os.DevNull)
 	allowed := ""
-	if network {
+	if operation.usesNetwork() {
 		allowed = "https:ssh"
 		helper := os.Getenv("SKYVIEW_GIT_CREDENTIAL_HELPER")
 		switch helper {
@@ -109,29 +132,26 @@ func (runner gitCommand) run(ctx context.Context, network bool, args ...string) 
 		env = append(env, "GIT_CONFIG_KEY_"+index+"="+key, "GIT_CONFIG_VALUE_"+index+"="+value)
 	}
 	if checkout := runner.checkout; checkout != nil {
-		// Git still owns the live worktree and lock files. Refuse changes to
-		// the inspected config before any command that can update them.
+		// Git owns the live worktree and lock files. Recheck the inspected config just before launch.
 		raw, err := checkout.common.ReadFile("config", 128<<10)
 		if err != nil || sha256.Sum256(raw) != runner.config {
 			return nil, "", fmt.Errorf("Git configuration changed. Refresh Git status before retrying.")
 		}
 		env = append(env, "GIT_DIR="+checkout.metadata.Path, "GIT_COMMON_DIR="+checkout.common.Path, "GIT_WORK_TREE="+checkout.tree.Path)
 	}
-	return executeGitWithInput(ctx, runner.binary, runner.directory, env, runner.stdin, args...)
+	return executeGit(ctx, runner.directory, env, runner.stdin, operation)
 }
 
 func shellGitQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }
 
-func (runner gitCommand) personalConfig(ctx context.Context) ([]string, error) {
+func (runner gitCommand) personalConfig(ctx context.Context, localConfig []byte) ([]string, error) {
 	// Copy only identity and signing from explicitly trusted user settings.
 	// Checkout-level identities and signing preferences take precedence.
 	env := gitOperatorEnv()
-	if runner.checkout != nil {
-		env = append(env, "GIT_DIR="+runner.checkout.metadata.Path)
-	}
-	data, _, err := executeGit(ctx, runner.binary, runner.directory, env, "config", "--global", "--includes", "--null", "--list")
+	env = append(env, "GIT_DIR="+runner.checkout.metadata.Path)
+	data, _, err := executeGit(ctx, runner.directory, env, "", gitOperation{kind: gitReadGlobalConfig})
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -149,8 +169,7 @@ func (runner gitCommand) personalConfig(ctx context.Context) ([]string, error) {
 			settings[key] = value
 		}
 	}
-	localData, _, err := executeGit(ctx, runner.binary, runner.directory, env,
-		"config", "--no-includes", "--file", filepath.Join(runner.checkout.common.Path, "config"), "--null", "--list")
+	localData, _, err := executeGit(ctx, runner.directory, env, string(localConfig), gitOperation{kind: gitReadConfigInput})
 	if err != nil {
 		return nil, fmt.Errorf("Git could not read local identity and signing settings")
 	}
@@ -168,34 +187,52 @@ func (runner gitCommand) personalConfig(ctx context.Context) ([]string, error) {
 func checkGitGlobalConfigError(err error, data []byte) error {
 	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 128 && len(data) == 0 {
 		home, homeErr := os.UserHomeDir()
-		if homeErr == nil {
-			configHome := os.Getenv("XDG_CONFIG_HOME")
-			if configHome == "" {
-				configHome = filepath.Join(home, ".config")
-			}
-			_, personalErr := os.Stat(filepath.Join(home, ".gitconfig"))
-			_, xdgErr := os.Stat(filepath.Join(configHome, "git", "config"))
-			if os.IsNotExist(personalErr) && os.IsNotExist(xdgErr) {
-				return nil
-			}
+		if homeErr == nil && gitGlobalConfigMissing(home, os.Getenv("XDG_CONFIG_HOME")) {
+			return nil
 		}
 	}
 	return fmt.Errorf("Git could not read the user's identity and signing settings")
 }
 
-func executeGit(ctx context.Context, binary, directory string, env []string, args ...string) ([]byte, string, error) {
-	return executeGitWithInput(ctx, binary, directory, env, "", args...)
+func gitGlobalConfigMissing(home, configHome string) bool {
+	if configHome == "" {
+		configHome = filepath.Join(home, ".config")
+	}
+	return filepath.IsAbs(home) && filepath.IsAbs(configHome) &&
+		gitConfigMissing(home, ".gitconfig") && gitConfigMissing(configHome, filepath.Join("git", "config"))
 }
 
-func executeGitWithInput(ctx context.Context, binary, directory string, env []string, input string, args ...string) ([]byte, string, error) {
-	cmd := exec.CommandContext(ctx, binary, args...)
+func gitConfigMissing(directory, name string) bool {
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	defer root.Close()
+	// An existing symlink can select the user's signing settings even when its target is unavailable.
+	_, err = root.Lstat(name)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func executeGit(ctx context.Context, directory string, env []string, input string, operation gitOperation) ([]byte, string, error) {
+	args, err := operation.arguments()
+	if err != nil {
+		return nil, "", err
+	}
+	cmd := exec.CommandContext(ctx, "git")
+	if cmd.Err != nil {
+		return nil, "", cmd.Err
+	}
+	if err := checkGitExecutable(cmd.Path); err != nil {
+		return nil, "", err
+	}
+	cmd.Args = append(cmd.Args, args...)
 	cmd.Dir, cmd.Env, cmd.WaitDelay = directory, env, 2*time.Second
 	if input != "" {
 		cmd.Stdin = strings.NewReader(input)
 	}
 	output, diagnostics := gitOutput{remaining: 1 << 20}, gitOutput{remaining: 32 << 10}
 	cmd.Stdout, cmd.Stderr = &output, &diagnostics
-	err := cmd.Run()
+	err = cmd.Run()
 	if output.truncated && err == nil {
 		err = fmt.Errorf("Git returned too much output")
 	}

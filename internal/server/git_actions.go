@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path"
 	"slices"
@@ -63,8 +62,8 @@ func runGitAction(ctx context.Context, runner gitCommand, state gitProjectState,
 	if err := checkGitModelTarget(ctx, runner, ref); err != nil {
 		return err
 	}
-	return runGitCommand(ctx, runner, false, "Cannot fast-forward this branch. Review its upstream and resolve divergence in the checkout terminal.",
-		"merge", "--ff-only", "--no-edit", "--no-overwrite-ignore", "--no-rerere-autoupdate", ref)
+	return runGitCommand(ctx, runner, "Cannot fast-forward this branch. Review its upstream and resolve divergence in the checkout terminal.",
+		gitOperation{kind: gitMerge, ref: ref})
 }
 
 func commitGitChanges(ctx context.Context, runner gitCommand, status *localGitStatus, message string) error {
@@ -81,8 +80,8 @@ func commitGitChanges(ctx context.Context, runner gitCommand, status *localGitSt
 		}
 	}
 	runner.stdin = message + "\n"
-	return runGitCommand(ctx, runner, false, "Git could not commit the staged changes. Check the index and identity in the checkout terminal.",
-		"commit", "--file=-")
+	return runGitCommand(ctx, runner, "Git could not commit the staged changes. Check the index and identity in the checkout terminal.",
+		gitOperation{kind: gitCommit})
 }
 
 func stageModelGitChanges(ctx context.Context, runner gitCommand, status *localGitStatus) error {
@@ -100,8 +99,8 @@ func stageModelGitChanges(ctx context.Context, runner gitCommand, status *localG
 		return errors.New("No unstaged model or saved view changes were found in this model root.")
 	}
 	runner.stdin = strings.Join(paths, "\x00") + "\x00"
-	return runGitCommand(ctx, runner, false, "Git could not stage these model changes. Check the checkout terminal.",
-		"--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul")
+	return runGitCommand(ctx, runner, "Git could not stage these model changes. Check the checkout terminal.",
+		gitOperation{kind: gitStageModels})
 }
 
 func selectedGitModelFile(modelRoot, name string) (string, bool) {
@@ -138,7 +137,7 @@ func switchGitBranch(ctx context.Context, runner gitCommand, status *localGitSta
 		if err := checkGitModelTarget(ctx, runner, "refs/heads/"+branch); err != nil {
 			return err
 		}
-		return runGitCommand(ctx, runner, false, failure, "checkout", "--no-overwrite-ignore", "--no-guess", branch)
+		return runGitCommand(ctx, runner, failure, gitOperation{kind: gitCheckoutLocal, branch: branch})
 	}
 	_, short, ok := strings.Cut(branch, "/")
 	if !ok || !validGitBranch(short) || !slices.Contains(status.remotes, branch) || slices.Contains(status.branches, short) {
@@ -148,7 +147,7 @@ func switchGitBranch(ctx context.Context, runner gitCommand, status *localGitSta
 	if err := checkGitModelTarget(ctx, runner, ref); err != nil {
 		return err
 	}
-	return runGitCommand(ctx, runner, false, failure, "checkout", "--no-overwrite-ignore", "--track", "-b", short, ref)
+	return runGitCommand(ctx, runner, failure, gitOperation{kind: gitCheckoutRemote, branch: short, ref: ref})
 }
 
 func cleanGitWorktree(status *localGitStatus) error {
@@ -163,7 +162,7 @@ func checkGitModelTarget(ctx context.Context, runner gitCommand, ref string) err
 	if modelRoot == "." {
 		return nil
 	}
-	objectType, _, err := runner.run(ctx, false, "cat-file", "-t", ref+":"+modelRoot)
+	objectType, _, err := runner.run(ctx, gitOperation{kind: gitInspectTree, ref: ref, modelRoot: modelRoot})
 	if err != nil || strings.TrimSpace(string(objectType)) != "tree" {
 		return errors.New("The destination does not contain this model root. Open its model folder separately, or choose another branch.")
 	}
@@ -171,29 +170,17 @@ func checkGitModelTarget(ctx context.Context, runner gitCommand, ref string) err
 }
 
 func fetchGitBranches(ctx context.Context, runner gitCommand, remote, branch string) error {
-	if !gitRemoteName.MatchString(remote) || branch != "*" && !validGitBranch(branch) {
-		return fmt.Errorf("invalid Git remote or branch")
-	}
-	return runGitCommand(ctx, runner, true, "Git could not reach the remote. Check the repository URL, connection and credentials.",
-		"fetch", "--no-recurse-submodules", "--no-tags", "--no-write-fetch-head", "--refmap=", "--", remote,
-		"+refs/heads/"+branch+":refs/remotes/"+remote+"/"+branch)
+	return runGitCommand(ctx, runner, "Git could not reach the remote. Check the repository URL, connection and credentials.",
+		gitOperation{kind: gitFetch, remote: remote, branch: branch})
 }
 
 func pushGitBranch(ctx context.Context, runner gitCommand, remote, branch, target string, publish bool) error {
-	if !gitRemoteName.MatchString(remote) {
-		return fmt.Errorf("invalid Git remote")
-	}
-	args := []string{"push", "--no-verify", "--no-follow-tags", "--recurse-submodules=no"}
-	if publish {
-		args = append(args, "--set-upstream")
-	}
-	args = append(args, "--", remote, "refs/heads/"+branch+":"+target)
-	return runGitCommand(ctx, runner, true, "Git could not push this branch. Check credentials, branch protection and the remote checkout status.",
-		args...)
+	return runGitCommand(ctx, runner, "Git could not push this branch. Check credentials, branch protection and the remote checkout status.",
+		gitOperation{kind: gitPush, remote: remote, branch: branch, ref: target, publish: publish})
 }
 
-func runGitCommand(ctx context.Context, runner gitCommand, network bool, message string, args ...string) error {
-	if _, stderr, err := runner.run(ctx, network, args...); err != nil {
+func runGitCommand(ctx context.Context, runner gitCommand, message string, operation gitOperation) error {
+	if _, stderr, err := runner.run(ctx, operation); err != nil {
 		// Git can include a remote URL, credentials or sensitive paths in its output.
 		// Classify a limited set of failures without forwarding subprocess text.
 		if strings.HasPrefix(err.Error(), "SKYVIEW_GIT_") || strings.HasPrefix(err.Error(), "unsupported SKYVIEW_GIT_") ||

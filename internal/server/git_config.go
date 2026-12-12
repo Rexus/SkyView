@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -95,17 +96,15 @@ func readCheckoutGitConfig(ctx context.Context, git string, checkout *gitCheckou
 		return settings, fmt.Errorf("Git configuration could not be opened safely")
 	}
 	settings.hash = sha256.Sum256(raw)
-	// Read one bounded, private copy. Includes and other checkout settings
-	// cannot execute or read paths as part of this probe.
+	// Parse the bounded snapshot through standard input in an empty private
+	// directory. Git cannot follow includes during this read.
 	scratch, err := os.MkdirTemp("", "skyview-git-config-")
 	if err != nil {
 		return settings, err
 	}
 	defer os.RemoveAll(scratch)
-	if err := os.WriteFile(scratch+string(os.PathSeparator)+"git-config", raw, 0o600); err != nil {
-		return settings, err
-	}
-	cmd := exec.CommandContext(ctx, git, "config", "--no-includes", "--file", "git-config", "--null", "--list")
+	cmd := exec.CommandContext(ctx, git, "config", "--no-includes", "--file", "-", "--null", "--list")
+	cmd.Stdin = bytes.NewReader(raw)
 	data, err := boundedGitRead(cmd, scratch, nil)
 	if err != nil {
 		return settings, fmt.Errorf("Git could not read the checkout settings")

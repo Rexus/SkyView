@@ -24,7 +24,7 @@ From a SkyView Git checkout, start a separate local workbench for the architectu
 go run ./cmd/skyview -self-model -addr 127.0.0.1:8082
 ```
 
-Open [the standalone workbench](http://127.0.0.1:8082). It opens **SkyView architecture
+Open [the standalone workbench](https://127.0.0.1:8082). It opens **SkyView architecture
 (checkout)**. If starting outside that checkout, pass
 `-self-model-path /path/to/skyview/architecture` with `-self-model`. Save Code and view changes
 to update the checked-out model and its layout sidecar. History, drafts and index caches are kept
@@ -92,7 +92,8 @@ are described in [model exchange](../docs/model-exchange.md) and the [API](../do
 The [user guide](../docs/help/README.md) is embedded in the binary and served from `/api/help`
 under the workbench base path. Hosted mode adds its account and deployment topics after sign-in.
 The browser uses the same topic IDs for the guide, field help and guided tour. The account's workspace
-store holds its automatic-tour preference. Each browser window remembers its own step and dismissal.
+store holds its automatic-tour preference. Skip and Finish persist the account preference as Off.
+Each browser window remembers its own step and temporary dismissal.
 The tour opens a bundled read-only model and uses the existing
 project-copy control for hands-on editing. Guidance has no separate project write path.
 
@@ -103,6 +104,9 @@ The [Go](../deployment/go/) and [Docker or Podman](../deployment/docker/) deploy
 one local workspace each, with HTTPS and a persistent certificate by default. In
 [hosted mode](../deployment/caas/), the trusted ingress can terminate HTTPS and
 `internal/server/hosted.go` checks accounts before handing requests to a separate workspace catalog.
+The optional native HTTP listener serves redirects to the configured HTTPS origin. Hosted ingress
+deployments own this redirect at the edge. [Transport tests](../cmd/skyview/transport_test.go) cover
+redirect scope, host and forwarding boundaries, HSTS opt-in and WebSocket upgrade.
 The initial `root` account adopts the existing volume workspace. The deployment operator owns account
 configuration. Account-bound Git writes remain a future capability.
 

@@ -49,18 +49,34 @@ const base = new URL('http://' + host + ':' + port)
 const fixtureDirectory = await mkdtemp(join(tmpdir(), 'skyview-screenshot-'))
 const workspace = join(fixtureDirectory, 'workspace')
 const localFolderFixture = await prepareLocalFolderPickerFixture(workspace, fixtureDirectory)
-const server = spawn(resolve(binary), ['-addr', base.host, '-workspace', workspace, ...localFolderFixture.args], {
-  stdio: 'inherit', env: { ...process.env, SKYVIEW_TRANSPORT: 'http' },
-})
-const stopped = new Promise(done => {
-  server.once('close', done)
-  server.once('error', error => {
-    console.error(error.message)
-    done(-1)
+function startServer() {
+  const server = spawn(resolve(binary), ['-addr', base.host, '-workspace', workspace, ...localFolderFixture.args], {
+    stdio: 'inherit', env: { ...process.env, SKYVIEW_TRANSPORT: 'http' },
   })
-})
+  const stopped = new Promise(done => {
+    server.once('close', done)
+    server.once('error', error => {
+      console.error(error.message)
+      done(-1)
+    })
+  })
+  return { server, stopped }
+}
+let running = startServer()
+
+async function stopServer() {
+  const { server, stopped } = running
+  if (server.exitCode !== null || !server.pid) return
+  server.kill()
+  const exited = await Promise.race([stopped.then(() => true), delay(3000, false, { ref: false })])
+  if (!exited) {
+    server.kill('SIGKILL')
+    await stopped
+  }
+}
 
 async function ready() {
+  const { server } = running
   const wait = AbortSignal.timeout(20_000)
   while (!wait.aborted) {
     if (server.exitCode !== null || !server.pid) throw new Error('The screenshot server could not start')
@@ -71,12 +87,18 @@ async function ready() {
   throw new Error('Timed out waiting for the screenshot workspace')
 }
 
+async function restartServer() {
+  await stopServer()
+  running = startServer()
+  await ready()
+}
+
 async function capture(page) {
   const location = new URL(base)
   location.search = new URLSearchParams(fixture)
   await page.addInitScript(() => localStorage.setItem('skyview-wait-for-reference-index', 'true'))
   await page.goto(location.href)
-  await page.getByRole('button', { name: 'Skip', exact: true }).click()
+  await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
   await page.getByRole('button', { name: 'Split', exact: true }).click()
   await page.getByLabel('Model scope').selectOption({ label: scope })
   await page.getByLabel('Diagram projection').selectOption({ label: 'Interconnection' })
@@ -124,11 +146,15 @@ try {
     await verifyArchitectureJourney(architecture, base)
     assert.deepEqual(errors, [], 'expected no browser errors during the architecture project checks')
     await architecture.close()
-    const help = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce', hasTouch: true })
-    help.on('pageerror', error => errors.push(error.message))
-    await verifyHelpJourney(help, base, build.version)
-    assert.deepEqual(errors, [], 'expected no browser errors during the Help checks')
-    await help.close()
+    const helpContext = await browser.newContext({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce', hasTouch: true })
+    try {
+      const help = await helpContext.newPage()
+      help.on('pageerror', error => errors.push(error.message))
+      await verifyHelpJourney(help, base, build.version, restartServer)
+      assert.deepEqual(errors, [], 'expected no browser errors during the Help checks')
+    } finally {
+      await helpContext.close()
+    }
     for (const check of [verifyFirstModelDiagram, verifyModelDiagramRelationships]) {
       const modelDiagram = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
       modelDiagram.on('pageerror', error => errors.push(error.message))
@@ -220,13 +246,6 @@ try {
     await browser.close()
   }
 } finally {
-  if (server.exitCode === null && server.pid) {
-    server.kill()
-    const exited = await Promise.race([stopped.then(() => true), delay(3000, false, { ref: false })])
-    if (!exited) {
-      server.kill('SIGKILL')
-      await stopped
-    }
-  }
+  await stopServer()
   await rm(fixtureDirectory, { recursive: true, force: true })
 }

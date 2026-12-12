@@ -170,7 +170,9 @@ type TourPreference = { enabled: boolean; revision: string }
 type TourProgress = { revision: string; step: number | 'closed' }
 
 function savedTourStep(key: string, revision: string) {
-  const saved = window.sessionStorage.getItem(key)
+  let saved: string | null
+  try { saved = window.sessionStorage.getItem(key) }
+  catch { return null }
   if (!saved) return null
   const separator = saved.indexOf(':')
   const storedRevision = separator < 0 ? '' : saved.slice(0, separator)
@@ -187,29 +189,45 @@ export function useGuidedTour(account: string | undefined) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const key = tourStorageKey(account ?? '')
+  const changeKey = key + ':preference-change'
   const settings = preference?.key === key ? preference.value : undefined
   const revision = settings?.revision ?? ''
 
   useEffect(() => {
     if (account === undefined) return
-    const request = new AbortController()
-    setError('')
-    fetch(appPath('/api/help/tour'), { signal: request.signal, cache: 'no-store' }).then(async response => {
-      if (!response.ok) throw new Error('Tour preference unavailable')
-      const value = await response.json() as TourPreference
-      if (!request.signal.aborted) setPreference({ key, value })
-    }).catch(() => {
-      if (!request.signal.aborted) setError('Could not load your tour preference.')
-    })
-    return () => request.abort()
-  }, [account, key])
+    let active: AbortController | undefined
+    function load() {
+      active?.abort()
+      const request = new AbortController()
+      active = request
+      setError('')
+      fetch(appPath('/api/help/tour'), { signal: request.signal, cache: 'no-store' }).then(async response => {
+        if (!response.ok) throw new Error('Tour preference unavailable')
+        const value = await response.json() as TourPreference
+        if (!request.signal.aborted) setPreference({ key, value })
+      }).catch(() => {
+        if (!request.signal.aborted) setError('Could not load your tour preference.')
+      })
+    }
+    function preferenceChanged(event: StorageEvent) {
+      if (event.key === changeKey) load()
+    }
+    window.addEventListener('storage', preferenceChanged)
+    load()
+    return () => {
+      active?.abort()
+      window.removeEventListener('storage', preferenceChanged)
+    }
+  }, [account, changeKey, key])
 
   function remember(step: TourProgress['step'], forRevision = revision) {
-    window.sessionStorage.setItem(key, forRevision + ':' + step)
     setProgress({ key, revision: forRevision, step })
+    try { window.sessionStorage.setItem(key, forRevision + ':' + step) }
+    catch { /* The open window still keeps its progress in memory. */ }
   }
 
   async function setEnabled(enabled: boolean) {
+    if (saving || account === undefined) return
     setError('')
     setSaving(true)
     try {
@@ -220,6 +238,9 @@ export function useGuidedTour(account: string | undefined) {
       const value = await response.json() as TourPreference
       setPreference({ key, value })
       remember(enabled ? 0 : 'closed', value.revision)
+      // Other tabs refresh from the account store rather than reading a local setting.
+      try { window.localStorage.setItem(changeKey, value.revision) }
+      catch { /* A fresh window can still load the saved preference. */ }
     } catch {
       setError('Could not save your tour preference.')
     } finally {
@@ -234,15 +255,21 @@ export function useGuidedTour(account: string | undefined) {
     step: typeof current === 'number' ? current : null,
     onStep: (step: number) => remember(step),
     onClose: () => remember('closed'),
+    onOptOut: () => settings?.enabled === false ? remember('closed') : void setEnabled(false),
+    savingPreference: saving,
+    preferenceError: error,
     autoShow: account === undefined ? undefined : { enabled: settings?.enabled, saving, error, setEnabled },
   }
 }
 
-export function GuidedTour({ step, action, onStep, onClose }: {
+export function GuidedTour({ step, action, onStep, onClose, onOptOut, savingPreference, preferenceError }: {
   step: number | null
   action?: { label: string; disabled?: boolean; run: (trigger: HTMLElement) => void }
   onStep: (step: number) => void
   onClose: () => void
+  onOptOut: () => void
+  savingPreference: boolean
+  preferenceError: string
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
   const openGuide = useContext(OpenGuide)
@@ -259,7 +286,7 @@ export function GuidedTour({ step, action, onStep, onClose }: {
     </div>
     <p>{current?.instruction ?? 'Try the main workbench tools in a bundled example. You can reopen this tour from Help.'}</p>
     {step === null || !current ? <div className="guided-tour-actions">
-      <button type="button" className="btn btn-xs" onClick={onClose}>Skip</button>
+      <button type="button" className="btn btn-xs" disabled={savingPreference} onClick={onOptOut}>Skip</button>
       <button type="button" className="btn btn-xs btn-primary" onClick={() => onStep(0)}>Start guided tour</button>
     </div> : <>
       <div className="guided-tour-links">
@@ -270,11 +297,12 @@ export function GuidedTour({ step, action, onStep, onClose }: {
       <div className="guided-tour-actions">
         <span aria-label={`Step ${step + 1} of ${tourSteps.length}`}>{step + 1} / {tourSteps.length}</span>
         <button type="button" className="btn btn-xs" disabled={step === 0} onClick={() => onStep(step - 1)}>Back</button>
-        <button type="button" className="btn btn-xs btn-primary"
-          onClick={() => step === tourSteps.length - 1 ? onClose() : onStep(step + 1)}>
+        <button type="button" className="btn btn-xs btn-primary" disabled={savingPreference && step === tourSteps.length - 1}
+          onClick={() => step === tourSteps.length - 1 ? onOptOut() : onStep(step + 1)}>
           {step === tourSteps.length - 1 ? 'Finish' : 'Next'}
         </button>
       </div>
     </>}
+    {preferenceError && <p role="status">{preferenceError}</p>}
   </section>
 }

@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -47,7 +46,7 @@ func (s *Server) handleGitClone(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "Provide a project name, an optional Git branch, and a model root relative to the checkout.", nil)
 		return
 	}
-	git, err := exec.LookPath("git")
+	git, err := findGitExecutable()
 	if err != nil {
 		writeError(w, 503, "Install Git on the SkyView server before cloning.", nil)
 		return
@@ -108,14 +107,10 @@ func (s *Server) handleGitClone(w http.ResponseWriter, r *http.Request) {
 }
 
 func buildGitClone(ctx context.Context, git string, catalog *os.Root, stage string, request gitCloneRequest, remote gitRemote) (projects.Manifest, error) {
-	runner := gitCommand{binary: git, directory: filepath.Join(catalog.Name(), stage)}
-	args := []string{"clone", "--no-recurse-submodules", "--no-tags", "--no-local", "--template=", "--origin=origin"}
-	if request.Ref != "" {
-		args = append(args, "--branch", request.Ref)
-	}
-	args = append(args, "--", remote.url, cloneCheckout)
+	runner := gitCommand{directory: filepath.Join(catalog.Name(), stage)}
 	var empty projects.Manifest
-	if err := runGitCommand(ctx, runner, true, "Git could not clone the repository. Check the URL, branch and network access.", args...); err != nil {
+	operation := gitOperation{kind: gitClone, branch: request.Ref, repository: remote.url}
+	if err := runGitCommand(ctx, runner, "Git could not clone the repository. Check the URL, branch and network access.", operation); err != nil {
 		return empty, err
 	}
 	staging := projects.Directory{Path: runner.directory, Root: catalog, Child: stage}

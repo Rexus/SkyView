@@ -72,15 +72,9 @@ func loadLocalCertificate(workspace, directory, host string, now time.Time) (tls
 
 func openTLSDirectory(workspace, directory string) (*os.Root, error) {
 	if directory != "" {
-		if err := os.MkdirAll(directory, 0o700); err != nil {
-			return nil, err
-		}
-		return os.OpenRoot(directory)
+		return openOrCreateTLSRoot(directory)
 	}
-	if err := os.MkdirAll(workspace, 0o700); err != nil {
-		return nil, err
-	}
-	root, err := os.OpenRoot(workspace)
+	root, err := openOrCreateTLSRoot(workspace)
 	if err != nil {
 		return nil, err
 	}
@@ -90,6 +84,34 @@ func openTLSDirectory(workspace, directory string) (*os.Root, error) {
 		return nil, err
 	}
 	return root.OpenRoot(local)
+}
+
+func openOrCreateTLSRoot(directory string) (*os.Root, error) {
+	path, err := filepath.Abs(directory)
+	if err != nil {
+		return nil, err
+	}
+	var missing string
+	for {
+		root, err := os.OpenRoot(path)
+		if err == nil {
+			if missing == "" {
+				return root, nil
+			}
+			defer root.Close()
+			// Create missing directories through the open ancestor instead of reopening their path.
+			if err := root.MkdirAll(missing, 0o700); err != nil {
+				return nil, err
+			}
+			return root.OpenRoot(missing)
+		}
+		parent := filepath.Dir(path)
+		if !errors.Is(err, os.ErrNotExist) || parent == path {
+			return nil, err
+		}
+		missing = filepath.Join(filepath.Base(path), missing)
+		path = parent
+	}
 }
 
 func readLocalKeyPair(root *os.Root) (tls.Certificate, error) {

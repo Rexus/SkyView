@@ -25,7 +25,7 @@ export async function verifySavedViewPlacement(page, base) {
  const address = new URL(base)
  address.search = new URLSearchParams({ project: id, file: active })
  await page.goto(address.href)
- await page.getByRole('button', { name: 'Skip', exact: true }).click()
+ await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
  const diagram = page.getByLabel('Interactive SysML diagram')
  const allocation = name => diagram.locator(`.react-flow__edge[data-id="Placement::${name}"]`)
  await allocation('primary').locator('[data-kind="allocation"] path.relationship-line').waitFor({ state: 'attached' })

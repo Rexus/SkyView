@@ -9,13 +9,17 @@ package Deployment {
             rootless container engine. Application data stays in a persistent volume and
             explicitly mounted project directories remain editable at their host location.
             Serve HTTPS by default with a persistent local certificate and explicit client trust.
-            The operator may supply an existing certificate and key. Plain HTTP is a deliberate
-            loopback-only development option. The same image also supports the hosted mode. */
+            The operator may supply an existing certificate and key. An optional HTTP listener
+            redirects the configured public hostname to the HTTPS origin and preserves the request
+            path and query. It does not expose workbench routes or honor forwarding headers.
+            Plain HTTP is a deliberate loopback-only development option. The same image also
+            supports the hosted mode. */
     }
     part def HostedRuntime {
         doc /* A trusted Kubernetes ingress can terminate TLS for a private backend. Forwarded
             HTTPS requests must match the configured public origin and trusted proxy boundary.
-            The application can also serve a mounted TLS certificate directly. Upgraded HTTP
+            When enabled, the public HTTP listener redirects at the ingress. The application can
+            also serve a mounted TLS certificate directly, with operator-controlled HSTS. Upgraded HTTP
             connections use the same HTTPS and trust boundaries. The application reads account credentials
             from a deployment secret and serves each account through its own workspace catalog.
             Each account has a separately salted password verifier. A bounded verification queue
