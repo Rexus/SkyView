@@ -113,8 +113,8 @@ and `docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069` for th
 When updating Buildx, review the new commit and add its exact ref to the allowlist.
 
 Under **Settings → Advanced Security**, keep private vulnerability reporting, Dependabot alerts
-and security updates, secret scanning, and push protection enabled. Keep CodeQL default setup
-active until the [approved move to advanced setup](#move-codeql-to-advanced-setup).
+and security updates, secret scanning, and push protection enabled. Rexus/SkyView publishes
+[Advanced CodeQL](#move-codeql-to-advanced-setup) with `SKYVIEW_CODEQL_ADVANCED_PUBLISH=true`.
 The [security policy](../SECURITY.md) links to the private report form.
 
 The version job reads the root `.version` at the current tip of `main` and appends a signed
@@ -182,12 +182,14 @@ scan the candidate through the same gate.
 
 #### Repository controls and workflow review
 
-Verified on 5 December 2026 for [Rexus/SkyView](https://github.com/Rexus/SkyView).
+Repository controls were verified on 5 December 2026 for
+[Rexus/SkyView](https://github.com/Rexus/SkyView). The advanced CodeQL setup was verified on
+13 December 2026.
 
 | Control | Verified configuration |
 | --- | --- |
 | Dependency graph and alerts | Dependency graph and comparison API available. Dependabot alerts and security updates enabled. The required PR job owns dependency-review enforcement. |
-| Secret and source scanning | Secret scanning, push protection, private reporting and default CodeQL are enabled. Default CodeQL includes Actions, Go, Java, JavaScript/TypeScript and Python. |
+| Secret and source scanning | Secret scanning, push protection and private reporting are enabled. Advanced CodeQL publishes analyses for Actions, Go, traced Java, JavaScript/TypeScript and Python. |
 | `main` | Active rules require squash PRs, resolved review threads and up-to-date `check`, `pendulum`, and `sysml` results. History and deletion protections apply. Signed developer commits follow the maintainer policy. |
 | Release tags | Active rules restrict release-tag creation to repository admins and the release App, with a separate rule protecting existing tags against updates and deletes. Publishing requires a verified signed tag. |
 | Actions | Read-only default token, first-time contributor approval, and an allowlist limited to GitHub-owned actions and approved Docker Buildx refs. Workflow and image pins are maintained in source. |
@@ -255,12 +257,15 @@ on the candidate. Validate publishing and alert continuity separately.
    uploads while default setup is active. After the owner switches to advanced setup, set the
    repository Actions variable `SKYVIEW_CODEQL_ADVANCED_PUBLISH` to `true`. Keep the existing
    protection and release gates active.
-3. Rerun **Advanced CodeQL** on the exact signed same-repository PR. Verify successful upload
-   and processing for all five language categories. In Code Scanning tool status, confirm that
-   the Java scan meets the 85% thresholds, covers every tracked Java source and clears the
-   analysis-quality warning. Check existing alerts for continuity and resolve release blockers
-   through the existing security process. Verify the fresh `main` scans after merge.
-4. If the replacement fails, turn off the publication variable and have the owner restore the
+3. Dispatch **Advanced CodeQL** on the signed `main` revision used for cutover. Confirm that GitHub
+   processed all five language categories. Verify that the Java qualification report covers every
+   tracked Java source and meets both 85% thresholds, and that the processed Java analysis is free
+   of warnings. Compare the existing alerts by ID, state, category and source instance. A change of
+   workflow origin is expected when GitHub moves an alert to the advanced configuration.
+4. Verify all five publications again on the final signed same-repository PR before merging.
+   Resolve release blockers through the existing security process. Verify fresh scans on `main`
+   after merge.
+5. If the replacement fails, turn off the publication variable and have the owner restore the
    previous default setup before resuming the release. Preserve the traced Java gate and
    qualification evidence during recovery.
 
@@ -268,9 +273,19 @@ Published CodeQL scans run on same-repository PRs, pushes to `main`, the schedul
 runs on `main`. Fork PRs use read-only rehearsal. The publication jobs grant
 `security-events: write` to submit results. The Java job keeps raw SARIF on its runner and
 submits completed, sufficiently covered analysis directly to Code Scanning. High or critical
-findings still fail the traced gate. [GitHub configuration guidance](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configuring-advanced-setup-for-code-scanning) ·
+findings still fail the traced gate. The Go job uses Linux autobuild and excludes Go test files
+and incompatible build-tag variants in that invocation. [GitHub configuration guidance](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configuring-advanced-setup-for-code-scanning) ·
 [Default setup upload restriction](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/troubleshoot-sarif-uploads/default-setup-enabled) ·
 [SkyView #149](https://github.com/Rexus/SkyView/issues/149).
+
+On 13 December 2026, GitHub processed all five advanced analyses on signed `main` commit
+`0c3e574`. The two setups scanned the same number of files in every language category. The default
+Java job warned at 69% resolved call targets and 75% known expression types. The traced Java
+qualification reported 100% for both metrics across both tracked Java files and zero high or
+critical findings. GitHub recorded no warning on the processed analysis. All 16 fixed CodeQL
+alerts retained their IDs, states and source instances on `main`. There were no open alerts.
+[Default Java job](https://github.com/Rexus/SkyView/actions/runs/49152514737/job/151202435433) ·
+[Cutover workflow run](https://github.com/Rexus/SkyView/actions/runs/49160276594)
 
 ## Promote a beta
 
