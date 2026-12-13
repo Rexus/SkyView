@@ -6,8 +6,8 @@ test:go:
   stage: test
   image: golang:1.25
   script:
-    - go test -timeout 90s . ./cmd/... ./internal/... ./examples/...
-    - go vet . ./cmd/... ./internal/... ./examples/...
+    - go test -timeout 90s . ./cmd/... ./internal/... ./examples/... ./libraries/...
+    - go vet . ./cmd/... ./internal/... ./examples/... ./libraries/...
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
@@ -50,7 +50,7 @@ test:sysml:
     - apk add --no-cache openjdk21-jdk
   script:
     - go run ./cmd/skyview standards-setup -report bin/sysml-validation/setup.json
-    - SKYVIEW_NATIVE_TESTS=1 go test -timeout 300s ./internal/standards
+    - SKYVIEW_NATIVE_TESTS=1 go test -timeout 300s ./internal/cli ./internal/standards ./libraries/...
     - go run ./cmd/skyview lint -repository -timeout 5m -report bin/sysml-validation/latest.json
   artifacts:
     when: always

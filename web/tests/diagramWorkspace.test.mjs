@@ -37,19 +37,20 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     }
     const host = document.querySelector('#root'); root = createRoot(host)
     const file = { name: 'Model.sysml', content: 'package Test { part existing; }', revision: 'source-one', model: { elements: [{id: 'existing', shortName: 'EX', qname: 'Test::existing', name: 'Existing part', kind: 'part'}] } }
-    let actions
+    let actions, loadedCatalog
     const settingsHost = document.createElement('div'); host.after(settingsHost)
     const receiveActions = value => { actions = value }
-    function Harness({ model, settingsHost }) {
+    function Harness({ model, settingsHost, epoch }) {
       const [view, setView] = useState(() => new URLSearchParams(location.search).get('view'))
-      const catalog = useModelViews(model.name)
+      const catalog = useModelViews(model.name, false, epoch)
+      loadedCatalog = catalog.data
       return createElement(DiagramWorkspace, {
         file: model, view, catalog: catalog.data, catalogError: catalog.error,
         onOpen: setView, onSelected: setView, onSaved: saved => catalog.publish(model.name, saved), onDirtyChange: () => {},
         onActions: receiveActions, settingsHost,
       }, navigation => createElement('div', { id: 'model-diagram' }, navigation))
     }
-    const render = (model, key, target) => act(async () => root.render(createElement(Harness, { model, key, settingsHost: target })))
+    const render = (model, key, target, epoch) => act(async () => root.render(createElement(Harness, { model, key, settingsHost: target, epoch })))
     const picker = () => host.querySelector('[aria-label="Diagram view"]')
     const choose = value => act(async () => {
       picker().value = value
@@ -77,6 +78,12 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     await choose('view:overview'); await pause()
     assert.equal(picker().value, 'view:overview')
     assert.ok(host.querySelector('[aria-label="Diagram viewport tools"]'))
+    const initialCatalog = loadedCatalog
+    const initialPreviewRequest = lastPreview
+    await render(file, 'first', undefined, 1)
+    await pause()
+    assert.equal(loadedCatalog, initialCatalog, 'an unchanged view ETag keeps the original catalogue')
+    assert.equal(lastPreview, initialPreviewRequest, 'rechecking an unchanged catalogue does not request another scene')
     const pan = host.querySelector('[aria-label="Pan diagram"]')
     await act(async () => pan.click())
     assert.equal(pan.getAttribute('aria-pressed'), 'true')
@@ -182,6 +189,12 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     ],
       colours: {}, revision: 'palette-one' }
     const previews = new Map()
+    let publishedViews = appConfig
+    let publishedViewTag = 'views-one'
+    let conditionalViewReads = 0
+    let savedSceneReads = 0
+    let layoutDraftReads = 0
+    let modelReads = 0
     globalThis.fetch = async (input, options = {}) => {
       const url = new URL(input, location.href)
       const path = url.pathname
@@ -190,6 +203,7 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
         version: 'v0.2.0', tag: 'v0.2.0', official: true, repository: 'https://github.com/Rexus/SkyView',
       } })
       if (path.endsWith('/views/preview') && options.method === 'POST') {
+        savedSceneReads++
         previews.set('saved', draftPalette ? JSON.parse(draftPalette).colours : null)
         lastPreview = JSON.parse(options.body)
         const scene = sceneFor(lastPreview, url.searchParams.get('view'))
@@ -201,8 +215,17 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
       if (path.endsWith('/Other.sysml/views')) return Response.json({ error: 'no shared views' }, { status: 404 })
       if (path.endsWith('/view-draft') && options.method === 'PUT') return new Response(null, { status: 204, headers: { ETag: 'draft-one' } })
       if (path.endsWith('/view-draft') && options.method === 'DELETE') return new Response(null, { status: 204 })
+      if (path.endsWith('/view-draft')) layoutDraftReads++
       if (path.endsWith('/views') && options.method === 'PUT') return Response.json(JSON.parse(options.body), { headers: { ETag: 'views-two' } })
-      if (path.endsWith('/views')) return Response.json(appConfig, { headers: { ETag: 'views-one' } })
+      if (path.endsWith('/views')) {
+        const tag = options.headers?.['If-None-Match']
+        const headers = { ETag: publishedViewTag }
+        if (tag) {
+          conditionalViewReads++
+          if (tag === publishedViewTag) return new Response(null, { status: 304, headers })
+        }
+        return Response.json(publishedViews, { headers })
+      }
       if (path.endsWith('/validate')) return Response.json({ diagnostics: [] })
       if (path.endsWith('/palette')) {
         if (options.method === 'PUT') {
@@ -236,7 +259,11 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
         defaultView: { file: appFile.name, id: 'logical' },
       })
       if (path.endsWith('/' + otherFile.name)) return Response.json(otherFile)
-      if (path.endsWith('/' + appFile.name)) return Response.json(appFile)
+      if (path.endsWith('/' + appFile.name)) {
+        if (options.method === 'HEAD') return new Response(null, { headers: { 'SkyView-Source-Revision': appFile.revision } })
+        modelReads++
+        return Response.json(appFile)
+      }
       if (path === '/api/projects') return Response.json({ projects: [] })
       if (path === '/api/examples') return Response.json({ examples: [] })
       return Response.json({ error: 'Unavailable' }, { status: 404 })
@@ -247,6 +274,29 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     const tabStrip = () => host.querySelector('[aria-label="Open model tabs"]')
     const preview = () => tabStrip()?.querySelector('[data-preview="true"] .diagram-tab-open')
     assert.equal(preview().textContent.trim(), 'System Overall', 'a diagram deep link opens a visible preview')
+    const focus = async () => {
+      await act(async () => dom.window.dispatchEvent(new dom.window.Event('focus')))
+      await pause()
+    }
+    const initialReads = [savedSceneReads, layoutDraftReads, modelReads]
+    assert.equal(conditionalViewReads, 0, 'opening the model uses its original catalogue load')
+    await focus()
+    assert.equal(conditionalViewReads, 1)
+    assert.deepEqual([savedSceneReads, layoutDraftReads, modelReads], initialReads,
+      'matching the saved catalogue does not request another drawing, model or draft')
+    publishedViews = structuredClone(appConfig)
+    publishedViews.views[0].title = 'Externally updated overview'
+    publishedViews.views[0].nodes[0].x += 30
+    publishedViewTag = 'views-external'
+    await focus()
+    assert.equal(picker().value, 'view:overview')
+    assert.equal(preview().textContent.trim(), 'Externally updated overview')
+    assert.equal(lastPreview.views[0].nodes[0].x, publishedViews.views[0].nodes[0].x)
+    assert.deepEqual([savedSceneReads, layoutDraftReads, modelReads], [initialReads[0] + 1, ...initialReads.slice(1)])
+    publishedViews = appConfig
+    publishedViewTag = 'views-restored'
+    await focus()
+    assert.equal(preview().textContent.trim(), 'System Overall')
     const projectView = title => [...host.querySelectorAll('.project-tree button')].find(button => button.textContent.trim() === title)
     const projectTab = async entry => {
       await act(async () => entry.dispatchEvent(new dom.window.MouseEvent('contextmenu', {
@@ -288,13 +338,14 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     await click('Split')
     assert.ok(host.querySelector('.split-panes .source-pane'))
     assert.ok(host.querySelector('.split-panes .diagram-pane'))
-    const historyAtToolbarEnd = () => {
-      const history = host.querySelector('.source-toolbar').lastElementChild
-      assert.equal(history.previousElementSibling.querySelector('button').getAttribute('aria-label'), 'Help for Validation')
+    const historyBesideHelp = () => {
+      const help = host.querySelector('.source-toolbar').lastElementChild
+      assert.equal(help.querySelector('button').getAttribute('aria-label'), 'Help for Code')
+      const history = help.previousElementSibling
       return history.querySelector('button')
     }
-    assert.equal(historyAtToolbarEnd()?.getAttribute('aria-label'), 'History', 'Split has saved versions at the end of its Code toolbar')
-    assert.equal(historyAtToolbarEnd()?.textContent.trim(), '')
+    assert.equal(historyBesideHelp()?.getAttribute('aria-label'), 'History', 'Split has saved versions beside Code help')
+    assert.equal(historyBesideHelp()?.textContent.trim(), '')
     assert.equal(host.querySelectorAll('#properties-toggle').length, 1, 'Split has one Properties tool')
     assert.ok(host.querySelector('.diagram-toolbar #properties-toggle .lucide-list'))
     const sidebar = host.querySelector('#workbench-sidebar')
@@ -310,6 +361,12 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     const splitCanvas = host.querySelector('.split-panes .diagram-canvas')
     assert.equal(splitCanvas.querySelector('[aria-label="Edit history"]'), null)
     const toolbar = host.querySelector('.split-panes .diagram-toolbar')
+    assert.equal(toolbar.lastElementChild.querySelector('button').getAttribute('aria-label'), 'Help for Diagram')
+    assert.equal(toolbar.querySelector('.diagram-auto-layout .context-help'), null)
+    assert.equal(toolbar.querySelector('.diagram-auto-layout > button').getAttribute('aria-description'),
+      'Arrange movable boxes using the selected layout')
+    assert.equal(toolbar.querySelector('.arrangement-menu .action-menu-items > :last-child button').textContent.trim(),
+      'Auto layout help')
     const commands = toolbar.querySelectorAll('.diagram-picker > button, .view-history > button, .diagram-commands > button, .diagram-commands summary, .diagram-auto-layout > button')
     assert.deepEqual([...commands].map(button => button.getAttribute('aria-label')),
       ['New saved view', 'Undo', 'Redo', 'Reset to last save', 'Save views', 'Auto layout', 'Layout arrangement', 'Element properties', 'Add model element', 'View content', 'Diagram actions'])
@@ -400,7 +457,7 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     const declarationLines = appSource.slice(appSource.lastIndexOf('\n', partStart) + 1, partEnd).split('\n')
     assert.equal(properties().length, 1)
     await click('Code', viewbar)
-    assert.equal(historyAtToolbarEnd()?.getAttribute('aria-label'), 'History', 'Code puts History in the same trailing slot')
+    assert.equal(historyBesideHelp()?.getAttribute('aria-label'), 'History', 'Code puts History beside Help too')
     assert.deepEqual(highlighted(), declarationLines, 'Code shades only the declaration lines, including blank lines')
     assert.equal(properties().length, 0, 'the source pane starts with properties closed')
     const editor = EditorView.findFromDOM(host.querySelector('.cm-editor'))
@@ -430,6 +487,10 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     assert.equal(properties().length, 0, 'caret movement in Split keeps the inspector closed')
     await act(async () => editor.dispatch({ changes: { from: editor.state.doc.length, insert: '\n// draft' } }))
     assert.equal(host.querySelectorAll('.source-editor .cm-source-change--added').length, 1)
+    const readsWithDraft = conditionalViewReads
+    await focus()
+    assert.equal(conditionalViewReads, readsWithDraft, 'focus skips the saved catalogue during a source draft')
+    assert.match(editor.state.doc.toString(), /draft/)
     assert.ok(host.querySelector('.viewbar [aria-description="Unsaved source edits"] .unsaved-dot'))
     assert.ok(host.querySelector('.project-file [aria-label="Unsaved source edits"].unsaved-dot'))
     await choose('model')
@@ -475,6 +536,10 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     assert.ok(host.querySelector('[data-view-key="REQ"]'))
     assert.ok(markedRows().includes(requirement.title), 'placing a model element immediately marks its row')
     assert.equal(editor.state.doc.toString(), appSource)
+    const readsWithLayout = conditionalViewReads
+    await focus()
+    assert.equal(conditionalViewReads, readsWithLayout, 'focus skips the saved catalogue during a layout draft')
+    assert.ok(host.querySelector('[data-view-key="REQ"]'))
     await click('Reset to last save')
     await pause()
     assert.ok(!lastPreview.views[0].nodes.some(node => node.element === 'REQ'))

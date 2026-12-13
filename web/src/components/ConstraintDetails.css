@@ -1,0 +1,15 @@
+.constraint-details, .constraint-detail-group, .constraint-detail, .constraint-detail-list {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+.constraint-details { margin-bottom: 12px; }
+.constraint-detail-list { list-style: none; padding: 0; margin: 0; }
+.constraint-detail { padding: 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-panel-2); }
+.constraint-details-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.constraint-details .segmented button { padding: 2px 6px; font-size: 11px; }
+.constraint-detail-group > h3, .constraint-detail-block, .constraint-detail-empty { margin: 0; }
+.constraint-detail-block { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.constraint-prose { font-family: inherit; line-height: 1.5; }
+.constraint-detail-meta, .constraint-detail-empty { color: var(--text-muted); font-size: 12px; margin-bottom: 3px; }
+.constraint-detail-link { justify-self: start; max-width: 100%; overflow-wrap: anywhere; text-align: left; }

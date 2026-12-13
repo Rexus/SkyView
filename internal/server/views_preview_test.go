@@ -77,6 +77,63 @@ func TestSharedPreviewPublicationAndConflicts(t *testing.T) {
 	}
 }
 
+func TestSavedViewConditionalRead(t *testing.T) {
+	const name = "Model.sysml"
+	const source = "package Design { part device; }"
+	const original = `{"version":2,"views":[{"id":"design","title":"Before","owner":".","subject":"Design","width":400,"height":300,"nodes":[{"element":"Design::device","x":40,"y":50,"width":120,"height":80}],"edges":[]}]}`
+	const external = `{"version":2,"views":[{"id":"design","title":"After","owner":".","subject":"Design","width":400,"height":300,"nodes":[{"element":"Design::device","x":90,"y":50,"width":120,"height":80}],"edges":[]}]}`
+	s := newServer(t.TempDir(), nil)
+	if err := s.writeFile(name, source); err != nil {
+		t.Fatal(err)
+	}
+	sidecar := filepath.Join(s.workspace, sharedViewFileName(name))
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(sidecar, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := s.Handler()
+	request := func(method, tag string, body []byte, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "/api/projects/workspace/files/"+name+"/views", bytes.NewReader(body))
+		if method == http.MethodGet {
+			r.Header.Set("If-None-Match", tag)
+		} else {
+			r.Header.Set("If-View-Match", tag)
+			r.Header.Set("If-Match", revisionOf(source))
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s: got %d instead of %d: %s", method, w.Code, want, w.Body)
+		}
+		return w
+	}
+	write(original)
+	tag := request(http.MethodGet, "", nil, http.StatusOK).Header().Get("ETag")
+	if unchanged := request(http.MethodGet, tag, nil, http.StatusNotModified); tag == "" ||
+		unchanged.Header().Get("ETag") != tag || unchanged.Body.Len() != 0 {
+		t.Fatal("an unchanged sidecar did not confirm the prior bytes")
+	}
+	// No watcher or model revision change is needed for an external layout save.
+	write(external)
+	changed := request(http.MethodGet, tag, nil, http.StatusOK)
+	newTag := changed.Header().Get("ETag")
+	if changed.Body.String() != external || newTag == "" || newTag == tag {
+		t.Fatal("an external edit did not replace the prior catalogue receipt")
+	}
+	request(http.MethodPut, tag, []byte(original), http.StatusConflict)
+	request(http.MethodGet, newTag, nil, http.StatusNotModified)
+	if err := os.Remove(sidecar); err != nil {
+		t.Fatal(err)
+	}
+	request(http.MethodGet, newTag, nil, http.StatusNotFound)
+	if s.indexRuns.Load() != 0 || s.indexFiles.Load() != 0 {
+		t.Fatal("checking saved views ran native indexing")
+	}
+}
+
 func TestViewDraftRecoveryAndPublication(t *testing.T) {
 	workspace := t.TempDir()
 	s := New(workspace)

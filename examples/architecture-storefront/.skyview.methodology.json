@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "profile": "unrestricted",
+  "rootPackage": "Storefront",
+  "dependencies": [
+    {
+      "id": "skyview-aac",
+      "version": "1.0.0",
+      "source": "https://github.com/Rexus/SkyView/tree/v0.16.0/libraries/skyview-aac",
+      "sha256": "0a8edc8e737a1c6e73b163fcc29ad55200f604ee8928885805abb07d27e0bffc"
+    }
+  ]
+}

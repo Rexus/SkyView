@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   CheckCheck,
   CircleAlert,
@@ -12,7 +12,7 @@ import {
   Upload,
   X,
 } from 'lucide-react'
-import { createFile } from '../api'
+import { createFile, getNewFileOptions, type NewFileOptions } from '../api'
 import type {
   NewConnection,
   NewElement,
@@ -41,19 +41,39 @@ import { HelpLabel } from './HelpCenter'
 // ------------------------------------------------------------------ new file
 
 export function NewFileModal({
+  sourceFile,
+  sourceElementId,
   onClose,
   onCreate,
 }: {
+  sourceFile?: string
+  sourceElementId?: string
   onClose: () => void
   onCreate: (name: string) => Promise<void>
 }) {
   const [name, setName] = useState('new-model.sysml')
   const fileNameId = useId()
+  const formId = useId()
+  const edited = useRef(false)
+  const [suggestion, setSuggestion] = useState<NewFileOptions>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
+  useEffect(() => {
+    const request = new AbortController()
+    void getNewFileOptions(sourceFile, sourceElementId, request.signal).then(result => {
+      if (request.signal.aborted) return
+      setSuggestion(result)
+      if (!edited.current && result.suggestedFile) setName(result.suggestedFile)
+    }).catch(() => {
+      // Filename input remains available when suggestions cannot be loaded.
+    })
+    return () => request.abort()
+  }, [sourceFile, sourceElementId])
+
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    if (busy) return
     setError('')
     if (!/^[A-Za-z0-9._/-]+\.sysml$/.test(name)) {
       setError('Use a relative path with letters, digits, dots, dashes and underscores, ending in .sysml')
@@ -75,22 +95,28 @@ export function NewFileModal({
       title="New model file"
       subtitle="Create a SysML v2 textual model in the selected project"
       icon={<FilePlus2 size={18} />}
-      onClose={onClose}
+      onClose={() => { if (!busy) onClose() }}
       footer={
         <>
-          <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" onClick={(e) => void submit(e as unknown as FormEvent)} disabled={busy}>
+          <button className="btn" type="button" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn btn-primary" type="submit" form={formId} disabled={busy}>
             {busy ? <Loader2 size={13} className="spin" /> : <Plus size={13} />} Create file
           </button>
         </>
       }
     >
-      <div className="field">
+      <form className="field" id={formId} onSubmit={event => void submit(event)}>
         <HelpLabel label="File name" htmlFor={fileNameId} topic="name-model-files-and-packages" />
-        <input id={fileNameId} className="input mono" value={name} onChange={(e) => setName(e.target.value)} spellCheck={false} />
-        <span className="form-hint">Use a name or nested path such as models/System.sysml. A starter package is created.</span>
-      </div>
-      {error && <div className="form-error">{error}</div>}
+        <input id={fileNameId} className="input mono" value={name} aria-describedby={`${fileNameId}-hint`}
+          onChange={event => { edited.current = true; setName(event.target.value); setError('') }}
+          disabled={busy} spellCheck={false} />
+        <span className="form-hint" id={`${fileNameId}-hint`}>
+          {suggestion?.suggestedFile === name && suggestion.suggestedPackage
+            ? <>Starter package <code>{suggestion.suggestedPackage}</code>.</>
+            : 'Use a name or nested path such as models/System.sysml. A starter package is created.'}
+        </span>
+        {error && <p className="form-error" role="alert">{error}</p>}
+      </form>
     </Modal>
   )
 }

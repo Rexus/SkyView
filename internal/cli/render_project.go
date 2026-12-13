@@ -96,17 +96,25 @@ func printPresentationDiagnostics(out io.Writer, view views.View) {
 	}
 }
 
-func validateRenderProject(pin standards.ProjectPin, files map[string]string) error {
+func configuredProjectRunner(pin standards.ProjectPin) (*standards.Runner, error) {
 	runner := standards.NewRunner(standards.DefaultHome(), os.Getenv("SKYVIEW_SYSML_JAVA"))
 	if pin.Release != "" && runner.Release().Version != pin.Release {
 		available, err := runner.LoadProfiles(os.Getenv("SKYVIEW_SYSML_PROFILES"))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		runner = available[pin.Release]
 	}
 	if runner == nil || pin.Lock != "" && runner.LockSHA256() != pin.Lock {
-		return fmt.Errorf("install the project's pinned standards bundle %s before rendering", pin.Release)
+		return nil, fmt.Errorf("install the project's pinned standards bundle %s", pin.Release)
+	}
+	return runner, nil
+}
+
+func validateRenderProject(pin standards.ProjectPin, files map[string]string) error {
+	runner, err := configuredProjectRunner(pin)
+	if err != nil {
+		return err
 	}
 	result, err := runner.Check(context.Background(), files)
 	if err != nil {

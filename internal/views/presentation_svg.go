@@ -136,7 +136,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		if e.Kind == "flow" && e.Type != "" {
 			label = strings.TrimSpace("«flow» "+label) + " of " + e.Type
 		}
-		if e.Kind == "binding" || e.Kind == "connection" || e.Kind == "interface" || e.Kind == "flow" {
+		if sourceIsPort || targetIsPort || e.Kind == "binding" || e.Kind == "connection" || e.Kind == "interface" || e.Kind == "flow" {
 			clear := func(a, b [2]float64) bool {
 				return !edge.RouteMoved && portCorridorClear(v.Nodes, parents, edge.From, edge.To, a, b)
 			}
@@ -185,7 +185,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 	routes := make([]routeState, len(edges))
 	var occupied []routeLeg
 	for i, edge := range v.Edges {
-		scene := edges[i]
+		scene := &edges[i]
 		element := m.Element(scene.ElementID)
 		from, to := glyphs[edge.From], glyphs[edge.To]
 		route := &routes[i]
@@ -193,11 +193,20 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		sourceAttachment, targetAttachment := relationshipAttachments(element)
 		route.sourcePort = slices.ContainsFunc(from.Ports, func(p ScenePort) bool { return p.ID == sourceAttachment })
 		route.targetPort = slices.ContainsFunc(to.Ports, func(p ScenePort) bool { return p.ID == targetAttachment })
-		route.obstacles = savedObstacles(v, parents, scene)
-		route.clear = clearSavedRoute(scene.Points, route.obstacles, scene)
+		route.obstacles = savedObstacles(v, parents, *scene)
+		portClear := savedAttachmentClearsPorts(scene.Points[0], from, route.sourcePort) &&
+			savedAttachmentClearsPorts(scene.Points[len(scene.Points)-1], to, route.targetPort)
+		route.clear = portClear && clearSavedRoute(scene.Points, route.obstacles, *scene)
 		route.preserve = edge.RouteMoved || inLockedInterior(parents, locked, edge.From, edge.To)
 		if route.clear && route.preserve {
 			occupied = reserveSavedTrack(scene.Points, occupied, route.sourcePort, route.targetPort)
+		}
+		if route.preserve && !route.clear {
+			scene.AuthoredPoints = slices.Clone(edge.Points)
+			scene.RouteIssue = "no longer clears the cards along its saved route"
+			if !portClear {
+				scene.RouteIssue = "overlaps a visible port at a border attachment"
+			}
 		}
 	}
 	for i, edge := range v.Edges {
@@ -240,6 +249,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		}
 		occupied = reserveSavedTrack(points, occupied, route.sourcePort, route.targetPort)
 	}
+	markCrossingGaps(edges)
 	if routing != nil {
 		*routing = time.Since(routeStart)
 	}
@@ -251,10 +261,19 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		if caption != "" {
 			title += " · " + caption
 		}
+		diagnostic := scene.routeDiagnostic()
+		issueAttr, description := "", ""
+		if diagnostic != "" {
+			issueAttr = ` data-route-conflict="true"`
+			description = "<desc>" + html.EscapeString(diagnostic) + "</desc>"
+		}
 		if scene.Unrouted {
-			fmt.Fprintf(&b, "<g data-relation=\"%s\" data-kind=\"%s\" data-unrouted=\"true\"><title>%s: no clear connector route</title></g>\n",
-				html.EscapeString(edge.Element), e.Kind, html.EscapeString(title))
+			fmt.Fprintf(&b, "<g data-relation=\"%s\" data-kind=\"%s\" data-unrouted=\"true\"%s><title>%s: no clear connector route</title>%s</g>\n",
+				html.EscapeString(edge.Element), e.Kind, issueAttr, html.EscapeString(title), description)
 			continue
+		}
+		if diagnostic != "" {
+			title += " · " + diagnostic
 		}
 		label, points := scene.Label, scene.Points
 		scene.LabelPosition = edge.Label
@@ -280,11 +299,21 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		if (edge.LabelMoved || scene.EditPoints != nil || caption != "" && scene.LabelPosition != edge.Label) && label != "" {
 			scene.LabelLeader = connectorLabelLeader(points, scene.LabelPosition, label)
 		}
-		fmt.Fprintf(&b, "<g class=\"diagram-relationship\" style=\"--flow-end:url(#flow);--dependency-end:url(#dependency)\" data-relation=\"%s\" data-kind=\"%s\" data-from=\"%s\" data-to=\"%s\"><title>%s</title><polyline class=\"relationship-line\" points=\"", html.EscapeString(edge.Element), e.Kind, html.EscapeString(edge.From), html.EscapeString(edge.To), html.EscapeString(title))
+		fmt.Fprintf(&b, "<g class=\"diagram-relationship\" style=\"--flow-end:url(#flow);--dependency-end:url(#dependency)\" data-relation=\"%s\" data-kind=\"%s\" data-from=\"%s\" data-to=\"%s\"%s><title>%s</title>%s", html.EscapeString(edge.Element), e.Kind, html.EscapeString(edge.From), html.EscapeString(edge.To), issueAttr, html.EscapeString(title), description)
+		mask := ""
+		if len(scene.Gaps) > 0 {
+			mask = fmt.Sprintf("relationship-crossings-%d", i)
+			writeCrossingMask(&b, mask, *scene)
+		}
+		b.WriteString(`<polyline class="relationship-line" points="`)
 		for _, p := range points {
 			fmt.Fprintf(&b, "%g,%g ", p[0], p[1])
 		}
-		b.WriteString("\"/>\n")
+		b.WriteByte('"')
+		if mask != "" {
+			fmt.Fprintf(&b, ` mask="url(#%s)"`, mask)
+		}
+		b.WriteString("/>\n")
 		if leader := scene.LabelLeader; leader != nil {
 			fmt.Fprintf(&b, "<path class=\"relationship-label-leader\" d=\"M%g %g L%g %g\"/>\n",
 				leader[0][0], leader[0][1], leader[1][0], leader[1][1])

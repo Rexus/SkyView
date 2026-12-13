@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Architecture storefront",
+  "defaultView": {
+    "file": "models/Storefront.sysml",
+    "id": "system-overall"
+  },
+  "origin": {
+    "kind": "example",
+    "example": "architecture-storefront"
+  }
+}

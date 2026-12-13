@@ -1,6 +1,10 @@
 package server
 
-import "net/http"
+import (
+	"fmt"
+	"net/http"
+	"time"
+)
 
 // The same handlers serve legacy files and project-scoped files. Project identity
 // is resolved once per request; each project retains one shared write lock.
@@ -15,6 +19,7 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		{"GET", "/standards/library", (*Server).handleReadLibrarySource},
 		{"GET", "/standards/library-index", (*Server).handleLibrarySourceIndex},
 		{"GET", "/files", (*Server).handleListFiles},
+		{"GET", "/files/new-options", (*Server).handleNewFileOptions},
 		{"GET", "/source-index/inventory", (*Server).handleSourceIndexInventory},
 		{"POST", "/source-index/retry", (*Server).handleRetrySourceIndex},
 		{"POST", "/files", (*Server).handleCreateFile},
@@ -30,7 +35,10 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		{"POST", "/files/{name}/rename", (*Server).handleApplySourceRename},
 		{"POST", "/files/{name}/rename-replay", (*Server).handleReplaySourceRename},
 		{"POST", "/files/{name}/project-edit/replay", (*Server).handleReplayProjectEdit},
-		{"GET", "/files/{name}/readonly-source", (*Server).handleReadProjectKerML},
+		{"GET", "/files/{name}/readonly-source", (*Server).handleReadProjectSource},
+		{"GET", "/files/{name}/engineering-packages", (*Server).handleEngineeringPackages},
+		{"POST", "/files/{name}/engineering-packages", (*Server).handleEngineeringPackages},
+		{"PUT", "/files/{name}/engineering-packages", (*Server).handleEngineeringPackages},
 		{"POST", "/files/{name}/element", (*Server).handleAddElement},
 		{"POST", "/files/{name}/element-name", (*Server).handleElementName},
 		{"PATCH", "/files/{name}/element", (*Server).handlePatchElement},
@@ -53,6 +61,7 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 		{"GET", "/files/{name}/history", (*Server).handleHistory},
 		{"POST", "/files/{name}/restore", (*Server).handleRestore},
 		{"GET", "/files/{name}/views", (*Server).handleViews},
+		{"GET", "/files/{name}/view-coverage", (*Server).handleViewCoverage},
 		{"GET", "/files/{name}/view-members", (*Server).handleViewMembers},
 		{"PUT", "/files/{name}/views", (*Server).handlePutViews},
 		{"GET", "/files/{name}/view-draft", (*Server).handleViewDraft},
@@ -64,7 +73,11 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 	for _, route := range routes {
 		mux.HandleFunc(route.method+" /api"+route.path, func(w http.ResponseWriter, r *http.Request) { route.handle(s, w, r) })
 		mux.HandleFunc(route.method+" /api/projects/{project}"+route.path, func(w http.ResponseWriter, r *http.Request) {
+			started := time.Now()
 			project, _, err := s.project(r.PathValue("project"))
+			if route.method == http.MethodGet && route.path == "/files" {
+				w.Header().Add("Server-Timing", fmt.Sprintf("catalog;dur=%.6f", time.Since(started).Seconds()*1000))
+			}
 			if err != nil {
 				writeError(w, 404, err.Error(), nil)
 				return

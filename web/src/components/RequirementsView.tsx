@@ -8,6 +8,7 @@ import { coverageLabels, filterRequirements, projectRequirements, requirementCol
  type Column, type ColumnId, type Coverage, type RequirementRow, type Sort } from '../requirementTable'
 import useDraftHistory from '../useDraftHistory'
 import ActionMenu from './ActionMenu'
+import ConstraintDetails from './ConstraintDetails'
 import EditHistory from './EditHistory'
 import ElementDocumentation from './ElementDocumentation'
 import Modal from './Modal'
@@ -73,8 +74,6 @@ function RequirementDetails({ row, onClose, onSelect, onPatch, readOnly }: Pick<
   } finally { setSaving(false) }
  }
  const links = [
-  { name: 'Required constraint', entries: row.constraints, constraint: true },
-  { name: 'Assumptions', entries: row.assumptions, constraint: true },
   { name: 'Satisfaction assertions', entries: row.satisfaction },
   { name: 'Negative assertions', entries: row.negativeAssertions },
   { name: 'Planned verification', entries: row.verification },
@@ -93,8 +92,10 @@ function RequirementDetails({ row, onClose, onSelect, onPatch, readOnly }: Pick<
    {!!row.dependencies.links.length && <div><dt>Dependencies</dt><dd><RequirementCoverageLinks coverage={row.dependencies} onSelect={select} /></dd></div>}
    {!!row.subrequirements.links.length && <div><dt>Subrequirements</dt><dd><RequirementCoverageLinks coverage={row.subrequirements} onSelect={select} /></dd></div>}
    {links.filter(group => group.entries.length).map(group => <div key={group.name}><dt>{group.name}</dt>
-    <dd><RequirementLinks entries={group.entries} constraint={group.constraint} onSelect={select} /></dd></div>)}
+    <dd><RequirementLinks entries={group.entries} onSelect={select} /></dd></div>)}
   </dl>
+  <ConstraintDetails groups={[{ label: 'Required constraints', entries: row.constraints }, { label: 'Assumptions', entries: row.assumptions }]}
+   onSelect={select} />
   {!source && requirement.docResolved && <p className="requirement-inherited">This requirement inherits documentation. Saving here adds its own documentation.</p>}
   <div onBlur={history.finishEdit} onKeyDownCapture={history.onKeyDown}>
    <ElementDocumentation value={editable ? draft : values.documentation} disabled={saving}

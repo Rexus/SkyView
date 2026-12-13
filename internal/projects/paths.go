@@ -125,6 +125,12 @@ func ModelPath(name string) bool {
 }
 
 func Included(name string) bool {
+	if rest, ok := strings.CutPrefix(strings.ToLower(name), "generated/"); ok {
+		top, _, _ := strings.Cut(rest, "/")
+		if top == ".skyview-aac-lock" || strings.HasPrefix(top, ".skyview-aac-") {
+			return false
+		}
+	}
 	for _, part := range strings.Split(name, "/") {
 		if strings.EqualFold(part, ".git") {
 			return false

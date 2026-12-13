@@ -18,6 +18,17 @@ package SkyViewArchitecture {
             Run the security checks against the release inputs and attested image digest. */
     }
 
+    part def RepositoryContractTool {
+        doc /* The standalone tool validates a project using its pinned standards, then reads
+            resolved realization metadata and architectural contracts. An explicit adapter
+            maps supported contracts to deterministic outputs. Publication stays inside the
+            generated directory. Verification checks the recorded input and output digests and
+            compares the actual published interfaces with the model's declared operations. */
+        attribute inputsMatchValidation : Boolean;
+        attribute developerFilesPreserved : Boolean;
+        attribute observedContractsMatch : Boolean;
+    }
+
     part operator : Modeler;
     part browser : ProjectWorkspaces::Browser;
     part workspaceService : ProjectWorkspaces::WorkspaceService;
@@ -27,6 +38,7 @@ package SkyViewArchitecture {
     part localDeployment : Deployment::LocalRuntime;
     part hostedDeployment : Deployment::HostedRuntime;
     part projectStorage : ProjectWorkspaces::ProjectStore;
+    part repositoryContracts : RepositoryContractTool;
 
     dependency openWorkbench from operator to browser;
     dependency projectRequests from browser to workspaceService;
@@ -36,6 +48,7 @@ package SkyViewArchitecture {
     dependency localProjects from localDeployment to workspaceService;
     dependency accountProjects from hostedDeployment to workspaceService;
     dependency confinedFiles from workspaceService to projectStorage;
+    dependency validateRepositorySnapshot from repositoryContracts to validation;
 
     package Journeys {
         use case inspectSystem {
@@ -72,5 +85,17 @@ package SkyViewArchitecture {
     verification checkoutIsolation {
         subject edit : CheckoutEditing;
         objective { verify explicitCheckoutScope; }
+    }
+
+    requirement repositoryContractIntegrity {
+        subject tool : RepositoryContractTool;
+        doc /* SKY-02: Bind generated outputs to the validated source, preserve developer
+            files, and report when published interfaces differ from the supported native model. */
+        require constraint { tool.inputsMatchValidation and tool.developerFilesPreserved and
+            tool.observedContractsMatch }
+    }
+    verification standaloneContractCheck {
+        subject tool : RepositoryContractTool;
+        objective { verify repositoryContractIntegrity; }
     }
 }

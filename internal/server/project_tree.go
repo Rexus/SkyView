@@ -91,6 +91,42 @@ func visibleProjectPath(name string) bool {
 	return true
 }
 
+// The ordinary project map hides dotfiles. Reuse its observed directory
+// listing only when it covers all those entries. Show hidden files, explicit
+// refreshes and incomplete observations still walk the project directly.
+func (s *Server) visitProjectTree(observed bool, add func(string, bool)) error {
+	if observed {
+		inventory, status := s.observedInventory()
+		s.scheduleSourceIndexInventory(true)
+		if status == "ready" && !inventory.treeIncomplete {
+			for _, name := range inventory.directories {
+				if name != "." {
+					add(name, true)
+				}
+			}
+			for _, file := range inventory.Files {
+				add(file.Name, false)
+			}
+			return nil
+		}
+	}
+	return s.walkProject(func(name string, item fs.DirEntry, walkErr error) error {
+		if walkErr != nil || name == "." {
+			return walkErr
+		}
+		if !visibleProjectPath(name) || !s.recursive && item.IsDir() || observed && strings.HasPrefix(item.Name(), ".") {
+			if item.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if item.IsDir() || item.Type().IsRegular() {
+			add(name, item.IsDir())
+		}
+		return nil
+	})
+}
+
 func (s *Server) handleProjectTree(w http.ResponseWriter, r *http.Request) {
 	project, _, err := s.project(r.PathValue("project"))
 	if err != nil {
@@ -105,32 +141,20 @@ func (s *Server) handleProjectTree(w http.ResponseWriter, r *http.Request) {
 	tree := []entry{}
 	skyviewFiles := map[string]bool{
 		projects.ManifestName: true, projects.LegacyManifestName: true,
-		views.PaletteName: true, views.LegacyPaletteName: true,
+		projects.MethodologyFile: true,
+		views.PaletteName:        true, views.LegacyPaletteName: true,
 	}
-	err = project.walkProject(func(name string, item fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if name == "." {
-			return nil
-		}
-		if !visibleProjectPath(name) || (!project.recursive && item.IsDir()) {
-			if item.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
+	err = project.visitProjectTree(r.URL.Query().Get("observed") == "1", func(name string, directory bool) {
 		switch {
-		case item.IsDir():
+		case directory:
 			tree = append(tree, entry{Name: name, Kind: "directory"})
-		case item.Type().IsRegular() && projects.ModelPath(name):
+		case projects.ModelPath(name):
 			tree = append(tree, entry{Name: name, Kind: "model"})
 			skyviewFiles[sharedViewFileName(name)] = true
 			skyviewFiles[legacyViewFileName(name)] = true
-		case project.recursive && item.Type().IsRegular():
+		case project.recursive:
 			tree = append(tree, entry{Name: name, Kind: "file"})
 		}
-		return nil
 	})
 	if err != nil {
 		writeError(w, 500, err.Error(), nil)

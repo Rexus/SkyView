@@ -48,10 +48,11 @@ function tabActions(target: ProjectTarget, onMenu: (menu: ProjectMenu) => void, 
   }
 }
 
-function ModelEntry({ name, path, stamp, active, view, views, viewError, draft, sourceDirty, onOpen, onOpenDiagram, onMenu, actionsOpen, canMove }: {
+function ModelEntry({ name, path, stamp, projectionRevision, active, view, views, viewError, draft, sourceDirty, onOpen, onOpenDiagram, onMenu, actionsOpen, canMove }: {
   name: string
   path: string
   stamp?: string
+  projectionRevision?: string
   active?: FileResponse
   view: string | null
   views?: ModelViews
@@ -84,12 +85,12 @@ function ModelEntry({ name, path, stamp, active, view, views, viewError, draft, 
     if (!needsSummary) return
     let current = true
     setError('')
-    getFileForNavigation(path).then(file => {
+    getFileForNavigation(path, projectionRevision).then(file => {
       if (current) setSummary({ stamp, tree: modelTree(file.model, path) })
     })
       .catch(() => { if (current) setError('Packages could not be loaded.') })
     return () => { current = false }
-  }, [needsSummary, path, stamp])
+  }, [needsSummary, path, stamp, projectionRevision])
   const nestedViews = useModelViews(open && !active ? path : undefined)
   const catalog = active ? views : nestedViews.data
   const catalogError = active ? viewError : nestedViews.error
@@ -205,6 +206,25 @@ function Packages({ tree, file, onOpen, onMenu }: {
   </details> : null
 }
 
+function ProjectFolder({ activeFile, summary, children }: {
+  activeFile?: string
+  summary: ReactNode
+  children: () => ReactNode
+}) {
+  // An unopened folder has no rows. Keep previously visited rows mounted so
+  // collapsing a branch preserves its model summaries and package selections.
+  const [open, setOpen] = useState<boolean | undefined>(activeFile ? true : undefined)
+  useEffect(() => {
+    if (activeFile) setOpen(true)
+  }, [activeFile])
+  return <details open={open} onToggle={event => {
+    if (event.target === event.currentTarget) setOpen(event.currentTarget.open)
+  }}>
+    {summary}
+    {(open !== undefined || activeFile) && <div className="project-tree-level">{children()}</div>}
+  </details>
+}
+
 export default function ProjectMap({ files, file, view, views, viewError, layoutDrafts, sourceDirtyFile, onOpen, onOpenDiagram = onOpen, onOpenDocument, onEvaluate, onMoveToFile, actions }: {
   files: FileInfo[]
   file: FileResponse | null
@@ -225,11 +245,12 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
   const [treeError, setTreeError] = useState('')
   const [showHidden, setShowHidden] = useState(false)
   const treeRequest = useRef(0)
+  const checkedFiles = useRef(files)
   const fileStamps = useMemo(() => new Map(files.map(file => [file.name, `${file.modified}:${file.size}`])), [files])
-  const refreshTree = useCallback(async (signal: AbortSignal) => {
+  const refreshTree = useCallback(async (signal: AbortSignal, observed = !showHidden) => {
     const request = ++treeRequest.current
     try {
-      const entries = await listProjectTree(signal)
+      const entries = await listProjectTree(signal, observed)
       if (signal.aborted || request !== treeRequest.current) return
       setTree(current => current?.length === entries.length && current.every((item, index) => {
         const other = entries[index]
@@ -240,12 +261,25 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
       if (signal.aborted || request !== treeRequest.current) return
       setTreeError(error instanceof Error ? error.message : String(error))
     }
-  }, [])
+  }, [showHidden])
   useEffect(() => {
     const request = new AbortController()
     void refreshTree(request.signal)
     return () => request.abort()
-  }, [files, refreshTree])
+  }, [refreshTree])
+  useEffect(() => {
+    // The initial file list and tree load in parallel. Let the tree finish
+    // before deciding whether a new model path requires another directory walk.
+    if (checkedFiles.current === files || (!tree && !treeError)) return
+    checkedFiles.current = files
+    if (tree && !treeError) {
+      const models = new Set(tree.filter(entry => entry.kind === 'model').map(entry => entry.name))
+      if (models.size === files.length && files.every(item => models.has(item.name))) return
+    }
+    const request = new AbortController()
+    void refreshTree(request.signal, false)
+    return () => request.abort()
+  }, [files, tree, treeError, refreshTree])
   useDirectoryRefresh(refreshTree, !!PROJECT_ID && !EXAMPLE_PROJECT)
   const changedFiles = Object.keys(layoutDrafts ?? {})
   if (sourceDirtyFile) changedFiles.push(sourceDirtyFile)
@@ -272,28 +306,32 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
   }, [menu])
   const canMove = !!onMoveToFile && !EXAMPLE_PROJECT
   const menuItems = menu?.modelFile ? 2 + Number(!!onOpenDocument) + Number(!!onEvaluate) : menu?.artifact ? 2 : 1
-  const entries = new Map<string, ProjectEntry>()
-  const modelFolders = new Set<string>()
-  for (const entry of tree ?? files.map<ProjectEntry>(item => ({ name: item.name, kind: 'model' }))) {
-    const segments = entry.name.split('/')
-    if (!showHidden && (entry.skyview || segments.some(segment => segment.startsWith('.')))) continue
-    for (let i = 1; i < segments.length; i++) {
-      const name = segments.slice(0, i).join('/')
-      entries.set(name, { name, kind: 'directory' })
-      if (isModelSource(entry)) modelFolders.add(name)
+  const { children, modelFolders } = useMemo(() => {
+    const entries = new Map<string, ProjectEntry>()
+    const modelFolders = new Set<string>()
+    for (const entry of tree ?? files.map<ProjectEntry>(item => ({ name: item.name, kind: 'model' }))) {
+      const segments = entry.name.split('/')
+      if (!showHidden && (entry.skyview || segments.some(segment => segment.startsWith('.')))) continue
+      for (let i = 1; i < segments.length; i++) {
+        const name = segments.slice(0, i).join('/')
+        entries.set(name, { name, kind: 'directory' })
+        if (isModelSource(entry)) modelFolders.add(name)
+      }
+      entries.set(entry.name, entry)
     }
-    entries.set(entry.name, entry)
-  }
-  const children = new Map<string, ProjectEntry[]>()
-  for (const entry of entries.values()) {
-    const parent = entry.name.slice(0, entry.name.lastIndexOf('/') + 1)
-    const siblings = children.get(parent) ?? []
-    siblings.push(entry)
-    children.set(parent, siblings)
-  }
-  const priority = (entry: ProjectEntry) => entry.kind === 'directory'
-    ? modelFolders.has(entry.name) ? 0 : 2
-    : isModelSource(entry) ? 1 : 3
+    const children = new Map<string, ProjectEntry[]>()
+    for (const entry of entries.values()) {
+      const parent = entry.name.slice(0, entry.name.lastIndexOf('/') + 1)
+      const siblings = children.get(parent) ?? []
+      siblings.push(entry)
+      children.set(parent, siblings)
+    }
+    const priority = (entry: ProjectEntry) => entry.kind === 'directory'
+      ? modelFolders.has(entry.name) ? 0 : 2
+      : isModelSource(entry) ? 1 : 3
+    for (const siblings of children.values()) siblings.sort((a, b) => priority(a) - priority(b) || a.name.localeCompare(b.name))
+    return { children, modelFolders }
+  }, [files, tree, showHidden])
   function artifactRow(path: string, name: string, modelSource = false) {
     const Icon = modelSource ? FileCode2 : File
     return <div className="model-tree-line" key={path}>
@@ -310,20 +348,21 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
         }}><Ellipsis size={14} aria-hidden="true" /></button>
     </div>
   }
-  function rowsAt(prefix: string) {
-    const rows = (children.get(prefix) ?? []).sort((a, b) => priority(a) - priority(b) || a.name.localeCompare(b.name))
+  function rowsAt(prefix: string): ReactNode {
+    const rows = children.get(prefix) ?? []
     return <>{rows.map(entry => {
         const { name: path, kind } = entry
         const name = path.slice(prefix.length)
-        if (kind === 'directory') return <details key={path} open={file?.name.startsWith(path + '/')}>
-          <summary className={modelFolders.has(path) ? 'explorer-row' : 'explorer-row explorer-row-muted'}>
+        if (kind === 'directory') return <ProjectFolder key={path} activeFile={file?.name.startsWith(path + '/') ? file.name : undefined}
+          summary={<summary className={modelFolders.has(path) ? 'explorer-row' : 'explorer-row explorer-row-muted'}>
             <Folder size={15} aria-hidden="true" /> <span>{name}</span>
             {changedFiles.some(file => file.startsWith(path + '/')) && <UnsavedDot label="Contains unsaved changes" />}
-          </summary>
-          <div className="project-tree-level">{rowsAt(path + '/')}</div>
-        </details>
+          </summary>}>
+          {() => rowsAt(path + '/')}
+        </ProjectFolder>
         if (kind === 'file') return artifactRow(path, name, isModelSource(entry))
         return <ModelEntry key={path} name={name} path={path} stamp={fileStamps.get(path)}
+          projectionRevision={file?.projectionRevision}
           active={file?.name === path ? file : undefined}
           view={view} views={views} viewError={viewError} draft={layoutDrafts?.[path]}
           sourceDirty={sourceDirtyFile === path} onOpen={onOpen} onOpenDiagram={onOpenDiagram} onMenu={setMenu}
@@ -339,7 +378,7 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
         </button>
       </ActionMenu>}
     </div>
-    {entries.size ? rowsAt('') : <p className="explorer-message">
+    {children.size ? rowsAt('') : <p className="explorer-message">
       {tree?.length ? 'No visible files in this project.' : 'No files in this project.'}
     </p>}
     {treeError && <p className="explorer-message" role="status">{treeError}</p>}

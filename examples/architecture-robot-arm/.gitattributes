@@ -1,0 +1,4 @@
+# Keep the vendored library's release hashes stable across checkouts.
+models/libraries/*.sysml text eol=lf
+models/libraries/LICENSE text eol=lf
+models/libraries/NOTICE text eol=lf

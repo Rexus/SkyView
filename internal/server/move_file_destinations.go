@@ -8,7 +8,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/sysml"
@@ -69,12 +68,26 @@ func (s *Server) handleMoveFileOptions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "Could not list the project folders.", nil)
 		return
 	}
-	suggested := moveFileStem(element.Name)
+	settings, err := s.authoringNaming()
+	if err != nil {
+		writeError(w, 422, err.Error(), nil)
+		return
+	}
+	suggestedFolder := path.Dir(name)
+	if !slices.Contains(folders, suggestedFolder) {
+		suggestedFolder = "."
+	}
+	suggested, err := s.availableAuthoredFile(suggestedFolder, element.Name, settings.NamingStyle(projects.NamingFiles, "pascal-case"))
+	if err != nil {
+		writeError(w, 409, err.Error(), nil)
+		return
+	}
+	packageSeed := strings.TrimSuffix(path.Base(suggested), ".sysml") + "-model.sysml"
 	parent := model.Element(element.ParentID)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"files": options, "folders": folders, "fileName": suggested + ".sysml",
-		"sourceOwner": parent.QName, "suggestedPackage": suggested + "Model",
+		"files": options, "folders": folders, "fileName": path.Base(suggested), "suggestedFolder": suggestedFolder,
+		"sourceOwner": parent.QName, "suggestedPackage": starterPackage(packageSeed, settings),
 	})
 }
 
@@ -102,24 +115,6 @@ func moveFileElement(name string, files map[string]string, id string) (*sysml.Mo
 	return model, element, nil
 }
 
-func moveFileStem(name string) string {
-	var stem strings.Builder
-	for _, word := range strings.FieldsFunc(name, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9')
-	}) {
-		stem.WriteRune(unicode.ToUpper(rune(word[0])))
-		stem.WriteString(word[1:])
-	}
-	value := stem.String()
-	if value == "" || value[0] >= '0' && value[0] <= '9' {
-		value = "Model" + value
-	}
-	if len(value) > 100 {
-		value = value[:100]
-	}
-	return value
-}
-
 func (s *Server) checkMoveFileDestination(source string, dest moveFileDestination, files map[string]string) error {
 	file := dest.File
 	if _, err := s.filePath(file); err != nil || !moveFileFolder(path.Dir(file)) || !visibleProjectPath(file) {
@@ -138,15 +133,23 @@ func (s *Server) checkMoveFileDestination(source string, dest moveFileDestinatio
 	if err != nil {
 		return fmt.Errorf("The selected model folder no longer exists or cannot be opened.")
 	}
-	defer dir.Close()
-	entries, err := fs.ReadDir(dir.FS(), ".")
-	if err != nil {
-		return fmt.Errorf("Could not check the destination filename.")
+	dir.Close()
+	return s.projectDirectory().CheckNewPath(file, nil)
+}
+
+func (s *Server) checkMoveFileNaming(dest moveFileDestination) error {
+	if !dest.NewFile {
+		return nil
 	}
-	for _, entry := range entries {
-		if strings.EqualFold(entry.Name(), path.Base(file)) {
-			return fmt.Errorf("A file or folder named %q already exists at that location.", entry.Name())
-		}
+	settings, err := s.authoringNaming()
+	if err != nil {
+		return err
+	}
+	if err := settings.CheckGuidedName(projects.NamingFiles, strings.TrimSuffix(path.Base(dest.File), ".sysml")); err != nil {
+		return err
+	}
+	if name := strings.TrimSpace(dest.Package); name != "" {
+		return settings.CheckGuidedName(projects.NamingPackages, name)
 	}
 	return nil
 }

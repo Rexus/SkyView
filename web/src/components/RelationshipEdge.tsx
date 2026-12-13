@@ -12,6 +12,7 @@ type Point = [number, number]
 type RelationshipGeometry = {
   kind: string; points?: Point[]; editPoints?: Point[]; labelPosition?: Point; anchors?: [Point, Point]; gaps?: Point[]; labelLeader?: RouteSegment
   labelMoved?: boolean; unrouted?: boolean; onRouteChange?: ChangeConnectorRoute; onLabelChange?: ChangeConnectorLabel
+  routeIssue?: string
   movableAttachments?: { source: boolean; target: boolean }
   change?: DiagramChangeMark
 }
@@ -64,7 +65,8 @@ export default function RelationshipEdge(props: EdgeProps) {
   } as CSSProperties
   return (
     <g className="diagram-relationship" data-selected={props.selected || undefined} data-kind={geometry.kind}
-      data-diagram-change={geometry.change?.kind} style={markers}>
+      data-route-conflict={Boolean(geometry.routeIssue) || undefined} data-diagram-change={geometry.change?.kind} style={markers}>
+      {geometry.routeIssue && <title>{text ? `${text} · ${geometry.routeIssue}` : geometry.routeIssue}</title>}
       <defs>
         {(geometry.kind === 'flow' || geometry.kind === 'succession') && <marker id={`${marker}-flow`} markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
           <path className="relationship-arrow" d="M0 0 L8 4 L0 8 Z" />

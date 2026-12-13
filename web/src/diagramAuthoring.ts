@@ -2,6 +2,8 @@ import type { NewElement, NewRelationship } from './api'
 import type { DropPosition } from './elementDrag'
 import type { SharedView } from './sharedViews'
 import type { FileResponse, SysmlElement } from './types'
+import type { RealizationDefinition, RealizationLibrary } from './projects'
+import { compatibleRealizationDefinitions } from './realizationLibrary.ts'
 import { partOwnerChoices, partOwnerName, type PartOwnerChoices } from './partOwnership.ts'
 import { canMoveToFile, moveFileOwners } from './moveFile.ts'
 import { byId, childrenOf, editCapabilities, portsOf } from './utils.ts'
@@ -29,6 +31,8 @@ export type DiagramAuthoring = {
   moveToFile?: (id: string) => void
   movingPart?: boolean
   chooseLibraryType?: (request: LibraryTypeRequest) => void
+  realizationLibrary?: RealizationLibrary
+  openRealizationDefinition?: (definition: RealizationDefinition) => void
   relationshipCommands?: (owner: SysmlElement | undefined, element?: SysmlElement, place?: PlaceRelationship) => MenuItem[]
   drawRelationship?: (change: NewRelationship, place?: PlaceRelationship) => void
 }
@@ -108,6 +112,14 @@ export function diagramCreation({ file, owner, actions, create, openConnection }
     file.model.elements.some(local => local.id === element.id)
   const ownership = create && actions?.movePart
     ? { file: file.name, choices: (id: string) => partOwnerChoices(file, id), move: actions.movePart } : undefined
+  const libraryCommands = (element?: SysmlElement): MenuItem[] => {
+    const open = actions?.openRealizationDefinition
+    if (!element || !open) return []
+    return compatibleRealizationDefinitions(actions?.realizationLibrary, element).map(definition => ({
+      group: 'SkyViewAaC library', label: `Open ${definition.qualifiedName.replace(/^SkyViewAaC::/, '')} definition`,
+      description: definition.support, run: () => open(definition),
+    }))
+  }
 
   const connectionCommand = (element?: SysmlElement): MenuItem | undefined => {
     if (!create || !openConnection) return
@@ -213,13 +225,14 @@ export function diagramCreation({ file, owner, actions, create, openConnection }
     ownership,
     commands: element => {
       const items = creationCommands(element)
-      if (element && !items.length) return [...creationCommands(), ...relationshipCommands(undefined, true)]
-      return [...items, ...relationshipCommands(element, true)]
+      if (element && !items.length) return [...creationCommands(), ...libraryCommands(element), ...relationshipCommands(undefined, true)]
+      return [...items, ...libraryCommands(element), ...relationshipCommands(element, true)]
     },
     menu: ({ element, point, readOnly }) => {
-      if (readOnly) return actions && element ? [{ label: 'Show in Code', run: () => actions.showInCode(element) }] : []
+      if (readOnly) return actions && element
+        ? [...libraryCommands(element), { label: 'Show in Code', run: () => actions.showInCode(element) }] : []
       const items = creationCommands(element, element ? undefined : point)
-      items.push(...relationshipCommands(element))
+      items.push(...libraryCommands(element), ...relationshipCommands(element))
       if (actions && element) {
         const owners = ownership?.choices(element.id)
         if (owners?.into.length && actions.choosePartOwner) {

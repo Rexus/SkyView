@@ -160,7 +160,8 @@ jobs:
           binary="bin/release/skyview-$RELEASE_TAG-linux-amd64/skyview"
           "$binary" standards-setup
           python3 -B scripts/benchmark_source_index.py "$binary" --samples 3 \
-            --workbench --verify-background --verify-large-project --output bin/release/performance-baseline.json
+            --workbench --verify-background --verify-large-project \
+            --verify-warm-navigation --navigation-support-files 2000 --output bin/release/performance-baseline.json
           python3 -B deployment/release/evidence.py performance \
             bin/release/performance-baseline.json bin/release/build-info.json
           (cd bin/release && sha256sum sysml-validation.json standards-badge.json performance-baseline.json >> SHA256SUMS)

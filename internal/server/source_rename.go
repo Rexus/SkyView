@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/standards"
 	"github.com/Rexus/SkyView/internal/sysml"
 )
@@ -24,10 +25,12 @@ type sourceRename struct {
 	edits   map[string][]renameSite
 	changed map[string]string
 	renameFiles
-	snapshot string
-	file     string
-	runner   *standards.Runner
-	expires  time.Time
+	snapshot       string
+	file           string
+	runner         *standards.Runner
+	expires        time.Time
+	guidedCategory string
+	guidedName     string
 }
 
 type renameSite struct {
@@ -70,12 +73,19 @@ func (s *Server) handleSourceRenamePreview(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	position, ok := renameCursor(files[file], request.Line, request.Column)
+	var guidedCategory, guidedName string
 	if request.ID != "" {
 		model := sysml.ParseProject(file, files[file], files)
 		element := model.Element(request.ID)
 		if element == nil || element.File != file || element.Kind == "root" || element.Implicit ||
 			element.Spans.Name.End <= element.Spans.Name.Start {
 			writeError(w, http.StatusUnprocessableEntity, "Select a named declaration owned by this model file.", nil)
+			return
+		}
+		guidedCategory = declarationNamingCategory(element.Kind, element.IsDef)
+		guidedName = sysml.Lex(request.Name)[0].Text
+		if err := s.checkAuthoringName(guidedCategory, guidedName); err != nil {
+			writeError(w, 422, err.Error(), nil)
 			return
 		}
 		position, ok = len(utf16.Encode([]rune(files[file][:element.Spans.Name.Start]))), true
@@ -104,6 +114,14 @@ func (s *Server) handleSourceRenamePreview(w http.ResponseWriter, r *http.Reques
 	}) {
 		writeError(w, http.StatusUnprocessableEntity, "The native checker could not identify the selected declaration.", nil)
 		return
+	}
+	if guidedCategory != "" {
+		plan.guidedCategory, plan.guidedName = guidedCategory, guidedName
+	} else if plan.guidedCategory != "" {
+		if err := s.checkAuthoringName(plan.guidedCategory, plan.guidedName); err != nil {
+			writeError(w, 422, err.Error(), nil)
+			return
+		}
 	}
 	plan.runner = runner
 	candidate := make(map[string]string, len(files))
@@ -200,6 +218,12 @@ func (s *Server) handleApplySourceRename(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusConflict, "The project source changed after the preview. Preview the rename again.", nil)
 		return
 	}
+	if plan.guidedCategory != "" {
+		if err := s.checkAuthoringName(plan.guidedCategory, plan.guidedName); err != nil {
+			writeError(w, 422, err.Error(), nil)
+			return
+		}
+	}
 	if err := s.replaceRenameFiles(plan.renameFiles, false); err != nil {
 		writeError(w, http.StatusConflict, err.Error(), nil)
 		return
@@ -253,6 +277,15 @@ func planSourceRename(files map[string]string, index standards.SourceIndex, file
 	}
 	plan := &sourceRename{Name: symbol.Name, file: file, snapshot: standards.SnapshotHash(files),
 		edits: make(map[string][]renameSite), changed: make(map[string]string)}
+	switch {
+	case symbol.Kind == "Package":
+		plan.guidedCategory = projects.NamingPackages
+	case strings.HasSuffix(symbol.Kind, "Definition"):
+		plan.guidedCategory = projects.NamingDefinitions
+	case strings.HasSuffix(symbol.Kind, "Usage"):
+		plan.guidedCategory = projects.NamingUsages
+	}
+	plan.guidedName = sysml.Lex(newName)[0].Text
 	positions := make(map[standards.SourceSite]bool)
 	encoded := make(map[string][]uint16)
 	declaredName := sysml.Lex(symbol.Name)[0].Text

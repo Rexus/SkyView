@@ -115,8 +115,10 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 				return nil, example, openErr
 			}
 			child = &Server{example: content, exampleOwner: s, exampleID: id, defaultView: example.DefaultView, recursive: true,
-				native: s.native, standardProfiles: s.standardProfiles, indexContext: s.indexContext, indexWake: s.indexWake}
+				native: s.native, standardProfiles: s.standardProfiles, indexContext: s.indexContext, indexWatcher: s.indexWatcher,
+				indexWake: s.indexWake, indexPriority: s.indexPriority}
 			s.projectServers[id] = child
+			s.wakeSourceIndex()
 		}
 		return child, example, nil
 	} else {
@@ -137,7 +139,8 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 	child := s.projectServers[id]
 	if child == nil {
 		child = &Server{workspace: root, recursive: true, native: s.native, standardProfiles: s.standardProfiles,
-			indexContext: s.indexContext, indexWake: s.indexWake, localFolder: folder, defaultView: info.DefaultView}
+			indexContext: s.indexContext, indexWatcher: s.indexWatcher, indexWake: s.indexWake, indexPriority: s.indexPriority,
+			localFolder: folder, defaultView: info.DefaultView}
 		if folder != nil {
 			child.localState = s.localProjectState(id)
 		} else if gitState != nil {
@@ -161,6 +164,13 @@ func (s *Server) registerProjectRoutes(mux *http.ServeMux, standalone bool) {
 	mux.HandleFunc("DELETE /api/projects/{project}", s.handleRemoveProject)
 	mux.HandleFunc("PATCH /api/projects/{project}/workspace", s.handleMoveProject)
 	mux.HandleFunc("POST /api/projects", s.handleCreateProject)
+	mux.HandleFunc("GET /api/project-templates", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"templates": projects.EngineeringTemplates()})
+	})
+	mux.HandleFunc("POST /api/project-templates/preview", s.handleEngineeringTemplatePreview)
+	mux.HandleFunc("GET /api/projects/{project}/methodology", s.handleProjectMethodology)
+	mux.HandleFunc("PUT /api/projects/{project}/methodology", s.handleProjectMethodology)
+	mux.HandleFunc("GET /api/projects/{project}/engineering-overview", s.handleEngineeringOverview)
 	mux.HandleFunc("POST /api/projects/upload", s.handleUploadProject)
 	mux.HandleFunc("POST /api/projects/git", s.handleGitProject)
 	mux.HandleFunc("GET /api/local-folders", s.handleLocalFolders)
@@ -232,17 +242,32 @@ func (s *Server) publishProject(w http.ResponseWriter, manifest projects.Manifes
 }
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		Name        string `json:"name"`
-		Example     string `json:"example"`
-		WorkspaceID string `json:"workspaceId"`
+		Name               string `json:"name"`
+		Example            string `json:"example"`
+		Template           string `json:"template"`
+		RootPackage        string `json:"rootPackage"`
+		RepositoryTemplate bool   `json:"repositoryTemplate"`
+		WorkspaceID        string `json:"workspaceId"`
 	}
 	if err := decodeJSON(r, &request); err != nil {
 		writeError(w, 400, err.Error(), nil)
 		return
 	}
+	if (request.Example != "" && (request.Template != "" || request.RepositoryTemplate)) ||
+		(request.Template == "" && !request.RepositoryTemplate && request.RootPackage != "") {
+		writeError(w, 400, "Choose one starting point and set a root package only for an engineering template or repository setup.", nil)
+		return
+	}
 	files := map[string][]byte{"System.sysml": []byte(starterModel("System.sysml"))}
 	manifest := projects.Manifest{Name: request.Name, WorkspaceID: request.WorkspaceID, Origin: projects.Origin{Kind: "new"}}
-	if request.Example != "" {
+	if request.Template != "" || request.RepositoryTemplate {
+		var err error
+		files, manifest.DefaultView, err = planEngineeringProject(request.Template, request.RootPackage, request.RepositoryTemplate)
+		if err != nil {
+			writeError(w, 422, err.Error(), nil)
+			return
+		}
+	} else if request.Example != "" {
 		example, ok := bundledProject("example-" + request.Example)
 		if !ok {
 			writeError(w, 400, "example not found", nil)

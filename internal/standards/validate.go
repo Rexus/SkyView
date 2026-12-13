@@ -131,16 +131,16 @@ func SnapshotHash(files map[string]string) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 func (r *Runner) Check(ctx context.Context, files map[string]string) (result Result, err error) {
-	return r.check(ctx, files, "", nil)
+	return r.check(ctx, files, "", nil, nil)
 }
 
 func (r *Runner) CheckSource(ctx context.Context, files map[string]string, name string) (Result, SourceIndex, error) {
 	var index SourceIndex
-	result, err := r.check(ctx, files, name, &index)
+	result, err := r.check(ctx, files, name, &index, nil)
 	return result, index, err
 }
 
-func (r *Runner) check(ctx context.Context, files map[string]string, activeFile string, index *SourceIndex) (result Result, err error) {
+func (r *Runner) check(ctx context.Context, files map[string]string, activeFile string, index *SourceIndex, realizations *RealizationSnapshot) (result Result, err error) {
 	result = Result{Status: "unavailable", Identity: identity(r.release), Release: r.release, SourceSHA256: SnapshotHash(files), Diagnostics: []Diagnostic{}, LibraryDiagnostics: []Diagnostic{}}
 	defer func() {
 		if err != nil {
@@ -155,14 +155,18 @@ func (r *Runner) check(ctx context.Context, files map[string]string, activeFile 
 		request["sourceIndex"] = activeFile
 		request["validate"] = true
 	}
+	if realizations != nil {
+		request["realizations"] = true
+	}
 	response, err := r.runPilot(ctx, request)
 	if err != nil {
 		return
 	}
 	var checked struct {
-		Diagnostics  []Diagnostic `json:"diagnostics"`
-		FilesChecked int          `json:"filesChecked"`
-		Index        *SourceIndex `json:"index"`
+		Diagnostics  []Diagnostic         `json:"diagnostics"`
+		FilesChecked int                  `json:"filesChecked"`
+		Index        *SourceIndex         `json:"index"`
+		Realizations *RealizationSnapshot `json:"realizations"`
 	}
 	if e := json.Unmarshal(response, &checked); e != nil || checked.FilesChecked != len(files) || checked.Diagnostics == nil {
 		err = fmt.Errorf("incomplete native checker response")
@@ -200,6 +204,20 @@ func (r *Runner) check(ctx context.Context, files map[string]string, activeFile 
 			if d.Severity == "error" {
 				result.Status = "failed"
 			}
+		}
+	}
+	if realizations != nil {
+		if checked.Realizations == nil || checked.Realizations.Annotations == nil || checked.Realizations.Problems == nil ||
+			checked.Realizations.Relationships == nil || checked.Realizations.RelationshipIssues == nil {
+			err = fmt.Errorf("incomplete native realization response")
+			result.Status = "unavailable"
+			return
+		}
+		realizations.Problems = checked.Realizations.Problems
+		if result.Status == "passed" {
+			realizations.Annotations = checked.Realizations.Annotations
+			realizations.Relationships = checked.Realizations.Relationships
+			realizations.RelationshipIssues = checked.Realizations.RelationshipIssues
 		}
 	}
 	return

@@ -116,13 +116,14 @@ func treeHash(root string) (string, error) {
 	}
 	sort.Strings(paths)
 	h := sha256.New()
+	buffer := make([]byte, 1<<20)
 	for _, rel := range paths {
 		fmt.Fprint(h, rel, "\x00")
 		f, e := os.Open(filepath.Join(root, filepath.FromSlash(rel)))
 		if e != nil {
 			return "", e
 		}
-		_, e = io.CopyBuffer(h, struct{ io.Reader }{f}, make([]byte, 1<<20))
+		_, e = io.CopyBuffer(h, struct{ io.Reader }{f}, buffer)
 		f.Close()
 		if e != nil {
 			return "", e

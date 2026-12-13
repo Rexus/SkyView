@@ -31,14 +31,56 @@ test('Project panels navigate files and authored endpoints without inferring dep
     {name:'models/A.sysml',kind:'model'}, {name:'models/assumptions.md',kind:'file'}, {name:'models/quantities.kerml',kind:'file'},
     {name:'models/A.views.json',kind:'file',skyview:true}, {name:'.skyview.project.json',kind:'file',skyview:true},
     {name:'models/nested/.B.views.json',kind:'file',skyview:true}, {name:'.github/checks.yml',kind:'file'},
+    ...Array.from({ length: 2500 }, (_, i) => ({ name: `docs/reports/report-${i}.md`, kind: 'file' })),
   ]
-  globalThis.fetch = async () => Response.json({ entries: projectEntries })
+  const firstTree = Promise.withResolvers()
+  const treeReads = []
+  globalThis.fetch = async url => {
+    if (url.endsWith('/views')) return Response.json(props.catalog.config)
+    const target = new URL(url, location.href)
+    const observed = target.searchParams.get('observed') === '1'
+    if (target.pathname.endsWith('/tree')) treeReads.push(observed)
+    if (treeReads.length === 1) await firstTree.promise
+    return Response.json({ entries: observed
+      ? projectEntries.filter(entry => !entry.name.split('/').some(part => part.startsWith('.')))
+      : projectEntries })
+  }
+  await act(async () => root.render(createElement(Sidebar, { ...props, files: [], file: null })))
   await act(async()=>root.render(createElement(Sidebar,props)))
-  assert.equal(host.querySelectorAll('.project-model-file').length,3)
+  await act(async () => firstTree.resolve())
+  assert.deepEqual(treeReads, [true], 'the initial file list reuses the pending observed tree')
   const tree = host.querySelector('.project-tree')
+  const folder = name => [...tree.querySelectorAll('summary')].find(row => row.textContent.trim() === name)?.parentElement
+  const toggleFolder = (name, open) => act(async () => {
+    const target = folder(name)
+    target.open = open
+    target.dispatchEvent(new dom.window.Event('toggle'))
+  })
   assert.deepEqual([...tree.querySelectorAll(':scope > details > summary')].map(row => row.textContent.trim()), ['models', 'docs'])
   assert.equal(tree.querySelector(':scope > details > summary').classList.contains('explorer-row-muted'), false)
   assert.ok(tree.querySelector(':scope > details:nth-of-type(2) > summary.explorer-row-muted'))
+  assert.equal(folder('models').open, true)
+  assert.equal(tree.querySelectorAll('.project-model-file').length, 2)
+  assert.equal(folder('docs').querySelector('.project-tree-level'), null, 'an untouched supporting tree mounts no rows')
+  assert.equal(tree.querySelector('[title="models/nested/B.sysml"]'), null, 'an unopened sibling has no model rows')
+  await toggleFolder('nested', true)
+  assert.equal(tree.querySelectorAll('.project-model-file').length, 3)
+  const incoming = { name: 'models/Incoming.sysml', kind: 'model' }
+  projectEntries.push(incoming)
+  await act(async () => window.dispatchEvent(new dom.window.Event('focus')))
+  assert.ok(tree.querySelector('[title="models/Incoming.sysml"]'))
+  assert.equal(treeReads.at(-1), true, 'routine refreshes can reuse the observed tree')
+  incoming.name = 'models/new/deep/Renamed.sysml'
+  await act(async () => root.render(createElement(Sidebar, { ...props, files: [...props.files, incoming],
+    file: { ...props.file, name: incoming.name } })))
+  assert.equal(tree.querySelector('[title="models/Incoming.sysml"]'), null)
+  assert.equal(treeReads.at(-1), false, 'a changed model listing requests a fresh tree')
+  assert.ok(folder('new').open && folder('deep').open, 'navigation reveals every directory on the active path')
+  assert.ok(tree.querySelector('[title="models/new/deep/Renamed.sysml"][data-active="true"]'))
+  projectEntries.pop()
+  await act(async () => root.render(createElement(Sidebar, props)))
+  assert.equal(folder('new'), undefined, 'removing the file drops its empty implied folders')
+  assert.equal(folder('nested').open, true, 'refreshing other branches keeps the current disclosure state')
   projectEntries.push({ name: 'models/External.sysml', kind: 'model' })
   await act(async () => window.dispatchEvent(new dom.window.Event('focus')))
   assert.ok(tree.querySelector('[title="models/External.sysml"]'), 'the open project tree picks up an external model')
@@ -50,6 +92,9 @@ test('Project panels navigate files and authored endpoints without inferring dep
     await act(async () => [...tree.querySelectorAll('.project-tree-heading button')].find(item => item.textContent === label).click())
   }
   await toggleHidden('Show hidden files')
+  assert.equal(treeReads.at(-1), false, 'hidden folders require a full directory walk')
+  assert.equal(tree.querySelector('[title=".github/checks.yml"]'), null)
+  await toggleFolder('.github', true)
   assert.equal(tree.querySelectorAll(hiddenRows).length, 4)
   const sidecar = tree.querySelector('[title="models/nested/.B.views.json"]')
   assert.equal(sidecar.closest('details').querySelector('summary').textContent.trim(), 'nested')
@@ -57,6 +102,7 @@ test('Project panels navigate files and authored endpoints without inferring dep
   await act(async () => sidecar.click())
   assert.equal(openedDocument, 'models/nested/.B.views.json')
   await toggleHidden('Hide hidden files')
+  assert.equal(treeReads.at(-1), true)
   assert.equal(tree.querySelectorAll(hiddenRows).length, 0)
   const supportingFile = tree.querySelector('[title="models/assumptions.md"]')
   assert.ok(supportingFile.classList.contains('explorer-row-muted'))
@@ -94,6 +140,12 @@ test('Project panels navigate files and authored endpoints without inferring dep
     ? {version:2,views:[{id:'detail',title:'Secondary view',owner:'.'}]}
     : {name:'models/nested/B.sysml',model:{rootId:'root',elements}})
   await act(async()=>host.querySelector('[aria-label="Expand B.sysml"]').click())
+  const expandedB = host.querySelector('[aria-label="Collapse B.sysml"]')
+  await toggleFolder('nested', false)
+  await act(async () => root.render(createElement(Sidebar, { ...props, view: 'overview' })))
+  assert.equal(folder('nested').open, false, 'a diagram change preserves a manual collapse')
+  await toggleFolder('nested', true)
+  assert.equal(host.querySelector('[aria-label="Collapse B.sysml"]'), expandedB, 'a visited model keeps its expanded contents')
   await act(async()=>button('Secondary view').click())
   assert.deepEqual(opened,['models/nested/B.sysml','detail'])
   await act(async()=>button('B.sysml').click())

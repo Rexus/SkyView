@@ -14,7 +14,7 @@ import { foldedRanges, unfoldAll, unfoldEffect } from '@codemirror/language'
 import { foldAllSource, sourceFoldState } from '../sourceLanguage'
 import { languageExtensions } from '../sourceEditorTheme'
 import { refreshSourceSymbols, sourceIntelligence, type EditorActions, type SourceIndex, type SourceLocation, type SourceRenamePreview, type SourceRenameTarget, type SourceSymbolMenuTarget } from '../sourceIntelligence'
-import { useSourceIndex } from '../useSourceIndex'
+import { useSourceIndex, type SavedSourceIndexIdentity } from '../useSourceIndex'
 import SourceReferences, { type ReferenceSelection } from './SourceReferences'
 import SourceRename from './SourceRename'
 import { CalculationDialog, modelCalculationNames } from './AnalysisDialogs'
@@ -60,7 +60,6 @@ interface Props {
   saving: boolean
   onSave: (content: string) => Promise<void>
   diskChange?: 'changed' | 'missing'
-  onReloadDiskFile?: () => void
   onValidate: (content: string) => Promise<Diagnostic[]>
   onInspectDraft?: (name: string, content: string, revision: string, signal: AbortSignal) => Promise<FileResponse>
   onDraftProjectionChange?: (draft?: DiagramDraftProjection) => void
@@ -68,12 +67,14 @@ interface Props {
   onEvaluateCalculation?: (content: string, name: string, args: (number | boolean)[], signal: AbortSignal) => Promise<CalculationResponse>
   onIndexSource?: (content: string, signal: AbortSignal) => Promise<SourceIndex>
   onSuggestName?: EditorActions['suggestName']
+  realizationLibrary?: EditorActions['realizationLibrary']
   referencesPending?: boolean
   waitForReferences?: boolean
   onWaitForReferences?: (wait: boolean) => void
   onPreviewRename?: (line: number, column: number, name: string, signal: AbortSignal) => Promise<SourceRenamePreview>
   onApplyRename?: (token: string, line: number, column: number) => Promise<void>
   sourceIndexVersion?: string
+  sourceIndexIdentity?: Omit<SavedSourceIndexIdentity, 'file' | 'fileRevision'>
   projectIndex?: ProjectIndexProgress
   onRetryProjectIndex?: () => Promise<boolean>
   onOpenSource?: (location: SourceLocation) => void
@@ -173,7 +174,6 @@ export default function SourceView({
   saving,
   onSave,
   diskChange,
-  onReloadDiskFile,
   onValidate,
   onInspectDraft,
   onDraftProjectionChange,
@@ -181,12 +181,14 @@ export default function SourceView({
   onEvaluateCalculation,
   onIndexSource,
   onSuggestName,
+  realizationLibrary,
   referencesPending,
   waitForReferences,
   onWaitForReferences,
   onPreviewRename,
   onApplyRename,
   sourceIndexVersion,
+  sourceIndexIdentity,
   projectIndex,
   onRetryProjectIndex,
   onOpenSource,
@@ -200,8 +202,10 @@ export default function SourceView({
 }: Props) {
   const [draft, setDraft] = useState(() => normalizeSource(file.content))
   const [dirty, setDirty] = useState(false)
-  const [validating, setValidating] = useState(true)
-  const [checked, setChecked] = useState<{ source: string; diagnostics: Diagnostic[] } | null>(null)
+  const [validating, setValidating] = useState(false)
+  const [checked, setChecked] = useState<{
+    source: string; projection: string | FileResponse['model']; diagnostics: Diagnostic[]
+  } | null>(null)
   const [validationError, setValidationError] = useState('')
   const [validationEpoch, setValidationEpoch] = useState(0)
   const [native, setNative] = useState<{ source: string; result: NativeValidation } | null>(null)
@@ -259,7 +263,12 @@ export default function SourceView({
   const declarations = useMemo(() => sourceDeclarations(file), [file])
   const savedSource = useMemo(() => normalizeSource(file.content), [file.content])
   const sourceIsSaved = draft === savedSource
-  const { latest, indexFor, waitForIndex, indexRevision, indexStatus, indexError } = useSourceIndex(draft, sourceIsSaved, onIndexSource, sourceIndexVersion)
+  const fileUnavailable = diskChange === 'missing'
+  const savedIndexIdentity = sourceIndexIdentity && !diskChange && projectIndex?.state !== 'unavailable' && projectIndex?.state !== 'stale'
+    ? { ...sourceIndexIdentity, file: file.name, fileRevision: file.revision }
+    : undefined
+  const { latest, indexFor, waitForIndex, indexRevision, indexContext, indexStatus, indexError } = useSourceIndex(
+    draft, sourceIsSaved, onIndexSource, sourceIndexVersion, savedIndexIdentity)
   const [editorOpened, setEditorOpened] = useState(false)
   const [indexNoticeVisible, setIndexNoticeVisible] = useState(false)
   const [projectRetrying, setProjectRetrying] = useState(false)
@@ -296,15 +305,15 @@ export default function SourceView({
     else if (projectIndexFailed) projectRecovery.current = true
     else if (projectIndex?.state === 'ready' && !indexLoading && projectRecovery.current) {
       projectRecovery.current = false
-      if (indexUnavailable) void indexFor(draft).catch(() => {})
+      if (indexUnavailable) void indexFor(draft, true).catch(() => {})
     }
   }, [sourceIsSaved, projectIndexFailed, projectIndex?.state, indexLoading, indexUnavailable, indexFor, draft])
   useEffect(() => {
     if (retrySavedDocument === undefined) return
     setRetrySavedDocument(undefined)
-    if (retrySavedDocument === draft && sourceIsSaved && indexUnavailable) void indexFor(draft).catch(() => {})
+    if (retrySavedDocument === draft && sourceIsSaved && indexUnavailable) void indexFor(draft, true).catch(() => {})
   }, [retrySavedDocument, draft, sourceIsSaved, indexUnavailable, indexFor])
-  const retryReferences = () => { void indexFor(draft).catch(() => {}) }
+  const retryReferences = () => { void indexFor(draft, true).catch(() => {}) }
   const retryProject = async () => {
     if (projectRetrying || !onRetryProjectIndex) return
     setProjectRetrying(true)
@@ -330,7 +339,7 @@ export default function SourceView({
     setPeek(undefined)
     editor?.dispatch({ effects: setReferencePeek.of(null) })
   }, [file.revision, sourceIndexVersion, editor])
-  useEffect(() => { editor?.dispatch({ effects: refreshSourceSymbols.of(null) }) }, [editor, indexRevision, sourceIndexVersion])
+  useEffect(() => { editor?.dispatch({ effects: refreshSourceSymbols.of(null) }) }, [editor, indexRevision, indexContext])
   const openLocation = (location: SourceLocation, view: EditorView) => {
     if (!location.library && location.file === file.name) {
       jumpTo(view, location.line, location.column)
@@ -354,6 +363,7 @@ export default function SourceView({
     get latest() { return latest.current },
     indexFor,
     suggestName: readOnly ? undefined : onSuggestName,
+    realizationLibrary,
     navigate: openLocation,
     references: (result, mode, from, view) => {
       if (mode === 'references') {
@@ -415,17 +425,23 @@ export default function SourceView({
   // Every result belongs to an exact draft. Edits, file switches and unmounts
   // invalidate the old request, including requests that finish out of order.
   const reviewRevision = onDraftProjectionChange && onInspectDraft && !sourceIsSaved ? file.revision : undefined
+  const validationProjection = file.projectionRevision ?? file.model
   useEffect(() => {
+    const manual = manualValidation.current
+    manualValidation.current = false
+    setValidationError('')
+    setChecked(null)
+    if (fileUnavailable || (sourceIsSaved && !manual)) {
+      // The file response already includes the projection diagnostics for this saved source.
+      setValidating(false)
+      return
+    }
     let cancelled = false
     const request = new AbortController()
     if (reviewRevision) onDraftProjectionChange?.({ fileName: file.name, savedRevision: reviewRevision, state: 'checking' })
     setValidating(true)
-    setValidationError('')
-    setChecked(null)
     const view = viewRef.current
     if (view) view.dispatch(setDiagnostics(view.state, []))
-    const delay = manualValidation.current ? 0 : 500
-    manualValidation.current = false
     const timer = setTimeout(async () => {
       try {
         if (reviewRevision && onInspectDraft) {
@@ -433,7 +449,7 @@ export default function SourceView({
             const projection = await onInspectDraft(file.name, draft, reviewRevision, request.signal)
             if (cancelled) return
             const diagnostics = projection.diagnostics ?? []
-            setChecked({ source: draft, diagnostics })
+            setChecked({ source: draft, projection: validationProjection, diagnostics })
             onDraftProjectionChange?.(diagnostics.some(diagnostic => diagnostic.severity === 'error')
               ? { fileName: file.name, savedRevision: reviewRevision, state: 'unavailable' }
               : { fileName: file.name, savedRevision: reviewRevision, state: 'ready', file: projection })
@@ -444,20 +460,20 @@ export default function SourceView({
           }
         }
         const diagnostics = await validateRef.current(draft)
-        if (!cancelled) setChecked({ source: draft, diagnostics })
+        if (!cancelled) setChecked({ source: draft, projection: validationProjection, diagnostics })
       } catch (err) {
         if (!cancelled) setValidationError(err instanceof Error ? err.message : String(err))
       } finally {
         if (!cancelled) setValidating(false)
       }
-    }, delay)
+    }, manual ? 0 : 500)
     return () => {
       cancelled = true
       clearTimeout(timer)
       request.abort()
       if (reviewRevision) onDraftProjectionChange?.(undefined)
     }
-  }, [draft, validationEpoch, reviewRevision, onInspectDraft, onDraftProjectionChange, file.name])
+  }, [draft, sourceIsSaved, fileUnavailable, validationEpoch, validationProjection, reviewRevision, onInspectDraft, onDraftProjectionChange, file.name])
 
   useEffect(() => {
     if (!editor) return
@@ -486,7 +502,7 @@ export default function SourceView({
   }, [editor, diagnosticFocus, file.name, file.revision, file.content, draft, savedSource])
 
   const save = async () => {
-    if (!dirty || saving) return
+    if (!dirty || saving || fileUnavailable) return
     try {
       const source = draftRef.current
       await onSave(source)
@@ -527,7 +543,8 @@ export default function SourceView({
     [],
   )
 
-  const diagnostics = checked?.source === draft ? checked.diagnostics : emptyDiagnostics
+  const diagnostics = checked?.source === draft && checked.projection === validationProjection ? checked.diagnostics
+    : sourceIsSaved ? file.diagnostics ?? emptyDiagnostics : emptyDiagnostics
   const activeNative = native?.source === draft ? native.result : null
   const nativeWarnings = activeNative?.status === 'passed' && activeNative.diagnostics.some(issue => issue.severity === 'warning')
   const projectValidationState = nativeBusy ? 'checking'
@@ -572,8 +589,8 @@ export default function SourceView({
                 onClick={() => runEditorCommand(foldAllSource)} />
             </div>
             {!readOnly && <EditHistory label="Code edit history"
-              onUndo={editor && !saving && undoDepth(editor.state) > 0 ? () => runEditorCommand(undo) : undefined}
-              onRedo={editor && !saving && redoDepth(editor.state) > 0 ? () => runEditorCommand(redo) : undefined}>
+              onUndo={editor && !saving && !fileUnavailable && undoDepth(editor.state) > 0 ? () => runEditorCommand(undo) : undefined}
+              onRedo={editor && !saving && !fileUnavailable && redoDepth(editor.state) > 0 ? () => runEditorCommand(redo) : undefined}>
               <RevertButton disabled={!dirty || saving} onClick={() => {
                 if (editor && editor.state.doc.toString() !== savedSource) {
                   editor.dispatch({
@@ -584,12 +601,12 @@ export default function SourceView({
                 setDraft(savedSource)
                 setDirty(false)
               }} />
-              <SaveButton disabled={!dirty} saving={saving} onClick={() => void save()} />
+              <SaveButton disabled={!dirty || fileUnavailable} saving={saving} onClick={() => void save()} />
             </EditHistory>}
             <ActionMenu label="Validation" description={validationDescription} iconOnly restoreFocus
               className={`validation-menu validation-${projectValidationState}`}
               trigger={<ValidationIcon size={15} aria-hidden="true" />}>
-              <button type="button" aria-label="Check current file" onClick={validate}>
+              <button type="button" aria-label="Check current file" disabled={fileUnavailable} onClick={validate}>
                 <FileCheck size={15} aria-hidden="true" />
                 <span>Check current file<small>Runs automatically as you type.</small></span>
               </button>
@@ -611,30 +628,18 @@ export default function SourceView({
           </div>
           <div className="source-toolbar-status">
             {dirty ? (
-              <span className="source-draft-status">{diagramVisible ? 'Diagram shows saved source' : 'Unsaved changes'}</span>
+              <span className="source-draft-status">{diagramVisible && !diskChange ? 'Diagram shows saved source' : 'Unsaved changes'}</span>
             ) : readOnly ? <span className="badge badge-muted">Read only</span> : !diskChange && (
               <span className="badge badge-success source-sync-status"><CheckCircle2 size={10} /> synced</span>
             )}
             <span className="source-line-count">{plural(draft.split('\n').length, 'line')}</span>
           </div>
         </div>
-        <ContextHelp label="Validation" topic="validate-the-model" />
         {versionHistory && <div className="source-toolbar-history">{versionHistory}</div>}
+        <ContextHelp label="Code" topic="use-the-code-toolbar" />
       </div>
 
-      {diskChange && <div className="source-disk-notice">
-        <div role="status">
-          <TriangleAlert size={15} aria-hidden="true" />
-          <strong>{diskChange === 'missing' ? 'File unavailable on disk' : 'File changed on disk'}</strong>
-          {dirty ? <span>Your unsaved edits are still open.</span> : diskChange === 'missing'
-            ? <span>Check Projects if the file was moved.</span> : null}
-        </div>
-        {diskChange === 'changed' && <button type="button" className="btn btn-xs" onClick={onReloadDiskFile}
-          disabled={dirty || !onReloadDiskFile}
-          title={dirty ? 'Revert your unsaved changes before reloading' : undefined}>Reload file</button>}
-      </div>}
-
-      {(showIndexNotice || showProjectIndex) &&
+      {!fileUnavailable && (showIndexNotice || showProjectIndex) &&
       <div className="source-index-notice" data-unavailable={indexFailed || undefined}>
         <div role="status">
           {indexFailed ? <TriangleAlert size={15} aria-hidden="true" />
@@ -669,7 +674,7 @@ export default function SourceView({
         <CodeMirror
           value={draft}
           height="100%"
-          readOnly={saving || readOnly}
+          readOnly={saving || readOnly || fileUnavailable}
           onUpdate={handleEditorUpdate}
           theme="none"
           extensions={extensions}

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: MIT
+
+package WrongLanguageControl {
+    private import SkyViewAaC::Core::*;
+
+    part def Service {
+        @Implementation {
+            'language' = ImplementationLanguage::unknown;
+            module = "service";
+            sourcePath = "src/service";
+        }
+    }
+}

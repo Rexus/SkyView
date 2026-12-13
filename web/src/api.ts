@@ -10,6 +10,7 @@ import type { DiagramPortConnection } from './diagramConnections'
 import type { SourceIndex, SourceLocation, SourceRenamePreview } from './sourceIntelligence'
 import type { LayoutChoice } from './flowLayout'
 import type { StandardsBundle } from './standards'
+import type { ViewCoverage } from './viewCoverage'
 import { appPath } from './appPath'
 
 const selection = new URLSearchParams(location.search)
@@ -19,6 +20,13 @@ export const EXAMPLE_PROJECT = PROJECT_ID.startsWith('example-')
 const api = appPath('/api')
 export const API_BASE = `${api}/projects/${encodeURIComponent(PROJECT_ID)}`
 export const PALETTE_PREVIEW_HEADER = 'SkyView-Preview-Palette'
+const PROJECTION_REVISION_HEADER = 'SkyView-Projection-Revision'
+
+export function projectionHeaders(file: Pick<FileResponse, 'revision' | 'projectionRevision'>): Record<string, string> {
+  const headers: Record<string, string> = { 'If-Match': file.revision }
+  if (file.projectionRevision) headers[PROJECTION_REVISION_HEADER] = file.projectionRevision
+  return headers
+}
 
 class ApiError extends Error {
   diagnostics?: unknown
@@ -31,20 +39,24 @@ class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, received?: (response: Response, length: number) => void,
+  cached?: { etag: string; value: T }): Promise<T> {
   if (!PROJECT_ID) throw new Error('Choose a project first')
   const res = await fetch(API_BASE + path, {
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...(cached && { 'If-None-Match': cached.etag }),
       ...(init?.headers ?? {}),
     },
   })
+  if (res.status === 304 && cached && res.headers.get('ETag') === cached.etag) return cached.value
   const text = await res.text()
   const data = text ? JSON.parse(text) : {}
   if (!res.ok) {
     throw new ApiError(data.error ?? `HTTP ${res.status}`, res.status, data.diagnostics)
   }
+  received?.(res, text.length)
   return data as T
 }
 
@@ -63,12 +75,13 @@ type ProjectFiles = {
   files: FileInfo[]
   defaultView?: { file: string; id: string }
   sourceRevision?: string
+  projectionRevision?: string
   sourceIndex?: ProjectIndexProgress
 }
 
-export async function listProjectFiles(signal?: AbortSignal): Promise<ProjectFiles> {
+export async function listProjectFiles(signal?: AbortSignal, { observed = false }: { observed?: boolean } = {}): Promise<ProjectFiles> {
   if (!PROJECT_ID) return { files: [] }
-  const project = await request<ProjectFiles>('/files', { signal, cache: 'no-store' })
+  const project = await request<ProjectFiles>(observed ? '/files?observed=1' : '/files', { signal, cache: 'no-store' })
   return { ...project, files: project.files ?? [] }
 }
 
@@ -76,28 +89,62 @@ export const retryProjectSourceIndex = () => request<void>('/source-index/retry'
 
 export type ProjectEntry = { name: string; kind: 'directory' | 'model' | 'file'; skyview?: boolean }
 
-export async function listProjectTree(signal: AbortSignal): Promise<ProjectEntry[]> {
+export async function listProjectTree(signal: AbortSignal, observed = false): Promise<ProjectEntry[]> {
   if (!PROJECT_ID) return []
-  return (await request<{ entries: ProjectEntry[] }>('/tree', { signal, cache: 'no-store' })).entries
+  return (await request<{ entries: ProjectEntry[] }>(observed ? '/tree?observed=1' : '/tree', { signal, cache: 'no-store' })).entries
 }
 
 export const artifactDownload = (path: string) => API_BASE + '/artifact?' + new URLSearchParams({ path, download: '1' })
 
-export function getFile(name: string, signal?: AbortSignal): Promise<FileResponse> {
-  return request<FileResponse>(`/files/${encodeURIComponent(name)}`, { signal, cache: 'no-store' })
+export function getFile(name: string, signal?: AbortSignal, projectionRevision?: string): Promise<FileResponse> {
+  const headers = projectionRevision ? { [PROJECTION_REVISION_HEADER]: projectionRevision } : undefined
+  return request<FileResponse>(`/files/${encodeURIComponent(name)}`, { signal, headers, cache: 'no-store' })
 }
 
-const pendingFileReads = new Map<string, Promise<FileResponse>>()
+// A projection can include the entire project's declarations. Bound recent documents
+// by count and estimated weight (two bytes per character of the response JSON).
+const maxNavigationWeight = 24 << 20
+const navigationFiles = new Map<string, { value: FileResponse; etag: string; weight: number }>()
+const pendingFileReads = new Map<string, { hint: string; task: Promise<FileResponse> }>()
 
-export function getFileForNavigation(name: string): Promise<FileResponse> {
-  const pending = pendingFileReads.get(name)
-  if (pending) return pending
-  const task = getFile(name).finally(() => { if (pendingFileReads.get(name) === task) pendingFileReads.delete(name) })
-  pendingFileReads.set(name, task)
+export function getFileForNavigation(name: string, hint = 'observed'): Promise<FileResponse> {
+  const path = `/files/${encodeURIComponent(name)}`
+  const key = API_BASE + path
+  const pending = pendingFileReads.get(key)
+  if (pending?.hint === hint) return pending.task
+  const cached = navigationFiles.get(key)
+  let etag = cached?.etag
+  let weight = cached?.weight ?? 0
+  const headers = { [PROJECTION_REVISION_HEADER]: hint }
+  const task: Promise<FileResponse> = request<FileResponse>(path, { headers, cache: 'no-store' }, (response, length) => {
+    etag = response.headers.get('ETag') ?? undefined
+    weight = 2 * length
+  }, cached).then(file => {
+    // A newer navigation or an edit may have superseded this read.
+    if (pendingFileReads.get(key)?.task !== task) return file
+    navigationFiles.delete(key)
+    if (etag && file.name === name && file.revision && file.projectionRevision && weight <= maxNavigationWeight) {
+      navigationFiles.set(key, { value: file, etag, weight })
+      let total = 0
+      for (const entry of navigationFiles.values()) total += entry.weight
+      for (const [oldest, entry] of navigationFiles) {
+        if (navigationFiles.size <= 4 && total <= maxNavigationWeight) break
+        navigationFiles.delete(oldest)
+        total -= entry.weight
+      }
+    }
+    return file
+  }).finally(() => {
+    if (pendingFileReads.get(key)?.task === task) pendingFileReads.delete(key)
+  })
+  pendingFileReads.set(key, { hint, task })
   return task
 }
 
-export const invalidateFileNavigationReads = () => pendingFileReads.clear()
+export function invalidateFileNavigationReads() {
+  pendingFileReads.clear()
+  navigationFiles.clear()
+}
 
 export async function getFileRevision(name: string, signal?: AbortSignal) {
   const response = await fetch(`${API_BASE}/files/${encodeURIComponent(name)}`, { method: 'HEAD', signal, cache: 'no-store' })
@@ -105,6 +152,10 @@ export async function getFileRevision(name: string, signal?: AbortSignal) {
   const revision = response.headers.get('SkyView-Source-Revision')
   if (!response.ok || !revision) throw new Error('Could not check the file on disk.')
   return revision
+}
+
+export function getViewCoverage(name: string, signal: AbortSignal) {
+  return request<ViewCoverage>(`/files/${encodeURIComponent(name)}/view-coverage`, { signal, cache: 'no-store' })
 }
 
 export type CalculationResponse = { value?: number | boolean; evaluationError?: string }
@@ -116,10 +167,17 @@ export function evaluateCalculation(file: string, content: string | undefined, n
 }
 
 
-export function getSourceIndex(name: string, content: string, signal: AbortSignal): Promise<SourceIndex> {
-  return retryNativeBusy(() => request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
+export async function getSourceIndex(name: string, content: string, signal: AbortSignal): Promise<SourceIndex> {
+  let savedSnapshot: SourceIndex['savedSnapshot']
+  const index = await retryNativeBusy(() => request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
     method: 'POST', body: JSON.stringify({ content }), signal,
+  }, response => {
+    const fileRevision = response.headers.get('SkyView-Source-Revision')
+    const projectRevision = response.headers.get('SkyView-Project-Source-Revision')
+    const standards = response.headers.get('SkyView-Source-Standards')
+    if (fileRevision && projectRevision && standards) savedSnapshot = { fileRevision, projectRevision, standards }
   }), signal)
+  return savedSnapshot ? { ...index, savedSnapshot } : index
 }
 
 export interface LibraryCatalog {
@@ -198,6 +256,7 @@ export type MoveFileOptions = {
   fileName: string
   sourceOwner?: string
   suggestedPackage?: string
+  suggestedFolder?: string
 }
 export type MoveFilePreview = {
   token: string
@@ -251,6 +310,17 @@ export function saveFile(name: string, content: string, revision?: string): Prom
   })
 }
 
+export type NewFileOptions = { suggestedFile: string; suggestedPackage?: string }
+
+export function getNewFileOptions(file: string | undefined, id: string | undefined, signal: AbortSignal) {
+  const query = new URLSearchParams()
+  if (file) {
+    query.set('file', file)
+    if (id) query.set('id', id)
+  }
+  return request<NewFileOptions>(`/files/new-options${query.size ? '?' + query.toString() : ''}`, { signal, cache: 'no-store' })
+}
+
 export function createFile(name: string, content?: string): Promise<FileResponse> {
   return request<FileResponse>('/files', {
     method: 'POST',
@@ -258,8 +328,10 @@ export function createFile(name: string, content?: string): Promise<FileResponse
   })
 }
 
-export function deleteFile(name: string): Promise<void> {
-  return request<void>(`/files/${encodeURIComponent(name)}`, { method: 'DELETE' })
+export function deleteFile(name: string, revision: string): Promise<void> {
+  return request<void>(`/files/${encodeURIComponent(name)}`, {
+    method: 'DELETE', headers: { 'If-Match': revision },
+  })
 }
 
 export interface ElementPatch {

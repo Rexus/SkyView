@@ -298,6 +298,26 @@ test('automatic interconnections keep named ports and route around intervening b
  assert.ok(edge.data.points.some(([, y]) => y <= 0 || y >= 100))
 })
 
+test('a port-to-card relationship can use the facing side of the named port', () => {
+ const port = { id: 'terminal', y: 50 }
+ const box = (x, ports) => ({ x, y: 0, width: 100, height: 100, glyph: { ports } })
+ for (const end of ['source', 'target']) {
+  const outgoing = end === 'source'
+  const boxes = new Map([
+   ['right', box(300, outgoing ? [port] : [])],
+   ['left', box(0, outgoing ? [] : [port])],
+  ])
+  const [edge] = routeModelEdges([{
+   id: end, source: 'right', target: 'left', data: { kind: 'dependency' },
+   sourceHandle: outgoing ? 'terminal-out' : undefined,
+   targetHandle: outgoing ? undefined : 'terminal-in',
+  }], boxes)
+  assert.deepEqual(edge.data.points, [[300, 50], [100, 50]], end)
+  assert.equal(edge[`${end}Handle`], portHandle(port.id, end, outgoing ? 'left' : 'right'))
+  assert.equal(edge.data.movableAttachments[end], false)
+ }
+})
+
 test('label placement clears cards, tracks and other labels and fits a dense fallback', () => {
  const paths = [
   { points: [[30, 80], [270, 80]], text: 'Runs on local infrastructure' },
@@ -377,6 +397,22 @@ test('a remaining perpendicular crossing is marked on just one connector', () =>
  ], boxes)
  assert.deepEqual(horizontal.data.gaps, [[340, 340]])
  assert.deepEqual(vertical.data.gaps, [])
+})
+
+test('distinct nearby crossings leave separate masks even at a collinear route point', () => {
+ const box = (x, y) => ({ x, y, width: 80, height: 80, glyph: { ports: [] } })
+ const boxes = new Map([['left', box(0, 300)], ['right', box(600, 300)], ['top', box(300, 0)], ['bottom', box(300, 600)]])
+ const [horizontal, ...vertical] = routeModelEdges([
+  { id: 'horizontal', source: 'left', target: 'right' },
+  { id: 'vertical', source: 'top', target: 'bottom' },
+  { id: 'adjacent', source: 'top', target: 'bottom' },
+ ], boxes, [], {
+  horizontal: [[80, 340], [340, 340], [600, 340]],
+  vertical: [[340, 80], [340, 600]],
+  adjacent: [[345, 80], [345, 600]],
+ })
+ assert.deepEqual(horizontal.data.gaps, [[340, 340], [345, 340]])
+ assert.ok(vertical.every(edge => !edge.data.gaps.length))
 })
 
 test('stacked cards route different port pairs on separate lanes', () => {

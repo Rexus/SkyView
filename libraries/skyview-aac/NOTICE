@@ -1,0 +1,9 @@
+SkyViewAaC
+
+Copyright (c) 2026-present by Viktor Ingre and other contributors.
+
+SkyViewAaC's SysML sources and examples are original SkyView material distributed
+under the MIT License. See LICENSE. They reference OMG SysML 2.0 and KerML 1.0.
+The separately acquired official SysML Pilot implementation and libraries retain
+their licenses and notices, including Eclipse Public License 2.0. No official
+library source or SYSMOD source is included in this library.

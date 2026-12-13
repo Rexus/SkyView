@@ -9,12 +9,14 @@
 | [`cmd/skyview/`](../cmd/skyview/) | Go executable entry point. Command dispatch and terminal workflows live in [`internal/cli/`](../internal/cli/). |
 | [`internal/server/`](../internal/server/) | HTTP routes, local and hosted workspaces, file history, and the embedded web interface. See the [HTTP API](api.md). |
 | [`internal/projects/`](../internal/projects/) | Portable project storage, archives, and Git snapshot imports. |
+| [`internal/repository/`](../internal/repository/) | Shared repository scaffold and project-local realization-library checks. |
 | [`internal/sysml/`](../internal/sysml/) | Partial model projection, diagnostics, and supported source edits. |
 | [`internal/standards/`](../internal/standards/) | Native checker adapter, release lock, installed bundle verification, and source indexing. |
 | [`internal/views/`](../internal/views/) | Portable saved views, shared drawing definitions, and SVG rendering. |
 | [`web/src/`](../web/src/) · [`web/public/`](../web/public/) | React and TypeScript workbench, theme and layout styles, and original browser assets. |
 | Go `*_test.go` · [`web/tests/`](../web/tests/) | Go tests sit beside their code. The browser component and workbench checks live under `web/tests/`. |
 | [`examples/`](../examples/) · [`scripts/`](../scripts/) | Bundled model templates and helper tooling for native model exports. |
+| [`libraries/skyview-aac/`](../libraries/skyview-aac/) | Optional native SysML v2 realization metadata with its own source pin and license. |
 
 ## Design, deployment, and releases
 

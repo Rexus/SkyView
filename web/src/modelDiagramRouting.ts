@@ -1,6 +1,6 @@
 import type { Edge } from '@xyflow/react'
 import type { SceneNode } from './diagramScene'
-import { anchor, approachPoint, facingSides, routeSides, segments } from './sharedRouting.ts'
+import { anchor, approachPoint, compactRoute, facingSides, routeSides, segments } from './sharedRouting.ts'
 import type { RouteBox, RouteSegment, RouteSide } from './sharedRouting.ts'
 import { isLabelPosition, placeRouteLabels, routeMidpoint } from './relationshipLabels.ts'
 import type { Point } from './sharedViews'
@@ -149,32 +149,38 @@ export function routeModelEdges(edges: Edge[], boxes: Map<string, NodeGeometry>,
     const { source, target } = pair
     // Give shorter relationships the direct lane before routing longer branches.
     const sides = source.port && target.port ? [] : routeSides(source.box, target.box)
-    const candidates = [pair, ...sides.map(([from, to]) => {
+    const defaultCandidates = [pair, ...sides.map(([from, to]) => {
       const a = source.port ? source : endpoint(edge.source, source.box, edge.sourceHandle, 'source', from)!
       const b = target.port ? target : endpoint(edge.target, target.box, edge.targetHandle, 'target', to)!
       return { source: a, target: b }
     })]
+    // Both glyphs of a named port represent the same native endpoint. Try
+    // either face for a single branch, retaining the approach of shared ports.
+    const otherFace = (end: Endpoint, type: End) => {
+      if (!end.port || source.box === target.box || groups.get(end.group)?.length !== 1) return
+      const side = end.side === 'left' ? 'right' : 'left'
+      const alternate = endpoint(edge[type], end.box, type === 'source' ? edge.sourceHandle : edge.targetHandle, type, side, side)
+      if (alternate && !groups.has(alternate.group)) return alternate
+    }
+    const otherSource = otherFace(source, 'source'), otherTarget = otherFace(target, 'target')
+    const candidates = defaultCandidates.flatMap(({ source, target }) =>
+      (otherSource ? [source, otherSource] : [source]).flatMap(start =>
+        (otherTarget ? [target, otherTarget] : [target]).map(end => ({ source: start, target: end }))))
     const reserve = (end: Endpoint) => {
       if (end.fixed) return end
       const point = freeAttachment(end.box, end.side, end.points[0], used)
       return point && { ...end, points: approachPoint(point, end.side) }
     }
+    const tested = new Set<string>()
     const options = candidates.flatMap(({ source, target }) => {
+      const key = source.side + ':' + target.side
+      if (tested.has(key)) return []
+      tested.add(key)
       const a = reserve(source), b = reserve(target)
       return a && b ? [...alignConnectorEnds(a, b, used), { source: a, target: b }] : []
     })
     const bounds = routingBounds(source.box, target.box)
     const pairs = options.map(ends => ({ ends, source: ends.source.points, target: ends.target.points }))
-    if (source.port && target.port && source.box !== target.box &&
-      groups.get(source.group)?.length === 1 && groups.get(target.group)?.length === 1) {
-      const otherSource = source.side === 'left' ? 'right' : 'left'
-      const otherTarget = target.side === 'left' ? 'right' : 'left'
-      const a = endpoint(edge.source, source.box, edge.sourceHandle, 'source', otherSource, otherSource)!
-      const b = endpoint(edge.target, target.box, edge.targetHandle, 'target', otherTarget, otherTarget)!
-      for (const [from, to] of [[a, b], [source, b], [a, target]]) {
-        pairs.push({ ends: { source: from, target: to }, source: from.points, target: to.points })
-      }
-    }
     const best = bestConnector(pairs, obstacles, bounds, occupied, [source.box, target.box]) ?? (source.points.length > 2 || target.points.length > 2
       ? bestConnector(pairs.map(pair => ({ ...pair,
         source: pair.source.length > 2 ? approachPoint(source.base, source.side) : pair.source,
@@ -219,28 +225,34 @@ function centerDistance(a: RouteBox, b: RouteBox) {
 }
 
 function crossingGaps(paths: Point[][]): Point[][] {
+  const legs = paths.map(points => segments(compactRoute(points)))
   const vertical: { x: number; top: number; bottom: number; route: number }[] = []
-  paths.forEach((points, route) => {
-    for (const [[x, y], [u, v]] of segments(points)) {
+  legs.forEach((routeLegs, route) => {
+    for (const [[x, y], [u, v]] of routeLegs) {
       if (x === u && Math.abs(y - v) > 18) vertical.push({ x, top: Math.min(y, v), bottom: Math.max(y, v), route })
     }
   })
   vertical.sort((a, b) => a.x - b.x)
-  return paths.map((points, route) => {
+  return legs.map((routeLegs, route) => {
     const crossings: Point[] = []
-    for (const [[x, y], [u, v]] of segments(points)) {
+    const seen = new Set<string>()
+    for (const [[x, y], [u, v]] of routeLegs) {
       if (y !== v || Math.abs(x - u) <= 18) continue
       const left = Math.min(x, u) + 9, right = Math.max(x, u) - 9
       let low = 0, high = vertical.length
       while (low < high) {
         const middle = (low + high) >>> 1
-        if (vertical[middle].x < left) low = middle + 1
+        if (vertical[middle].x <= left) low = middle + 1
         else high = middle
       }
-      for (let i = low; i < vertical.length && vertical[i].x <= right; i++) {
+      for (let i = low; i < vertical.length && vertical[i].x < right; i++) {
         const cross = vertical[i]
+        const key = cross.x + ':' + y
         if (cross.route !== route && cross.top + 9 < y && y < cross.bottom - 9 &&
-          !crossings.some(([cx, cy]) => Math.abs(cx - cross.x) < 9 && cy === y)) crossings.push([cross.x, y])
+          !seen.has(key)) {
+          seen.add(key)
+          crossings.push([cross.x, y])
+        }
       }
     }
     return crossings

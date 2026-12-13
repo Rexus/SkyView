@@ -5,9 +5,11 @@ import {
   Moon,
   Sun,
   CircleHelp,
+  Compass,
   Info,
   Keyboard,
   Route,
+  SlidersHorizontal,
   UserRound,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
@@ -33,6 +35,8 @@ interface Props {
   onOpenHelp: () => void
   onOpenGuide: () => void
   onOpenTour: () => void
+  onOpenEngineeringOverview?: () => void
+  onOpenAssistance: () => void
   tourAutoShow?: {
     enabled?: boolean
     saving: boolean
@@ -57,6 +61,8 @@ export default function Header(props: Props) {
     onOpenHelp,
     onOpenGuide,
     onOpenTour,
+    onOpenEngineeringOverview,
+    onOpenAssistance,
     tourAutoShow,
     onOpenAbout,
     onShowDiagnostic,
@@ -133,6 +139,12 @@ export default function Header(props: Props) {
         <ActionMenu className="header-menu header-help" label="Help" iconOnly restoreFocus
           trigger={<CircleHelp size={16} aria-hidden="true" />}>
           <ul className="header-menu-list">
+            {onOpenEngineeringOverview && <li><button type="button" aria-haspopup="dialog" onClick={onOpenEngineeringOverview}>
+              <Compass size={14} />Engineering overview
+            </button></li>}
+            <li><button type="button" aria-haspopup="dialog" onClick={onOpenAssistance}>
+              <SlidersHorizontal size={14} />Assistance settings
+            </button></li>
             <li><button type="button" aria-haspopup="dialog" onClick={() => onOpenGuide()}><BookOpen size={14} />User guide</button></li>
             <li>
               <div className="help-tour-menu-row">

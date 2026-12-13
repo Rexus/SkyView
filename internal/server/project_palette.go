@@ -18,7 +18,7 @@ func (s *Server) diagramPreviewPalette(r *http.Request) (views.Palette, error) {
 	return palette, err
 }
 
-// The caller holds the project write lock so palette reads match a whole saved version.
+// The caller holds the project lock so palette reads match a whole saved version.
 func (s *Server) readPalette() (views.Palette, string, error) {
 	palette, data, err := views.ReadProjectPalette(s.readProjectFile)
 	if err != nil {
@@ -37,9 +37,9 @@ func writePalette(w http.ResponseWriter, palette views.Palette, revision string)
 
 func (s *Server) handlePalette(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		s.mu.Lock()
+		s.mu.RLock()
 		palette, revision, err := s.readPalette()
-		s.mu.Unlock()
+		s.mu.RUnlock()
 		if err != nil {
 			writeError(w, 422, err.Error(), nil)
 			return

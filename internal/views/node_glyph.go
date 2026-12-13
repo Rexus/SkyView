@@ -28,7 +28,7 @@ func ModelNodes(m *sysml.Model, palette Palette) map[string]SceneNode {
 			(e.Kind == "allocation" || e.Kind == "interface") && !e.IsDef {
 			continue
 		}
-		result[e.ID] = nativeNode(m, e, palette, 224, 0, 0, compartmentModes{})
+		result[e.ID] = nativeNode(m, e, palette, 224, 0, 0, compartmentModes{}, nil)
 	}
 	for _, relation := range m.Elements {
 		if relation.IsDef {
@@ -53,13 +53,13 @@ func ModelNodes(m *sysml.Model, palette Palette) map[string]SceneNode {
 				e = m.Element(id)
 			}
 			if e != nil {
-				result[id] = nativeNode(m, e, palette, 224, 0, 0, compartmentModes{})
+				result[id] = nativeNode(m, e, palette, 224, 0, 0, compartmentModes{}, nil)
 			}
 		}
 	}
 	return result
 }
-func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height, textHeight float64, modes compartmentModes) SceneNode {
+func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height, textHeight float64, modes compartmentModes, represented func(string)) SceneNode {
 	top := glyphBodyTop
 	if textHeight > 0 && textHeight < 48 {
 		top = 2
@@ -112,6 +112,7 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 	}
 	identityBottom := y + 1
 	rows, members := compartmentRows(m, e, modes)
+	portMembers := members[portsCompartment]
 	reserved := 0.0
 	for index := range rows {
 		reserved += rows.requiredHeight(index, width, modes)
@@ -135,14 +136,19 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 		heading := section(headings[index])
 		for i, row := range group {
 			if index == portsCompartment {
-				member := members[i]
+				member := portMembers[i]
 				anchor := y + 7
 				if !heading || !text(row, member.ID) {
-					anchor = 5 + (height-10)*float64(i+1)/float64(len(members)+1)
+					anchor = 5 + (height-10)*float64(i+1)/float64(len(portMembers)+1)
 				}
 				ports = append(ports, ScenePort{ID: member.ID, Name: member.Name, Type: member.Type, Y: anchor})
+				if represented != nil {
+					represented(member.ID)
+				}
 			} else if !heading || !text(row, "") {
 				break
+			} else if represented != nil && i < len(members[index]) {
+				represented(members[index][i].ID)
 			}
 		}
 	}
@@ -154,7 +160,7 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 		height = y + 10
 	}
 	for i, port := range ports {
-		portStyle := palette.keywordStyle(languageKeyword(members[i]))
+		portStyle := palette.keywordStyle(languageKeyword(portMembers[i]))
 		for _, x := range []float64{1, width - 6} {
 			fmt.Fprintf(&body, `<rect class="diagram-card-port" data-diagram-port="%s" x="%g" y="%g" width="5" height="5" rx="1" fill="%s" stroke="%s"/>`,
 				html.EscapeString(port.ID), x, port.Y-2.5, portStyle.Fill, portStyle.Stroke)
@@ -177,7 +183,7 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 		if required == 0 {
 			required = 33
 			if index == portsCompartment {
-				required = max(33, compartmentHeadingHeight+14*float64(len(members)))
+				required = max(33, compartmentHeadingHeight+14*float64(len(portMembers)))
 			}
 		}
 		minHeight += required
@@ -225,6 +231,10 @@ func drawNativeCard(drawing *strings.Builder, width, height, headerBottom float6
 // Saved containment reserves the space below the first child for the child.
 // This keeps parent text out of imported compact layouts without scaling it.
 func savedNativeNode(m *sysml.Model, element *sysml.Element, view View, node Node) SceneNode {
+	return savedNativeNodeWithCoverage(m, element, view, node, nil)
+}
+
+func savedNativeNodeWithCoverage(m *sysml.Model, element *sysml.Element, view View, node Node, represented func(string)) SceneNode {
 	if element.Kind == "action-start" || element.Kind == "action-done" {
 		x, y := node.Width/2, node.Height/2
 		radius := min(x, y) - 2
@@ -236,7 +246,8 @@ func savedNativeNode(m *sysml.Model, element *sysml.Element, view View, node Nod
 		fmt.Fprintf(&glyph, `<circle cx="%g" cy="%g" r="%g" fill="%s"/>`, x, y, max(1, radius), diagramInk)
 		return SceneNode{ElementID: element.ID, Width: node.Width, Height: node.Height, MinWidth: 18, MinHeight: 18, SVG: glyph.String(), Ports: []ScenePort{}}
 	}
-	return nativeNode(m, element, view.Palette, node.Width, node.Height, savedTextHeight(view, node), resolveCompartments(view.Compartments, node.Compartments))
+	return nativeNode(m, element, view.Palette, node.Width, node.Height, savedTextHeight(view, node),
+		resolveCompartments(view.Compartments, node.Compartments), represented)
 }
 
 func savedTextHeight(view View, node Node) float64 {

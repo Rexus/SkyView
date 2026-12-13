@@ -130,20 +130,22 @@ connectors.
 
 Automatic routing prefers short paths with few turns, separate lanes for distinct connections, and
 clearance around unrelated parts and along the full route. Parallel connector runs aim for a
-14-unit gap when the layout has room. A connector meets its own card or named
-port perpendicularly. Routes between stacked cards can approach a named port from either side. A
-small gap identifies a remaining crossing without a junction.
+14-unit gap when the layout has room. A connector meets its own card or named port perpendicularly.
+An ordinary card attachment leaves room for markers on any visible port row. Routes between
+stacked cards can approach a named port from either side. A small gap identifies a remaining
+crossing without a junction.
 
 Drag a connector label directly to move it. Its offset from the middle of the route follows the
 connector when it changes, and a dotted leader shows which connector it belongs to. Drag the label
 back to the midpoint to restore automatic placement.
 
-Saved diagrams and SVG exports use the same rendered route. Clear manual routes and locked
+Saved diagrams and SVG exports show the same route and crossing gaps. Clear manual routes and locked
 interiors keep their geometry. For automatic routes, the renderer removes unnecessary bends while
-keeping clear port attachments, and separates overlapping tracks when an alternative fits. If a stored
-route crosses a card when projected onto its native ports, the renderer looks for a clear detour.
-These display repairs leave the saved view file intact. The workbench reports connectors with no
-clear route until there is enough room to draw them.
+keeping clear port attachments, and separates overlapping tracks when an alternative fits.
+**Presentation diagnostics** identifies a manual or locked route that passes through a card or
+attaches too close to a visible port. The preview uses a clear detour when available and retains
+the authored geometry in the saved view. The SVG records the same conflict in its connector description.
+The workbench reports connectors with no clear route until there is enough room to draw them.
 
 Choose **Grid** beside **Diagram** to work in the editable model table.
 

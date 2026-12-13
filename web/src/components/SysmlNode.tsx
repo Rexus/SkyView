@@ -1,5 +1,5 @@
 import { Handle, Position, type Node, type NodeProps } from '@xyflow/react'
-import { LockKeyhole, LockKeyholeOpen } from 'lucide-react'
+import { Link2, LockKeyhole, LockKeyholeOpen } from 'lucide-react'
 import type { SysmlElement } from '../types'
 import type { SceneNode } from '../diagramScene'
 import { cx } from '../utils'
@@ -62,10 +62,12 @@ export function GlyphNode({ data, selected, annotation = false }: { data: Partia
   {!annotation && data.relationshipHandle && <>
    <Handle type="source" position={Position.Right} id={relationshipFromHandle} isConnectableEnd={false}
     className="relationship-drag-handle nodrag" aria-label={`Draw a relationship from ${name}`}
-    title="Drag to draw a relationship" style={{ top: 16 }} />
+    data-relationship-handle="source" title="Drag to draw a relationship" style={{ top: 16 }}>
+    <Link2 size={12} aria-hidden="true" />
+   </Handle>
    <Handle type="target" position={Position.Left} id={relationshipToHandle} isConnectableStart={false}
     className="relationship-drag-handle relationship-drop-handle nodrag" aria-label={`Relationship destination ${name}`}
-    data-compatible={data.relationshipTarget || undefined} style={{ top: 16 }} />
+    data-relationship-handle="target" data-compatible={data.relationshipTarget || undefined} style={{ top: 16 }} />
   </>}
   {data.onToggleLock && <button type="button" className="node-layout-lock nodrag nopan"
    data-locked={locked || undefined} aria-pressed={Boolean(data.ownLock)}

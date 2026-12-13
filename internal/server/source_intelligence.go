@@ -2,14 +2,22 @@ package server
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/standards"
 )
+
+type savedSourceReceipt struct {
+	fileRevision string
+	generation   uint64
+}
 
 func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -21,15 +29,20 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	name := r.PathValue("name")
 	generation := s.indexGeneration.Load()
+	started := time.Now()
 	files, err := s.nativeSnapshot(name, nil)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
-	savedSnapshot := sourceIndexSnapshot(files)
+	fileRevision := revisionOf(files[name])
 	saved := true
+	var savedSnapshot [32]byte
 	if req.Content != nil && *req.Content != files[name] {
 		saved = *req.Content == editorLineEndings.Replace(files[name])
+		if !saved {
+			savedSnapshot = sourceIndexSnapshot(files)
+		}
 		files[name] = *req.Content
 		if err = standards.ValidateSnapshot(files); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error(), nil)
@@ -44,11 +57,14 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 	if saved && !strings.ContainsRune(files[name], '\r') {
 		normalizeEditorSources(files)
 		key := sourceIndexKey{project: s, runner: runner, file: name, snapshot: sourceIndexSnapshot(files)}
+		lookup := time.Now()
 		payload, err := s.savedProjectSource(r.Context(), key, files, nil, false)
-		if err == nil && generation != s.indexGeneration.Load() {
-			err = errSourceIndexChanged
-		}
-		respondSourceIndex(w, r.Context(), key, payload, err, true)
+		addSourceIndexTiming(w, "snapshot", lookup.Sub(started))
+		addSourceIndexTiming(w, "index", time.Since(lookup))
+		respondSourceIndex(w, r.Context(), key, payload, err, true, &savedSourceReceipt{
+			fileRevision: fileRevision,
+			generation:   generation,
+		})
 		return
 	}
 	if !saved {
@@ -57,6 +73,9 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 		files[name] = draft
 	}
 	key := sourceIndexKey{project: s, runner: runner, file: name, snapshot: sourceIndexSnapshot(files)}
+	if saved {
+		savedSnapshot = key.snapshot
+	}
 	payload, err, verify := loadSourceIndex(r.Context(), key, saved, func(ctx context.Context) (standards.SourceIndex, error) {
 		index, err := s.indexEditorDraft(ctx, key, files, saved)
 		if err == nil {
@@ -72,7 +91,7 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 	if err == nil && generation != s.indexGeneration.Load() {
 		err = errSourceIndexChanged
 	}
-	respondSourceIndex(w, r.Context(), key, payload, err, verify)
+	respondSourceIndex(w, r.Context(), key, payload, err, verify, nil)
 }
 
 func (s *Server) indexEditorDraft(ctx context.Context, key sourceIndexKey, files map[string]string, saved bool) (standards.SourceIndex, error) {
@@ -96,7 +115,7 @@ func (s *Server) indexEditorDraft(ctx context.Context, key sourceIndexKey, files
 
 func writeSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceIndexKey, saved bool, load func(context.Context) (standards.SourceIndex, error)) {
 	payload, err, verify := loadSourceIndex(ctx, key, saved, load)
-	respondSourceIndex(w, ctx, key, payload, err, verify)
+	respondSourceIndex(w, ctx, key, payload, err, verify, nil)
 }
 
 func loadSourceIndex(ctx context.Context, key sourceIndexKey, saved bool, load func(context.Context) (standards.SourceIndex, error)) ([]byte, error, bool) {
@@ -123,7 +142,21 @@ func loadSourceIndex(ctx context.Context, key sourceIndexKey, saved bool, load f
 	return payload, err, verify
 }
 
-func respondSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceIndexKey, payload []byte, err error, verify bool) {
+func addSourceIndexTiming(w http.ResponseWriter, phase string, elapsed time.Duration) {
+	timing := fmt.Sprintf("%s;dur=%.3f", phase, elapsed.Seconds()*1000)
+	if previous := w.Header().Get("Server-Timing"); previous != "" {
+		timing = previous + ", " + timing
+	}
+	w.Header().Set("Server-Timing", timing)
+}
+
+func respondSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceIndexKey, payload []byte, err error, verify bool, saved *savedSourceReceipt) {
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil && saved != nil && saved.generation != key.project.indexGeneration.Load() {
+		err = errSourceIndexChanged
+	}
 	if err != nil {
 		if ctx.Err() == nil {
 			writeSourceIndexError(w, err)
@@ -131,10 +164,21 @@ func respondSourceIndex(w http.ResponseWriter, ctx context.Context, key sourceIn
 		return
 	}
 	if verify {
+		started := time.Now()
 		identity := key.runner.Identity()
+		addSourceIndexTiming(w, "standards", time.Since(started))
 		if identity.State != "verified" {
 			writeError(w, http.StatusServiceUnavailable, identity.Error, nil)
 			return
+		}
+		if saved != nil {
+			if saved.generation != key.project.indexGeneration.Load() {
+				writeSourceIndexError(w, errSourceIndexChanged)
+				return
+			}
+			w.Header().Set("SkyView-Source-Revision", saved.fileRevision)
+			w.Header().Set("SkyView-Project-Source-Revision", hex.EncodeToString(key.snapshot[:]))
+			w.Header().Set("SkyView-Source-Standards", identity.LockSHA256)
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -210,16 +254,16 @@ func (s *Server) handleReadLibrarySource(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]string{"content": content})
 }
 
-func (s *Server) handleReadProjectKerML(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleReadProjectSource(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	base, ok := strings.CutSuffix(name, ".kerml")
-	if !ok || !projects.ModelPath(base+".sysml") {
-		writeError(w, http.StatusBadRequest, "Invalid project KerML source path", nil)
+	base, kerML := strings.CutSuffix(name, ".kerml")
+	if !projects.ModelPath(name) && !(kerML && projects.ModelPath(base+".sysml")) {
+		writeError(w, http.StatusBadRequest, "Invalid project model source path", nil)
 		return
 	}
 	data, err := s.readProjectFile(name, maxFileSize)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "KerML source is unavailable", nil)
+		writeError(w, http.StatusNotFound, "Model source is unavailable", nil)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

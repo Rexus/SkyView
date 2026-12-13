@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   useEdgesState,
   useNodesState,
@@ -15,8 +15,8 @@ import { routeMidpoint } from '../relationshipLabels'
 import { attachmentSide, clearConnector, samePoint, type RouteEdits } from '../connectorRoutes'
 import { emptyMoves, stepMoves, type BoxPositions, type MoveHistoryActions, type PlacementHistory } from '../layoutMoveHistory'
 import type { Point } from '../sharedViews'
-import { Link2, Plus } from 'lucide-react'
-import { API_BASE, PALETTE_PREVIEW_HEADER, getLayout, putLayout, rememberLayoutArrangement, type NewElement } from '../api'
+import { Link2, ListChecks, Plus } from 'lucide-react'
+import { API_BASE, PALETTE_PREVIEW_HEADER, getLayout, projectionHeaders, putLayout, rememberLayoutArrangement, type NewElement } from '../api'
 import { diagramCreation, type DiagramAuthoring } from '../diagramAuthoring'
 import type {
   DiagramMode,
@@ -45,6 +45,9 @@ import DiagramToolbar from './DiagramToolbar'
 import { connectModelPorts, resolveDiagramPortConnection, type AddDiagramConnection } from '../diagramConnections'
 import { directRelationshipTargets, type RelationshipDrawing } from '../relationshipAuthoring'
 import { type NoteFlowNode } from './NoteNode'
+import ToolbarButton from './ToolbarButton'
+import { useViewCoverage, ViewCoveragePanel } from './ViewCoverage'
+import { coverageGaps, hasCoverageGap } from '../viewCoverage'
 
 type SysmlFlowNode = Node<SysmlNodeData, 'sysml'>
 type DiagramFlowNode = SysmlFlowNode | NoteFlowNode
@@ -64,6 +67,14 @@ interface Props {
   requestedScope?: { element: string }
   scopeStorageKey?: string
   onOpenElementDiagram?: (id: string) => void
+  coverageControls?: {
+    open: boolean
+    highlight: boolean
+    version: string
+    onOpenChange: (open: boolean) => void
+    onHighlight: (highlight: boolean) => void
+    onOpenView: (file: string, view: string) => void
+  }
   onElementsInView?: (ids: ReadonlySet<string> | undefined) => void
   paletteRevision?: string
   palettePreview?: string
@@ -249,6 +260,7 @@ export default function DiagramView({
   requestedScope,
   scopeStorageKey,
   onOpenElementDiagram,
+  coverageControls,
   onElementsInView,
   paletteRevision, palettePreview, file,
   selectedId,
@@ -261,21 +273,29 @@ export default function DiagramView({
   onNotice,
 }: Props) {
   const model = file.model
+  const coverageId = useId()
+  const coverageButtonId = `${coverageId}-toggle`
+  const focusCoverage = useRef(false)
+  const { open: coverageOpen = false, highlight: highlightCoverage = false, version: coverageVersion = '' } = coverageControls ?? {}
+  const coverage = useViewCoverage(file.name, `${file.revision}:${coverageVersion}`, coverageOpen)
+  const gapKeys = useMemo(() => highlightCoverage && coverage?.report
+    ? coverageGaps(coverage.report) : undefined, [coverage, highlightCoverage])
   const [glyphs, setGlyphs] = useState<Record<string, SceneNode>>({})
   const [glyphError, setGlyphError] = useState('')
-  const [glyphRevision, setGlyphRevision] = useState('')
+  const [glyphRevision, setGlyphRevision] = useState<string | SysmlModel>()
+  const requestedGlyphRevision = file.projectionRevision ? file.revision + ':' + file.projectionRevision : file.model
   useEffect(() => {
     const stop = new AbortController()
     setGlyphError('')
-    const headers = { 'If-Match': file.revision, ...(palettePreview && { [PALETTE_PREVIEW_HEADER]: palettePreview }) }
+    const headers = { ...projectionHeaders(file), ...(palettePreview && { [PALETTE_PREVIEW_HEADER]: palettePreview }) }
     const timer = setTimeout(() => {
       fetch(`${API_BASE}/files/${encodeURIComponent(file.name)}/diagram/nodes`, { signal: stop.signal, headers })
         .then(async response => { if (!response.ok) throw new Error((await response.json()).error || 'Could not draw model elements'); return response.json() })
-        .then(value => { if (!stop.signal.aborted) { setGlyphs(value); setGlyphRevision(file.revision) } })
-        .catch(error => { if (!stop.signal.aborted) { setGlyphError(error.message); setGlyphRevision(file.revision) } })
+        .then(value => { if (!stop.signal.aborted) { setGlyphs(value); setGlyphRevision(requestedGlyphRevision) } })
+        .catch(error => { if (!stop.signal.aborted) { setGlyphError(error.message); setGlyphRevision(requestedGlyphRevision) } })
     }, palettePreview ? 100 : 0)
     return () => { clearTimeout(timer); stop.abort() }
-  }, [file.name, file.revision, paletteRevision, palettePreview])
+  }, [file.name, requestedGlyphRevision, paletteRevision, palettePreview])
   const [projection, setProjection] = useState<{ scope: string; mode: DiagramMode }>()
   const [arrangementDraft, setArrangementDraft] = useState<{ scope: string; choice: LayoutChoice }>()
   const [selectedScope, setSelectedScope] = useState<string>()
@@ -343,11 +363,11 @@ export default function DiagramView({
     setRouteOverride(current => current?.key === scopeKey ? current : undefined)
   }, [scopeKey])
   useEffect(() => {
-    if (scopeId && layoutLoaded && glyphRevision === file.revision) {
+    if (scopeId && layoutLoaded && glyphRevision === requestedGlyphRevision) {
       if (skipAuthorFit.current === file.revision) skipAuthorFit.current = undefined
       else setFitRevision(revision => revision + 1)
     }
-  }, [scopeKey, scopeId, layoutLoaded, glyphRevision, file.revision])
+  }, [scopeKey, scopeId, layoutLoaded, glyphRevision, requestedGlyphRevision])
   const [nodes, setNodes, onNodesChange] = useNodesState<DiagramFlowNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
 
@@ -776,21 +796,46 @@ export default function DiagramView({
     },
   } : undefined
   const selectedNode = graph.nodes.some(node => node.id === selectedId) ? byId(model, selectedId ?? undefined) : undefined
+  const coveredNodes = useMemo(() => gapKeys?.size ? nodes.map(node =>
+    node.type === 'sysml' && hasCoverageGap(gapKeys, node.data.element)
+      ? { ...node, className: cx(node.className, 'diagram-coverage-gap') } : node,
+  ) : nodes, [nodes, gapKeys])
+  const coveredEdges = useMemo(() => gapKeys?.size ? edges.map(edge => {
+    const connection = (edge.data as EdgeData | undefined)?.connection
+    return connection && hasCoverageGap(gapKeys, connection)
+      ? { ...edge, className: cx(edge.className, 'diagram-coverage-gap') } : edge
+  }) : edges, [edges, gapKeys])
+  const coverageToggle = coverageControls && <ToolbarButton icon={ListChecks} label="View coverage" id={coverageButtonId}
+    aria-pressed={coverageOpen} aria-controls={coverageOpen ? coverageId : undefined} onClick={() => {
+      focusCoverage.current = !coverageOpen
+      coverageControls.onOpenChange(!coverageOpen)
+    }} />
+  const coveragePanel = coverageOpen && coverageControls && <ViewCoveragePanel id={coverageId} snapshot={coverage}
+    highlight={highlightCoverage} focusOnOpen={focusCoverage.current}
+    onHighlight={coverageControls.onHighlight} onOpen={coverageControls.onOpenView}
+    onClose={() => {
+      coverageControls.onOpenChange(false)
+      document.getElementById(coverageButtonId)?.focus()
+    }} />
 
   if (!scope) {
     return (
       <>
-      <DiagramToolbar navigation={navigation} historyControls={historyControls} propertiesControl={propertiesControl} />
-      <div className="empty-state">
-        <div className="icon-wrap">
-          <Link2 size={22} />
+        <DiagramToolbar navigation={navigation} historyControls={historyControls} propertiesControl={propertiesControl}
+          contentControl={coverageToggle} />
+        <div className="diagram-wrap">
+          <div className="empty-state">
+            <div className="icon-wrap">
+              <Link2 size={22} />
+            </div>
+            <h2>Nothing to draw yet</h2>
+            <p>Add a package or part with children to create a diagram scope.</p>
+            {!readOnly && <button className="btn btn-primary" onClick={() => onAddElement()}>
+              <Plus size={13} /> Add element
+            </button>}
+          </div>
+          {coveragePanel}
         </div>
-        <h2>Nothing to draw yet</h2>
-        <p>Add a package or part with children to create a diagram scope.</p>
-        {!readOnly && <button className="btn btn-primary" onClick={() => onAddElement()}>
-          <Plus size={13} /> Add element
-        </button>}
-      </div>
       </>
     )
   }
@@ -798,6 +843,7 @@ export default function DiagramView({
   return (
     <>
       <DiagramToolbar navigation={navigation} historyControls={historyControls} propertiesControl={propertiesControl}
+        contentControl={coverageToggle}
         modelCommands={readOnly ? undefined : creation.commands(selectedNode)} canDragPart={!!creation.addPart}
         onAutoLayout={readOnly ? undefined : autoLayout}
         arrangement={readOnly ? undefined : { choice: arrangement, onChange: choice => setArrangementDraft({ scope: scopeId, choice }) }}
@@ -821,7 +867,7 @@ export default function DiagramView({
       </DiagramToolbar>
 
       {glyphError && <p role="alert">{glyphError}</p>}
-      {layoutLoaded && glyphRevision === file.revision && routedEdges.some(edge => edge.data?.unrouted) && <p className="shared-render-status" role="status">
+      {layoutLoaded && glyphRevision === requestedGlyphRevision && routedEdges.some(edge => edge.data?.unrouted) && <p className="shared-render-status" role="status">
         No clear route was found for some connectors. Try moving the boxes apart.
       </p>}
       <div className="diagram-wrap">
@@ -831,9 +877,9 @@ export default function DiagramView({
               creation={creation} relationshipDrawing={relationshipDrawing} nativeElement={id => byId(model, id)}
               emptyMessage={!graph.nodes.length ? 'This scope has no drawable elements.' : undefined}
               frameTitle={scope.kind === 'root' ? 'Entire model' : displayName(scope)} fitRevision={fitRevision} includeRoutes
-              nodes={nodes}
+              nodes={coveredNodes}
               nodesDraggable={!readOnly && layoutLoaded && !authoring?.movingPart} nodesConnectable={!readOnly}
-              edges={edges}
+              edges={coveredEdges}
               onNodesChange={onNodesChange}
               onEdgesChange={onEdgesChange}
               onClearSelection={() => onSelect(null)}
@@ -850,6 +896,7 @@ export default function DiagramView({
               isValidConnection={params => !readOnly && !!resolveDiagramPortConnection(model, params)}
               onConnect={handleConnect}
             />
+        {coveragePanel}
       </div>
     </>
   )

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,11 +15,11 @@ import (
 	"time"
 )
 
-const sourceWatchMask = syscall.IN_CLOSE_WRITE | syscall.IN_CREATE | syscall.IN_DELETE |
+const sourceWatchMask = syscall.IN_ATTRIB | syscall.IN_CLOSE_WRITE | syscall.IN_CREATE | syscall.IN_DELETE |
 	syscall.IN_MOVED_FROM | syscall.IN_MOVED_TO | syscall.IN_DELETE_SELF | syscall.IN_MOVE_SELF
 
 const (
-	sourceWatchProjectLimit = 512
+	sourceWatchProjectLimit = 1024
 	sourceWatchBufferSize   = 32 << 10
 )
 
@@ -30,6 +31,7 @@ type sourceWatch struct {
 	projects map[*Server]map[uint32]bool
 	timers   map[*Server]*time.Timer
 	semantic map[*Server]bool
+	coverage uint64
 }
 
 func newSourceIndexWatcher(ctx context.Context) sourceIndexWatcher {
@@ -58,6 +60,7 @@ func (w *sourceWatch) close() {
 	}
 	for project := range w.projects {
 		project.indexWatchActive.Store(false)
+		project.indexWatchCoverage.Store(0)
 	}
 	_ = w.file.Close()
 }
@@ -65,10 +68,12 @@ func (w *sourceWatch) close() {
 func (w *sourceWatch) sync(project *Server, directories []string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.fd < 0 {
+	if w.fd < 0 || len(directories) > 0 && project.indexInventoryRetired.Load() {
 		return
 	}
+	coverage := project.indexWatchCoverage.Swap(0)
 	previous := w.projects[project]
+	requested := len(directories)
 	directories = directories[:min(len(directories), sourceWatchProjectLimit)]
 	next := make(map[uint32]bool, len(directories))
 	for _, name := range directories {
@@ -99,6 +104,13 @@ func (w *sourceWatch) sync(project *Server, directories []string) {
 		w.projects[project] = next
 	}
 	project.indexWatchActive.Store(len(next) > 0)
+	if requested > 0 && len(next) == requested {
+		if coverage == 0 || !maps.Equal(previous, next) {
+			w.coverage++
+			coverage = w.coverage
+		}
+		project.indexWatchCoverage.Store(coverage)
+	}
 	for watch := range previous {
 		if !next[watch] && !w.watched(watch) {
 			_, _ = syscall.InotifyRmWatch(w.fd, watch)
@@ -141,18 +153,39 @@ func (w *sourceWatch) readEvents() {
 
 func (w *sourceWatch) notify(watch uint32, mask uint32, name string) {
 	overflow := mask&syscall.IN_Q_OVERFLOW != 0
+	lost := mask&(syscall.IN_IGNORED|syscall.IN_UNMOUNT|syscall.IN_DELETE_SELF|syscall.IN_MOVE_SELF) != 0
 	directory := mask&syscall.IN_ISDIR != 0 || name == ""
+	topology := directory && mask&(syscall.IN_CREATE|syscall.IN_DELETE|syscall.IN_MOVED_FROM|syscall.IN_MOVED_TO) != 0
 	ext := filepath.Ext(name)
-	if !overflow && (mask&sourceWatchMask == 0 ||
-		strings.HasPrefix(name, ".") || name == "node_modules" || name == "bin" || name == "__pycache__") {
+	if !overflow && !lost && !directory && mask&sourceWatchMask != 0 && strings.HasSuffix(name, ".views.json") {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		for project, watches := range w.projects {
+			if watches[watch] {
+				project.savedViewChanges.Add(1)
+			}
+		}
+		return // Saved layout changes do not invalidate native source indexing.
+	}
+	if !overflow && !lost && (mask&sourceWatchMask == 0 ||
+		strings.HasPrefix(name, ".") || name == "node_modules") {
 		return
 	}
-	semantic := overflow || directory || ext == ".sysml" || ext == ".kerml" || name == standardsFile
+	semantic := overflow || lost || directory || ext == ".sysml" || ext == ".kerml" || name == standardsFile
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for project, watches := range w.projects {
 		if !overflow && !watches[watch] {
 			continue
+		}
+		project.indexWatchChanges.Add(1)
+		project.indexInventoryDirty.Store(true)
+		if semantic {
+			// Conditional navigation must see the event before native work is queued.
+			project.indexModelChanges.Add(1)
+		}
+		if overflow || lost || topology {
+			project.indexWatchCoverage.Store(0)
 		}
 		w.semantic[project] = w.semantic[project] || semantic
 		if timer := w.timers[project]; timer != nil {

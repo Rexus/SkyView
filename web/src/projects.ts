@@ -10,6 +10,47 @@ export type ProjectInfo = {
 }
 export type WorkspaceInfo = { id: string; name: string; readOnly?: boolean }
 export type ExampleInfo = { id: string; name: string; description?: string }
+export type EngineeringTemplate = { id: string; name: string; description: string }
+type EngineeringProject = { template?: string; rootPackage?: string; repositoryTemplate?: boolean }
+export type EngineeringProjectPreview = {
+  files: string[]
+  profile: 'unrestricted'
+  defaultView?: { file: string; id: string }
+}
+export type NamingTarget = 'packages' | 'definitions' | 'usages' | 'files' | 'directories'
+export type NamingRule = {
+  style: 'pascal-case' | 'camel-case' | 'kebab-case' | 'snake-case' | 'preserve'
+  enforcement: 'advisory' | 'enforced'
+}
+export type MethodologySettings = {
+  version: 1
+  profile: string
+  process?: string
+  template?: string
+  rootPackage?: string
+  naming?: Partial<Record<NamingTarget, NamingRule>>
+  dependencies?: { id: string; version: string; source: string; sha256: string }[]
+}
+export type ProjectMethodologyState = {
+  settings: MethodologySettings
+  revision: string
+  profileAvailable: boolean
+  realizationLibrary?: RealizationLibrary | null
+}
+export type RealizationDefinition = {
+  name: string
+  qualifiedName: string
+  kind: 'metadata' | 'enumeration'
+  support: string
+  appliesTo?: string[]
+  line: number
+  column: number
+}
+export type RealizationLibrary = {
+  path: string
+  status: 'available' | 'missing' | 'unreadable' | 'source-mismatch' | 'unsupported-pin'
+  definitions?: RealizationDefinition[]
+}
 export type LocalFolderRoots = { roots: string[]; localApprovals: boolean; approvalWarnings?: string[] | null }
 export type LocalFolderListing = { path: string; folders: string[]; readOnly?: true }
 export type LocalGitStatus = {
@@ -42,9 +83,29 @@ export async function projectRequest<T>(path: string, init?: RequestInit): Promi
   if (data === undefined) throw new Error('SkyView returned an invalid response.')
   return data as T
 }
-export function createProject(name: string, example?: string, workspaceId?: string) {
+export function createProject(name: string, example?: string, workspaceId?: string, engineering?: EngineeringProject) {
   return projectRequest<ProjectInfo>('projects', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, example, workspaceId }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, example, workspaceId, ...engineering }),
+  })
+}
+
+export function listEngineeringTemplates(signal: AbortSignal) {
+  return projectRequest<{ templates: EngineeringTemplate[] }>('project-templates', { signal, cache: 'no-store' })
+}
+
+export function previewEngineeringProject(engineering: EngineeringProject, signal: AbortSignal) {
+  return projectRequest<EngineeringProjectPreview>('project-templates/preview', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(engineering), signal,
+  })
+}
+
+export function getProjectMethodology(project: string, signal: AbortSignal) {
+  return projectRequest<ProjectMethodologyState>(`projects/${encodeURIComponent(project)}/methodology`, { signal, cache: 'no-store' })
+}
+
+export function saveProjectMethodology(project: string, revision: string, settings: MethodologySettings, signal: AbortSignal) {
+  return projectRequest<ProjectMethodologyState>(`projects/${encodeURIComponent(project)}/methodology`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json', 'If-Match': revision }, body: JSON.stringify(settings), signal,
   })
 }
 

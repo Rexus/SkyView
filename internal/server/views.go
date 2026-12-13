@@ -41,21 +41,26 @@ func (s *Server) readViews(name string) ([]byte, error) {
 	return b, err
 }
 func (s *Server) handleViews(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
+	s.mu.RLock()
 	b, err := s.readViews(r.PathValue("name"))
-	s.mu.Unlock()
+	s.mu.RUnlock()
+	w.Header().Set("Cache-Control", "no-store")
 	if err != nil {
 		writeError(w, 404, "no shared views for this model", nil)
 		return
 	}
-	w.Header().Set("ETag", revisionOf(string(b)))
+	tag := revisionOf(string(b))
+	w.Header().Set("ETag", tag)
+	if r.Header.Get("If-None-Match") == tag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
 	w.Write(b)
 }
 func (s *Server) handleActionFlow(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	name := r.PathValue("name")
 	source, err := s.readFile(name)
 	if err != nil {
@@ -66,7 +71,7 @@ func (s *Server) handleActionFlow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "model changed; reload before opening Action flow", nil)
 		return
 	}
-	view, err := views.NewActionFlow(s.projectModel(name, source), r.URL.Query().Get("scope"))
+	view, err := views.NewActionFlow(s.projectModelAtRevision(name, source, r.Header.Get(projectionRevisionHeader)), r.URL.Query().Get("scope"))
 	if err != nil {
 		writeError(w, 422, err.Error(), nil)
 		return
@@ -133,14 +138,15 @@ func (s *Server) handlePutViews(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err.Error(), nil)
 		return
 	}
+	s.savedViewChanges.Add(1)
 	s.clearPublishedViewDraft(name, r.Header.Get("If-View-Match"), b)
 	w.Header().Set("ETag", revisionOf(string(b)))
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 func (s *Server) handleViewSVG(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	source, err := s.readFile(name)
 	if err != nil {
 		writeError(w, 404, err.Error(), nil)
@@ -189,8 +195,10 @@ func (s *Server) handlePreviewView(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error(), nil)
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	started := time.Now()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	lockWait := time.Since(started)
 	source, err := s.readFile(r.PathValue("name"))
 	if err != nil {
 		writeError(w, 404, err.Error(), nil)
@@ -211,17 +219,30 @@ func (s *Server) handlePreviewView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view.Palette = palette
-	model := s.projectModel(r.PathValue("name"), source)
+	started = time.Now()
+	model, revision := s.projectProjectionAtRevision(r.PathValue("name"), source, r.Header.Get(projectionRevisionHeader))
+	projectionTime := time.Since(started)
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Query().Get("format") == "scene" {
-		started := time.Now()
+		tag := s.navigationTag(r.PathValue("name"), revision, view.ID, b, &palette)
+		if tag != "" && tag == r.Header.Get(sceneRevisionHeader) {
+			w.Header().Set(sceneRevisionHeader, tag)
+			w.Header().Set("Server-Timing", fmt.Sprintf("lock;dur=%.6f, projection;dur=%.6f, scene;desc=\"reused\"",
+				lockWait.Seconds()*1000, projectionTime.Seconds()*1000))
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		started = time.Now()
 		scene, routing, sceneErr := views.TimedModelScene(source, view, model)
 		if sceneErr != nil {
 			writeError(w, 422, sceneErr.Error(), nil)
 			return
 		}
-		w.Header().Set("Server-Timing", fmt.Sprintf("scene;dur=%.6f, routing;dur=%.6f",
-			time.Since(started).Seconds()*1000, routing.Seconds()*1000))
+		if tag != "" {
+			w.Header().Set(sceneRevisionHeader, tag)
+		}
+		w.Header().Set("Server-Timing", fmt.Sprintf("lock;dur=%.6f, projection;dur=%.6f, scene;dur=%.6f, routing;dur=%.6f",
+			lockWait.Seconds()*1000, projectionTime.Seconds()*1000, time.Since(started).Seconds()*1000, routing.Seconds()*1000))
 		writeJSON(w, 200, scene)
 		return
 	}
@@ -236,8 +257,10 @@ func (s *Server) handlePreviewView(w http.ResponseWriter, r *http.Request) {
 
 // Interactive node glyphs use the same backend and source revision as file edits.
 func (s *Server) handleDiagramNodes(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	started := time.Now()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	lockWait := time.Since(started)
 	source, err := s.readFile(r.PathValue("name"))
 	if err != nil {
 		writeError(w, 404, err.Error(), nil)
@@ -253,5 +276,9 @@ func (s *Server) handleDiagramNodes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, 200, views.ModelNodes(s.projectModel(r.PathValue("name"), source), palette))
+	started = time.Now()
+	model := s.projectModelAtRevision(r.PathValue("name"), source, r.Header.Get(projectionRevisionHeader))
+	w.Header().Set("Server-Timing", fmt.Sprintf("lock;dur=%.6f, projection;dur=%.6f",
+		lockWait.Seconds()*1000, time.Since(started).Seconds()*1000))
+	writeJSON(w, 200, views.ModelNodes(model, palette))
 }

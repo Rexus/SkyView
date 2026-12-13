@@ -40,6 +40,8 @@ type diskSourceIndexFields struct {
 	Scopes               json.RawMessage `json:"scopes,omitempty"`
 	Truncated            json.RawMessage `json:"truncated,omitempty"`
 	ReferencesIncomplete json.RawMessage `json:"referencesIncomplete,omitempty"`
+	Authored             json.RawMessage `json:"authored,omitempty"`
+	AuthoredTruncated    json.RawMessage `json:"authoredTruncated,omitempty"`
 }
 
 func (key sourceIndexKey) cacheOwner() *Server {

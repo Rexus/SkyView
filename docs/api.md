@@ -20,7 +20,7 @@ and [the frontend client](../web/src/api.ts).
 | GET | `/api/files/{name}` | Read source, parsed model and diagnostics |
 | HEAD | `/api/files/{name}` | Read the saved source fingerprint in `SkyView-Source-Revision` |
 | PUT | `/api/files/{name}` | Save source |
-| DELETE | `/api/files/{name}` | Delete a model, its layouts and history |
+| DELETE | `/api/files/{name}` | Delete a model, its layouts and history. If supplied, `If-Match` must match the current source revision. |
 | GET | `/api/files/{name}/download` | Download model source |
 | POST | `/api/files/{name}/element` | Add an element |
 | PATCH | `/api/files/{name}/element` | Edit element fields |
@@ -38,6 +38,7 @@ and [the frontend client](../web/src/api.ts).
 | POST | `/api/files/{name}/satisfy` | Add a satisfaction link |
 | GET/PUT | `/api/files/{name}/layout` | Read diagram layout and scope arrangements, or save layout geometry and notes |
 | PATCH | `/api/files/{name}/layout` | Remember a Model diagram arrangement for one scope |
+| GET | `/api/projects/{project}/files/{name}/view-coverage` | Report how the file's model content is represented in the project's saved views |
 | GET | `/api/files/{name}/history` | List model snapshots |
 | POST | `/api/files/{name}/restore` | Restore a model snapshot |
 | POST | `/api/files/{name}/validate` | Parse submitted source and return diagnostics |
@@ -46,6 +47,12 @@ Deletion impact takes the saved source revision in `If-Match` and returns
 `{ownedDeclarations, blockers}`. The impact includes `omittedEntries` when confirming would clear
 saved omissions. Deletion rechecks resolved inbound references, selections in saved views and
 layout drafts before it writes. Resolve each blocker before retrying.
+
+View coverage returns a `state` of `ready`, `partial`, or `pending`, and lists the model entries for
+the selected file. Each entry has a `key`, `name`, `kind`, `status`, and matching `views` identified
+by their file and view ID. The report checks a relationship's selection separately from its endpoints.
+An explicit omission is reported for the view that records it. The response can report unavailable
+evidence without changing model or view files.
 
 Relationship creation takes `{kind, parent, sourceId, targetId}` and the saved revision in
 `If-Match`. It validates roles and scope and returns the new declaration's
@@ -131,6 +138,18 @@ All file routes above and shared-view routes below also exist under
 | Method | Path | Body / result |
 | --- | --- | --- |
 | GET | `/api/projects` | Workspaces and projects, including the read-only Examples workspace. Built-in entries include `readOnly: true`. `localFolders` indicates that the standalone picker is available. |
+| GET | `/api/project-templates` | Available engineering template IDs, names and descriptions |
+| POST | `/api/project-templates/preview` | JSON `{template?, rootPackage?, repositoryTemplate?}` returns the planned file paths and default view without creating a project. Omit `template` for a blank repository starting point with `repositoryTemplate: true`. |
+| POST | `/api/projects` | JSON `{name, workspaceId?, example?, template?, rootPackage?, repositoryTemplate?}` creates a project. Choose an example or a template. Optional repository folders can accompany a blank project or a template. Specify a root package with either template or repository setup. |
+| GET | `/api/projects/{project}/methodology` | Effective `settings`, `revision`, profile availability and declared realization library status |
+| PUT | `/api/projects/{project}/methodology` | Save portable methodology settings using `If-Match` from the last read |
+| GET | `/api/projects/{project}/files/new-options` | Current filename and starter-package suggestion. Optional `file` and `id` select the source context. |
+| GET | `/api/projects/{project}/files/{name}/engineering-packages` | Source revision, eligible top-level owners, and supported engineering packages. |
+| POST | `/api/projects/{project}/files/{name}/engineering-packages` | Preview `{owner, packages: [{concern, name}]}` with an exact source `If-Match`. Returns the declared additions and `previewRevision`. |
+| PUT | `/api/projects/{project}/files/{name}/engineering-packages` | Apply that selection with the same `If-Match` and `previewRevision`. Returns the saved file. |
+| GET | `/api/projects/{project}/engineering-overview` | Project profile, inventory state and linked model declarations and saved views |
+| GET | `/api/help/assistance` | Account-local `settings` and `revision`. A new account starts in Tips mode. |
+| PUT | `/api/help/assistance` | Save `{mode, disciplines?}` for the current account using `If-Match` |
 | GET | `/api/local-folders` | `{roots, localApprovals, approvalWarnings}` without a query. With `root` and optional `path`, returns the selected approved `{path, folders}` and `readOnly: true` for a detected read-only mount. |
 | GET | `/api/projects/{project}/source-index/inventory` | Background inventory `{state, files: [{name, kind, size, modified}]}`. Model and supporting files are distinguished. Supporting file contents are excluded. |
 | POST | `/api/projects/{project}/source-index/retry` | Queues a background recheck and repair of the current source index. Returns 202. |
@@ -145,6 +164,28 @@ All file routes above and shared-view routes below also exist under
 | DELETE | `/api/workspaces/{workspace}` | Removes an empty named workspace. A populated workspace returns `409` |
 | PATCH | `/api/projects/{project}` | JSON `{name?, workspaceId?}` changes a managed project's settings and preserves its ID |
 | DELETE | `/api/projects/{project}` | Removes a managed project from the catalog and retains its files |
+
+Methodology settings are stored in the project's `.skyview.methodology.json`. A project without
+the sidecar has revision `default` and uses Unrestricted SysML. This read leaves the filesystem
+untouched. Saving metadata uses the exact observed revision and leaves model source and layouts
+intact. A stale revision returns 409. Profile availability describes support in the installation.
+Dependency pins are project metadata. If the project declares SkyViewAaC, the response also
+includes `realizationLibrary` with its local path and pin status. This read only inspects the
+vendored source. Normal native project validation checks the model and its imports.
+
+Optional `settings.naming` maps `packages`, `definitions`, `usages`, `files` and `directories` to
+`{style, enforcement}`. Styles are `pascal-case`, `camel-case`, `snake-case`, `preserve`, and
+`kebab-case` for filenames and directories. Use `advisory` to suggest names and `enforced` to check
+supported guided edits. Package and file suggestions use the shared settings. Package apply returns
+409 if the saved source or methodology settings changed after preview.
+
+Engineering overview entries identify a declaration by file, source line and qualified name when
+available, or a saved diagram by file and view ID. The response includes shared naming rules and
+reports `ready`, `partial`, or `pending` according to the available project evidence.
+
+Assistance modes are `guided`, `tips`, `professional` and `custom`. Custom accepts optional
+discipline overrides with `guided`, `tips` or `off`. Settings live in the current account workspace
+and a stale revision returns 409. Project exports contain project settings and model assets.
 
 The local folder routes operate on approved standalone directories. For native approvals,
 use the host-terminal workflow in the [local folder guide](projects.md#local-folders).
@@ -205,11 +246,37 @@ relationship identity/direction and their canonical drawing. `scene.svg` is the 
 that validated view. The browser attaches these objects to its common interactive canvas; it never
 infers semantic elements from SVG markup. The CLI uses the same drawing engine directly.
 Scene previews report `scene` and `routing` durations in milliseconds through `Server-Timing`.
-The routing duration is part of scene generation.
+The routing duration is part of scene generation. File reads, diagram glyphs and scene previews
+also report time spent waiting for the project lock and preparing the source projection.
 
-Sidecar GET and successful PUT return `ETag`. Clients send optional `If-View-Match` on PUT to
-protect an existing sidecar against concurrent changes; mismatches return 409. Browser saves use
-both source and view revisions.
+File read responses may include a `projectionRevision` for the saved project snapshot.
+Clients can send it as `SkyView-Projection-Revision` on file navigation, glyph, Action flow
+or view preview requests to reuse the snapshot already open in the client. The server checks
+the requested file's current bytes, and `If-Match` still applies to diagram requests.
+On initial navigation, `SkyView-Projection-Revision: observed` selects the latest observed
+revision. Before linking the first document, SkyView can read just the observed model paths
+and check the complete byte fingerprint. An unavailable or mismatched snapshot falls back
+to collecting the current source. For local projects, a model watcher event, changed root or
+an observation older than 45 seconds also requires a fresh snapshot. This bounds cache reuse
+when a mounted filesystem misses a watcher notification. Ordinary reads without the header,
+edits and publication still collect current source.
+
+The workbench can keep recent responses in memory within the current page. File GETs with
+a reusable projection return an opaque `ETag`. Send that tag in `If-None-Match` on a subsequent
+GET of the same file. A matching `304` confirms the document, including its sibling declarations.
+For a scene preview POST, send the previous response's `SkyView-Scene-Revision` header with
+the requested layout and the usual `If-Match`. SkyView returns `204` with that same tag when
+the source snapshot, file, selected view, layout bytes and effective palette still match.
+Otherwise a successful request returns the complete drawing. A stale active source still
+returns `409`. Both validators are scoped to the running server and project.
+
+Sidecar GET and successful PUT return `ETag`. Send the current tag in `If-None-Match` to check a
+saved view catalogue. An unchanged sidecar returns `304` without a body. The workbench checks the
+active catalogue on its existing focus and refresh cycle while the source and layouts are clean.
+The check reads the saved sidecar without loading the model or source index.
+
+Clients can send `If-View-Match` on PUT to protect an existing sidecar against concurrent
+changes. Mismatches return `409`. Browser saves use both source and view revisions.
 
 View publication rejects unknown fields and invalid selections. A changed model revision returns
 409; an unsupported or inconsistent selection returns 422. Read routes return 404 for missing
@@ -256,13 +323,35 @@ active file, and a `truncated` flag for bounded results. Sites use zero-based UT
 one-based line and column numbers. A reference with symbol ID zero has no indexed target.
 Each completion scope may include an `owner` symbol ID for the declaration that owns it.
 The project file list can include a `sourceRevision` fingerprint for the latest SysML and KerML
-snapshot observed by background indexing. It can change before a new index is ready.
+snapshot observed by background indexing. It uses editor-normalized line endings and can change
+before a new index is ready. Bundled examples enter the background index when opened in the
+workbench. Listing the catalog leaves unopened examples out of the index queue. Opening an
+unindexed model and saving or observing a source change can advance that project between
+background jobs. A native job already running keeps its existing deadline.
+Verified saved-source index responses include `SkyView-Source-Revision`,
+`SkyView-Project-Source-Revision` and `SkyView-Source-Standards`. These identify the exact saved file,
+normalized project snapshot and configured standards lock that the response used. Draft results
+do not carry a saved-source receipt.
+
+The file list also reports `projectionRevision` when the background watcher has observed an
+exact project snapshot. Read-only file and scene requests may send an earlier model response's
+`SkyView-Projection-Revision` to reuse its linked projection while that revision is current.
+Model edits still verify current source revisions independently.
+
+The workbench can request `/files?observed=1` for opening and polling. SkyView refreshes the
+observed file inventory independently of native indexing. A recent, complete observation can
+still answer while a metadata refresh is in flight. If a change supersedes the inventory or the
+server cannot establish its coverage or freshness, the request uses the current disk listing.
+Without `observed=1`, the file list reads the current directory on each request.
+The project map uses `/tree?observed=1` for the same bounded inventory while dotfiles and
+dot directories are hidden. If that inventory omits visible paths, the server walks the
+directory. Show hidden files and explicit tree reads use the full `/tree` route.
 `GET /api/projects/{project}/standards/libraries` lists browsable source and metadata paths and their pinned release.
 `GET /api/standards/library?file={path}` returns read-only UTF-8 source or release-supplied `.meta.json`
 and `.project.json` from the verified installation. `GET /api/standards/library-index?file={path}`
 uses the installed SysML or KerML resource to resolve the library file's references. Index requests
 return `429` with `Retry-After` while the shared native checker is busy.
-`GET /api/projects/{project}/files/{name}/readonly-source` serves project KerML declarations
+`GET /api/projects/{project}/files/{name}/readonly-source` serves project SysML and KerML text
 in the same read-only source format. The legacy `/api/files/{name}` namespace supports both project
 file routes.
 

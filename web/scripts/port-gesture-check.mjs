@@ -7,6 +7,8 @@ export async function verifyPortGestureAuthoring(page, base) {
  const subject = 'PortGesture::rig'
  const sender = `${subject}::sender`
  const receiver = `${subject}::receiver`
+ const monitor = `${subject}::monitor`
+ const monitoring = `${subject}::monitoring`
  const output = `${sender}::output`
  const input = `${receiver}::input`
  const observer = 'PortGesture::Receiver::observer'
@@ -17,6 +19,8 @@ export async function verifyPortGestureAuthoring(page, base) {
     part rig {
         part sender { port output : Channel; }
         part receiver : Receiver { port input : Channel; }
+        part monitor;
+        dependency monitoring from monitor to receiver;
     }
 }
 `
@@ -35,8 +39,11 @@ export async function verifyPortGestureAuthoring(page, base) {
   nodes: [
    { element: sender, x: 110, y: 170, width: 235, height: 160 },
    { element: receiver, x: 530, y: 170, width: 235, height: 160 },
+   { element: monitor, x: 530, y: 380, width: 235, height: 100 },
   ],
-  edges: [],
+  edges: [
+   { element: monitoring, from: monitor, to: receiver, points: [[647, 380], [647, 330]], label: [674, 355] },
+  ],
  }
  const layout = await page.request.put(`${model}/views`, {
   data: { version: 2, views: [view] }, headers: { 'If-Match': revision },
@@ -50,8 +57,43 @@ export async function verifyPortGestureAuthoring(page, base) {
  await page.getByLabel('Diagram view', { exact: true }).selectOption({ label: view.title })
  const diagram = page.getByLabel('Interactive SysML diagram')
  await diagramAuthoringToolbar(page).waitFor()
- const sourceHandle = diagram.locator(`[data-view-key="${sender}"] [data-handleid="${output}-out"].connectable`)
- const targetHandle = diagram.locator(`[data-view-key="${receiver}"] [data-handleid="${input}-in"].connectable`)
+ const card = element => diagram.locator(`[data-view-key="${element}"]`)
+ const monitorCard = card(monitor)
+ const relationshipSource = monitorCard.locator('[data-handleid="draw-relationship-out"]')
+ const relationshipTarget = monitorCard.locator('[data-handleid="draw-relationship-in"]')
+ const nativeDependency = diagram.locator(`.react-flow__edge[data-id="${monitoring}"] .relationship-line`)
+ await nativeDependency.waitFor({ state: 'attached' })
+ await relationshipSource.waitFor({ state: 'attached' })
+ await relationshipTarget.waitFor({ state: 'attached' })
+ for (const [element, port] of [[sender, output], [receiver, input], [receiver, observer]]) {
+  await card(element).locator(`rect.diagram-card-port[data-diagram-port="${port}"]`).first().waitFor()
+ }
+ await page.getByLabel('Diagram view', { exact: true }).hover()
+ assert.equal(await monitorCard.locator('[data-diagram-port]').count(), 0, 'a dependency does not give its card a port')
+ assert.equal(await relationshipSource.evaluate(handle => getComputedStyle(handle).opacity), '0',
+  'an idle authoring handle must not resemble a port')
+ assert.equal(await relationshipTarget.evaluate(handle => getComputedStyle(handle).opacity), '0',
+  'a destination handle should only appear during a compatible drag')
+ await monitorCard.hover()
+ assert.equal(await relationshipSource.evaluate(handle => getComputedStyle(handle).opacity), '1',
+  'hover exposes the element relationship affordance')
+ assert.equal(await relationshipTarget.evaluate(handle => getComputedStyle(handle).opacity), '0',
+  'hover alone must not show a destination handle')
+
+ const exported = await page.request.get(`${model}/views/${view.id}`)
+ assert.ok(exported.ok(), await exported.text())
+ const diagramSVG = await exported.text()
+ assert.doesNotMatch(diagramSVG, /draw-relationship-(?:in|out)|data-relationship-handle|relationship-drag-handle/)
+ const exportedPorts = await page.evaluate(svg => {
+  const document = new DOMParser().parseFromString(svg, 'image/svg+xml')
+  const ports = Array.from(document.querySelectorAll('rect[data-diagram-port]'), port => port.getAttribute('data-diagram-port'))
+  return [...new Set(ports)].sort()
+ }, diagramSVG)
+ assert.deepEqual(exportedPorts, [input, observer, output].sort(), 'SVG retains declared and inherited port glyphs')
+ assert.ok(diagramSVG.includes(`data-relation="${monitoring}" data-kind="dependency"`), 'SVG retains the native dependency')
+
+ const sourceHandle = card(sender).locator(`[data-handleid="${output}-out"].connectable`)
+ const targetHandle = card(receiver).locator(`[data-handleid="${input}-in"].connectable`)
  const menu = page.getByRole('menu', { name: 'Diagram actions' })
  const verifyLocalPort = async () => {
   await menu.getByRole('menuitem', { name: 'Rename…', exact: true }).click()
@@ -63,14 +105,14 @@ export async function verifyPortGestureAuthoring(page, base) {
  await verifyLocalPort()
  await sourceHandle.press('Shift+F10')
  await verifyLocalPort()
- await diagram.locator(`[data-view-key="${sender}"] text[data-diagram-port="${output}"]`).click({ button: 'right' })
+ await card(sender).locator(`text[data-diagram-port="${output}"]`).click({ button: 'right' })
  await verifyLocalPort()
- const inheritedHandle = diagram.locator(`[data-view-key="${receiver}"] [data-handleid="${observer}-out"]`)
+ const inheritedHandle = card(receiver).locator(`[data-handleid="${observer}-out"]`)
  await inheritedHandle.click({ button: 'right' })
  await menu.getByRole('menuitem', { name: 'Show in Code', exact: true }).waitFor()
  assert.equal(await menu.getByRole('menuitem').count(), 1, 'inherited port must only offer source navigation on the usage')
  await page.keyboard.press('Escape')
- await diagram.locator(`[data-view-key="${sender}"]`).click({ button: 'right' })
+ await card(sender).click({ button: 'right' })
  await menu.getByRole('menuitem', { name: 'Remove from this view', exact: true }).waitFor()
  await page.keyboard.press('Escape')
  const preview = diagram.locator('path.react-flow__connection-path')

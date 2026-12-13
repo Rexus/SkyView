@@ -32,8 +32,8 @@
 .topbar .icon-button, .viewbar .icon-button, .view-toolbar .icon-button, .source-toolbar .icon-button, .view-history .icon-button,
 .sidebar-head .icon-button, .project-bar .icon-button, .project-tree-heading .icon-button, .canvas-tools .icon-button,
 .inspector-toolbar .icon-button, .inspector-footer .icon-button, .keyword-actions .icon-button {
-  width: 28px;
-  height: 28px;
+  width: var(--toolbar-icon-size);
+  height: var(--toolbar-icon-size);
   flex-shrink: 0;
   border-radius: var(--radius-sm);
 }
@@ -517,6 +517,12 @@ button.diagnostic-location:hover { background: var(--accent-soft); }
 .model-diagram-toolbar .diagram-projection { flex: 0 0 124px; }
 .diagram-toolbar .select { padding-inline-end: 25px; text-overflow: ellipsis; }
 .diagram-toolbar .icon-button, .diagram-picker > svg { flex: none; }
+.diagram-toolbar > .context-help { margin-inline-start: auto; }
+:is(.source-toolbar, .diagram-toolbar) > .context-help .context-help-button {
+  width: var(--toolbar-icon-size);
+  height: var(--toolbar-icon-size);
+}
+:is(.source-toolbar, .diagram-toolbar) > .context-help .context-help-button svg { width: 15px; height: 15px; }
 .diagram-commands {
   display: flex;
   flex: 0 0 auto;
@@ -533,7 +539,6 @@ button.diagnostic-location:hover { background: var(--accent-soft); }
   border-end-start-radius: 0;
 }
 .diagram-auto-layout:has(.arrangement-menu) > button { border-start-end-radius: 0; border-end-end-radius: 0; }
-.arrangement-menu > summary[aria-disabled="true"] { opacity: .5; cursor: default; }
 .arrangement-group { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--border); }
 .arrangement-group > span { display: block; padding: 2px 8px; color: var(--text-muted); font-size: 11px; }
 .arrangement-menu button[aria-pressed="true"] { color: var(--accent); }

@@ -3,11 +3,15 @@ import StandardsVersion, { ProjectStandards, type StandardsIdentity } from './co
 import type { ReleaseUpdates } from './standards'
 import BuildStatus from './components/BuildStatus'
 import AboutDialog from './components/AboutDialog'
+import AssistanceSettings from './components/AssistanceSettings'
+import EngineeringOverview from './components/EngineeringOverview'
+import { engineeringSelection } from './engineeringAssistance'
 import { GuidedTour, OpenGuide, UserGuide, tourSteps, useGuidedTour } from './components/HelpCenter'
 import { deploymentLabel, useAbout } from './about'
 import { recentProjectLocation, rememberProjectLocation } from './recentProjects'
 import { useDirectoryRefresh } from './useDirectoryRefresh'
 import { PROJECT_ID, WORKSPACE_ID, EXAMPLE_PROJECT, getProjectPalette, type ProjectPalette } from './api'
+import { getProjectMethodology, type RealizationDefinition, type RealizationLibrary } from './projects'
 import KeywordPalette from './components/KeywordPalette'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
@@ -45,6 +49,7 @@ import {
   addElement,
   addRelationship,
   addSatisfy,
+  ApiError,
   applyMoveFile,
   applySourceRename,
   createFile,
@@ -165,6 +170,7 @@ const MAX_UNDO = 50
 const sidebarStorageKey = 'skyview-sidebar-visible'
 const propertiesStorageKey = 'skyview-properties-placement'
 const workbenchProject = JSON.stringify([WORKSPACE_ID, PROJECT_ID])
+type SavedWorkbenchSession = WorkbenchSession & { projection?: { file: string; revision: string } }
 const viewModes: Tab[] = ['diagram', 'split', 'source', 'grid', 'requirements']
 const useMacShortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
 const showsSource = (tab: Tab) => tab === 'source' || tab === 'split'
@@ -186,7 +192,7 @@ type ModalState =
   | { type: 'rename-element'; id: string; name: string; qualifiedName: string; file: string; revision: string }
   | { type: 'add-satisfy'; requirement?: string; parent?: string }
   | ({ type: 'confirm-delete-element' } & ElementDeletionSelection)
-  | { type: 'confirm-delete-file'; name: string }
+  | { type: 'confirm-delete-file'; name: string; revision: string }
   | { type: 'confirm-open-file'; name: string; view: string | null; element?: string; newTab: boolean; showDiagram: boolean; edits: string }
   | { type: 'confirm-source-navigation'; target: SourceLocation }
   | { type: 'choose-part-diagram'; name: string; diagrams: SharedView[] }
@@ -194,6 +200,7 @@ type ModalState =
   | { type: 'history' }
   | { type: 'add-library-type'; request: LibraryTypeRequest; revision: string; file: string }
   | { type: 'help' }
+  | { type: 'engineering-overview' | 'assistance-settings' }
   | { type: 'about' }
   | null
 
@@ -213,10 +220,28 @@ export default function App() {
   const [referenceSelection, setReferenceSelection] = useState<ReferenceSelection>()
   const [files, setFiles] = useState<FileInfo[]>([])
   const [projectSourceRevision, setProjectSourceRevision] = useState<string>()
+  const [librarySnapshot, setLibrarySnapshot] = useState<{ revision: string; library: RealizationLibrary }>()
+  const libraryRevision = projectSourceRevision ?? 'initial'
+  useEffect(() => {
+    if (!PROJECT_ID) return
+    const request = new AbortController()
+    void getProjectMethodology(PROJECT_ID, request.signal).then(result => {
+      const library = result.realizationLibrary
+      if (!request.signal.aborted) setLibrarySnapshot(library ? { revision: libraryRevision, library } : undefined)
+    }).catch(() => {
+      if (!request.signal.aborted) setLibrarySnapshot(undefined)
+    })
+    return () => request.abort()
+  }, [libraryRevision])
+  const realizationLibrary = librarySnapshot?.revision === libraryRevision ? librarySnapshot.library : undefined
   const [projectIndex, setProjectIndex] = useState<ProjectIndexProgress>()
+  const [sourceIndexEpoch, setSourceIndexEpoch] = useState(0)
   const [file, setFile] = useState<FileResponse | null>(null)
   const [sourceDiskChange, setSourceDiskChange] = useState<{ file: FileResponse; kind: 'changed' | 'missing' }>()
   const diskChange = sourceDiskChange && sourceDiskChange.file === file ? sourceDiskChange.kind : undefined
+  const fileUnavailable = diskChange === 'missing'
+  const openDiskChange = useRef(diskChange)
+  openDiskChange.current = diskChange
   const lastReferenceRevision = useRef<{ name: string; revision: string } | undefined>(undefined)
   useEffect(() => {
     const previous = lastReferenceRevision.current
@@ -226,7 +251,7 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [openingFile, setOpeningFile] = useState<string>()
   const [session] = useState(() => {
-    const saved = history.state?.skyviewWorkbench as WorkbenchSession | undefined
+    const saved = history.state?.skyviewWorkbench as SavedWorkbenchSession | undefined
     return saved?.project === workbenchProject && viewModes.includes(saved.mode) && Array.isArray(saved.tabs?.kept)
       ? saved : undefined
   })
@@ -291,9 +316,11 @@ export default function App() {
   }, [])
   const [layoutSaving, setLayoutSaving] = useState(false)
   const [sourceEditorRevision, setSourceEditorRevision] = useState(0)
+  const [coverageView, setCoverageView] = useState<{ file: string; open: boolean; highlight: boolean }>()
   const modelViews = useModelViews(file?.name, true, sourceEditorRevision)
   const invalidateModelViews = modelViews.invalidate
   const waitForViewDrafts = modelViews.waitForDrafts
+  const refreshSavedViews = modelViews.refreshSaved
   const currentLayout = file ? layoutDrafts[file.name] : undefined
   const diagramChoices = currentLayout?.config.views ?? modelViews.data?.config.views
   useEffect(() => {
@@ -365,8 +392,9 @@ export default function App() {
   }, [])
   useEffect(() => {
     if (loading || !file) return
-    const saved: WorkbenchSession = {
+    const saved: SavedWorkbenchSession = {
       project: workbenchProject, mode: tab, tabs: modelTabs, closedFile: diagramVisible ? undefined : file.name,
+      projection: file.projectionRevision ? { file: file.name, revision: file.projectionRevision } : undefined,
     }
     history.replaceState({ ...history.state, skyviewWorkbench: saved }, '')
     if (about?.mode === 'single-user' && PROJECT_ID && (diagramVisible || !showsDiagram(tab))) {
@@ -374,7 +402,7 @@ export default function App() {
         file: file.name, mode: tab, view: diagramView || undefined, scope: scopeRequest?.element,
       })
     }
-  }, [about?.mode, loading, file?.name, tab, modelTabs, diagramVisible, diagramView, scopeRequest?.element])
+  }, [about?.mode, loading, file?.name, file?.projectionRevision, tab, modelTabs, diagramVisible, diagramView, scopeRequest?.element])
   useEffect(() => {
     const restored = resumedView.current
     if (!restored || !diagramChoices || restored.file !== file?.name || restored.view !== diagramView) return
@@ -502,8 +530,10 @@ export default function App() {
       else setPropertiesState('open')
     }
   }
-  const activeDraft = useRef({ tab, sourceDirty, viewDirty, saving: saving || layoutSaving, selectedId, inspectorVisible })
-  activeDraft.current = { tab, sourceDirty, viewDirty, saving: saving || layoutSaving, selectedId, inspectorVisible }
+  const activeDraft = useRef({ tab, sourceDirty, viewDirty, saving: saving || layoutSaving, loading, selectedId, inspectorVisible })
+  activeDraft.current = { tab, sourceDirty, viewDirty, saving: saving || layoutSaving, loading, selectedId, inspectorVisible }
+  const activeDiagram = useRef({ view: diagramView, key: currentDiagramKey })
+  activeDiagram.current = { view: diagramView, key: currentDiagramKey }
   useEffect(() => {
     if (!sourceDirty && !viewDirty && !saving && !layoutSaving) return
     const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
@@ -573,30 +603,107 @@ export default function App() {
   }, [layoutDrafts, autosaveLayout, pushToast])
 
   const fileListRequest = useRef(0)
+  const observedFiles = useRef<FileInfo[]>([])
+  const observedProjectRevision = useRef<string | undefined>(undefined)
+  const observedProjectionRevision = useRef<string | undefined>(undefined)
+  const pendingProjectionRefresh = useRef(false)
   const refreshFiles = useCallback(async (signal?: AbortSignal) => {
     const request = ++fileListRequest.current
     try {
-      const { files: next, sourceRevision, sourceIndex } = await listProjectFiles(signal)
+      // Polling can reuse the watcher inventory. Refreshes after edits read disk directly.
+      const { files: next, sourceRevision, projectionRevision, sourceIndex } = await listProjectFiles(signal, { observed: Boolean(signal) })
       if (signal?.aborted || request !== fileListRequest.current) return
+      if (projectionRevision) {
+        const opened = currentFile.current
+        // The catalogue can finish before a slower file GET. Compare against
+        // the open snapshot too, even if the last two polls agree.
+        if (opened && projectionRevision !== opened.projectionRevision &&
+            (opened.projectionRevision || projectionRevision !== observedProjectionRevision.current)) {
+          pendingProjectionRefresh.current = true
+        }
+        observedProjectionRevision.current = projectionRevision
+      }
+      observedProjectRevision.current = sourceRevision
+      const previousFiles = observedFiles.current
+      observedFiles.current = next
       setProjectSourceRevision(sourceRevision)
-      setProjectIndex(sourceIndex)
+      setProjectIndex(current => {
+        if (!current || !sourceIndex) return sourceIndex
+        return current.state === sourceIndex.state && current.phase === sourceIndex.phase &&
+          current.completed === sourceIndex.completed && current.total === sourceIndex.total &&
+          current.failure?.code === sourceIndex.failure?.code &&
+          current.failure?.message === sourceIndex.failure?.message ? current : sourceIndex
+      })
       setFiles(current => current.length === next.length && current.every((item, index) => {
         const other = next[index]
         return item.name === other.name && item.size === other.size && item.modified === other.modified
       }) ? current : next)
       const opened = currentFile.current
-      if (!opened || EXAMPLE_PROJECT || !showsSource(activeDraft.current.tab)) return
-      const revision = await getFileRevision(opened.name, signal)
-      if (signal?.aborted || request !== fileListRequest.current || opened !== currentFile.current) return
-      setSourceDiskChange(current => {
-        if (revision === opened.revision) return undefined
-        const kind = revision === null ? 'missing' : 'changed'
-        return current?.file === opened && current.kind === kind ? current : { file: opened, kind }
-      })
+      if (!opened || EXAMPLE_PROJECT) return
+      const navigation = openSequence.current
+      const currentRequest = () => !signal?.aborted && request === fileListRequest.current &&
+        navigation === openSequence.current && opened === currentFile.current
+      const canRefreshProjection = () => {
+        const { sourceDirty, viewDirty, saving, loading } = activeDraft.current
+        return !sourceDirty && !viewDirty && !saving && !loading && !authoringPending.current
+      }
+      const listed = next.find(item => item.name === opened.name)
+      const previous = previousFiles.find(item => item.name === opened.name)
+      const metadataChanged = listed && previous && (listed.size !== previous.size || listed.modified !== previous.modified)
+      const priorChange = openDiskChange.current
+      let sourceOnDiskChanged = false
+      // An observed catalogue can lag a rename or restore. Confirm the active path without building a projection.
+      if (showsSource(activeDraft.current.tab) || metadataChanged ||
+          (listed ? Boolean(priorChange) : priorChange !== 'missing')) {
+        const revision = await getFileRevision(opened.name, signal)
+        if (!currentRequest()) return
+        sourceOnDiskChanged = revision !== opened.revision
+        const kind = revision === null ? 'missing' : sourceOnDiskChanged ? 'changed' : undefined
+        setSourceDiskChange(current => !kind ? undefined
+          : current?.file === opened && current.kind === kind ? current : { file: opened, kind })
+        if (revision === null || (sourceOnDiskChanged && showsSource(activeDraft.current.tab))) return
+      } else if (priorChange === 'missing') {
+        return
+      }
+      if (signal && !sourceOnDiskChanged && canRefreshProjection()) {
+        const catalog = await refreshSavedViews(opened.name, signal, () => currentRequest() && canRefreshProjection())
+          .catch(() => undefined)
+        if (!currentRequest()) return
+        const { view, key } = activeDiagram.current
+        if (catalog && key && view && view !== ACTION_FLOW_VIEW && !catalog.config.views.some(item => item.id === view)) {
+          chooseDiagramView(null, opened.name, { replaceKey: key })
+        }
+      }
+      if ((!pendingProjectionRefresh.current && !sourceOnDiskChanged) || !canRefreshProjection()) return
+      let refreshed: FileResponse
+      try {
+        refreshed = await getFile(opened.name, signal, projectionRevision)
+      } catch (error) {
+        if (currentRequest() && error instanceof ApiError && error.status === 404) {
+          setSourceDiskChange({ file: opened, kind: 'missing' })
+        }
+        return
+      }
+      if (!currentRequest() || !canRefreshProjection()) return
+      const sourceChanged = refreshed.revision !== opened.revision
+      if (sourceChanged && showsSource(activeDraft.current.tab)) {
+        setSourceDiskChange({ file: opened, kind: 'changed' })
+        return
+      }
+      pendingProjectionRefresh.current = false
+      if (!sourceChanged && refreshed.projectionRevision && refreshed.projectionRevision === opened.projectionRevision) return
+      const selected = activeDraft.current.selectedId
+      if (selected && !byId(refreshed.model, selected)) selectElement(null)
+      setFile(refreshed)
+      if (sourceChanged) {
+        setUndoStack([])
+        setRedoStack([])
+        setSourceEditorRevision(value => value + 1)
+      }
     } catch {
       /* the workspace may be briefly unavailable */
     }
-  }, [])
+  }, [chooseDiagramView, refreshSavedViews, selectElement])
   useDirectoryRefresh(refreshFiles, !!PROJECT_ID && (!EXAMPLE_PROJECT || showsSource(tab)))
 
   const reopenRepository = async () => {
@@ -616,6 +723,7 @@ export default function App() {
   const retryIndex = async () => {
     try {
       await retryProjectSourceIndex()
+      setSourceIndexEpoch(value => value + 1)
       await refreshFiles()
       pushToast('info', 'Source index check queued.')
       return true
@@ -628,8 +736,8 @@ export default function App() {
   const reloadOpenSource = async () => {
     const opened = currentFile.current
     const canReload = () => {
-      const { sourceDirty, viewDirty, saving, tab } = activeDraft.current
-      return !sourceDirty && !viewDirty && !saving && showsSource(tab)
+      const { sourceDirty, viewDirty, saving } = activeDraft.current
+      return !sourceDirty && !viewDirty && !saving && openDiskChange.current === 'changed'
     }
     if (!opened || !canReload() || loading) return
     const request = ++openSequence.current
@@ -704,7 +812,7 @@ export default function App() {
     setLoading(changingModel)
     setOpeningFile(changingModel ? name : undefined)
     try {
-      const doc = changingModel ? await getFileForNavigation(name) : existing
+      const doc = changingModel ? await getFileForNavigation(name, existing?.projectionRevision) : existing
       if (request !== openSequence.current) return false
       if (changingModel) {
         setFile(doc)
@@ -759,7 +867,15 @@ export default function App() {
   }
 
   useEffect(() => {
-    const initialFiles = startupFileList.current ??= listProjectFiles()
+    const route = new URLSearchParams(location.search)
+    const requested = route.get('file')
+    const projection = session?.projection
+    const hint = projection?.file === requested && typeof projection?.revision === 'string' &&
+      /^[0-9a-f]{64}$/.test(projection.revision) ? projection.revision : undefined
+    // The explicit route can open through the file GET while the catalogue is still loading.
+    const requestedFile = requested && !waitingForLocalMode ? getFileForNavigation(requested, hint) : undefined
+    const catalogRequest = fileListRequest.current
+    const initialFiles = startupFileList.current ??= listProjectFiles(undefined, { observed: true })
     if (waitingForLocalMode) {
       void initialFiles.catch(() => {})
       return
@@ -767,44 +883,67 @@ export default function App() {
     let cancelled = false
     const startupRequest = openSequence.current
     const isCurrent = () => !cancelled && startupRequest === openSequence.current
+    const pruneTabs = (available: (name: string) => boolean) => setModelTabs(tabs => ({
+      kept: tabs.kept.filter(item => available(item.file)),
+      preview: tabs.preview && available(tabs.preview.file) ? tabs.preview : undefined,
+    }))
+    const filesReady = initialFiles.then(result => {
+      if (cancelled || catalogRequest !== fileListRequest.current) return result
+      const { files, sourceRevision, projectionRevision, sourceIndex } = result
+      setFiles(files)
+      observedFiles.current = files
+      if (!observedProjectRevision.current) {
+        observedProjectRevision.current = sourceRevision
+        setProjectSourceRevision(sourceRevision)
+      }
+      observedProjectionRevision.current ??= projectionRevision
+      const opened = currentFile.current
+      if (projectionRevision && opened && projectionRevision !== opened.projectionRevision) {
+        pendingProjectionRefresh.current = true
+      }
+      setProjectIndex(sourceIndex)
+      if (isCurrent()) {
+        const modelNames = new Set(files.map(item => item.name))
+        // The file GET decides whether the explicit route's saved tabs remain usable.
+        pruneTabs(name => name === requested || modelNames.has(name))
+      }
+      return result
+    })
+    // Later catalogue refreshes can recover from an independent startup listing failure.
+    if (requestedFile) void filesReady.catch(() => {})
     ;(async () => {
       try {
-        const { files: fs, defaultView, sourceRevision, sourceIndex } = await initialFiles
-        if (cancelled) return
-        setFiles(fs)
-        setProjectSourceRevision(sourceRevision)
-        setProjectIndex(sourceIndex)
+        const listing = requestedFile ? undefined : await filesReady
         if (!isCurrent()) return
-        const modelNames = new Set(fs.map(item => item.name))
-        setModelTabs(tabs => ({
-          kept: tabs.kept.filter(item => modelNames.has(item.file)),
-          preview: tabs.preview && modelNames.has(tabs.preview.file) ? tabs.preview : undefined,
-        }))
-        if (fs.length > 0) {
-          const route = new URLSearchParams(location.search)
-          const requested = route.get('file')
-          if (requested && !modelNames.has(requested)) throw new Error(`Requested model ${requested} is not in this workspace`)
-          const restored = workbenchLocation && modelNames.has(workbenchLocation.file) ? workbenchLocation : undefined
-          const openingView = !session && !restored && !route.has('file') && !route.has('view') && !route.has('scope') &&
-            defaultView && modelNames.has(defaultView.file) ? defaultView : undefined
-          const doc = await getFileForNavigation(requested || restored?.file || openingView?.file || fs[0].name)
-          if (isCurrent()) {
-            setFile(doc)
-            const view = route.get('view') ?? restored?.view ?? openingView?.id ?? null
-            const rememberedScope = restored?.scope && byId(doc.model, restored.scope) ? restored.scope : undefined
-            const scope = !view ? route.get('scope') ?? rememberedScope : undefined
-            if (restored) {
-              setActiveTab(restored.mode)
-              if (view && view !== ACTION_FLOW_VIEW) resumedView.current = { file: doc.name, view }
-            }
-            chooseDiagramView(view, doc.name, {
-              scope, title: scope ? displayName(byId(doc.model, scope)) : undefined,
-              visible: session?.closedFile !== doc.name || Boolean(view || scope),
-            })
-          }
+        const restored = workbenchLocation && listing?.files.some(item => item.name === workbenchLocation.file)
+          ? workbenchLocation : undefined
+        const defaultView = listing?.defaultView
+        const openingView = !session && !restored && !route.has('file') && !route.has('view') && !route.has('scope') &&
+          defaultView && listing?.files.some(item => item.name === defaultView.file) ? defaultView : undefined
+        const name = requested || restored?.file || openingView?.file || listing?.files[0]?.name
+        if (!name) return
+        const doc = await (requestedFile ?? getFileForNavigation(name, listing?.projectionRevision))
+        if (!isCurrent()) return
+        setFile(doc)
+        const view = route.get('view') ?? restored?.view ?? openingView?.id ?? null
+        const rememberedScope = restored?.scope && byId(doc.model, restored.scope) ? restored.scope : undefined
+        const scope = !view ? route.get('scope') ?? rememberedScope : undefined
+        if (restored) {
+          setActiveTab(restored.mode)
+          if (view && view !== ACTION_FLOW_VIEW) resumedView.current = { file: doc.name, view }
         }
+        chooseDiagramView(view, doc.name, {
+          scope, title: scope ? displayName(byId(doc.model, scope)) : undefined,
+          visible: session?.closedFile !== doc.name || Boolean(view || scope),
+        })
       } catch (err) {
-        if (isCurrent()) pushToast('error', err instanceof Error ? err.message : String(err))
+        if (!isCurrent()) return
+        if (requested && err instanceof ApiError && err.status === 404) {
+          pruneTabs(name => name !== requested)
+          pushToast('error', `Requested model ${requested} is not in this workspace`)
+        } else {
+          pushToast('error', err instanceof Error ? err.message : String(err))
+        }
       } finally {
         if (isCurrent()) setLoading(false)
       }
@@ -981,6 +1120,10 @@ export default function App() {
   }
 
   const sourceBusy = useCallback(() => {
+    if (openDiskChange.current) {
+      pushToast('info', 'Check the file on disk before changing the saved model.')
+      return true
+    }
     if (!activeDraft.current.sourceDirty && !activeDraft.current.saving) return false
     pushToast('info', 'Save or revert the source draft before changing the saved model.')
     return true
@@ -1006,9 +1149,24 @@ export default function App() {
     [chooseDiagramView, openPanel, pushToast, refreshFiles, selectElement],
   )
 
-  const confirmDeleteFile = useCallback(async () => {
-    if (!file) return
-    await deleteFile(file.name)
+  const handleEngineeringPackagesApplied = (updated: FileResponse) => {
+    const active = currentFile.current
+    const { sourceDirty, viewDirty, saving, loading } = activeDraft.current
+    if (active?.name === updated.name && !sourceDirty && !viewDirty && !saving && !loading) {
+      setFile(updated)
+      setSourceDiskChange(undefined)
+      setUndoStack([])
+      setRedoStack([])
+      setSourceEditorRevision(value => value + 1)
+    }
+    void refreshFiles()
+  }
+
+  const confirmDeleteFile = useCallback(async (name: string, revision: string) => {
+    if (file?.name !== name || file.revision !== revision || openDiskChange.current) {
+      throw new Error('The saved source changed. Reopen the model before deleting it.')
+    }
+    await deleteFile(name, revision)
     setModelTabs(tabs => ({
       kept: tabs.kept.filter(item => item.file !== file.name),
       preview: tabs.preview?.file === file.name ? undefined : tabs.preview,
@@ -1293,7 +1451,7 @@ export default function App() {
 
   const handleSaveSource = useCallback(
     async (content: string) => {
-      if (!file) return
+      if (!file || openDiskChange.current === 'missing') throw new Error('File unavailable on disk')
       const oldContent = file.content
       const oldSelected = selectedId
       setSaving(true)
@@ -1455,7 +1613,7 @@ export default function App() {
     [file, selectedId, pushToast, refreshFiles, recordUndo],
   )
 
-  const viewActions = showsDiagram(tab) && diagramVisible ? (diagramView === null ? placementActions : customActions) : null
+  const viewActions = !diskChange && showsDiagram(tab) && diagramVisible ? (diagramView === null ? placementActions : customActions) : null
   const undoSnapshot = undoStack.at(-1), redoSnapshot = redoStack.at(-1)
   const undoMove = !undoSnapshot || (viewActions?.undoOrder ?? 0) > undoSnapshot.order ? viewActions?.undoMove : undefined
   const redoMove = !redoSnapshot || (viewActions?.redoOrder ?? Infinity) < redoSnapshot.order ? viewActions?.redoMove : undefined
@@ -1604,8 +1762,14 @@ export default function App() {
     setSourceFocus({ id: element.id })
   }
 
-  const canOrganizeFiles = !!file && !!PROJECT_ID && PROJECT_ID !== 'workspace' && !EXAMPLE_PROJECT
+  const canOrganizeFiles = !!file && !diskChange && !!PROJECT_ID && PROJECT_ID !== 'workspace' && !EXAMPLE_PROJECT
+  const openRealizationDefinition = (definition: RealizationDefinition) => {
+    if (realizationLibrary?.status !== 'available') return
+    setReferenceDocument({ file: realizationLibrary.path, library: false, line: definition.line, column: definition.column })
+  }
   const diagramAuthoring: DiagramAuthoring = {
+    realizationLibrary,
+    openRealizationDefinition,
     create: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? createFromDiagram : undefined,
     deleteElement: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? id => openDeleteElement(id) : undefined,
     movePart: file && !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving
@@ -1840,6 +2004,8 @@ export default function App() {
       },
     ]
     if (!PROJECT_ID) return list.filter(command => command.group === 'View')
+    if (diskChange) return list.filter(command => !['Edit', 'File'].includes(command.group) &&
+      !['new-element', 'new-connection', 'new-satisfy'].includes(command.id))
     if (file) {
       const elements = file.model.elements.filter((e) => e.kind !== 'root').slice(0, 300)
       for (const el of elements) {
@@ -1865,6 +2031,7 @@ export default function App() {
   }, [
     theme,
     file,
+    diskChange,
     selectedId,
     selectElement,
     handleDownload,
@@ -1880,17 +2047,20 @@ export default function App() {
 
   const historyControls = (
     <EditHistory
-      onUndo={!saving && !layoutSaving && (undoMove ? !viewActions?.moveHistoryBusy : !!undoStack.length && !sourceDirty)
+      onUndo={!diskChange && !saving && !layoutSaving && (undoMove ? !viewActions?.moveHistoryBusy : !!undoStack.length && !sourceDirty)
         ? () => void undo() : undefined}
-      onRedo={!saving && !layoutSaving && (redoMove ? !viewActions?.moveHistoryBusy : !!redoStack.length && !sourceDirty)
+      onRedo={!diskChange && !saving && !layoutSaving && (redoMove ? !viewActions?.moveHistoryBusy : !!redoStack.length && !sourceDirty)
         ? () => void redo() : undefined}
     />
   )
+  const unavailableProjection = <div className="empty-state"><p>
+    {fileUnavailable ? 'The model is unavailable at its original path.' : 'Reload the saved source to see its current model.'}
+  </p></div>
   const propertiesControl = (
     <ToolbarButton id="properties-toggle" icon={List} label="Element properties" aria-controls="element-properties"
       aria-pressed={inspectorVisible && Boolean(selectedElement)} className={inspectorVisible && selectedElement ? 'active' : undefined}
       tip={inspectorVisible ? 'Hide element properties' : 'Show element properties'}
-      disabled={!selectedElement} onClick={() => setInspectorOpen(!inspectorVisible)} />
+      disabled={Boolean(diskChange) || !selectedElement} onClick={() => setInspectorOpen(!inspectorVisible)} />
   )
 
   const tourStep = tour.step === null ? undefined : tourSteps[tour.step]
@@ -1972,6 +2142,8 @@ export default function App() {
         onOpenHelp={() => setModal({ type: 'help' })}
         onOpenGuide={openGuide}
         onOpenTour={() => tour.onStep(0)}
+        onOpenEngineeringOverview={PROJECT_ID ? () => setModal({ type: 'engineering-overview' }) : undefined}
+        onOpenAssistance={() => setModal({ type: 'assistance-settings' })}
         tourAutoShow={tour.autoShow}
         onOpenAbout={() => setModal({ type: 'about' })}
         onShowDiagnostic={showDiagnosticInSource}
@@ -1988,13 +2160,13 @@ export default function App() {
 
       <div className="shell">
         <WorkbenchSidebar
-          hidden={!sidebarVisible} canDragElements={!EXAMPLE_PROJECT && diagramVisible && showsDiagram(tab)} panel={sidebarTab} onPanel={openPanel}
-          diagramElementIds={diagramElementIds} onAddElement={!EXAMPLE_PROJECT && file && !sourceDirty && !saving && !layoutSaving ? openAddElement : undefined}
+          hidden={!sidebarVisible} canDragElements={!EXAMPLE_PROJECT && !diskChange && diagramVisible && showsDiagram(tab)} panel={sidebarTab} onPanel={openPanel}
+          diagramElementIds={diagramElementIds} onAddElement={!EXAMPLE_PROJECT && file && !diskChange && !sourceDirty && !saving && !layoutSaving ? openAddElement : undefined}
           onMoveToFile={canOrganizeFiles ? openFileMove : undefined}
           propertiesDock={propertiesInSidebar ? sidebarPropertiesDock : undefined}
           view={diagramView} catalog={modelViews.data} catalogError={modelViews.error}
           settingsPage={settingsPage} onSettingsPage={setSettingsPage}
-          files={files} file={file} selectedId={selectedId} onSelect={id => selectElement(id, false)}
+          files={files} file={diskChange ? null : file} selectedId={selectedId} onSelect={id => selectElement(id, false)}
           onShowDiagnostic={showDiagnosticInSource}
           onOpenFile={requestOpenFile} layoutDrafts={layoutDrafts} sourceDirty={sourceDirty} paletteDirty={paletteDirty} settingsHost={setSettingsHost}
           repositoryAvailable={repositoryAvailable} projectWritesPending={sourceDirty || viewDirty || paletteDirty || saving || layoutSaving}
@@ -2004,7 +2176,7 @@ export default function App() {
           onOpenDiagram={(name, view, scope, keep) => requestOpenFile(name, view, scope, keep, true)}
           onOpenLibrary={file => setReferenceDocument({ file, library: true, line: 1, column: 1 })}
           standardsVersion={standards?.lockSHA256}
-          actions={showsDiagram(tab) ? customActions : null}
+          actions={!diskChange && showsDiagram(tab) ? customActions : null}
           colourSettings={EXAMPLE_PROJECT ? <p className="panel-help">Duplicate this example to edit project colours.</p> : palette ? <KeywordPalette palette={palette} onSave={value => {
             setPalette(value)
             void refreshFiles()
@@ -2013,16 +2185,17 @@ export default function App() {
               PROJECT_ID ? <p className="panel-help">Loading project colours…</p> : null}
           projectBar={<ProjectBar ref={projectSettings} sourceDirty={sourceDirty || viewDirty || paletteDirty} saving={saving || layoutSaving} workspaceHost={workspaceHost}
             onRepositoryAvailable={setRepositoryAvailable}
+            onEngineeringPackagesApplied={handleEngineeringPackagesApplied}
             onCheckSourceIndex={PROJECT_ID ? retryIndex : undefined}
-            onValidateProject={file ? () => setModal({ type: 'project-validation', name: file.name }) : undefined}
+            onValidateProject={file && !fileUnavailable ? () => setModal({ type: 'project-validation', name: file.name }) : undefined}
             projectStandards={<ProjectStandards projectId={PROJECT_ID} sourceBusy={EXAMPLE_PROJECT || sourceDirty || saving} onIdentity={setStandards} onUpdates={setStandardsUpdates}
               onSwitch={() => { setReferenceDocument(undefined); setReferenceSelection(undefined) }} />} />}
           modelActions={PROJECT_ID && !EXAMPLE_PROJECT && <>
             <button type="button" onClick={() => setModal({ type: 'new-file' })}>New model</button>
             <button type="button" onClick={() => setModal({ type: 'import' })}>Import SysML file</button>
-            <button type="button" disabled={!file} onClick={() => setModal({ type: 'history' })}>Version history</button>
-            <button type="button" className="menu-destructive" disabled={!file}
-              onClick={() => file && setModal({ type: 'confirm-delete-file', name: file.name })}>Delete model</button>
+            <button type="button" disabled={!file || Boolean(diskChange)} onClick={() => setModal({ type: 'history' })}>Version history</button>
+            <button type="button" className="menu-destructive" disabled={!file || Boolean(diskChange)}
+              onClick={() => file && setModal({ type: 'confirm-delete-file', name: file.name, revision: file.revision })}>Delete model</button>
           </>}
         />
 
@@ -2069,6 +2242,20 @@ export default function App() {
           {openingFile && file && <div className="model-open-notice" role="status" title={openingFile}>
             <Loader2 size={14} className="spin" aria-hidden="true" /> Opening {openingFile.split('/').at(-1)}…
           </div>}
+          {diskChange && <div className="source-disk-notice">
+            <div role="status">
+              <TriangleAlert size={15} aria-hidden="true" />
+              <strong>{fileUnavailable ? 'File unavailable on disk' : 'File changed on disk'}</strong>
+              {(sourceDirty || currentLayout) ? <span>Your unsaved edits are still open.</span> : fileUnavailable
+                ? <span>Check Projects if the file was moved.</span> : null}
+            </div>
+            {fileUnavailable ? <button type="button" className="btn btn-xs" onClick={() => {
+              openPanel('projects')
+              setSidebarVisible(true)
+            }}>Show Projects</button> : <button type="button" className="btn btn-xs" onClick={() => void reloadOpenSource()}
+              disabled={sourceDirty || viewDirty || saving || layoutSaving || loading}
+              title={sourceDirty || viewDirty ? 'Revert your unsaved changes before reloading' : undefined}>Reload file</button>}
+          </div>}
           <div className="workbench-surface" ref={workbenchSurface} inert={Boolean(openingFile && file)}>
             <div className="workbench-view">
               {loading && !file ? (
@@ -2093,7 +2280,7 @@ export default function App() {
                 </div>
               ) : !diagramVisible && !showsDiagram(tab) ? (
                 <div className="empty-state"><p>Open a model or view from Projects.</p></div>
-              ) : tab === 'grid' ? (
+              ) : diskChange && !showsSource(tab) ? unavailableProjection : tab === 'grid' ? (
                 <GridEditor readOnly={EXAMPLE_PROJECT}
                   historyControls={historyControls}
                   propertiesControl={propertiesControl}
@@ -2141,22 +2328,29 @@ export default function App() {
                       saving={saving}
                       onSave={handleSaveSource}
                       diskChange={diskChange}
-                      onReloadDiskFile={!viewDirty && !saving && !layoutSaving && !loading ? reloadOpenSource : undefined}
                       onValidate={handleValidate}
                       onInspectDraft={inspectSourceDraft}
-                      onDraftProjectionChange={tab === 'split' && diagramChangeReview.enabled ? diagramChangeReview.setDraft : undefined}
-                      onNativeValidate={(content) => validateNativeFile(file.name, content)}
-                      onIndexSource={standards?.lockSHA256 ? (content, signal) => getSourceIndex(file.name, content, signal) : undefined}
-                      onSuggestName={(content, offset, kind, definition) => suggestElementName(file.name, content, offset, kind, definition)}
-                      onEvaluateCalculation={(content, name, args, signal) => evaluateCalculation(file.name, content, name, args, signal)}
-                      referencesPending={standards === undefined}
+                      onDraftProjectionChange={!diskChange && tab === 'split' && diagramChangeReview.enabled ? diagramChangeReview.setDraft : undefined}
+                      onNativeValidate={fileUnavailable ? undefined : content => validateNativeFile(file.name, content)}
+                      onIndexSource={!fileUnavailable && standards?.lockSHA256 ? (content, signal) => getSourceIndex(file.name, content, signal) : undefined}
+                      realizationLibrary={realizationLibrary?.status === 'available' && realizationLibrary.definitions
+                        ? { path: realizationLibrary.path, definitions: realizationLibrary.definitions } : undefined}
+                      onSuggestName={fileUnavailable ? undefined : (content, offset, kind, definition) => suggestElementName(file.name, content, offset, kind, definition)}
+                      onEvaluateCalculation={fileUnavailable ? undefined : (content, name, args, signal) => evaluateCalculation(file.name, content, name, args, signal)}
+                      referencesPending={!fileUnavailable && standards === undefined}
                       waitForReferences={waitForReferences} onWaitForReferences={setWaitForReferences}
-                      onPreviewRename={EXAMPLE_PROJECT ? undefined : (line, column, name, signal) => {
+                      onPreviewRename={EXAMPLE_PROJECT || diskChange ? undefined : (line, column, name, signal) => {
                         checkProjectRename(file.name, file.revision)
                         return previewSourceRename(file.name, file.revision, { line, column }, name, signal)
                       }}
                       onApplyRename={(token, line, column) => applyProjectRename(file.name, file.revision, token, { line, column })}
                       sourceIndexVersion={`${file.revision}:${standards?.lockSHA256 ?? ''}:${projectSourceRevision ?? ''}`}
+                      sourceIndexIdentity={projectSourceRevision && standards?.state === 'verified' ? {
+                        project: workbenchProject,
+                        projectRevision: projectSourceRevision,
+                        standards: standards.lockSHA256,
+                        epoch: sourceIndexEpoch,
+                      } : undefined}
                       projectIndex={projectIndex}
                       onRetryProjectIndex={retryIndex}
                       onOpenSource={requestSourceLocation}
@@ -2165,11 +2359,11 @@ export default function App() {
                       onReadReferenceSource={readProjectReference}
                       onAssistNotice={message => pushToast('info', message)}
                       onDirtyChange={setSourceDirty}
-                      versionHistory={!EXAMPLE_PROJECT && <VersionHistoryMenu fileName={file.name} sourceDirty={sourceDirty}
+                      versionHistory={!EXAMPLE_PROJECT && !diskChange && <VersionHistoryMenu fileName={file.name} sourceDirty={sourceDirty}
                         saving={saving || layoutSaving} onRestore={handleRestore} />}
                     />
                   )}
-                  diagram={showsDiagram(tab) && (
+                  diagram={showsDiagram(tab) && (diskChange ? unavailableProjection : (
                     <DiagramChangeReviewContext.Provider value={EXAMPLE_PROJECT ? undefined : diagramChangeReview}>
                     <DiagramWorkspace readOnly={EXAMPLE_PROJECT}
                       key={JSON.stringify([file.name, sourceEditorRevision])} file={file} historyControls={historyControls} view={diagramView} split={tab === 'split'}
@@ -2191,6 +2385,15 @@ export default function App() {
                       onOpenElementDiagram={openElementDiagram} authoring={diagramAuthoring}
                       onAddConnection={connectFromDiagram} onOpenAddConnection={openAddConnection}>
                       {navigation => <DiagramView readOnly={EXAMPLE_PROJECT} key={currentDiagramKey} historyControls={historyControls} propertiesControl={propertiesControl} onNotice={showDiagramNotice} split={tab === 'split'} navigation={navigation} requestedScope={scopeRequest} scopeStorageKey={scopeStorageKey} onOpenElementDiagram={openElementDiagram}
+                        coverageControls={{
+                          open: coverageView?.file === file.name && coverageView.open,
+                          highlight: coverageView?.file === file.name && coverageView.highlight,
+                          version: `${workbenchProject}:${projectSourceRevision ?? ''}:${sourceIndexEpoch}`,
+                          onOpenChange: open => setCoverageView(current => ({ file: file.name, open,
+                            highlight: current?.file === file.name && current.highlight })),
+                          onHighlight: highlight => setCoverageView({ file: file.name, open: true, highlight }),
+                          onOpenView: (name, view) => requestOpenFile(name, view, undefined, true, true),
+                        }}
                         placementHistories={placementHistories[file.name]} placementRevision={placementRevision}
                         onPlacementHistoryChange={updatePlacementHistory} onPlacementActions={setPlacementActions}
                         paletteRevision={palette?.revision} palettePreview={palettePreview} file={file} selectedId={selectedId} onSelect={selectElement}
@@ -2198,7 +2401,7 @@ export default function App() {
                         onOpenAddConnection={openAddConnection} authoring={diagramAuthoring} />}
                     </DiagramWorkspace>
                     </DiagramChangeReviewContext.Provider>
-                  )}
+                  ))}
                 />
               )}
             </div>
@@ -2209,7 +2412,7 @@ export default function App() {
       {referenceDocument && createPortal(<SourceReferenceDocument key={`${referenceDocument.library}:${referenceDocument.artifact}:${referenceDocument.file}`}
         location={referenceDocument} read={readReferenceSource} onNavigate={requestSourceLocation}
         onClose={() => setReferenceDocument(undefined)} />, document.body)}
-      {file && selectedElement && (propertiesInSidebar || inspectorOpen) && createPortal(<Inspector
+      {file && !diskChange && selectedElement && (propertiesInSidebar || inspectorOpen) && createPortal(<Inspector
         key={JSON.stringify([PROJECT_ID, file.name])}
         model={file.model}
         element={selectedElement}
@@ -2238,13 +2441,15 @@ export default function App() {
         onSelect={selectRelatedElement}
         readOnly={EXAMPLE_PROJECT || (!!selectedElement.file && selectedElement.file !== file.name)}
         onOpenProjectFile={PROJECT_ID !== "workspace" ? openProjectFile : undefined}
+        realizationLibrary={realizationLibrary}
+        onOpenRealizationDefinition={openRealizationDefinition}
       />, propertiesMount)}
 
       <footer className="statusbar">
         <div className="model-status">
           {partOwnerPending && <span role="status">Checking part ownership…</span>}
           <StandardsVersion info={standards} updates={standardsUpdates} onOpen={PROJECT_ID ? openProjectSettings : undefined} />
-          {file && <span className="status-diagnostics">
+          {file && !diskChange && <span className="status-diagnostics">
             {errors > 0 && <span className="status-error" role="img" aria-label={plural(errors, 'error')} title={plural(errors, 'error')}>
               <CircleAlert size={13} aria-hidden="true" />{errors}
             </span>}
@@ -2279,7 +2484,9 @@ export default function App() {
       />
 
       {modal?.type === 'new-file' && (
-        <NewFileModal onClose={() => setModal(null)} onCreate={handleCreateFile} />
+        <NewFileModal sourceFile={fileUnavailable ? undefined : (!sourceDirty && selectedElement?.file) || file?.name}
+          sourceElementId={!sourceDirty && !fileUnavailable ? selectedElement?.id : undefined}
+          onClose={() => setModal(null)} onCreate={handleCreateFile} />
       )}
       {modal?.type === 'import' && (
         <ImportModal
@@ -2360,7 +2567,7 @@ export default function App() {
           message={`Delete “${modal.name}”? The file, its saved layouts and its version history will be removed. This cannot be undone.`}
           confirmLabel="Delete file"
           onClose={() => setModal(null)}
-          onConfirm={confirmDeleteFile}
+          onConfirm={() => confirmDeleteFile(modal.name, modal.revision)}
         />
       )}
       {modal?.type === 'choose-part-diagram' && (
@@ -2406,6 +2613,21 @@ export default function App() {
         && <LibraryTypeDialog request={modal.request} file={file} standardsVersion={standards.lockSHA256}
           onClose={() => setModal(null)} />}
       {modal?.type === 'help' && <HelpModal onClose={() => setModal(null)} />}
+      {modal?.type === 'assistance-settings' && <AssistanceSettings onClose={() => setModal(null)} />}
+      {modal?.type === 'engineering-overview' && <EngineeringOverview project={PROJECT_ID}
+        currentFile={fileUnavailable ? undefined : selectedElement?.file || file?.name}
+        currentLine={!sourceDirty ? selectedElement?.line : undefined} currentView={diagramView}
+        selection={file && selectedElement && !sourceDirty && !fileUnavailable
+          ? engineeringSelection(file.model, file.name, selectedElement.id) : undefined}
+        onViewModel={artifact => {
+          setModal(null)
+          requestOpenFile(artifact.file, null, artifact.qualifiedName, true, true)
+        }}
+        onClose={() => setModal(null)} onOpen={artifact => {
+          setModal(null)
+          if (artifact.view) requestOpenFile(artifact.file, artifact.view, undefined, true, true)
+          else openProjectFile(artifact.file, artifact.line)
+        }} />}
       {tour.visible && <GuidedTour step={tour.step} action={tourAction} onStep={tour.onStep} onClose={tour.onClose}
         onOptOut={tour.onOptOut} savingPreference={tour.savingPreference} preferenceError={tour.preferenceError} />}
       {modal?.type === 'about' && <AboutDialog about={about} standards={standards} projectId={PROJECT_ID}

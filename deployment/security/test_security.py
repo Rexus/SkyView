@@ -66,6 +66,84 @@ class ContainerReview(unittest.TestCase):
             self.assertFalse(self.check_report([*targets[:2], {**targets[2], "Vulnerabilities": finding}]))
 
 
+class JavaQualification(unittest.TestCase):
+    def test_only_complete_traced_java_results_are_ready_to_publish(self):
+        path = "src/Fixture.java"
+        category = "/language:java-kotlin"
+        diagnostics = [{"message": {"text": "Retain extractor diagnostics"}}]
+        rules = [{"id": "java/fixture", "properties": {"security-severity": "8.0"}}]
+        finding = {
+            "ruleId": "java/fixture",
+            "message": {"text": "Fixture finding"},
+            "locations": [{"physicalLocation": {
+                "artifactLocation": {"uri": path, "uriBaseId": "%SRCROOT%"}, "region": {"startLine": 1},
+            }}],
+            "partialFingerprints": {"primaryLocationLineHash": "example:1"},
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            security = root / "deployment/security"
+            security.mkdir(parents=True)
+            for name in ("qualify-java.sh", "prepare-java-sarif.py"):
+                shutil.copyfile(HERE / name, security / name)
+            (root / "src").mkdir()
+            (root / path).touch()
+            (root / "kernel.jar").touch()
+            scripts = {
+                "go": "printf '{\"runtimeSHA256\":\"%s\"}\\n' \"$(sha256sum kernel.jar | cut -d ' ' -f 1)\"",
+                "git": "if [[ $1 == ls-files ]]; then printf '%s\\0' src/Fixture.java; else printf 'fixture\\n'; fi",
+                "javac": "printf 'javac 21\\n'",
+                "codeql": '''
+case "$1 ${2:-}" in
+  'bqrs decode') printf '%s\\n' "$FIXTURE_COVERAGE" ;;
+  'database analyze') cp "$FIXTURE_SARIF" "${@: -1}" ;;
+  'version --format=terse') printf '2.27.6\\n' ;;
+esac
+''',
+            }
+            for name, script in scripts.items():
+                command = root / name
+                command.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + script, encoding="utf-8")
+                command.chmod(0o755)
+            raw = root / "fixture.sarif"
+            output = root / "reports"
+            output.mkdir()
+            ready = output / "java-publish.sarif"
+            coverage = [path, 100, 100, 100, 100]
+            for name, row, completed, findings, publish, passed in (
+                ("clean", coverage, True, [], True, True),
+                ("high", coverage, True, [finding], True, False),
+                ("missing fingerprint", coverage, True, [{**finding, "partialFingerprints": {}}], False, False),
+                ("unknown rule", coverage, True, [{**finding, "ruleId": "java/unknown"}], False, False),
+                ("low coverage", [path, 100, 84, 100, 100], True, [], False, False),
+                ("missing source", ["src/Omitted.java", 100, 100, 100, 100], True, [], False, False),
+                ("failed analysis", coverage, False, [], False, False),
+            ):
+                with self.subTest(case=name):
+                    run = {
+                        "tool": {"driver": {"name": "CodeQL", "rules": rules}},
+                        "automationDetails": {"id": category + "/"},
+                        "invocations": [{"executionSuccessful": completed, "toolExecutionNotifications": diagnostics}],
+                        "results": findings,
+                    }
+                    report = {"version": "2.1.0", "runs": [run]}
+                    raw.write_text(json.dumps(report), encoding="utf-8")
+                    ready.write_text("stale SARIF", encoding="utf-8")
+                    process = subprocess.run(
+                        ["bash", security / "qualify-java.sh", root / "codeql", root, output],
+                        env={**os.environ, "PATH": f"{root}:{os.environ['PATH']}",
+                             "SKYVIEW_CODEQL_SARIF_CATEGORY": category, "FIXTURE_SARIF": str(raw),
+                             "FIXTURE_COVERAGE": json.dumps({"#select": {"tuples": [row]}})},
+                        text=True, capture_output=True, check=False,
+                    )
+                    self.assertEqual((process.returncode == 0, ready.is_file()), (passed, publish), process.stderr)
+                    if publish:
+                        published = json.loads(ready.read_text(encoding="utf-8"))
+                        checkout = published["runs"][0].pop("originalUriBaseIds")["%SRCROOT%"]
+                        self.assertEqual(checkout["uri"], root.resolve().as_uri() + "/")
+                        self.assertEqual(published, report)
+
+
 class PublishedImage(unittest.TestCase):
     def test_rescan_requires_a_stable_tag_exact_digest_and_matching_attestation(self):
         with tempfile.TemporaryDirectory() as temporary:

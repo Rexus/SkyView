@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,119 @@ func TestProjectIndexRetryQueuesOneBackgroundPass(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || response.SourceIndex.State != "queued" ||
 		response.SourceIndex.Completed != 0 || response.SourceIndex.Total != 3 {
 		t.Fatalf("unexpected project indexing status: %s (%v)", w.Body, err)
+	}
+}
+
+func TestBundledExampleIndexStartsWhenOpened(t *testing.T) {
+	s := newServer(t.TempDir(), nil)
+	s.indexWake = make(chan struct{}, 1)
+	handler := s.Handler()
+	projectCall(t, handler, http.MethodGet, "/api/projects", nil, http.StatusOK)
+	if got := s.sourceIndexProjects(); !slices.Equal(got, []string{"workspace"}) {
+		t.Fatalf("unopened examples entered the background index: %v", got)
+	}
+	if len(s.indexWake) != 0 {
+		t.Fatal("listing the catalog woke the background index")
+	}
+	opened := bundledProjects()[0].ID
+	path := "/api/projects/" + opened + "/files"
+	projectCall(t, handler, http.MethodGet, path, nil, http.StatusOK)
+	select {
+	case <-s.indexWake:
+	default:
+		t.Fatal("opening the bundled example did not wake the background index")
+	}
+	if got := s.sourceIndexProjects(); !slices.Equal(got, []string{"workspace", opened}) {
+		t.Fatalf("opening one example should schedule only that example, got %v", got)
+	}
+	projectCall(t, handler, http.MethodGet, path, nil, http.StatusOK)
+	if len(s.indexWake) != 0 {
+		t.Fatal("reading the already opened example woke the background index again")
+	}
+}
+
+func TestSourceIndexWorkerInterleavesPriorityAndOrdinaryProjects(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	wake := make(chan struct{}, 1)
+	priority := &sourceIndexPriority{}
+	first := newServer(t.TempDir(), nil)
+	ordinary := newServer(t.TempDir(), nil)
+	edited := newServer(t.TempDir(), nil)
+	opened := newServer(t.TempDir(), nil)
+	apps := []*Server{first, ordinary, edited, opened}
+	for _, app := range apps {
+		app.indexWake, app.indexPriority = wake, priority
+	}
+
+	type preparation struct {
+		project    *Server
+		generation uint64
+	}
+	started := make(chan preparation)
+	advance := make(chan struct{})
+	done := make(chan struct{})
+	prepare := func(project *Server, ctx context.Context, last sourceIndexPreparation) (sourceIndexPreparation, bool) {
+		generation := project.indexGeneration.Load()
+		if last.ready && last.current(project) {
+			return last, false
+		}
+		select {
+		case started <- preparation{project, generation}:
+		case <-ctx.Done():
+			return last, false
+		}
+		select {
+		case <-advance:
+		case <-ctx.Done():
+		}
+		return sourceIndexPreparation{generation: generation, event: project.indexSourceEvents.Load(), ready: true}, false
+	}
+	go func() {
+		defer close(done)
+		runSourceIndexing(ctx, wake, apps, nil, priority, prepare)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("source index worker did not stop")
+		}
+	})
+	want := func(project *Server, generation uint64) {
+		t.Helper()
+		select {
+		case got := <-started:
+			if got.project != project || got.generation != generation {
+				t.Fatalf("prepared %s generation %d, want %s generation %d", got.project.workspace, got.generation, project.workspace, generation)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("source index worker did not prepare the expected project")
+		}
+	}
+	next := func() {
+		t.Helper()
+		select {
+		case advance <- struct{}{}:
+		case <-time.After(5 * time.Second):
+			t.Fatal("source index worker did not advance")
+		}
+	}
+
+	want(first, 0)
+	edited.invalidateSourceIndex()
+	edited.invalidateSourceIndex()
+	opened.prioritizeColdSourceIndex()
+	opened.prioritizeColdSourceIndex()
+	next()
+	want(edited, 2)
+	next()
+	want(ordinary, 0)
+	next()
+	want(opened, 0)
+	next()
+	if priority.pending() {
+		t.Fatal("duplicate edits or open requests remained in the priority queue")
 	}
 }
 
@@ -196,7 +310,7 @@ func TestSourceIndexInventoryKeepsMetadataAndExcludesPrivateInputs(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	project.prepareSourceIndex(t.Context(), sourceIndexPreparation{})
+	project.updateSourceIndexInventory(t.Context(), project.indexGeneration.Load(), nil)
 	response := projectCall(t, project.Handler(), http.MethodGet, "/api/projects/workspace/source-index/inventory", nil, http.StatusOK)
 	var inventory sourceIndexInventory
 	if err := json.Unmarshal(response.Body.Bytes(), &inventory); err != nil || inventory.State != "ready" || len(inventory.Files) != 4 {
@@ -264,7 +378,8 @@ func TestProjectIndexCancelsObsoleteSnapshot(t *testing.T) {
 		t.Fatal("a committed edit left an obsolete job running")
 	}
 	revision := "older-input"
-	if s.storePreparedSourceRevision(beforeEdit, &revision, 1) || s.indexSource.Load() != nil ||
+	if s.storeObservedSourceRevision(beforeEdit, s.indexSourceEvents.Load(), &revision, &projectionObservation{revision: revision}, 1, false) ||
+		s.indexSource.Load() != nil || s.indexProjection.Load() != nil ||
 		s.cancelObsoleteSourceIndexes(before, beforeEdit) {
 		t.Fatal("obsolete preparation was allowed to update the current source identity or jobs")
 	}

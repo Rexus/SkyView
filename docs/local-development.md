@@ -121,7 +121,7 @@ Run them from `web/` with `npm test`; GitHub and GitLab CI use the same command.
 ## Data and recovery
 
 The native app's `./workspace` and the container's named volume are separate workspaces.
-Use **Export project** and **Projects → Upload ZIP** to move models, views, layouts and assets between
+Use **Export project** and **Add project → Upload** to move models, views, layouts and assets between
 them. Copy the entire workspace when you also need revision history. Back up any separately configured
 local project folders too; they are not copied into the workspace.
 
@@ -176,6 +176,39 @@ Add `--verify-large-project` to check a 40-file background pass, a second inacti
 new project creation, warm restart, cache repair, and compressed cache size. The report includes
 the native run count before and after navigation, child CPU time, and peak child resident memory.
 
+Use `--warm-navigation-only` to measure workbench requests after indexing a larger synthetic
+project. It switches among four model files and two saved views, recording end-to-end HTTP
+latency, available server timings, response sizes, and the change in native indexing counters.
+The benchmark requests the observed inventory and sends the same [navigation validators](api.md)
+as the workbench when the server supplies them. In a stable run on a build that supports reuse,
+the five return visits to model files report HTTP 304. Reopening the first saved view reports
+HTTP 204. Both responses have zero body bytes. The benchmark checks the returned tags and
+verifies the projected types, selected nodes and edges using the confirmed results. Older builds
+can return full responses. Compare first opens and return visits separately.
+
+For the regression check used in CI and release qualification, run the warmed 40-model project
+with 2,000 supporting files and require conditional reuse:
+
+```sh
+python3 -B scripts/benchmark_source_index.py bin/skyview --warm-navigation-only \
+  --verify-warm-navigation --navigation-support-files 2000 --samples 3 \
+  --output bin/warm-navigation.json
+```
+
+Each sample must confirm all six cached responses with empty bodies and show zero additional
+native indexing runs and zero files reindexed during navigation. Keep the same supporting-file
+count and omit `--verify-warm-navigation` on older comparison builds. Timing measurements are
+reported separately from these correctness checks.
+
+Use the same checker and fixture storage for before-and-after measurements. This workload
+measures server requests, including source collection, index lookup and toolchain verification.
+The [browser replay](../web/scripts/warm-navigation-check.mjs) measures visible workbench load,
+index readiness and resolved reference links separately. Its `--prepare` mode creates a
+disposable fixture and workspace for a dedicated loopback listener. Run `--mode baseline` first
+and supply that report through `--baseline` in candidate mode. The comparison also checks
+unchanged navigation, a saved-view reload while the initial file list is pending, an external
+sibling edit, a retained draft and stale-save refusal.
+
 | Scenario | What it measures |
 | --- | --- |
 | `cold_saved` | First request with an empty project index cache and a fresh server |
@@ -194,6 +227,38 @@ on the same machine with the same fixture hashes and checker. A cold sample star
 index cache. The operating system's file cache and preinstalled checker can already be warm.
 To compare mounted and native filesystems on WSL, set `TMPDIR` to an existing directory on the
 filesystem you want to measure and record that location alongside the report.
+Record where the pinned toolchain lives as well. If a Windows-mounted toolchain dominates
+verification time, install the same pinned bundle on the Linux filesystem and rerun the comparison
+with `SKYVIEW_SYSML_HOME` pointing to that installation. Both runs must verify the same lock.
+
+### v0.16 warm navigation comparison
+
+On AlmaLinux WSL2, three paired runs compared official v0.15.0 to the v0.16 workbench
+candidate based on commit `a4f95fe8`. Each run used the pinned 2026-04 native runtime on the
+Linux filesystem, a synthetic project with 40 model files and 2,000 supporting files, and
+the same cross-file references and saved views. Each build's adapter identity is recorded
+in its report. The build order alternated and each run used a new disposable workspace.
+
+```sh
+python3 -B scripts/benchmark_source_index.py bin/skyview --warm-navigation-only \
+  --navigation-support-files 2000 --samples 1 --output bin/warm-navigation.json
+```
+
+Each run made 34 warm requests and recorded zero native indexing runs and zero files reindexed
+during navigation. These are medians of the three run medians.
+
+| Warm HTTP operation | v0.15.0 | v0.16 candidate |
+| --- | ---: | ---: |
+| First model request after indexing | 80.1 ms | 61.4 ms |
+| Return to an open model | 105.9 ms | 1.6 ms |
+| Return to a saved diagram scene | 37.8 ms | 1.3 ms |
+| Load the project tree | 12.4 ms | 10.3 ms |
+
+The five repeated model responses and one repeated scene response went from about 1.42 MB
+in total to zero response bytes. Initial background preparation took 11.6 s and 13.7 s
+respectively. These measurements cover HTTP requests on the synthetic fixture. To check
+visible workbench interactions and freshness, run the [warm navigation replay](../web/scripts/warm-navigation-check.mjs)
+and [open file recovery](../web/scripts/missing-active-file-check.mjs) against disposable projects.
 
 ### Release performance baseline
 
@@ -204,7 +269,8 @@ and executable to reproduce the measurements on Linux or AlmaLinux WSL.
 ```sh
 bin/skyview standards-setup
 python3 -B scripts/benchmark_source_index.py bin/skyview --samples 3 --workbench \
-  --verify-background --verify-large-project --output bin/performance-baseline.json
+  --verify-background --verify-large-project --verify-warm-navigation \
+  --navigation-support-files 2000 --output bin/performance-baseline.json
 ```
 
 The report records the executable hash and revision, checker identity, CPU, operating system,

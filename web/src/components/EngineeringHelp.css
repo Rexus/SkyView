@@ -1,0 +1,105 @@
+.assistance-form,
+.assistance-disciplines {
+  display: grid;
+  gap: 8px;
+}
+
+.assistance-form > p,
+.engineering-guidance p {
+  margin: 0;
+}
+
+.assistance-disciplines {
+  min-width: 0;
+  margin: 0;
+  padding: 8px 0;
+  border: 0;
+}
+
+.assistance-disciplines legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.assistance-disciplines .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(106px, 38%);
+  align-items: center;
+  gap: 8px;
+}
+
+.engineering-help-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 8px;
+}
+
+.engineering-overview .modal-body {
+  display: grid;
+  gap: 10px;
+}
+
+.engineering-guidance,
+.engineering-artifacts {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.engineering-guidance h3,
+.engineering-artifacts h3 {
+  margin: 0 0 5px;
+  font-size: 13px;
+}
+
+.engineering-guidance .btn {
+  margin-block-start: 6px;
+}
+
+.engineering-artifacts ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: 4px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.engineering-artifacts li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+}
+
+.engineering-artifact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--radius);
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+
+.engineering-artifact:hover,
+.engineering-artifact:focus-visible {
+  background: var(--bg-hover);
+}
+
+.engineering-artifact small {
+  display: block;
+  color: var(--text-dim);
+}
+
+.engineering-artifact span { overflow-wrap: anywhere; min-width: 0; }
+
+.engineering-artifact svg {
+  flex: none;
+}

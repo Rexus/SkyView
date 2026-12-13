@@ -4,8 +4,10 @@ import (
 	"crypto/rand"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
+	"strings"
 )
 
 // Directory retains the boundary of an approved root when opening a project below it.
@@ -67,6 +69,49 @@ func (d Directory) Stat(name string) (os.FileInfo, error) {
 	}
 	defer dir.Close()
 	return statPath(dir, name)
+}
+
+// CheckNewPath refuses exact or case-only collisions, including in ancestors.
+// The optional rule applies only to directories the operation would create.
+func (d Directory) CheckNewPath(name string, checkNewDirectory func(string) error) error {
+	if !Relative(name) {
+		return fmt.Errorf("invalid project-relative path %q", name)
+	}
+	root, err := d.Open()
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	parts := strings.Split(name, "/")
+	parent := "."
+	for i, part := range parts {
+		entries, err := fs.ReadDir(root.FS(), parent)
+		if err != nil {
+			return err
+		}
+		exact := false
+		for _, entry := range entries {
+			if !strings.EqualFold(entry.Name(), part) {
+				continue
+			}
+			if entry.Name() != part || i == len(parts)-1 || !entry.IsDir() {
+				return fmt.Errorf("%w: project path %q conflicts with %q", os.ErrExist, name, path.Join(parent, entry.Name()))
+			}
+			exact = true
+		}
+		if !exact {
+			if checkNewDirectory != nil {
+				for _, folder := range parts[i : len(parts)-1] {
+					if err := checkNewDirectory(folder); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}
+		parent = path.Join(parent, part)
+	}
+	return nil
 }
 
 // MetadataPath keeps an existing file at its real path. New files use the

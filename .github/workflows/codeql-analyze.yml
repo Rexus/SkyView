@@ -1,0 +1,107 @@
+name: Run CodeQL analyzers
+
+on:
+  workflow_call:
+    inputs:
+      publish:
+        description: Submit completed results to GitHub code scanning
+        type: boolean
+        default: false
+
+# The caller grants read-only rehearsal or scoped code-scanning publication.
+jobs:
+  analyze:
+    name: Analyze ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CODEQL_ACTION_DEBUG_COMBINED_SARIF: 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+          - language: go
+            build-mode: autobuild
+          - language: javascript-typescript
+            build-mode: none
+          - language: python
+            build-mode: none
+    steps:
+      - name: Keep raw analysis on the runner
+        if: ${{ runner.debug == '1' }}
+        run: |
+          echo 'Run this workflow without step debugging to keep raw CodeQL reports off Actions artifacts.' >&2
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        if: ${{ matrix.language == 'go' }}
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          tools: linked
+          dependency-caching: false
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}
+          upload: never
+          upload-database: false
+          output: ${{ runner.temp }}/codeql-results
+      - name: Record analysis evidence
+        env:
+          LANGUAGE: ${{ matrix.language }}
+        run: |
+          jq -se --arg language "$LANGUAGE" --arg revision "$GITHUB_SHA" '
+            [.[].runs[]] as $runs |
+            if ($runs | length) == 0 or any($runs[]; .tool.driver.name != "CodeQL" or
+              (.invocations | length) == 0 or any(.invocations[]; .executionSuccessful != true))
+            then error("a completed CodeQL analysis is required")
+            else {language: $language, revision: $revision,
+              codeqlVersion: ($runs | map(.tool.driver.version) | unique),
+              results: ($runs | map(.results | length) | add)}
+            end
+          ' "$RUNNER_TEMP/codeql-results/"*.sarif >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish completed analysis
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: ${{ inputs.publish }}
+        with:
+          sarif_file: ${{ runner.temp }}/codeql-results
+          category: /language:${{ matrix.language }}
+
+  java:
+    name: Analyze traced Java
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CODEQL_ACTION_DEBUG_COMBINED_SARIF: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/qualify-java
+        with:
+          sarif-category: /language:java-kotlin
+      - name: Check publishable Java analysis
+        id: java-sarif
+        if: ${{ !cancelled() }}
+        run: test -s "$RUNNER_TEMP/java-qualification/java-publish.sarif"
+      - name: Publish traced Java analysis
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        if: ${{ !cancelled() && inputs.publish && steps.java-sarif.outcome == 'success' }}
+        with:
+          sarif_file: ${{ runner.temp }}/java-qualification/java-publish.sarif
+          category: /language:java-kotlin
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: java-codeql-advanced-qualification
+          path: ${{ runner.temp }}/java-qualification/qualification.json
+          if-no-files-found: ignore
+          retention-days: 7
