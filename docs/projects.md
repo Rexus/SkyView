@@ -50,11 +50,38 @@ legacy files.
 | Option | What happens |
 | --- | --- |
 | Examples workspace | Browse the drone, inverted pendulum and starter system shipped in this build. Use **Project actions → Duplicate project** to create an editable copy in any writable workspace. |
-| New project | Creates a project containing `System.sysml`. |
-| Local folder | On an approved standalone root, opens the original folder and remembers it in the chosen workspace. |
+| New project | Starts with `System.sysml`, previews an engineering template or [repository setup](#set-up-a-project-repository), or copies a bundled example into an editable project. |
+| Local | Selects an approved server folder in a separate chooser and opens it in place. |
 | Git | Fill in the repository once, then clone a working checkout in standalone mode or download a snapshot from a public GitHub.com or GitLab.com repository. |
-| Upload ZIP | Imports a directory from a ZIP on your computer. Nested paths, binary assets, model text and view files are retained. |
+| Upload | Imports a directory from a ZIP on your computer. Nested paths, binary assets, model text and view files are retained. |
 | Export project | Downloads saved models, view files, layouts, supporting assets and a manifest as a ZIP for review or re-import. Save your source draft before exporting. |
+
+### Start from an engineering template
+
+Select **Guided MBSE**, **Professional MBSE**, **Software architecture**, or **Cyber-physical**
+under **Starting point**. Preview the generated files before creating the project. Set a root
+package such as `PlantControl` when you want a name other than `System`. Each template creates
+editable native models in `models/` and opens its saved System overall view. The software and
+cyber-physical templates include a `src/` guide for implementation files.
+
+The root `.skyview.methodology.json` records shared settings independently of workspace membership.
+It travels with Git and ZIP exports. A project with no settings uses Unrestricted SysML by default.
+Open **Project settings → Methodology** to review the selected profile and dependency pins. Set a
+process identifier, root package convention, or guided naming rules, then choose **Preview methodology**
+and **Apply methodology settings** to write the sidecar. Existing model paths, declarations and saved views stay
+in place. If someone else changes the settings before you apply them, reload and review the new version.
+A project can configure names for packages, definitions, usages, model files and directories independently.
+Advisory rules allow an engineer to edit the suggested name. Enforced rules apply to the named guided
+editing operations. Code editing and native SysML validation use the language's rules.
+
+Use **Engineering packages** in Methodology to extend an existing model. Select the file and its
+native package, then select the concerns you want to add. The preview shows the names and owner.
+Applying adds only the proposed package declarations. If the source changes after preview, reload
+before applying. You can continue to edit inside those packages in Diagram or Code.
+
+A project can carry dependency pins for a library that still needs to be acquired.
+For [SkyViewAaC](../libraries/skyview-aac/README.md), Methodology shows whether the vendored
+library source matches the declared pin. This check is independent of native project validation.
 
 For **Download snapshot**, enter a public HTTPS repository URL such as `https://github.com/owner/repository`,
 its branch, tag or commit, and the model directory. Leave the ref blank or enter `HEAD` to use the default
@@ -62,7 +89,7 @@ branch. Leave the directory blank or enter `.` to use the repository root. SkyVi
 full commit ID before downloading [1][2]. The project bar shows the
 imported ref, commit and directory; the manifest preserves the complete provenance. A branch moving
 later cannot silently change the imported files. Import again to create another independent snapshot.
-This action is also available on hosted SkyView. Use **Upload ZIP** for an offline copy of a private or
+This action is also available on hosted SkyView. Use **Upload** for a ZIP of a private or
 self-hosted repository.
 
 For both ZIP and Git imports, one common enclosing archive folder is removed before selecting the
@@ -78,10 +105,92 @@ available models if the last file was removed.
 
 The Examples workspace is built in and read-only. Upgrades show the new release's embedded
 examples automatically. Copies and previously imported projects live in the account workspace and
-can be edited, moved, exported or removed independently. **Add project → Examples** is a shortcut
-to copying an example into the current editable workspace.
+can be edited, moved, exported or removed independently. Select the example under **Starting point**
+in **Add project → New project** to copy it into the current editable workspace.
 
 Use a [Git checkout](#work-with-a-git-checkout) when you need to edit and synchronize a repository.
+
+### Set up a project repository
+
+In **Add project → New project**, choose **Blank project** or an engineering template and turn on
+**Include repository folders**. Choose **Preview files** to see the starting model and the paths
+for contracts, developer-owned source, generated artifacts, deployment and verification. The project
+records the build's standards release and lock digest in `skyview.standards.json`.
+
+Use the SkyView executable for the same setup directly in a local directory. From the parent
+directory of your new project, preview the `control` directory with a `Control` root package:
+
+```bash
+skyview repo plan -project-dir control -template software-architecture -root-package Control
+```
+
+After reviewing the files, run the matching initialization with `-apply`:
+
+```bash
+skyview repo init -project-dir control -template software-architecture -root-package Control -apply
+```
+
+`repo init` without `-apply` also previews the files. Both commands accept `-json` for a sorted
+report with the scaffold's SHA-256 digests. A repeated apply with the same options skips exact
+matches and publishes any missing files. Keep the chosen parent directory in place and use the
+same SkyView build to reproduce the original scaffold. Setup works offline.
+
+Run the standalone native validator from the project root after installing the project's pinned
+standards bundle. The generated POSIX helper delegates to the SkyView executable on your PATH.
+
+```sh
+sh scripts/skyview-repo validate -report validation.json
+```
+
+From an existing checkout, preview optional folders with `skyview repo plan -adopt`, then run
+`skyview repo init -adopt -apply` to add missing guides. Adoption keeps existing models, files,
+standards pins and other metadata. Review and manage the resulting files with your usual Git
+workflow. See [Local folders](#local-folders) to open the result in the workbench.
+
+### Inspect and generate an HTTP contract
+
+Declare and vendor the [SkyViewAaC library](../libraries/skyview-aac/README.md) to use the
+standalone contract commands. From the project root, run:
+
+```sh
+skyview repo contract
+skyview repo generate
+skyview repo generate -apply
+skyview repo verify
+```
+
+`contract` validates the saved native model with the project's standards pin and emits typed
+mappings, source locations, relationship endpoints and exact input digests. `generate` previews
+files and their checksums. `-apply` writes the reviewed outputs into `generated/aac/` with a
+versioned manifest. Keep implementation work in `src/`. A repeat with identical input is
+idempotent. Publication refuses files it cannot verify as generated.
+
+After an accepted model change, preview regeneration with `skyview repo sync`. Apply it with
+`skyview repo sync -apply` after reviewing the plan. Sync requires the previous output to
+match its manifest and retains the old directory at the reported `backupPath`. If publication
+is interrupted after cutover, the report and `generated/.skyview-aac-lock` identify the recovery
+directory. Preserve the recorded trees while resolving the interruption.
+Recovery trees stay on local disk and are excluded from project ZIP exports.
+
+The HTTP adapter generates Go, Python and C#/.NET 10 GET and POST stubs with OpenAPI 3.1.1.
+Each operation requires an explicitly annotated port usage on an implemented part and a literal
+HTTP path. Supported payloads use native Boolean, Integer, Real and String values, including
+directly declared record fields. Select query or JSON request binding and the success status
+explicitly for record operations. Stubs return deterministic placeholders. Resolved HTTP
+connections and local allocations are recorded in `http-topology.json`. The listener defaults to loopback. Set
+`SKYVIEW_AAC_LISTEN` to an explicit IPv4 address and port for an isolated integration run.
+
+The in-process adapter generates callable scalar placeholders in C, C++ and Rust. The
+[robot arm reference](../examples/architecture-robot-arm/README.md) uses `-ros2-interfaces` to
+generate the declared ROS 2 interface package from the model. Use `-ros2-simulation` for interfaces
+plus C++ or Python skeletons and launch files for explicitly allocated simulation nodes. Keep the
+same flag when you sync or verify those artifacts. Requests for unsupported mappings return a diagnostic.
+
+`verify` checks the current file hashes and independently compares the published OpenAPI, function
+contracts or ROS 2 declarations with the native model. The JSON report records native validation,
+the configured methodology, architecture conformance, and whether behavioral verification ran.
+Unrestricted SysML adds no methodology rules. A configured profile without a verifier returns an
+unavailable result for that stage. Integration and requirement behavior have their own executable tests.
 
 ## Local folders
 
@@ -89,13 +198,14 @@ A local folder is on the **computer running SkyView**. In WSL this is the Linux 
 For example, a Windows folder under `C:\Users` is available under `/mnt/c/Users` in a standard
 WSL setup. A browser on another computer can upload its project as a ZIP.
 
-1. Run the standalone service at its loopback address, then choose **Add project → Local folder**.
-2. Choose an approved location, or return to an approved directory from **Recent folders** in this
-   browser session. Select a child folder with a click or Space. Double-click it or press Enter to
-   browse its contents. Use **Parent folder**, the breadcrumbs, or **Refresh folder** as needed.
-   You can also type a **Server folder path** and press Enter. Paths start at the approved root.
-   Absolute and `~/` paths must resolve inside that root.
-3. Choose **Open folder** to register the selected directory in the workspace. Saves edit its files
+1. Run the standalone service at its loopback address and choose **Add project → Local**.
+   Enter a display name or leave it blank to use the folder name. Choose **Browse…**.
+2. Choose an approved location or one of your **Recent folders** from this browser session.
+   Select a child folder with a click or Space. Double-click it or press Enter to browse its contents.
+   Use **Parent folder**, the breadcrumbs, or **Refresh folder** as needed. You can also type
+   a **Server folder path** and press Enter. Absolute and `~/` paths must resolve inside the approved root.
+3. Choose **Select folder** to return the directory to the form, or **Cancel** to keep your previous
+   choice. Use **Open folder** in the form to register the directory. Saves edit its files
    directly. An open read-only mount supports inspection. SkyView keeps the registration, drafts,
    source history and index caches in the server's data directory. Portable view and layout files
    belong to the project.
@@ -167,7 +277,7 @@ in the [run guide](local-development.md) suffices for uploads, snapshots and exa
 
 ### Work with a Git checkout
 
-1. In standalone mode, open an approved checkout or model folder with **Add project → Local folder**.
+1. In standalone mode, open an approved checkout or model folder with **Add project → Local**.
    For a remote checkout, choose **Add project → Git**, enter its HTTPS or SSH URL, optional branch and
    model directory, then choose **Clone repository**. The clone action uses a branch name. Leave it blank
    to use the remote's default branch. Native installs use the Git executable on

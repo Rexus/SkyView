@@ -1,0 +1,11 @@
+.engineering-packages:not([hidden]), .engineering-packages fieldset, .engineering-package-choice {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.engineering-packages fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.engineering-package-choice { gap: 4px; }
+.engineering-package-choice input[type="checkbox"] { margin-inline-end: 6px; }
+.engineering-package-choice small { color: var(--text-dim); }
+.engineering-packages pre { margin: 4px 0 0; white-space: pre-wrap; }
+.engineering-packages > .btn { justify-self: start; }

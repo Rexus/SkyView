@@ -113,7 +113,8 @@ and `docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069` for th
 When updating Buildx, review the new commit and add its exact ref to the allowlist.
 
 Under **Settings → Advanced Security**, keep private vulnerability reporting, Dependabot alerts
-and security updates, CodeQL default setup, secret scanning, and push protection enabled.
+and security updates, secret scanning, and push protection enabled. Keep CodeQL default setup
+active until the [approved move to advanced setup](#move-codeql-to-advanced-setup).
 The [security policy](../SECURITY.md) links to the private report form.
 
 The version job reads the root `.version` at the current tip of `main` and appends a signed
@@ -218,8 +219,7 @@ private. Operators verify their deployed ingress certificate and HTTPS configura
 
 ### Qualify Java scanning
 
-Keep GitHub's default CodeQL setup active during qualification. The supplemental
-[Java workflow](../.github/workflows/java-codeql.yml) traces JDK 21 compiling the tracked Java
+The [Java workflow](../.github/workflows/java-codeql.yml) traces JDK 21 compiling the tracked Java
 sources against the checksum-pinned SysML pilot. It runs on Java and toolchain changes, and can
 also run on demand for the exact release candidate. Publishing requires the traced scan on the
 signed release commit. Its report requires at least 85% resolved call
@@ -238,9 +238,39 @@ bash deployment/security/qualify-java.sh /path/to/codeql /path/to/pilot bin/secu
 `qualification.json` contains aggregate results and per-file coverage. The Java qualification
 verifies the installed bundle and records the checksum of the JAR used to compile. Keep the detailed
 `java.sarif` in the local report directory and handle findings through the private reporting route.
-The supplemental workflow publishes only the aggregate report. Assess equivalent coverage across
-Go, JavaScript/TypeScript, Python and GitHub Actions before any switch to advanced CodeQL setup.
-Track the remaining release qualification in [#25](https://github.com/Rexus/SkyView/issues/25).
+The signed release workflow publishes the qualification summary as an Actions artifact.
+
+### Move CodeQL to advanced setup
+
+[Advanced CodeQL](../.github/workflows/codeql-advanced.yml) rehearses Java, Go,
+JavaScript/TypeScript, Python and GitHub Actions on PRs before the cutover. It uses the same pinned
+traced Java qualification as the release workflow. The rehearsal grants repository read access
+and keeps raw SARIF on the runner. A passing rehearsal establishes that all five analyses complete
+on the candidate. Validate publishing and alert continuity separately.
+
+1. Keep default setup active while rehearsing. Review the five analyses on the signed PR head,
+   the Java call and type coverage, the tracked source list, existing alerts and required checks.
+   Record the active configurations and alert baseline in the maintainer's security evidence.
+2. Coordinate the settings change with the repository owner. GitHub rejects advanced CodeQL
+   uploads while default setup is active. After the owner switches to advanced setup, set the
+   repository Actions variable `SKYVIEW_CODEQL_ADVANCED_PUBLISH` to `true`. Keep the existing
+   protection and release gates active.
+3. Rerun **Advanced CodeQL** on the exact signed same-repository PR. Verify successful upload
+   and processing for all five language categories. In Code Scanning tool status, confirm that
+   the Java scan meets the 85% thresholds, covers every tracked Java source and clears the
+   analysis-quality warning. Check existing alerts for continuity and resolve release blockers
+   through the existing security process. Verify the fresh `main` scans after merge.
+4. If the replacement fails, turn off the publication variable and have the owner restore the
+   previous default setup before resuming the release. Preserve the traced Java gate and
+   qualification evidence during recovery.
+
+Published CodeQL scans run on same-repository PRs, pushes to `main`, the schedule and manual
+runs on `main`. Fork PRs use read-only rehearsal. The publication jobs grant
+`security-events: write` to submit results. The Java job keeps raw SARIF on its runner and
+submits completed, sufficiently covered analysis directly to Code Scanning. High or critical
+findings still fail the traced gate. [GitHub configuration guidance](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configuring-advanced-setup-for-code-scanning) ·
+[Default setup upload restriction](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/troubleshoot-sarif-uploads/default-setup-enabled) ·
+[SkyView #149](https://github.com/Rexus/SkyView/issues/149).
 
 ## Promote a beta
 

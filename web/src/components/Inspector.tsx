@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import ActionMenu from './ActionMenu'
+import ConstraintDetails from './ConstraintDetails'
 import { ElementDiagnostics } from './DiagnosticDetails'
 import EditHistory from './EditHistory'
 import ElementDocumentation, { DocumentationPreview } from './ElementDocumentation'
@@ -21,6 +22,8 @@ import { HelpLabel } from './HelpCenter'
 import ToolbarButton from './ToolbarButton'
 import TypeReferenceField, { type TypeSource } from './TypeReferenceField'
 import type { ElementPatch } from '../api'
+import type { RealizationDefinition, RealizationLibrary } from '../projects'
+import { compatibleRealizationDefinitions } from '../realizationLibrary'
 import { typeText } from '../modelTypes'
 import type { Diagnostic, SysmlElement, SysmlModel } from '../types'
 import useDraftHistory from '../useDraftHistory'
@@ -68,6 +71,8 @@ interface Props {
   onSelect: (id: string) => void
   readOnly?: boolean
   onOpenProjectFile?: (file: string, line?: number) => void
+  realizationLibrary?: RealizationLibrary
+  onOpenRealizationDefinition?: (definition: RealizationDefinition) => void
 }
 
 export default function Inspector({
@@ -90,6 +95,8 @@ export default function Inspector({
   onSelect,
   readOnly,
   onOpenProjectFile,
+  realizationLibrary,
+  onOpenRealizationDefinition,
 }: Props) {
   const nameId = useId()
   const multiplicityId = useId()
@@ -127,6 +134,7 @@ export default function Inspector({
     (!saved.multiplicity || /^(?:\*|\d+(?:\s*\.\.\s*(?:\*|\d+))?)$/.test(saved.multiplicity.trim()))
   const typeDocumentation = byId(model, element.typeId)?.doc
   const constraints = isRequirement ? requirementConstraints(model, element) : []
+  const assumptions = isRequirement ? requirementConstraints(model, element, 'assume') : []
   const verifications = isRequirement ? verificationCasesFor(model, element) : []
   const hasEndpoints = ['binding', 'connection', 'interface', 'dependency', 'flow', 'allocation', 'message', 'succession', 'first'].includes(element.kind) && !element.isDef
   const endpointsLabel = endpointLabels[element.kind] ?? 'Order / endpoints'
@@ -137,6 +145,7 @@ export default function Inspector({
   const declaredFile = element.file || source?.name
   const annotations = useMemo(() => [...model.elements, ...(model.external ?? [])].filter(candidate =>
     candidate.annotation?.targets?.some(target => target.id === element.id)), [model, element.id])
+  const libraryDefinitions = compatibleRealizationDefinitions(realizationLibrary, element)
   const satisfies = useMemo(
     () => (isRequirement ? satisfiesFor(model, element) : []),
     [model, element, isRequirement],
@@ -273,16 +282,13 @@ export default function Inspector({
           <span className="field-label">Multiplicity</span>
           <div className="field-value mono">{displayMultiplicity}</div>
         </div>}
-        {element.expression && (
-          <div className="field"><span className="field-label">{element.constraintRole || 'Constraint'} expression</span>
-            <div className="field-value mono" style={{ whiteSpace: 'pre-wrap' }}>{element.expression}</div>
-          </div>
-        )}
-        {constraints.map(constraint => (
-          <div className="field" key={constraint.id}><span className="field-label">Required constraint</span>
-            <button className="chip" style={{ whiteSpace: 'pre-wrap', textAlign: 'left' }} onClick={() => onSelect(constraint.id)}>{constraint.expression}</button>
-          </div>
-        ))}
+        {element.kind === 'constraint' && <ConstraintDetails key={'constraint:' + element.id} includeDocumentation={false} groups={[
+          { label: element.constraintRole === 'require' ? 'Required constraint' : element.constraintRole === 'assume' ? 'Assumed constraint' : 'Constraint',
+            entries: [element] },
+        ]} />}
+        {isRequirement && <ConstraintDetails key={'constraint:' + element.id} onSelect={onSelect} groups={[
+          { label: 'Required constraints', entries: constraints }, { label: 'Assumptions', entries: assumptions },
+        ]} />}
         {verifications.length > 0 && (
           <div className="field"><span className="field-label">Planned verification · no results recorded</span>
             {verifications.map(v => <button className="chip" key={v.id} onClick={() => onSelect(v.id)}>{displayName(v)}</button>)}
@@ -352,6 +358,20 @@ export default function Inspector({
             {annotations.map(annotation => <EndpointChip key={annotation.id} id={annotation.id}
               model={model} onSelect={onSelect} />)}
           </div>
+        )}
+        {libraryDefinitions.length > 0 && onOpenRealizationDefinition && (
+          <details className="field" key={element.id}>
+            <summary className="field-label">SkyViewAaC library</summary>
+            {libraryDefinitions.map(definition => (
+              <div className="field" key={definition.qualifiedName}>
+                <button className="btn btn-xs" type="button" title={definition.qualifiedName}
+                  onClick={() => onOpenRealizationDefinition(definition)}>
+                  {definition.qualifiedName.replace(/^SkyViewAaC::/, '')}
+                </button>
+                <span className="form-hint">{definition.support}</span>
+              </div>
+            ))}
+          </details>
         )}
 
         {isRequirement && element.docResolved && element.docResolved !== element.doc && (

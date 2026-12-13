@@ -13,7 +13,7 @@ your deployment operator to reset credentials or change access.
 
 1. Save your changes and choose **Project actions → Export project** to download a ZIP snapshot.
 2. Share the ZIP through a channel approved for the project data.
-3. In the receiving account, select a workspace and choose **Add project → Upload ZIP**.
+3. In the receiving account, select a workspace and choose **Add project → Upload** and select the ZIP.
 4. Open the imported copy and check that its model files and saved diagrams are present.
 
 The two accounts can now work on independent copies. Include the intended Git commit or model

@@ -14,9 +14,11 @@ import (
 
 //go:embed */.skyview.project.json */README.md all:*/models
 //go:embed inspection-drone/tools/*.py inverted-pendulum/simulation/*.py inverted-pendulum/simulation/*.json inverted-pendulum/simulation/requirements.txt
+//go:embed architecture-storefront/.skyview.methodology.json architecture-storefront/skyview.standards.json architecture-storefront/LICENSE all:architecture-storefront/licenses all:architecture-storefront/src all:architecture-storefront/tests
+//go:embed architecture-robot-arm/.skyview.methodology.json architecture-robot-arm/skyview.standards.json architecture-robot-arm/LICENSE all:architecture-robot-arm/src all:architecture-robot-arm/tests
 var content embed.FS
 
-var ids = []string{"inspection-drone", "inverted-pendulum", architecture.ExampleID, "starter"}
+var ids = []string{"inspection-drone", "inverted-pendulum", "architecture-storefront", "architecture-robot-arm", architecture.ExampleID, "starter"}
 
 func List() []projects.Info {
 	result := make([]projects.Info, 0, len(ids))

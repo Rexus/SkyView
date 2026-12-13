@@ -9,6 +9,8 @@ import ToolbarButton from './ToolbarButton'
 import { ContextHelp } from './HelpCenter'
 import ModelMenuItems from './ModelMenuItems'
 
+const autoLayoutHint = 'Arrange movable boxes using the selected layout'
+
 export default function DiagramToolbar({ navigation, scopeControls, historyControls, resetControl, saveControl,
   onAutoLayout, autoLayoutDisabled, arrangement, propertiesControl, modelCommands, canDragPart, contentControl, children }: {
   navigation?: ReactNode
@@ -34,9 +36,9 @@ export default function DiagramToolbar({ navigation, scopeControls, historyContr
       {resetControl}
       {saveControl}
       {onAutoLayout && <div className="diagram-auto-layout">
-        <ToolbarButton icon={Wand2} label="Auto layout" disabled={autoLayoutDisabled} onClick={onAutoLayout} />
+        <ToolbarButton icon={Wand2} label="Auto layout" tip={autoLayoutHint} aria-description={autoLayoutHint}
+          disabled={autoLayoutDisabled} onClick={onAutoLayout} />
         {arrangement && <ArrangementMenu {...arrangement} disabled={autoLayoutDisabled || arrangement.disabled} />}
-        <ContextHelp label="Auto layout" topic="arrange-and-save-views" />
       </div>}
       {propertiesControl}
       {modelCommands && <ActionMenu label="Add model element" iconOnly className="diagram-model-menu"
@@ -52,5 +54,6 @@ export default function DiagramToolbar({ navigation, scopeControls, historyContr
       {contentControl}
       {children && <ActionMenu label="Diagram actions" iconOnly>{children}</ActionMenu>}
     </div>}
+    <ContextHelp label="Diagram" topic="use-the-diagram-toolbar" />
   </div>
 }

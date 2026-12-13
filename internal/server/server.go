@@ -32,7 +32,8 @@ var sampleModel = examples.Starter()
 // Server is the SkyView HTTP application.
 type Server struct {
 	workspace             string
-	mu                    sync.Mutex
+	mu                    sync.RWMutex
+	assistanceMu          sync.Mutex
 	catalogMu             sync.Mutex
 	projectServers        map[string]*Server
 	localProjects         map[string]localProject
@@ -48,15 +49,19 @@ type Server struct {
 	exampleOwner          *Server
 	exampleID             string
 	defaultView           *projects.DefaultView
+	projectionMu          sync.Mutex
 	projections           projectProjections
 	native                *standards.Runner
 	standardProfiles      map[string]*standards.Runner
 	sourceIndexMu         sync.Mutex
+	indexObservationMu    sync.Mutex
 	indexContext          context.Context
 	indexWatcher          sourceIndexWatcher
 	indexWake             chan struct{}
+	indexPriority         *sourceIndexPriority
+	indexOpened           atomic.Bool
 	indexSource           atomic.Pointer[string]
-	indexProjection       atomic.Pointer[string]
+	indexProjection       atomic.Pointer[projectionObservation]
 	indexSourceEvents     atomic.Uint64
 	indexProgress         atomic.Pointer[projectIndexProgress]
 	indexGeneration       atomic.Uint64
@@ -64,8 +69,10 @@ type Server struct {
 	indexFiles            atomic.Uint64
 	indexWatchEvents      atomic.Uint64
 	indexWatchChanges     atomic.Uint64
+	indexModelChanges     atomic.Uint64
 	indexWatchActive      atomic.Bool
 	indexWatchCoverage    atomic.Uint64
+	savedViewChanges      atomic.Uint64
 	indexInventoryDirty   atomic.Bool
 	indexInventoryBusy    atomic.Bool
 	indexInventoryQueued  atomic.Bool
@@ -116,6 +123,8 @@ func (s *Server) handler(mode, account string) http.Handler {
 	mux.HandleFunc("GET /api/help", helpHandler(mode == "multi-user"))
 	mux.HandleFunc("GET /api/help/tour", s.handleTourPreference)
 	mux.HandleFunc("PUT /api/help/tour", s.handleTourPreference)
+	mux.HandleFunc("GET /api/help/assistance", s.handleAssistancePreference)
+	mux.HandleFunc("PUT /api/help/assistance", s.handleAssistancePreference)
 	mux.HandleFunc("GET /api/standards/updates", handleReleaseUpdates)
 	mux.HandleFunc("GET /api/diagram/relationship.css", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")

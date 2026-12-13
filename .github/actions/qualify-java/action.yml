@@ -1,0 +1,38 @@
+name: Qualify traced Java CodeQL
+description: Compile the tracked Java sources with the pinned Pilot and check analysis coverage.
+inputs:
+  sarif-category:
+    description: Optional category for a publishable SARIF file retained on the runner
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+      with:
+        go-version-file: go.mod
+        cache: false
+    - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      with:
+        distribution: temurin
+        java-version: '21'
+    - name: Install the pinned native Pilot
+      shell: bash
+      run: go run ./cmd/skyview standards-setup -toolchain "$RUNNER_TEMP/skyview-pilot"
+    - name: Install the pinned CodeQL Java bundle
+      shell: bash
+      env:
+        CODEQL_VERSION: '2.27.6'
+        CODEQL_SHA256: '8682d0809eb607a4f08bd2038bde129463908bb8465dda9ae3f790b45b84e599'
+      run: |
+        archive="$RUNNER_TEMP/codeql-java.tar.zst"
+        curl --proto '=https' --proto-redir '=https' --retry 3 -fsSLo "$archive" \
+          "https://github.com/github/codeql-action/releases/download/codeql-bundle-v${CODEQL_VERSION}/codeql-bundle-java-linux64.tar.zst"
+        printf '%s  %s\n' "$CODEQL_SHA256" "$archive" | sha256sum --check
+        tar --zstd -xf "$archive" -C "$RUNNER_TEMP"
+    - name: Check traced Java coverage and security findings
+      shell: bash
+      env:
+        SKYVIEW_CODEQL_SARIF_CATEGORY: ${{ inputs.sarif-category }}
+      run: |
+        bash deployment/security/qualify-java.sh "$RUNNER_TEMP/codeql/codeql" \
+          "$RUNNER_TEMP/skyview-pilot" "$RUNNER_TEMP/java-qualification"

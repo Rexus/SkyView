@@ -233,6 +233,36 @@ test('native annotations use the selected owner and well-scoped marker definitio
   assert.equal(creation.menu({ element: external, point }).length, 0)
 })
 
+test('diagram library commands open verified definitions compatible with the selection', () => {
+  const implementation = { qualifiedName: 'SkyViewAaC::Core::Implementation', kind: 'metadata',
+    appliesTo: ['PartDefinition', 'PartUsage'], support: 'Generate supported stubs', line: 29, column: 9 }
+  const binding = { qualifiedName: 'SkyViewAaC::Core::InterfaceBinding', kind: 'metadata',
+    appliesTo: ['PortUsage'], support: 'Generate supported interfaces', line: 38, column: 9 }
+  const opened = []
+  const created = []
+  const realizationLibrary = { status: 'available', path: 'models/libraries/SkyViewAaC.sysml', definitions: [implementation, binding] }
+  const actions = { realizationLibrary, openRealizationDefinition: definition => opened.push(definition), showInCode: () => {} }
+  const create = request => created.push(request)
+  const creation = diagramCreation({ owner, file, actions, create })
+  const libraryMenu = items => items.filter(item => item.group === 'SkyViewAaC library')
+
+  for (const selection of [part, definition]) {
+    const [command] = libraryMenu(creation.commands(selection))
+    assert.equal(command.label, 'Open Core::Implementation definition')
+    assert.equal(command.description, implementation.support)
+    command.run()
+  }
+  libraryMenu(creation.menu({ element: port, point, readOnly: true }))[0].run()
+  assert.deepEqual(opened, [implementation, implementation, binding])
+  assert.deepEqual(created, [])
+  assert.deepEqual(libraryMenu(creation.commands(projected)), [])
+  assert.deepEqual(libraryMenu(creation.commands(item)), [])
+
+  const mismatch = diagramCreation({ owner, file, create,
+    actions: { ...actions, realizationLibrary: { ...realizationLibrary, status: 'source-mismatch' } } })
+  assert.deepEqual(libraryMenu(mismatch.commands(part)), [])
+})
+
 test('eligible behavior and cases keep direct attribute creation', () => {
   const kinds = ['action', 'state', 'requirement', 'use case', 'analysis', 'verification', 'calc']
   const contexts = kinds.map((kind, index) => element(`Assembly::owner${index}`, `owner${index}`, kind, owner.id))

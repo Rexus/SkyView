@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type SetStateAction } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type SetStateAction } from 'react'
 import { createPortal } from 'react-dom'
 import { Boxes } from 'lucide-react'
 import { addViewConnection, addViewElement, addViewMember, isDiagramRelationship, relationshipEnds, viewKeyFor, viewReference, type ViewMember } from '../viewSelection'
@@ -18,7 +18,7 @@ import { fitCanvas, resizeCanvas } from '../savedCanvasGeometry'
 import DiagramCanvas from './DiagramCanvas'
 import type { NodeSize } from './DiagramNodeResize'
 import type { DiagramScene } from '../diagramScene'
-import { relativePosition, sceneNodeId, themedDiagramSVG } from '../diagramScene'
+import { previewScene, relativePosition, sceneNodeId, themedDiagramSVG } from '../diagramScene'
 import { useSavedDiagram } from '../useSavedDiagram'
 import { connectModelPorts, resolveDiagramPortConnection, type AddDiagramConnection } from '../diagramConnections'
 import { directRelationshipTargets, type RelationshipDrawing } from '../relationshipAuthoring'
@@ -96,7 +96,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  const fitAfterPreview = useRef<string | undefined>(undefined)
  const [fitRevision, setFitRevision] = useState(0)
  const base = `${API_BASE}/files/${encodeURIComponent(file.name)}/views`
- const dirty = !!editorConfig && JSON.stringify(editorConfig) !== JSON.stringify(saved)
+ const dirty = useMemo(() => !!editorConfig && editorConfig !== saved && JSON.stringify(editorConfig) !== JSON.stringify(saved), [editorConfig, saved])
  const view = config?.views.find(v => v.id === selected)
  const actionFlow = view?.projection === ACTION_FLOW_PROJECTION
  const canAuthor = !readOnly && !actionFlow
@@ -152,8 +152,8 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   const headers = { 'Content-Type': 'application/json', ...projectionHeaders(file),
    ...(palettePreview && { [PALETTE_PREVIEW_HEADER]: palettePreview }) }
   const render = () => {
-   fetch(`${base}/preview?format=scene&view=${encodeURIComponent(selected)}`, { method: 'POST', signal: stop.signal, headers, body: JSON.stringify(config) })
-    .then(async r => { if (!r.ok) { const d = await r.json(); throw new Error(d.error || 'This layout cannot be rendered.') }; return r.json() })
+   previewScene(`${base}/preview?format=scene&view=${encodeURIComponent(selected)}`, JSON.stringify(config), headers,
+    stop.signal, !automatic && !dirty && !palettePreview && !!file.projectionRevision)
     .then((drawing: DiagramScene) => {
      if (stop.signal.aborted) return
      setSvg(drawing.svg); setScene(drawing); setPreviewView(view); setError('')
@@ -197,8 +197,8 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   change(next)
  }
  const openSettings = () => { setInlineSettings(true); onOpenSettings?.() }
- const currentScene = previewView?.id === selected && (!actionFlow ||
-  previewView?.subject === view.subject && rendered?.modelVersion === modelVersion && rendered.unversionedModel === unversionedModel)
+ const currentScene = previewView?.id === selected && rendered?.modelVersion === modelVersion &&
+  rendered.unversionedModel === unversionedModel && (!actionFlow || previewView?.subject === view.subject)
   ? scene : null
  useEffect(() => {
   if (selectedId !== null || !currentScene) return
@@ -539,7 +539,11 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   for (const member of members) member.parent = id
   try { change(autoLayout(next)); setPicked([id]); chooseSettingsTarget(id) } catch (e) { setError(String(e)) }
  }
- const scopes = file.model.elements.filter(e => ['part', 'package'].includes(e.kind) && file.model.elements.some(c => c.parentId === e.id && canPlaceElement(c)))
+ const scopes = useMemo(() => {
+  if (selected !== '') return []
+  const owners = new Set(file.model.elements.filter(canPlaceElement).map(e => e.parentId))
+  return file.model.elements.filter(e => ['part', 'package'].includes(e.kind) && owners.has(e.id))
+ }, [file.model, selected])
  const createSavedActionFlow = () => {
   if (!automatic || !view || !previewReady || projectReadOnly) return
   const next = { ...view, id: `view-${crypto.randomUUID()}` }

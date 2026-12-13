@@ -23,6 +23,9 @@ func validSimpleName(name string) bool {
 	return identRe.MatchString(name) && !slices.Contains(reservedNames, name)
 }
 
+// ValidBasicName reports whether graphical authoring can use this name unquoted.
+func ValidBasicName(name string) bool { return validSimpleName(name) }
+
 // ElementDeclaration describes one graphical edit. A blank name requests a
 // name in the native owner, including elements that the diagram hides.
 type ElementDeclaration struct {
@@ -193,10 +196,15 @@ func authoredKind(kind string) string {
 
 // NextElementName is shared by graphical creation and Code snippets.
 func NextElementName(m *Model, owner *Element, kind string, isDef bool) (string, error) {
-	return nextElementName(m, owner, kind, isDef, "")
+	return nextElementName(m, owner, kind, isDef, "", nil)
 }
 
-func nextElementName(m *Model, owner *Element, kind string, isDef bool, reserved string) (string, error) {
+// StyledElementName applies an optional naming convention before checking the native owner for conflicts.
+func StyledElementName(m *Model, owner *Element, kind string, isDef bool, style func(string, bool, string) string) (string, error) {
+	return nextElementName(m, owner, kind, isDef, "", style)
+}
+
+func nextElementName(m *Model, owner *Element, kind string, isDef bool, reserved string, style func(string, bool, string) string) (string, error) {
 	prefix, supported := authoredKinds[authoredKind(kind)]
 	if !supported {
 		return "", fmt.Errorf("unsupported declaration kind %q", kind)
@@ -210,6 +218,9 @@ func nextElementName(m *Model, owner *Element, kind string, isDef bool, reserved
 	names := ownerNames(m, owner)
 	for n := 1; ; n++ {
 		name := "my" + prefix + strconv.Itoa(n)
+		if style != nil {
+			name = style(kind, isDef, name)
+		}
 		if !names[name] && name != reserved {
 			return name, nil
 		}
@@ -279,6 +290,11 @@ func DeclaredChild(m *Model, parentID, name string) *Element {
 // CreateElement authors and checks one declaration or an explicit part pair
 // in memory. The caller publishes the returned source in a single write.
 func CreateElement(src string, before *Model, parentID string, req ElementDeclaration) (string, *Model, string, error) {
+	return CreateElementWithNaming(src, before, parentID, req, nil)
+}
+
+// CreateElementWithNaming uses the project convention for generated names within a native owner.
+func CreateElementWithNaming(src string, before *Model, parentID string, req ElementDeclaration, style func(string, bool, string) string) (string, *Model, string, error) {
 	owner := before.Element(parentID)
 	kind := authoredKind(req.Kind)
 	req.Name = strings.TrimSpace(req.Name)
@@ -315,12 +331,12 @@ func CreateElement(src string, before *Model, parentID string, req ElementDeclar
 		return "", before, "", fmt.Errorf("type and value apply to usages")
 	}
 	if req.Name == "" {
-		req.Name, _ = NextElementName(before, owner, kind, req.IsDef)
+		req.Name, _ = StyledElementName(before, owner, kind, req.IsDef, style)
 	}
 
 	working := before
 	if req.WithDefinition {
-		def, _ := nextElementName(before, owner, "part", true, req.Name)
+		def, _ := nextElementName(before, owner, "part", true, req.Name, style)
 		var err error
 		src, err = AddElement(src, before, parentID, "part", true, def, "", "", "")
 		if err != nil {

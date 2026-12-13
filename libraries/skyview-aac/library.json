@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "skyview-aac",
+  "version": "1.0.0",
+  "license": "MIT",
+  "files": {
+    "LICENSE": "c3cab1c3192b0b0319708f19479857a9ba22f9e3893ee902b4e6d901ffbb66db",
+    "NOTICE": "58a9824a29d672e35aeed4f43e864d6002bc477cf05b9d68420d0673635ec508",
+    "models/SkyViewAaC.sysml": "0a8edc8e737a1c6e73b163fcc29ad55200f604ee8928885805abb07d27e0bffc"
+  }
+}

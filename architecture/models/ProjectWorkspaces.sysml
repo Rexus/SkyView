@@ -23,14 +23,20 @@ package ProjectWorkspaces {
     }
     part def Browser {
         doc /* Choose a workspace in the header and a project in the Projects panel. Both selectors use the same add and management controls.
-            Upload ZIP, copy an example, or export for review. The Add project Git tab shares
-            repository fields while keeping clone and commit-pinned snapshot actions explicit.
-            The local folder chooser navigates approved server locations and revalidates the
-            selected directory before opening it in place.
+            Upload a ZIP, start a blank project, preview and start an engineering template,
+            copy a bundled example, or export for review.
+            The Add project Git tab shares repository fields while keeping clone and commit-pinned
+            snapshot actions explicit. The Local form names the requested registration and opens a
+            separate chooser for approved server locations. Choosing a directory updates the form.
+            The server validates access and reuses canonical project identity on explicit open.
             Refresh the catalog and project listings without switching the active project or replacing an open draft.
             Project switching unloads drafts, diagnostics and undo state after an unsaved-edit check.
             A native browser tab can remember the last file, diagram scope and editor mode for each
-            project. Opening the project checks its current catalog before restoring that location. */
+            project. Opening the project checks its current catalog before restoring that location.
+            Engineering guidance helps users find authored declarations and saved views. Related
+            suggestions follow resolved model relationships from the selected declaration. It reports
+            pending or incomplete evidence. Personal assistance settings belong to the account and
+            leave shared project settings, validation and source editing behavior intact. */
     }
     part def ProjectCatalog {
         doc /* Catalog managed project directories and explicitly configured server-local directories.
@@ -46,6 +52,16 @@ package ProjectWorkspaces {
     part def ProjectStore {
         doc /* Native files remain authoritative; preserve nested relative paths and binary assets.
             Stage bounded imports and publish only after validation; never replace an existing project.
+            Preserve shared methodology and dependency settings alongside the model files.
+            Shared naming rules govern guided package, element and file operations independently
+            of native language rules. Suggestions preserve a portable project path and check collisions.
+            Applying shared settings checks the prior revision and leaves existing model files intact.
+            Extending an existing model adds only explicitly selected packages to the chosen native owner
+            after a confirmed preview at the current source revision.
+            An existing project without settings uses Unrestricted SysML.
+            When a project declares the optional realization library, report whether its local source
+            matches the supported version and checksum. Compatible definitions are available in
+            diagram commands, Code and Properties. The declaration does not acquire files.
             Reject traversal, symlinks, duplicate/case-colliding archive names and reserved internal state. */
     }
     part def SnapshotImporter {
@@ -61,6 +77,15 @@ package ProjectWorkspaces {
             Refuse unsafe branch changes, divergence and rejected pushes without discarding edits.
             Use the standalone operator's approved Git credentials and verify the peer. Remote
             writes are separate from archive/snapshot import and unavailable in hosted accounts. */
+    }
+    part def RepositoryScaffold {
+        doc /* The project wizard and standalone CLI use the same plan for a new repository.
+            Preview lists the project-relative files before creation. Explicit adoption adds only
+            missing scaffold files and preserves the existing source, configuration and standards pin.
+            The model, contracts, implementation, generated artifacts and verification occupy
+            separate paths. CLI publication refuses existing different files. Verification reports
+            native validation, configured methodology and architecture conformance independently.
+            Executable integration and behavior checks have separate evidence. */
     }
     part def ExampleLibrary {
         doc /* Versioned first-party project directories embedded in native/container builds.
@@ -99,18 +124,26 @@ package ProjectWorkspaces {
             Removing a selection from a saved view changes only the presentation. Saved model
             projections share linked declarations across files in the exact project source snapshot.
             Read-only navigation can reuse the linked snapshot while the observed exact source
-            revision matches it. The native reference index uses normalized source. The browser
+            revision matches it. Initial navigation can read the observed source paths when the
+            complete byte fingerprint agrees. Background source collection permits simultaneous
+            browsing and excludes edits. The workbench may retain recent documents and saved
+            drawings in memory. The server confirms the project, file and exact projection before
+            reuse, including the selected view, submitted layout and effective colours for drawings.
+            The native reference index uses normalized source. The browser
             reuses bounded verified saved results only for the same project, file revision and
             standards lock. Drafts and source edits use current source, and observed disk changes
             supersede the affected results. Reopening an explicitly addressed document does not
             wait for the full file listing. The server refreshes the watched browsing inventory
-            independently of native indexing and expires incomplete or superseded observations. */
+            independently of native indexing and expires incomplete or superseded observations.
+            The workbench confirms when an open file is unavailable, withholds its stale projection
+            and protects drafts under their original path until it can be opened or recovered. */
     }
     part def WorkspaceService {
         part catalog : ProjectCatalog;
         part storage : ProjectStore;
         part snapshotImporter : SnapshotImporter;
         part repositoryWorkspace : RepositoryWorkspace;
+        part repositoryScaffold : RepositoryScaffold;
         part examples : ExampleLibrary;
         part workbench : ModelWorkbench;
     }
@@ -120,6 +153,7 @@ package ProjectWorkspaces {
     dependency persistFiles from WorkspaceService::catalog to WorkspaceService::storage;
     dependency importSnapshot from WorkspaceService::snapshotImporter to WorkspaceService::storage;
     dependency locateCheckout from WorkspaceService::repositoryWorkspace to WorkspaceService::catalog;
+    dependency scaffoldProject from WorkspaceService::catalog to WorkspaceService::repositoryScaffold;
     dependency copyExample from WorkspaceService::examples to WorkspaceService::storage;
     dependency openProject from WorkspaceService::workbench to WorkspaceService::storage;
     package Intent {

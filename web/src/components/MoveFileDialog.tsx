@@ -39,7 +39,8 @@ export default function MoveFileDialog({ sourceFile, elementId, qualifiedName, p
       setOptions(result)
       setMode(result.files.length ? 'existing' : 'new')
       const currentFolder = sourceFile.includes('/') ? sourceFile.slice(0, sourceFile.lastIndexOf('/')) : '.'
-      setFolder(result.folders.includes(currentFolder) ? currentFolder : '.')
+      const preferredFolder = result.folders.find(folder => folder === result.suggestedFolder) ?? currentFolder
+      setFolder(result.folders.includes(preferredFolder) ? preferredFolder : '.')
       setName(result.fileName)
       setPackageName(result.suggestedPackage ?? '')
     }).catch(failure => {

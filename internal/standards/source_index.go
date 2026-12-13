@@ -52,12 +52,25 @@ type SourceScope struct {
 	Symbols []int `json:"symbols"`
 }
 
+// SourceDeclaration records an authored node from the active native resource.
+// The declaration start remains useful for anonymous model elements.
+type SourceDeclaration struct {
+	Name          string `json:"name,omitempty"`
+	QualifiedName string `json:"qualifiedName,omitempty"`
+	Kind          string `json:"kind"`
+	Relationship  bool   `json:"relationship"`
+	Line          int    `json:"line"`
+	Column        int    `json:"column"`
+}
+
 type SourceIndex struct {
-	Symbols              []SourceSymbol `json:"symbols"`
-	Sites                []SourceSite   `json:"sites"`
-	Scopes               []SourceScope  `json:"scopes"`
-	Truncated            bool           `json:"truncated"`
-	ReferencesIncomplete bool           `json:"referencesIncomplete"`
+	Symbols              []SourceSymbol       `json:"symbols"`
+	Sites                []SourceSite         `json:"sites"`
+	Scopes               []SourceScope        `json:"scopes"`
+	Truncated            bool                 `json:"truncated"`
+	ReferencesIncomplete bool                 `json:"referencesIncomplete"`
+	Authored             *[]SourceDeclaration `json:"authored,omitempty"`
+	AuthoredTruncated    bool                 `json:"authoredTruncated,omitempty"`
 }
 
 const SourceIndexBatchSize = 32
@@ -91,9 +104,11 @@ func (r *Runner) indexSources(ctx context.Context, files map[string]string, name
 	var response struct {
 		Common SourceIndex `json:"common"`
 		Files  map[string]struct {
-			Symbols   []SourceSymbol `json:"symbols"`
-			Scopes    []SourceScope  `json:"scopes"`
-			Truncated bool           `json:"truncated"`
+			Symbols           []SourceSymbol       `json:"symbols"`
+			Scopes            []SourceScope        `json:"scopes"`
+			Truncated         bool                 `json:"truncated"`
+			Authored          *[]SourceDeclaration `json:"authored,omitempty"`
+			AuthoredTruncated bool                 `json:"authoredTruncated,omitempty"`
 		} `json:"files"`
 	}
 	if err := json.Unmarshal(data, &response); err != nil || response.Files == nil {
@@ -115,6 +130,8 @@ func (r *Runner) indexSources(ctx context.Context, files map[string]string, name
 			}
 			index.Scopes = file.Scopes
 			index.Truncated = index.Truncated || file.Truncated
+			index.Authored = file.Authored
+			index.AuthoredTruncated = file.AuthoredTruncated
 			indexes[name] = index
 		}
 	}

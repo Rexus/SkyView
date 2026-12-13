@@ -69,7 +69,8 @@ export function requirementLayout(saved?: unknown): Column[] {
 }
 
 export function constraintText(element: SysmlElement) {
- const text = [element.expression?.trim(), element.doc?.trim()].filter(Boolean).join('\n')
+ const text = [...(element.textualRepresentations ?? []).map(item => item.text || item.language),
+  element.expression?.trim(), element.doc?.trim()].filter(Boolean).join('\n')
  return text || (element.spans?.name && element.spans.name.end > element.spans.name.start ? element.name : '')
 }
 
@@ -89,15 +90,16 @@ export function projectRequirements(model: SysmlModel): RequirementRow[] {
  const requirements = requirementsOf(model).filter(requirement => !requirement.implicit)
  const coverage = requirementCoverage(model, requirements)
  return requirements.map(requirement => {
-  const constraints = requirementConstraints(model, requirement).filter(constraintText)
-  const assumptions = requirementConstraints(model, requirement, 'assume').filter(constraintText)
+  const constraints = requirementConstraints(model, requirement)
+  const assumptions = requirementConstraints(model, requirement, 'assume')
+  const constraint = constraints.map(constraintText).filter(Boolean).join('\n')
   const { status, positive: satisfaction, negative: negativeAssertions, dependencies, subrequirements, hasAssertions } = coverage.get(requirement.id)!
   const verification = verificationCasesFor(model, requirement)
   const subject = requirementSubject(model, requirement)
   const scope = byId(model, requirement.parentId)
   const gaps: RequirementRow['gaps'] = []
   if (!requirement.shortName) gaps.push('id')
-  if (!constraints.length) gaps.push('constraint')
+  if (!constraint) gaps.push('constraint')
   if (!requirement.isDef && !verification.length) gaps.push('verification')
   if (!requirement.isDef && !hasAssertions) gaps.push('satisfaction')
   return { requirement, constraints, assumptions, subject, satisfaction, negativeAssertions, verification, gaps,
@@ -108,12 +110,12 @@ export function projectRequirements(model: SysmlModel): RequirementRow[] {
    status: satisfactionStatus[status].label,
    dependencies: dependencies.label,
    subrequirements: subrequirements.label,
-   constraint: constraints.map(constraintText).join('\n'),
+   constraint,
    documentation: requirement.doc || requirement.docResolved || '',
    verification: verification.map(displayName).join('\n'),
    satisfaction: [...satisfaction.map(displayName), ...negativeAssertions.map(element => `Not satisfied by ${displayName(element)}`)].join('\n'),
    subject: subject ? [subject.name, subject.type ? `: ${subject.type}` : '', subject.value ? `= ${subject.value}` : ''].filter(Boolean).join(' ') : '',
-   assumptions: assumptions.map(constraintText).join('\n'),
+   assumptions: assumptions.map(constraintText).filter(Boolean).join('\n'),
    scope: scope?.kind !== 'root' ? scope?.qname ?? '' : '',
    kind: requirement.isDef ? 'Definition' : 'Usage',
    qualifiedName: requirement.qname,

@@ -97,20 +97,9 @@ export async function verifyHelpJourney(page, base, version, restartServer) {
   await tour.getByRole('heading', { name: 'Create a part and connect it' }).waitFor()
   await tour.getByRole('button', { name: 'Next', exact: true }).click()
   await tour.getByRole('button', { name: 'Open Diagram' }).click()
-  const contextToggle = page.getByRole('button', { name: 'Help for Auto layout' })
-  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light')
-  await contextToggle.focus()
-  await page.keyboard.press('Enter')
-  const contextual = page.getByRole('region', { name: 'Auto layout help' })
-  await contextual.getByText('Left to right', { exact: true }).waitFor()
-  await page.keyboard.press('Escape')
-  await contextual.waitFor({ state: 'hidden' })
-  assert.equal(await contextToggle.evaluate(element => element === document.activeElement), true)
-
-  await page.getByRole('button', { name: 'Toggle theme' }).click()
-  assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
-  await contextToggle.tap()
-  await contextual.getByRole('button', { name: 'Read in user guide' }).click()
+  const arrangement = await verifyWorkbenchToolbarHelp(page, guide)
+  await arrangement.click()
+  await page.getByRole('button', { name: 'Auto layout help', exact: true }).click()
   await guide.getByRole('heading', { name: 'Arrange and save views' }).waitFor()
   assert.ok((await guide.textContent()).includes(version), 'guide shows the running build version')
   await guide.getByRole('searchbox').fill('git snapshot')
@@ -119,11 +108,11 @@ export async function verifyHelpJourney(page, base, version, restartServer) {
   await guide.getByRole('heading', { name: 'Open a local folder' }).waitFor()
   await page.keyboard.press('Escape')
   await guide.waitFor({ state: 'hidden' })
-  assert.equal(await contextToggle.evaluate(element => element === document.activeElement), true)
+  assert.equal(await arrangement.evaluate(element => element === document.activeElement), true)
 
   await tour.getByRole('button', { name: 'Next', exact: true }).click()
   await tour.getByRole('button', { name: 'Open Split' }).click()
-  await page.getByRole('button', { name: 'Help for Validation' }).waitFor()
+  await page.getByRole('button', { name: 'Help for Code' }).waitFor()
   await tour.getByRole('button', { name: 'Next', exact: true }).click()
   await tour.getByRole('button', { name: 'Open Requirements' }).click()
   await tour.getByRole('button', { name: 'Next', exact: true }).click()
@@ -141,7 +130,7 @@ export async function verifyHelpJourney(page, base, version, restartServer) {
   await page.getByRole('button', { name: 'Add project', exact: true }).click()
   const project = page.getByRole('dialog', { name: 'Add project', exact: true })
   await project.getByRole('tab', { selected: true }).press('End')
-  await project.getByRole('tab', { name: 'Upload ZIP', selected: true }).press('ArrowLeft')
+  await project.getByRole('tab', { name: 'Upload', selected: true }).press('ArrowLeft')
   const git = project.getByRole('tabpanel', { name: 'Git', exact: true })
   assert.equal(await project.getByRole('tab', { name: 'Git', exact: true }).evaluate(tab => tab === document.activeElement), true)
   const checkExplanation = async (control, text) => {
@@ -175,6 +164,112 @@ export async function verifyHelpJourney(page, base, version, restartServer) {
   await setTourEnabled(true)
   if (await tourSwitch.isVisible()) await helpMenu.click()
   await tour.getByRole('button', { name: 'Close guided tour', exact: true }).click()
+}
+
+async function verifyWorkbenchToolbarHelp(page, guide) {
+  const initialViewport = page.viewportSize()
+  const switchMode = name => page.locator('.viewbar').getByRole('button', { name, exact: true }).click()
+  const diagram = page.locator('.diagram-toolbar')
+  const code = page.locator('.source-toolbar')
+  const help = toolbar => toolbar.getByRole('button', { name: toolbar === code ? 'Help for Code' : 'Help for Diagram', exact: true })
+  const arrangement = diagram.getByLabel('Layout arrangement', { exact: true })
+  const autoLayout = diagram.getByRole('button', { name: 'Auto layout', exact: true })
+  const focused = locator => locator.evaluate(element => document.activeElement === element)
+  const verifyHelpPosition = async (toolbar, label) => {
+    const control = help(toolbar)
+    await control.waitFor()
+    const [bounds, button] = await Promise.all([toolbar.boundingBox(), control.boundingBox()])
+    const padding = await toolbar.evaluate(element => parseFloat(getComputedStyle(element).paddingRight))
+    assert.ok(bounds && button && Math.abs(bounds.x + bounds.width - button.x - button.width - padding) <= 2,
+      `${label} help stays at the toolbar's right edge`)
+    assert.equal(await control.evaluate(element => element.parentElement === element.closest('.source-toolbar, .diagram-toolbar').lastElementChild), true)
+    return button
+  }
+  const verifyCodeAlignment = async label => {
+    const button = await verifyHelpPosition(code, label)
+    const center = bounds => bounds.y + bounds.height / 2
+    for (const name of ['Validation', 'History']) {
+      const bounds = await code.getByLabel(name, { exact: true }).boundingBox()
+      assert.ok(bounds && Math.abs(center(bounds) - center(button)) <= 1,
+        `${label} ${name} and Help share a vertical centerline`)
+      assert.deepEqual([bounds.width, bounds.height], [button.width, button.height], `${label} ${name} hit area`)
+    }
+    const lines = code.locator('.source-line-count')
+    if (await lines.isVisible()) {
+      assert.ok(Math.abs(center(await lines.boundingBox()) - center(button)) <= 1,
+        `${label} line count shares the same vertical centerline`)
+    }
+  }
+  const tooltip = () => autoLayout.evaluate(element => getComputedStyle(element, '::after').content)
+  try {
+    for (const theme of ['light', 'dark']) {
+      if (await page.locator('html').getAttribute('data-theme') !== theme) {
+        await page.getByRole('button', { name: 'Toggle theme' }).click()
+      }
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme)
+      for (const width of [initialViewport.width, 1180]) {
+        await page.setViewportSize({ width, height: initialViewport.height })
+        await switchMode('Code')
+        await verifyCodeAlignment(`${theme} Code at ${width}px`)
+        await switchMode('Split')
+        await verifyCodeAlignment(`${theme} Split at ${width}px`)
+        await verifyHelpPosition(diagram, 'Split Diagram')
+        await switchMode('Diagram')
+        await verifyHelpPosition(diagram, 'Diagram')
+        assert.equal(await diagram.getByRole('button', { name: 'Help for Auto layout', exact: true }).count(), 0)
+        await diagram.locator('button[aria-label="Auto layout"]:enabled').waitFor()
+        await autoLayout.hover()
+        assert.match(await tooltip(), /Arrange movable boxes using the selected layout/)
+        await arrangement.hover()
+        await arrangement.focus()
+        await page.keyboard.press('Shift+Tab')
+        assert.equal(await focused(autoLayout), true)
+        assert.match(await tooltip(), /Arrange movable boxes using the selected layout/)
+      }
+    }
+
+    await arrangement.press('Enter')
+    const menu = diagram.locator('.arrangement-menu')
+    const menuHelp = menu.getByRole('button', { name: 'Auto layout help', exact: true })
+    await menuHelp.waitFor()
+    for (let remaining = await menu.locator('button:enabled').count(); remaining > 0; remaining--) {
+      await page.keyboard.press('Tab')
+    }
+    assert.equal(await focused(menuHelp), true, 'the arrangement help is reachable through the menu by keyboard')
+    await page.keyboard.press('Enter')
+    await guide.getByRole('heading', { name: 'Arrange and save views' }).waitFor()
+    await page.keyboard.press('Escape')
+    await guide.waitFor({ state: 'hidden' })
+    assert.equal(await focused(arrangement), true, 'closing layout help restores focus to the dropdown')
+    await arrangement.click()
+    await menu.getByRole('button', { name: 'Left to right', exact: true }).click()
+    await arrangement.click()
+    assert.equal(await menu.getByRole('button', { name: 'Left to right', exact: true }).getAttribute('aria-pressed'), 'true')
+    await page.keyboard.press('Escape')
+    await menuHelp.waitFor({ state: 'hidden' })
+    await autoLayout.click()
+    const reset = diagram.getByRole('button', { name: 'Reset to last save', exact: true })
+    if (await reset.count() && await reset.isEnabled()) await reset.click()
+
+    await help(diagram).tap()
+    const diagramHelp = page.getByRole('region', { name: 'Diagram help' })
+    await diagramHelp.getByRole('button', { name: 'Read in user guide' }).click()
+    await guide.getByRole('heading', { name: 'Use the Diagram toolbar' }).waitFor()
+    await page.keyboard.press('Escape')
+    await guide.waitFor({ state: 'hidden' })
+    assert.equal(await focused(help(diagram)), true)
+    await switchMode('Code')
+    await help(code).press('Enter')
+    const codeHelp = page.getByRole('region', { name: 'Code help' })
+    await codeHelp.getByText(/validate SysML/).waitFor()
+    await page.keyboard.press('Escape')
+    await codeHelp.waitFor({ state: 'hidden' })
+    assert.equal(await focused(help(code)), true)
+    await switchMode('Diagram')
+    return arrangement
+  } finally {
+    await page.setViewportSize(initialViewport)
+  }
 }
 
 async function verifyGitSubmissions(page, origin, project, git, clone, snapshot) {

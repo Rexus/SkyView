@@ -90,9 +90,11 @@ func identityRows(e *sysml.Element) []glyphRow {
 }
 
 type nativeCompartments [len(compartmentNames)][]glyphRow
+type nativeCompartmentMembers [len(compartmentNames)][]*sysml.Element
 
-func compartmentRows(m *sysml.Model, e *sysml.Element, modes compartmentModes) (nativeCompartments, []*sysml.Element) {
+func compartmentRows(m *sysml.Model, e *sysml.Element, modes compartmentModes) (nativeCompartments, nativeCompartmentMembers) {
 	var rows nativeCompartments
+	var members nativeCompartmentMembers
 	if modes[attributesCompartment] != "hide" {
 		attrs := m.EffectiveMembers(e, "attribute")
 		for i, attr := range attrs {
@@ -109,12 +111,12 @@ func compartmentRows(m *sysml.Model, e *sysml.Element, modes compartmentModes) (
 				lines = 3
 			}
 			rows[attributesCompartment] = append(rows[attributesCompartment], glyphRow{value, 10, lines})
+			members[attributesCompartment] = append(members[attributesCompartment], attr)
 		}
 	}
-	var ports []*sysml.Element
 	if modes[portsCompartment] != "hide" {
-		ports = m.EffectiveMembers(e, "port")
-		for _, member := range ports {
+		members[portsCompartment] = m.EffectiveMembers(e, "port")
+		for _, member := range members[portsCompartment] {
 			rows[portsCompartment] = append(rows[portsCompartment], glyphRow{memberDeclaration(member), 10, 1})
 		}
 	}
@@ -130,7 +132,7 @@ func compartmentRows(m *sysml.Model, e *sysml.Element, modes compartmentModes) (
 			rows[documentationCompartment] = []glyphRow{{doc, 10, 2}}
 		}
 	}
-	return rows, ports
+	return rows, members
 }
 
 func (rows nativeCompartments) requiredHeight(index int, width float64, modes compartmentModes) float64 {

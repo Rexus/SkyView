@@ -5,14 +5,21 @@ import (
 	"strings"
 )
 
-// Constraint bodies are expressions, not nested declarations. Preserve their
-// exact text and byte span for inspection and reference-aware source edits.
+// Preserve the result expression and its byte span separately from leading
+// native annotations for inspection and reference-aware source edits.
 func (p *parser) parseConstraintBody(e *Element) {
-	for p.cur().Kind == TokComment || p.isIdent("doc") {
-		if p.isIdent("doc") {
+annotations:
+	for {
+		switch {
+		case p.isIdent("doc"):
 			p.parseDoc(e.ID, p.cur())
-		} else {
+		case p.isIdent("comment"):
+			p.parseDeclaration(e.ID)
+		case p.cur().Kind == TokComment:
 			p.next()
+		case p.parseConstraintRepresentation(e):
+		default:
+			break annotations
 		}
 	}
 	start, end := p.cur().Start, p.cur().Start
@@ -34,7 +41,7 @@ body:
 	}
 	e.Expression = strings.TrimSpace(p.src[start:end])
 	e.Spans.Expression = Span{start, end}
-	if e.Expression == "" && e.Doc != "" && e.Spans.DocDecl.Start > e.Spans.BodyOpen &&
+	if e.Expression == "" && len(e.TextualRepresentations) == 0 && e.Doc != "" && e.Spans.DocDecl.Start > e.Spans.BodyOpen &&
 		e.Type == "" && e.Specializes == "" && e.Redefines == "" && e.Value == "" {
 		start := e.Spans.DocDecl.Start
 		p.diagRange(SeverityInfo, "This constraint contains documentation without an explicit Boolean expression",
@@ -43,6 +50,60 @@ body:
 	if !p.accept("}") {
 		p.diag(SeverityError, "Unclosed constraint body", p.cur(), e.ID)
 	}
+}
+
+func (p *parser) parseConstraintRepresentation(e *Element) bool {
+	// SysML 2.0 §8.2.2.4.3 permits an optional rep identification before language.
+	start := p.cur().Start
+	position := 0
+	if p.isIdent("rep") {
+		position++
+		if p.peek(position).Kind == TokPunct && p.peek(position).Text == "<" {
+			if p.peek(position+1).Kind != TokIdent || p.peek(position+2).Text != ">" {
+				return false
+			}
+			position += 3
+		}
+		if name := p.peek(position); name.Kind == TokIdent && (name.Quoted || name.Text != "language") {
+			position++
+		}
+	}
+	keyword, language, body := p.peek(position), p.peek(position+1), p.peek(position+2)
+	if keyword.Kind != TokIdent || keyword.Quoted || keyword.Text != "language" ||
+		language.Kind != TokString || language.Error != "" || !isComment(body) || len(body.Text) < 4 || !strings.HasSuffix(body.Text, "*/") {
+		return false
+	}
+	label, err := strconv.Unquote(language.Text)
+	if err != nil {
+		label = strings.Trim(language.Text, `"`)
+	}
+	e.TextualRepresentations = append(e.TextualRepresentations, TextualRepresentation{
+		Language: label, Text: constraintRepresentationText(body.Text[2 : len(body.Text)-2]),
+		Source: p.src[start:body.End], Declaration: Span{Start: start, End: body.End},
+	})
+	p.pos += position + 3
+	return true
+}
+
+func constraintRepresentationText(body string) string {
+	lines := strings.Split(trimDocLines(body), "\n")
+	if len(lines) == 1 {
+		return strings.TrimSpace(lines[0])
+	}
+	// The first line can start next to the opening delimiter. Normalize the
+	// common continuation indentation without consuming bullet markers.
+	first := 0
+	if !strings.HasPrefix(body, "\n") && !strings.HasPrefix(body, "\r\n") &&
+		strings.TrimSpace(strings.SplitN(body, "\n", 2)[0]) != "" {
+		lines[0] = strings.TrimLeft(lines[0], " \t")
+		first = 1
+	}
+	indent := commonDocIndent(lines[first:])
+	for i := first; i < len(lines); i++ {
+		lines[i] = strings.TrimPrefix(lines[i], indent)
+	}
+	lines[len(lines)-1] = strings.TrimRight(lines[len(lines)-1], " \t")
+	return strings.Join(lines, "\n")
 }
 
 // This expression parser covers literals, feature references, parentheses,

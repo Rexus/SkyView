@@ -118,7 +118,7 @@ func stageableGitModelFile(name string) bool {
 		return false
 	}
 	switch path.Base(name) {
-	case projects.ManifestName, projects.LegacyManifestName, views.PaletteName, views.LegacyPaletteName:
+	case projects.ManifestName, projects.LegacyManifestName, projects.MethodologyFile, views.PaletteName, views.LegacyPaletteName:
 		return true
 	}
 	return strings.HasSuffix(name, ".sysml") || strings.HasSuffix(name, ".kerml") ||

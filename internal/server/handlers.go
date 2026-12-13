@@ -2,11 +2,15 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path"
 	"strings"
 	"time"
 
+	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/standards"
 	"github.com/Rexus/SkyView/internal/sysml"
 )
@@ -68,14 +72,17 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(files) > 0 {
+		s.prioritizeColdSourceIndex()
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Add("Server-Timing", fmt.Sprintf(`files;dur=%.6f;desc="%s"`, time.Since(started).Seconds()*1000, source))
 	response := map[string]any{"files": files}
 	if revision := s.indexSource.Load(); revision != nil {
 		response["sourceRevision"] = *revision
 	}
-	if revision := s.indexProjection.Load(); revision != nil {
-		response["projectionRevision"] = *revision
+	if projection := s.indexProjection.Load(); projection != nil {
+		response["projectionRevision"] = projection.revision
 	}
 	if progress := s.indexProgress.Load(); progress != nil {
 		status := *progress
@@ -120,42 +127,86 @@ func (s *Server) handleCreateFile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, pathErr.Error(), nil)
 		return
 	}
-	if _, err := s.projectDirectory().Stat(req.Name); err == nil {
-		writeError(w, http.StatusConflict, "a file with that name already exists", nil)
+	settings, err := s.authoringNaming()
+	if err != nil {
+		writeError(w, 422, err.Error(), nil)
 		return
 	}
-	content := starterModel(req.Name)
+	if err := settings.CheckGuidedName(projects.NamingFiles, strings.TrimSuffix(path.Base(req.Name), ".sysml")); err != nil {
+		writeError(w, 422, err.Error(), nil)
+		return
+	}
+	directory := s.projectDirectory()
+	if err := directory.CheckNewPath(req.Name, func(segment string) error {
+		return settings.CheckGuidedName(projects.NamingDirectories, segment)
+	}); err != nil {
+		status := http.StatusUnprocessableEntity
+		if errors.Is(err, os.ErrExist) {
+			status = http.StatusConflict
+		}
+		writeError(w, status, err.Error(), nil)
+		return
+	}
+	content := authoredStarterModel(req.Name, settings)
 	if req.Content != nil {
 		content = *req.Content
 	}
-	if err := s.writeFile(req.Name, content); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), nil)
+	if len(content) > maxFileSize {
+		writeError(w, 400, "file content exceeds the model limit", nil)
 		return
 	}
+	if err := directory.CreateFile(req.Name, []byte(content), 0o644, 0o755); err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, os.ErrExist) {
+			status = http.StatusConflict
+		}
+		writeError(w, status, err.Error(), nil)
+		return
+	}
+	s.invalidateSourceIndex()
 	writeJSON(w, http.StatusCreated, s.makeFileResponse(req.Name, content))
 }
 
-func (s *Server) handleGetFile(w http.ResponseWriter, r *http.Request) {
+// Release the project lock before serializing a potentially large document.
+func (s *Server) readNavigationFile(w http.ResponseWriter, r *http.Request) (FileResponse, error) {
 	started := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	lockWait := time.Since(started)
-	w.Header().Set("Cache-Control", "no-store")
 	name := r.PathValue("name")
 	content, err := s.readFile(name)
 	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error(), nil)
-		return
+		return FileResponse{}, err
 	}
 	if r.Method == http.MethodHead {
-		w.Header().Set("SkyView-Source-Revision", revisionOf(content))
-		w.WriteHeader(http.StatusOK)
-		return
+		return FileResponse{Revision: revisionOf(content)}, nil
 	}
 	started = time.Now()
 	response := s.makeFileResponseAtRevision(name, content, r.Header.Get(projectionRevisionHeader))
 	w.Header().Set("Server-Timing", fmt.Sprintf("lock;dur=%.6f, projection;dur=%.6f",
 		lockWait.Seconds()*1000, time.Since(started).Seconds()*1000))
+	return response, nil
+}
+
+func (s *Server) handleGetFile(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	response, err := s.readNavigationFile(w, r)
+	if err != nil {
+		writeError(w, http.StatusNotFound, err.Error(), nil)
+		return
+	}
+	if r.Method == http.MethodHead {
+		w.Header().Set("SkyView-Source-Revision", response.Revision)
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if tag := s.navigationTag(response.Name, response.ProjectionRevision, "", nil, nil); tag != "" {
+		w.Header().Set("ETag", tag)
+		if r.Header.Get("If-None-Match") == tag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -196,6 +247,17 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if expected := r.Header.Get("If-Match"); expected != "" {
+		current, err := s.readFile(name)
+		if err != nil {
+			writeError(w, http.StatusNotFound, err.Error(), nil)
+			return
+		}
+		if expected != revisionOf(current) {
+			writeError(w, http.StatusConflict, "The saved source changed. Reopen the model before deleting it.", nil)
+			return
+		}
+	}
 	if err := s.deleteFile(name); err != nil {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
@@ -291,7 +353,18 @@ func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 422, "Select an element in this model file", nil)
 		return
 	}
-	out, outModel, added, err := sysml.CreateElement(src, m, req.Parent, req.ElementDeclaration)
+	settings, err := s.authoringNaming()
+	if err != nil {
+		writeError(w, 422, err.Error(), nil)
+		return
+	}
+	if chosen := strings.TrimSpace(req.Name); chosen != "" {
+		if err := settings.CheckGuidedName(declarationNamingCategory(kind, req.IsDef), chosen); err != nil {
+			writeError(w, 422, err.Error(), nil)
+			return
+		}
+	}
+	out, outModel, added, err := sysml.CreateElementWithNaming(src, m, req.Parent, req.ElementDeclaration, declarationNameStyle(settings))
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), outModel.Diagnostics)
 		return
@@ -337,7 +410,12 @@ func (s *Server) handleElementName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	model := s.projectModel(file, req.Content)
-	name, err := sysml.NextElementName(model, sysml.DeclarationOwner(model, req.Offset), req.Kind, req.IsDef)
+	settings, err := s.authoringNaming()
+	if err != nil {
+		writeError(w, 422, err.Error(), nil)
+		return
+	}
+	name, err := sysml.StyledElementName(model, sysml.DeclarationOwner(model, req.Offset), req.Kind, req.IsDef, declarationNameStyle(settings))
 	if err != nil {
 		writeError(w, http.StatusUnprocessableEntity, err.Error(), nil)
 		return
@@ -391,6 +469,12 @@ func (s *Server) handlePatchElement(w http.ResponseWriter, r *http.Request) {
 	if req.Name != nil && *req.Name != e.Name && m.SiblingUses(req.ID) {
 		writeError(w, 422, "Use Rename symbol in Code to update references in other project files.", nil)
 		return
+	}
+	if req.Name != nil && strings.TrimSpace(*req.Name) != e.Name {
+		if err := s.checkAuthoringName(declarationNamingCategory(e.Kind, e.IsDef), strings.TrimSpace(*req.Name)); err != nil {
+			writeError(w, 422, err.Error(), nil)
+			return
+		}
 	}
 
 	apply := func(fn func(string, *sysml.Model) (string, error)) error {
@@ -703,16 +787,15 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 }
 
 func starterModel(fileName string) string {
-	pkg := strings.TrimSuffix(fileName, ".sysml")
-	var b strings.Builder
-	for _, r := range pkg {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
-			b.WriteRune(r)
-		}
-	}
-	name := b.String()
-	if name == "" || !((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= 'A' && name[0] <= 'Z') || name[0] == '_') {
-		name = "MyModel"
+	return authoredStarterModel(fileName, projects.DefaultMethodology())
+}
+
+func authoredStarterModel(fileName string, settings projects.MethodologySettings) string {
+	name := starterPackage(fileName, settings)
+	style := declarationNameStyle(settings)
+	definition, usage := style("part", true, "System"), style("part", false, "system")
+	if usage == definition {
+		usage = style("part", false, "systemInstance")
 	}
 	return fmt.Sprintf(`package %s {
     private import ScalarValues::*;
@@ -720,13 +803,13 @@ func starterModel(fileName string) string {
     doc /* A new SysML v2 model. Use the grid, diagram and requirements views to
            shape the system, or edit the source directly. */
 
-    part def System {
+    part def %s {
         doc /* The top-level system. */
     }
 
-    part system : System;
+    part %s : %s;
 }
-`, name)
+`, name, definition, usage, definition)
 }
 
 func decodeJSON(r *http.Request, v any) error {

@@ -1,0 +1,38 @@
+name: Advanced CodeQL
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '26 4 * * 2'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  rehearse:
+    name: Rehearse CodeQL
+    if: >-
+      github.repository == 'Rexus/SkyView' &&
+      ((github.event_name == 'pull_request' &&
+        (vars.SKYVIEW_CODEQL_ADVANCED_PUBLISH != 'true' || github.event.pull_request.head.repo.full_name != github.repository)) ||
+       (github.event_name == 'workflow_dispatch' &&
+        (vars.SKYVIEW_CODEQL_ADVANCED_PUBLISH != 'true' || github.ref != 'refs/heads/main')))
+    permissions:
+      contents: read
+    uses: ./.github/workflows/codeql-analyze.yml
+
+  publish:
+    name: Publish CodeQL
+    if: >-
+      github.repository == 'Rexus/SkyView' && vars.SKYVIEW_CODEQL_ADVANCED_PUBLISH == 'true' &&
+      ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+       (github.event_name != 'pull_request' && github.ref == 'refs/heads/main'))
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql-analyze.yml
+    with:
+      publish: true

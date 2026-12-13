@@ -124,17 +124,23 @@ test('Requirements workbench filters, rearranges, exports, and edits the selecte
   const output = `${temp}/RequirementsView.mjs`
   await build({ stdin: { contents: 'export {default} from "../src/components/RequirementsView"',
    resolveDir: fileURLToPath(new URL('.', import.meta.url)) }, outfile: output, bundle: true,
-   packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic' })
+   packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', loader: { '.css': 'empty' } })
   const { default: Workbench } = await import(pathToFileURL(output).href)
   const { act, createElement, useState } = await import('react')
   const { createRoot } = await import('react-dom/client')
   const { EditorView } = await import('@codemirror/view')
   const host = document.querySelector('#root')
   let sourceLine, satisfied, added, patched, acceptSave = false
+  const prose = 'Close the valve.\n\n* Record <img src=x onerror=alert(1)> as text.\n  * Record the time.'
+  const representationSource = 'language "English" /*\n    ' + prose + '\n*/'
+  const workbenchModel = { ...model, elements: [...model.elements,
+   make('procedure', 'constraint', { parentId: 'minFlow', constraintRole: 'require',
+    textualRepresentations: [{ language: 'English', text: prose, source: representationSource, declaration: { start: 5, end: 70 } }] }),
+  ] }
   root = createRoot(host)
   function Harness() {
    const [selectedId, setSelectedId] = useState(null)
-   return createElement(Workbench, { model, fileName: 'models/Pump.sysml', selectedId, onSelect: setSelectedId,
+   return createElement(Workbench, { model: workbenchModel, fileName: 'models/Pump.sysml', selectedId, onSelect: setSelectedId,
     onShowInSource: line => { sourceLine = line }, onAddSatisfy: id => { satisfied = id },
     onAddRequirement: parent => { added = parent }, onDelete: () => {},
     onPatch: async (id, patch) => { patched = [id, patch]; return acceptSave } })
@@ -184,13 +190,24 @@ test('Requirements workbench filters, rearranges, exports, and edits the selecte
   await click('Add requirement')
   assert.equal(added, 'requirements')
   await click('Details')
-  await click('Code')
+  const switchMode = (group, mode) => act(async () => byText(`[aria-label="${group}"] button`, mode).click())
+  const constraints = host.querySelector('[aria-label="Constraint content"]')
+  assert.equal(constraints.querySelector('.constraint-prose').textContent, prose)
+  assert.equal(constraints.querySelector('img'), null)
+  assert.match(constraints.querySelector('[aria-label="Assumptions"]').textContent, /temp < 100/)
+  await switchMode('Constraint view', 'Code')
+  assert.equal(constraints.querySelector('.constraint-source').textContent, representationSource)
+  assert.equal(host.querySelector('.element-doc-preview').textContent.trim(), 'Reason for the limit.')
+  await switchMode('Documentation view', 'Code')
   const editor = EditorView.findFromDOM(host.querySelector('.element-doc-editor .cm-editor'))
   const updated = '**Updated rationale**'
   await act(async () => {
    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: updated } })
   })
-  await click('Preview')
+  await switchMode('Documentation view', 'Preview')
+  assert.equal(constraints.querySelector('.constraint-source').textContent, representationSource)
+  await switchMode('Constraint view', 'Preview')
+  assert.equal(constraints.querySelector('.constraint-prose').textContent, prose)
   await click('Undo')
   assert.equal(host.querySelector('.element-doc-preview').textContent.trim(), 'Reason for the limit.')
   assert.equal(button('Save documentation').disabled, true)

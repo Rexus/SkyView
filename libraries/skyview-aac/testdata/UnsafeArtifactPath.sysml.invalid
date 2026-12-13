@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: MIT
+
+package UnsafeArtifactPathControl {
+    private import SkyViewAaC::Core::*;
+
+    item fragment {
+        @Artifact {
+            path = "../outside.go";
+            ownership = ArtifactOwnership::generated;
+        }
+    }
+}

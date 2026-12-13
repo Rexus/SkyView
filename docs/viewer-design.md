@@ -123,7 +123,9 @@ and dialog confirmations. The sidebar toggle sits where the navigator meets the 
 When the sidebar is hidden, use the same button at the left edge of the view. **Ctrl+B** (**Cmd+B** on macOS) also
 toggles it, and SkyView remembers your choice. The sidebar slides in and out and respects the
 browser’s reduced-motion setting. The diagram toolbar groups **Undo**, **Redo**,
-**Save views** for saved views, and **Auto layout** beside the selector. Find **Layout properties**
+**Save views** for saved views, and **Auto layout** beside the selector. The Auto layout button gives a brief
+description on hover or focus, and its dropdown opens the detailed guide. **Diagram help** is at the right edge.
+Find **Layout properties**
 under **…**. The **Overview map** starts visible and remembers your choice for the browser tab session. Expand a file in the project map
 to find its packages and views. Open a package diagram by selecting its name and use the chevron
 beside it to browse nested packages. **Diagram**, **Split** and **Code** sit together in that order,
@@ -146,8 +148,8 @@ with CSV export on the right. Table filters occupy their own row. Coverage count
 sit directly above the line-number gutter. The boundary between those controls and **Undo**, **Redo**,
 **Revert**, and **Save** follows the gutter’s right edge. The sync status and line count sit on the right.
 The **Validation** menu opens below its icon and stays inside the Code pane, including in **Split**.
-Keep **History** at the right edge of any toolbar that offers saved versions, including the Code pane
-in **Split**. The file name appears in
+The Code controls, line count and **History** share a vertical centerline. **History** sits next to
+**Code help** at the right edge of the toolbar. The file name appears in
 the model tab, with the declaration path in a breadcrumb row above the code. **Revert**, **Save**,
 and **History** use icons with tooltips at every width.
 With an element selected in the diagram, **Code** and **Split** scroll to its declaration in the
@@ -222,6 +224,7 @@ views and what each may contain. [1]
 | --- | --- |
 | Automatic and saved structural diagrams | Plain connections, directed flows, dashed dependencies and owner-side containment have distinct notation. Saved routes meet visible native ports. A connector to a port inside a collapsed card includes the native path. Reference usage labels preserve `ref`. |
 | Saved view navigation | Shared SysML identities, view-local positions and annotation boundaries. Double-click follows a part into its saved overview or automatic scope in a tab. Project entries can open tabs from their context menu. Native `view`, `expose`, and viewpoint conditions remain open. |
+| View coverage | From Model diagram, check the current file against the project's saved views. Filtering and gap highlighting are temporary. Relationship coverage comes from the resolved relationship selection, and partial evidence stays visible. See [the workbench guide](help/README.md#use-the-diagram-toolbar). |
 | Requirements | The table shows authored IDs, projected constraints and assumptions, documentation, explicit satisfaction assertions, and planned verification. It reports separate coverage for declared dependencies and owned subrequirements. Native refinement, cross-file targets, and execution evidence have incomplete coverage. |
 | Linear Action flow | The projection reads supported named and shorthand successions, shows the resulting linear sequence, locates declarations in Code, and supports presentation edits, saved layouts and SVG export. See [the supported syntax and limits](shared-presentation.md#linear-action-flow). |
 | Other behavior and allocation | Decisions, parallel behavior, loops, dedicated sequence, state, use-case and allocation views remain open. The drone sequence preview covers its selected scenario outside the workbench. |
@@ -246,7 +249,10 @@ right edge to resize it. The focused grip and resize handle also accept the left
 **Export CSV** writes the filtered rows in the displayed sort and column order, including full cell text.
 
 Select a row to enable **Details**, **Show in Code**, and **Add satisfaction link** in the top toolbar.
-**Details** shows the linked elements and lets you edit Markdown documentation. The footer counts
+**Details** shows the linked elements and lets you edit Markdown documentation. Under **Constraints**,
+**Preview** shows language-tagged prose and **Code** shows the authored representation. Formal
+expressions stay in code. The separate **Documentation** control edits the requirement's Markdown.
+Changing either view leaves the model and its satisfaction status intact. The footer counts
 the displayed rows by satisfaction status. Green means a positive model assertion is recorded,
 amber means the assertion is missing, mixed, or unresolved, and red means a negative assertion is
 recorded. Definitions appear separately. **Planned verification** links to cases and objectives.

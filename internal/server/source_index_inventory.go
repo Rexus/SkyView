@@ -28,6 +28,7 @@ type sourceIndexInventory struct {
 	directories      []string
 	modelFiles       []FileInfo
 	modelSetComplete bool
+	treeIncomplete   bool
 	observedAt       time.Time
 	generation       uint64
 	watchChanges     uint64
@@ -87,6 +88,7 @@ func (s *Server) scanSourceIndexInventory(ctx context.Context, filesystem fs.FS)
 			}
 			switch strings.ToLower(entry.Name()) {
 			case "node_modules", "bin", "__pycache__":
+				inventory.treeIncomplete = true
 				// The exact model listing skips only the literal node_modules.
 				if entry.Name() != "node_modules" {
 					inventory.modelSetComplete = false
@@ -104,6 +106,7 @@ func (s *Server) scanSourceIndexInventory(ctx context.Context, filesystem fs.FS)
 		case ".sysml", ".kerml":
 			kind = "model"
 		case ".pem", ".key", ".pfx", ".p12", ".kdbx":
+			inventory.treeIncomplete = true
 			return nil
 		}
 		if len(inventory.Files) >= projects.MaxEntries {
@@ -289,6 +292,14 @@ func (s *Server) sourceInventoryIsCurrent(inventory *sourceIndexInventory) bool 
 }
 
 func (s *Server) observedModelFiles() ([]FileInfo, string) {
+	inventory, status := s.observedInventory()
+	if inventory == nil {
+		return nil, status
+	}
+	return inventory.modelFiles, status
+}
+
+func (s *Server) observedInventory() (*sourceIndexInventory, string) {
 	inventory := s.indexInventory.Load()
 	switch {
 	case inventory == nil:
@@ -313,7 +324,7 @@ func (s *Server) observedModelFiles() ([]FileInfo, string) {
 	if !s.sourceInventoryIsCurrent(inventory) {
 		return nil, "changed"
 	}
-	return inventory.modelFiles, "ready"
+	return inventory, "ready"
 }
 
 func (s *Server) handleSourceIndexInventory(w http.ResponseWriter, _ *http.Request) {

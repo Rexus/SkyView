@@ -10,6 +10,7 @@ import { chromium } from 'playwright'
 import { verifyArchitectureJourney } from './architecture-check.mjs'
 import { verifyHelpJourney } from './help-check.mjs'
 import { verifyFirstModelDiagram, verifyModelDiagramRelationships } from './model-diagram-check.mjs'
+import { verifyViewCoverage } from './view-coverage-check.mjs'
 import { verifyActionFlowJourney } from './action-flow-check.mjs'
 import { verifyCompartmentVisibility } from './compartment-visibility-check.mjs'
 import { verifyLayoutResize } from './layout-resize-check.mjs'
@@ -30,8 +31,9 @@ import { verifyMessageAuthoring } from './message-authoring-check.mjs'
 import { verifyDerivationAuthoring } from './derivation-authoring-check.mjs'
 import { verifyPropertiesProjectRename } from './properties-rename-check.mjs'
 import { verifyDiagramChangeReview } from './diagram-change-review-check.mjs'
-import { prepareLocalFolderPickerFixture, verifyLiveFolderApproval, verifyLocalFolderPicker } from './local-folder-picker-check.mjs'
+import { prepareLocalFolderPickerFixture, verifyEngineeringProjectTemplate, verifyLiveFolderApproval, verifyLocalFolderPicker } from './local-folder-picker-check.mjs'
 import { verifyRecentProjectsNavigation } from './recent-projects-check.mjs'
+import { verifyEngineeringAssistance } from './engineering-assistance-check.mjs'
 
 const [binary, directory] = process.argv.slice(2)
 if (!binary || !directory) throw new Error('Usage: capture-workbench.mjs SERVER OUTPUT_DIRECTORY')
@@ -163,6 +165,11 @@ try {
       assert.deepEqual(errors, [], `expected no browser errors during ${check.name}`)
       await modelDiagram.close()
     }
+    const coverage = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+    coverage.on('pageerror', error => errors.push(error.message))
+    await verifyViewCoverage(coverage, base, workspace)
+    assert.deepEqual(errors, [], 'expected no browser errors during Model view coverage')
+    await coverage.close()
     const actionFlow = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
     actionFlow.on('pageerror', error => errors.push(error.message))
     await verifyActionFlowJourney(actionFlow, base)
@@ -216,13 +223,18 @@ try {
     await verifyDiagramChangeReview(changeReview, base)
     assert.deepEqual(errors, [], 'expected no browser errors during diagram change review')
     await changeReview.close()
-    for (const check of [verifyLocalFolderPicker, verifyRecentProjectsNavigation]) {
+    for (const check of [verifyLocalFolderPicker, verifyRecentProjectsNavigation, verifyEngineeringProjectTemplate]) {
       const localProjects = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
       localProjects.on('pageerror', error => errors.push(error.message))
       await check(localProjects, base, localFolderFixture)
       assert.deepEqual(errors, [], `expected no browser errors during ${check.name}`)
       await localProjects.close()
     }
+    const guidancePage = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+    guidancePage.on('pageerror', error => errors.push(error.message))
+    await verifyEngineeringAssistance(guidancePage, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during Engineering guidance')
+    await guidancePage.close()
     const approvalPage = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
     approvalPage.on('pageerror', error => errors.push(error.message))
     await verifyLiveFolderApproval(approvalPage, base, { binary: resolve(binary), workspace, approvalFolder: localFolderFixture.approvalFolder })

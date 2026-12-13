@@ -1,0 +1,64 @@
+{
+  "version": 2,
+  "views": [
+    {
+      "id": "system-overall",
+      "title": "System overall",
+      "owner": ".",
+      "subject": "Storefront::StorefrontSystem",
+      "width": 1095,
+      "height": 640,
+      "presentation": true,
+      "nodes": [
+        {"element": "Storefront::StorefrontSystem::customerRole", "x": 28, "y": 206, "width": 242, "height": 206, "detail": true},
+        {"element": "Storefront::StorefrontSystem::gateway", "x": 420, "y": 175, "width": 258, "height": 258, "detail": true},
+        {"element": "Storefront::StorefrontSystem::catalog", "x": 835, "y": 46, "width": 232, "height": 186, "detail": true},
+        {"element": "Storefront::StorefrontSystem::orderService", "x": 835, "y": 399, "width": 232, "height": 193, "detail": true}
+      ],
+      "edges": [
+        {
+          "element": "Storefront::StorefrontSystem::browseFromCustomer",
+          "from": "Storefront::StorefrontSystem::customerRole",
+          "to": "Storefront::StorefrontSystem::gateway",
+          "points": [[270, 245], [420, 245]],
+          "label": [345, 230]
+        },
+        {
+          "element": "Storefront::StorefrontSystem::checkoutFromCustomer",
+          "from": "Storefront::StorefrontSystem::customerRole",
+          "to": "Storefront::StorefrontSystem::gateway",
+          "points": [[270, 303], [420, 303]],
+          "label": [345, 288]
+        },
+        {
+          "element": "Storefront::StorefrontSystem::statusToCustomer",
+          "from": "Storefront::StorefrontSystem::customerRole",
+          "to": "Storefront::StorefrontSystem::gateway",
+          "points": [[270, 362], [420, 362]],
+          "label": [345, 347]
+        },
+        {
+          "element": "Storefront::StorefrontSystem::catalogLookup",
+          "from": "Storefront::StorefrontSystem::gateway",
+          "to": "Storefront::StorefrontSystem::catalog",
+          "points": [[678, 204], [835, 204]],
+          "label": [756, 189]
+        },
+        {
+          "element": "Storefront::StorefrontSystem::orderSubmission",
+          "from": "Storefront::StorefrontSystem::gateway",
+          "to": "Storefront::StorefrontSystem::orderService",
+          "points": [[678, 332], [768, 332], [768, 438], [835, 438]],
+          "label": [743, 315]
+        },
+        {
+          "element": "Storefront::StorefrontSystem::acceptedEventDelivery",
+          "from": "Storefront::StorefrontSystem::orderService",
+          "to": "Storefront::StorefrontSystem::gateway",
+          "points": [[835, 521], [734, 521], [734, 392], [678, 392]],
+          "label": [774, 506]
+        }
+      ]
+    }
+  ]
+}

@@ -36,6 +36,7 @@ export function RequirementLinks({ entries, onSelect, constraint = false, negate
  return <ul className="requirement-links">
   {entries.map(entry => {
    const text = constraint ? constraintText(entry) : `${negated ? 'Not satisfied by ' : ''}${displayName(entry)}`
+   if (!text) return null
    return <li key={entry.id}><button type="button" className={constraint ? `requirement-constraint${entry.expression && !entry.doc ? ' requirement-expression' : ''}` : undefined}
     title={constraint ? text : entry.qname} onClick={event => { event.stopPropagation(); onSelect(entry.id) }}>{text}</button></li>
   })}

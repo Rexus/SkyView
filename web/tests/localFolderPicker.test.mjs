@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import { JSDOM } from 'jsdom'
 
-test('local folders browse approved locations, ignore stale answers and open only a confirmed path', async () => {
+test('local folder selection checks approved paths and leaves registration and recents to the parent', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost', pretendToBeVisual: true })
   const names = ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'location']
   const saved = new Map(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
@@ -16,7 +16,8 @@ test('local folders browse approved locations, ignore stale answers and open onl
   let catalog = { roots: [], localApprovals: true }
   let rootFolders = ['Archive files', 'Teams & Tests']
   const calls = []
-  const opened = []
+  const selected = []
+  let cancelled = 0
   let finishOldRequest
   let finishChildRequest
   const response = (data, ok = true) => ({ ok, status: ok ? 200 : 404, json: async () => data })
@@ -50,11 +51,11 @@ test('local folders browse approved locations, ignore stale answers and open onl
     const React = await import('react')
     act = React.act
     const { createRoot } = await import('react-dom/client')
-    const { default: LocalFolderPicker } = await import(pathToFileURL(`${temp}/LocalFolderPicker.mjs`).href)
+    const { default: LocalFolderPicker, rememberLocalFolder } = await import(pathToFileURL(`${temp}/LocalFolderPicker.mjs`).href)
     const host = document.querySelector('#root')
     mounted = createRoot(host)
-    const render = async (readOnly = false) => act(async () => mounted.render(React.createElement(LocalFolderPicker, {
-      disabled: false, readOnly, onOpen: (...args) => opened.push(args),
+    const render = async (disabled = false, initialFolder) => act(async () => mounted.render(React.createElement(LocalFolderPicker, {
+      disabled, initialFolder, onSelect: folder => selected.push(folder), onClose: () => { cancelled++ },
     })))
     const button = name => [...host.querySelectorAll('button')].find(item =>
       (item.getAttribute('aria-label') ?? item.textContent.trim()) === name)
@@ -79,17 +80,17 @@ test('local folders browse approved locations, ignore stale answers and open onl
         Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, path)
         input.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
       })
-      assert.equal(button('Open folder').disabled, true, 'manual input must be confirmed by browsing')
+      assert.equal(button('Select folder').disabled, true, 'manual input must be confirmed by browsing')
       await act(async () => {
         const enter = new dom.window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' })
         input.dispatchEvent(enter)
-        assert.equal(enter.defaultPrevented, true, 'Enter is path navigation, not project registration')
+        assert.equal(enter.defaultPrevented, true, 'Enter navigates without selecting a folder')
       })
     }
 
     await render()
     assert.match(host.textContent, /No approved locations yet/)
-    assert.equal(button('Open folder').disabled, true)
+    assert.equal(button('Select folder').disabled, true)
     assert.match(host.querySelector('details[open] code').textContent, /skyview local-folder authorize/)
     catalog = { roots: ['archive', 'studio'], localApprovals: true, approvalWarnings: ['An approval is unavailable.'] }
     await click('Refresh approved locations')
@@ -99,7 +100,7 @@ test('local folders browse approved locations, ignore stale answers and open onl
     assert.match(host.querySelector('[role="status"]').textContent, /Loading folder/)
     const stale = calls.at(-1)
     assert.equal(stale.root, 'studio')
-    assert.equal(button('Open folder').disabled, true)
+    assert.equal(button('Select folder').disabled, true)
     await click('Locations')
     assert.equal(document.activeElement, button('studio'))
     await click('archive')
@@ -124,7 +125,7 @@ test('local folders browse approved locations, ignore stale answers and open onl
     await browseChild('Teams & Tests')
     assert.match(host.textContent, /Saves edit the original files/)
     await click('model files')
-    assert.match(host.textContent, /The server checks access when you open it/)
+    assert.match(host.textContent, /The server checks access when you select this folder/)
     assert.doesNotMatch(host.textContent, /Saves edit the original files|mounted read-only/)
     await browseChild('model files')
     assert.match(host.textContent, /Loading folder/)
@@ -132,36 +133,47 @@ test('local folders browse approved locations, ignore stale answers and open onl
     await act(async () => finishChildRequest())
     assert.match(host.textContent, /No subfolders/)
     assert.match(host.textContent, /mounted read-only/)
-    assert.equal(button('Open folder').disabled, false, 'a read-only mount can still open for inspection')
+    assert.equal(button('Select folder').disabled, false, 'a read-only mount can still be selected for inspection')
     assert.equal(host.querySelector('[aria-current="location"]').textContent, 'model files')
     await click('Locations')
-    const recent = host.querySelector('ul[aria-label="Recent folders"]')
-    assert.ok(recent.textContent.includes('archive / Teams & Tests/model files'))
-    await click('archive / Teams & Tests/model files')
+    assert.equal(host.querySelector('ul[aria-label="Recent folders"]'),null)
+    assert.equal(window.sessionStorage.getItem('skyview-local-folder-recents'),null)
+    await click('archive')
+    await browseChild('Teams & Tests')
+    await browseChild('model files')
     await click('Parent folder')
     assert.equal(document.activeElement, button('model files'))
     assert.equal(host.querySelector('[aria-current="location"]').textContent, 'Teams & Tests')
     await enterPath('/srv/approved/Teams & Tests')
     assert.equal(calls.at(-1).path, '/srv/approved/Teams & Tests')
     assert.equal(host.querySelector('.local-folder-address input').value, 'Teams & Tests')
-    assert.deepEqual(opened, [])
+    assert.deepEqual(selected, [])
     await enterPath('absent')
     assert.match(host.querySelector('[role="alert"]').textContent, /folder is unavailable/)
-    assert.equal(button('Open folder').disabled, true)
+    assert.equal(button('Select folder').disabled, true)
     await click('archive')
     assert.equal(host.querySelector('[role="alert"]'), null)
     await click('Teams & Tests')
     await render(true)
-    assert.match(host.textContent, /Choose a writable workspace/)
-    assert.equal(button('Open folder').disabled, true)
+    assert.equal(button('Select folder').disabled, true)
     await render()
-    await click('Open folder')
-    assert.deepEqual(opened, [['archive', 'Teams & Tests', '']])
+    await click('Select folder')
+    assert.deepEqual(selected, [{root:'archive',path:'Teams & Tests',readOnly:undefined}])
+    await click('Cancel')
+    assert.equal(cancelled,1)
+    assert.equal(window.sessionStorage.getItem('skyview-local-folder-recents'),null)
+    rememberLocalFolder(selected[0])
+    await act(async () => mounted.render(null))
+    await render(false, selected[0])
+    assert.equal(host.querySelector('[aria-current="location"]').textContent,'Teams & Tests')
+    await click('Locations')
+    assert.match(host.querySelector('ul[aria-label="Recent folders"]').textContent,/archive \/ Teams & Tests/)
+    await click('archive / Teams & Tests')
 
     catalog = { roots: [], localApprovals: true }
     await click('Refresh folder')
     assert.match(host.querySelector('[role="alert"]').textContent, /no longer approved/)
-    assert.equal(button('Open folder').disabled, true)
+    assert.equal(button('Select folder').disabled, true)
     assert.equal(host.querySelector('ul[aria-label="Recent folders"]'), null)
   } finally {
     if (mounted) await act(async () => mounted.unmount())

@@ -36,6 +36,9 @@ func TestSourceWatcherQueuesAReplacementInANestedFolder(t *testing.T) {
 		if n := s.indexWatchEvents.Load(); n != 1 {
 			t.Fatalf("expected one coalesced notification, got %d", n)
 		}
+		if s.indexModelChanges.Load() == 0 {
+			t.Fatal("the model event did not invalidate navigation receipts")
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the atomic model replacement did not wake the indexer")
 	}
@@ -70,5 +73,31 @@ func TestSourceWatcherInvalidatesModelInventoryForSkippedDirectory(t *testing.T)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the new directory did not wake the indexer")
+	}
+}
+
+func TestSourceWatcherSeparatesHiddenSavedViewsFromNativeIndex(t *testing.T) {
+	s := newServer(t.TempDir(), nil)
+	s.indexWake = make(chan struct{}, 1)
+	watcher := newSourceIndexWatcher(t.Context())
+	if watcher == nil {
+		t.Skip("filesystem notifications are unavailable")
+	}
+	defer watcher.close()
+	watcher.sync(s, []string{"."})
+	if err := os.WriteFile(filepath.Join(s.workspace, ".Model.views.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for s.savedViewChanges.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s.savedViewChanges.Load() == 0 || s.indexWatchChanges.Load() != 0 || s.indexModelChanges.Load() != 0 || s.indexGeneration.Load() != 0 {
+		t.Fatal("hidden saved view did not invalidate coverage independently")
+	}
+	select {
+	case <-s.indexWake:
+		t.Fatal("view-only edit woke native source indexing")
+	default:
 	}
 }

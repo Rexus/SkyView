@@ -121,8 +121,8 @@ jobs:
         working-directory: web
       - run: npm run build
         working-directory: web
-      - run: go test -timeout 90s . ./architecture/... ./cmd/... ./internal/... ./examples/...
-      - run: go vet . ./architecture/... ./cmd/... ./internal/... ./examples/...
+      - run: go test -timeout 90s . ./architecture/... ./cmd/... ./internal/... ./examples/... ./libraries/...
+      - run: go vet . ./architecture/... ./cmd/... ./internal/... ./examples/... ./libraries/...
       - run: go build -o bin/skyview ./cmd/skyview
       - name: Check the workbench benchmark fixtures
         run: |
@@ -211,11 +211,19 @@ jobs:
       - name: Install the screenshot browser
         working-directory: web
         run: npx --no-install playwright install --with-deps --only-shell chromium
-      - name: Capture the workbench
+      - name: Install the pinned standards
+        run: bin/skyview standards-setup
+      - name: Verify warm navigation on a large project
+        id: warm-navigation
+        timeout-minutes: 8
         run: |
-          bin/skyview standards-setup
-          node web/scripts/capture-workbench.mjs bin/skyview bin/workbench-screenshot
+          python3 -B scripts/benchmark_source_index.py bin/skyview --warm-navigation-only \
+            --verify-warm-navigation --navigation-support-files 2000 --samples 1 \
+            --output bin/workbench-screenshot/warm-navigation.json
+      - name: Capture the workbench
+        run: node web/scripts/capture-workbench.mjs bin/skyview bin/workbench-screenshot
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always() && steps.warm-navigation.outcome != 'skipped'
         with:
           name: workbench-screenshot-${{ github.run_attempt }}
           path: bin/workbench-screenshot/
@@ -254,7 +262,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - run: go run ./cmd/skyview standards-setup -report bin/sysml-validation/setup.json
-      - run: SKYVIEW_NATIVE_TESTS=1 go test -v -timeout 10m ./internal/standards ./internal/server
+      - run: SKYVIEW_NATIVE_TESTS=1 go test -v -timeout 10m ./internal/cli ./internal/standards ./internal/server ./libraries/...
       - name: Validate the pinned SysML and KerML scope
         env:
           SOURCE_REVISION: ${{ inputs.revision || github.sha }}

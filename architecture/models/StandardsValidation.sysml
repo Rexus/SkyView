@@ -30,8 +30,14 @@ package StandardsValidation {
             Verify the runtime checksum before checking models.
             Parse and index all project files before validating. Validation does not execute calculations.
             Explicit calculation requests use the official evaluator on the validated snapshot.
+            Realization extraction returns resolved named model subjects, metadata classifiers,
+            literal properties and native source locations from the same validated snapshot.
+            The adapter verifies the canonical metadata definitions against the optional library source.
             Time out, cancel and bound concurrent processes; failures never become a clean result.
-            Prepare saved-file indexes in the background for registered projects. The official pilot
+            Prepare saved-file indexes in the background for registered projects. Queue bundled
+            examples when opened so unopened examples do not use the native checker. Give newly
+            opened and changed source a turn between background projects while keeping one
+            background native preparation at a time. The official pilot
             establishes a project-wide name catalogue. Changed resources, affected lookups and their
             dependent resources regenerate semantic fragments. Unaffected fragments are reused from
             a bounded on-disk index. Reassemble the project's references for the chosen file. Verify

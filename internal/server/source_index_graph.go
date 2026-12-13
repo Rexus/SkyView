@@ -229,6 +229,8 @@ func appendSourceFragment(result *standards.SourceIndex, identities map[string]i
 		result.Sites = append(result.Sites, site)
 	}
 	if active {
+		result.Authored = fragment.Index.Authored
+		result.AuthoredTruncated = fragment.Index.AuthoredTruncated
 		for _, scope := range fragment.Index.Scopes {
 			ids := make([]int, 0, len(scope.Symbols))
 			for _, id := range scope.Symbols {

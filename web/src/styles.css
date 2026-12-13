@@ -1515,7 +1515,7 @@ a {
   flex: 0 0 auto;
   position: relative;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 5px 10px;
   padding-block: 5px;
   padding-inline: 0 10px;
@@ -1531,7 +1531,7 @@ a {
   flex-wrap: wrap;
   gap: inherit;
 }
-.source-toolbar-history { flex: 0 0 auto; }
+.source-toolbar-history { display: flex; flex: 0 0 auto; align-items: center; }
 .source-toolbar-history .tooltip::after { left: auto; right: 0; transform: none; }
 
 .source-toolbar-status, .source-toolbar-actions {
@@ -1622,7 +1622,6 @@ a {
 }
 
 .source-line-count { white-space: nowrap; color: var(--text-dim); font-size: 11px; }
-.source-toolbar .icon-button { width: 28px; height: 28px; }
 .source-editor > .cm-theme-none { flex: 1; min-width: 0; }
 
 .source-symbol-tooltip {

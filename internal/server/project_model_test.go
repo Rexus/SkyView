@@ -168,7 +168,7 @@ func TestDiagramProjectionCanReuseTheOpenSnapshotUntilItIsSuperseded(t *testing.
 	if fresh == opened || fresh.Element("Shared::Reading") != nil || fresh.Element("Shared::Pending") == nil {
 		t.Fatal("the old revision was reused after the server observed a source change")
 	}
-	if got := s.projectModelAtRevision(active, "package NewDraft;", s.projections.revision); got.Element("NewDraft") == nil {
+	if got := s.projectModelAtRevision(active, "package NewDraft;", s.projections.observation.revision); got.Element("NewDraft") == nil {
 		t.Fatal("the old projection was used for different active source bytes")
 	}
 }
@@ -222,7 +222,7 @@ func TestProjectionObservationTracksSiblingBytesWithoutInvalidatingNativeLineEnd
 	write(sibling, crlf)
 	s.noticeWatchedSourceChange(true)
 	if s.indexGeneration.Load() != generation || jobContext.Err() != nil ||
-		s.storeObservedSourceRevision(generation, event, &baselineNative, &baselineExact, 2, false) {
+		s.storeObservedSourceRevision(generation, event, &baselineNative, &projectionObservation{revision: baselineExact}, 2, false) {
 		t.Fatal("a line-ending change canceled native work or accepted a pre-event observation")
 	}
 	if native, exact := listing(); native != baselineNative || exact == baselineExact || exact == "" {
@@ -270,7 +270,7 @@ func TestWatchedSourceChangePublishesProjectionBeforeNativePreparation(t *testin
 		t.Fatal(err)
 	}
 	s.noticeWatchedSourceChange(true)
-	if normal, exact := s.indexSource.Load(), s.indexProjection.Load(); normal == nil || exact == nil || *normal != *exact || *normal == *previous {
+	if normal, exact := s.indexSource.Load(), s.indexProjection.Load(); normal == nil || exact == nil || *normal != exact.revision || *normal == *previous {
 		t.Fatal("the observed source revision did not advance before native indexing")
 	}
 	if progress := s.indexProgress.Load(); progress == nil || progress.State != "stale" || progress.Total != 1 ||

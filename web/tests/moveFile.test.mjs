@@ -14,7 +14,8 @@ const fixture = {
       { id: 'Destination', name: 'Destination', qualifiedName: 'Destination' }] },
     { file: 'Other.sysml', owners: [{ id: '', name: 'File root', qualifiedName: '' }] },
   ],
-  folders: ['.', 'models', 'models/physical'], fileName: 'Cart.sysml', sourceOwner: 'Starting', suggestedPackage: 'CartModel',
+  folders: ['.', 'models', 'models/physical'], fileName: 'Cart.sysml', sourceOwner: 'Starting',
+  suggestedPackage: 'CartModel', suggestedFolder: 'models/physical',
 }
 
 test('Move to file previews existing and new destinations and changes source only after confirmation', async () => {
@@ -128,7 +129,7 @@ test('Move to file previews existing and new destinations and changes source onl
     await render('dark')
     await click('Create new file')
     assert.equal(byLabel('New file name').value, 'Cart.sysml')
-    assert.equal(byLabel('Destination folder').value, 'models')
+    assert.equal(byLabel('Destination folder').value, 'models/physical')
     assert.equal(byLabel('New package name').value, 'CartModel')
     await set('Destination folder', 'models/physical')
     await set('New file name', 'Custom')
@@ -177,7 +178,7 @@ test('Move to file previews existing and new destinations and changes source onl
     assert.deepEqual(moved, [[id]])
 
     globalThis.fetch = async url => {
-      if (url.endsWith('/tree')) return { ok: true, json: async () => ({ entries: [{ kind: 'model', name: file }] }) }
+      if (new URL(url, location.href).pathname.endsWith('/tree')) return Response.json({ entries: [{ kind: 'model', name: file }] })
       assert.fail(`unexpected navigation request ${url}`)
     }
     await act(async () => root.render(React.createElement(ProjectMap, { files: [{ name: file }], file: { name: file, model },

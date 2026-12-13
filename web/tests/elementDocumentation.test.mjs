@@ -23,7 +23,7 @@ test('Properties uses one edit history across fields and the rendered Markdown d
     const outfile = temp + '/Inspector.mjs'
     await build({
       entryPoints: [fileURLToPath(new URL('../src/components/Inspector.tsx', import.meta.url))],
-      bundle: true, packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', outfile,
+      bundle: true, packages: 'external', platform: 'node', format: 'esm', jsx: 'automatic', outfile, loader: { '.css': 'empty' },
     })
     const { createElement, act } = await import('react')
     const { createRoot } = await import('react-dom/client')

@@ -1,0 +1,4 @@
+# Dependency integrity is defined over the portable, LF-terminated payload.
+models/*.sysml text eol=lf
+LICENSE text eol=lf
+NOTICE text eol=lf

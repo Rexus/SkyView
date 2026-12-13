@@ -12,12 +12,13 @@ import (
 )
 
 func (s *Server) nativeSnapshot(name string, draft *string) (map[string]string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	return s.nativeSnapshotLocked(name, draft)
 }
 
-// The caller holds the project write lock.
+// The caller holds the project lock for reading or writing. Each snapshot
+// owns its map, including any draft substituted for the saved content.
 func (s *Server) nativeSnapshotLocked(name string, draft *string) (map[string]string, error) {
 	// Resolve the active source through the same project boundary as all editing routes.
 	if name != "" {

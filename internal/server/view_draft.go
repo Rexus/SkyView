@@ -69,8 +69,13 @@ func (s *Server) handleViewDraft(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error(), nil)
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if r.Method == http.MethodGet {
+		s.mu.RLock()
+		defer s.mu.RUnlock()
+	} else {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+	}
 	source, err := s.readFile(name)
 	if err != nil {
 		writeError(w, 404, err.Error(), nil)

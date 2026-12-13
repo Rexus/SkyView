@@ -22,6 +22,7 @@ type moveFilePreview struct {
 	AffectedViews    []string `json:"affectedViews"`
 	edit             *projectEdit
 	newFile          bool
+	newPackage       string
 	expires          time.Time
 }
 
@@ -80,6 +81,10 @@ func (s *Server) handleMoveFilePreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, err.Error(), nil)
 		return
 	}
+	if err := s.checkMoveFileNaming(request.Destination); err != nil {
+		writeError(w, 422, err.Error(), nil)
+		return
+	}
 	runner, err := s.projectRunner()
 	if err != nil {
 		writeRenameCheckError(w, err)
@@ -119,12 +124,17 @@ func (s *Server) handleMoveFilePreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, err.Error(), nil)
 		return
 	}
+	if err := s.checkMoveFileNaming(request.Destination); err != nil {
+		writeError(w, 422, err.Error(), nil)
+		return
+	}
 	preview, err := s.prepareMoveFile(name, files, source, runner, request.Destination.NewFile)
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error(), nil)
 		return
 	}
 	preview.Token = randomSuffix(24)
+	preview.newPackage = request.Destination.Package
 	preview.expires = time.Now().Add(10 * time.Minute)
 	s.moveFilePreview = preview
 	w.Header().Set("Cache-Control", "no-store")
@@ -152,8 +162,13 @@ func (s *Server) handleMoveFileApply(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "The saved source changed. Reopen it before applying the move.", nil)
 		return
 	}
-	if err := s.checkMoveFileDestination(name, moveFileDestination{File: preview.File, NewFile: preview.newFile}, preview.edit.source); err != nil {
+	destination := moveFileDestination{File: preview.File, NewFile: preview.newFile, Package: preview.newPackage}
+	if err := s.checkMoveFileDestination(name, destination, preview.edit.source); err != nil {
 		writeError(w, http.StatusConflict, err.Error(), nil)
+		return
+	}
+	if err := s.checkMoveFileNaming(destination); err != nil {
+		writeError(w, 422, err.Error(), nil)
 		return
 	}
 	if err := s.applyProjectEdit(w, preview.edit); err != nil {

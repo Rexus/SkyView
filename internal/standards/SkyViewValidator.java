@@ -19,13 +19,33 @@ import org.eclipse.xtext.validation.CheckMode;
 import org.eclipse.xtext.util.CancelIndicator;
 import org.omg.sysml.interactive.SysMLInteractive;
 import org.omg.sysml.execution.expressions.ExpressionEvaluator;
+import org.omg.sysml.lang.sysml.AllocationUsage;
+import org.omg.sysml.lang.sysml.AttributeUsage;
 import org.omg.sysml.lang.sysml.CalculationDefinition;
+import org.omg.sysml.lang.sysml.ConjugatedPortDefinition;
+import org.omg.sysml.lang.sysml.ConnectionUsage;
+import org.omg.sysml.lang.sysml.EnumerationUsage;
 import org.omg.sysml.lang.sysml.Expression;
+import org.omg.sysml.lang.sysml.FeatureReferenceExpression;
+import org.omg.sysml.lang.sysml.FeatureValue;
 import org.omg.sysml.lang.sysml.InvocationExpression;
+import org.omg.sysml.lang.sysml.InterfaceDefinition;
+import org.omg.sysml.lang.sysml.InterfaceUsage;
+import org.omg.sysml.lang.sysml.ItemDefinition;
 import org.omg.sysml.lang.sysml.LiteralBoolean;
 import org.omg.sysml.lang.sysml.LiteralInteger;
 import org.omg.sysml.lang.sysml.LiteralRational;
+import org.omg.sysml.lang.sysml.LiteralString;
+import org.omg.sysml.lang.sysml.MetadataDefinition;
+import org.omg.sysml.lang.sysml.MetadataUsage;
+import org.omg.sysml.lang.sysml.MultiplicityRange;
+import org.omg.sysml.lang.sysml.PortDefinition;
+import org.omg.sysml.lang.sysml.PortUsage;
+import org.omg.sysml.lang.sysml.RequirementVerificationMembership;
 import org.omg.sysml.lang.sysml.ResultExpressionMembership;
+import org.omg.sysml.lang.sysml.SatisfyRequirementUsage;
+import org.omg.sysml.lang.sysml.VerificationCaseDefinition;
+import org.omg.sysml.lang.sysml.VerificationCaseUsage;
 import org.omg.sysml.lang.sysml.Type;
 import org.omg.sysml.lang.sysml.DecisionNode;
 import org.omg.sysml.lang.sysml.Feature;
@@ -144,13 +164,23 @@ public class SkyViewValidator {
         result.add("diagnostics", diagnostics);
         result.addProperty("filesChecked", resources.size());
         if (sourceIndex != null) result.add("index", new Gson().toJsonTree(sourceIndex));
-        if (request.has("calculation")) {
-            boolean failed = false;
+        boolean projectErrors = false;
+        if (request.has("realizations") || request.has("calculation")) {
             for (var item : diagnostics) {
                 var diagnostic = item.getAsJsonObject();
-                if (diagnostic.get("severity").getAsString().equals("error") && !diagnostic.has("origin")) failed = true;
+                if (!diagnostic.has("origin") && diagnostic.get("severity").getAsString().equals("error")) {
+                    projectErrors = true;
+                    break;
+                }
             }
-            if (failed) result.addProperty("evaluationError", "Fix the model's validation errors before evaluating.");
+        }
+        if (request.has("realizations")) {
+            var extraction = new SkyViewRealizations(resources, sources);
+            if (!projectErrors) extraction.collect();
+            result.add("realizations", new Gson().toJsonTree(extraction.result()));
+        }
+        if (request.has("calculation")) {
+            if (projectErrors) result.addProperty("evaluationError", "Fix the model's validation errors before evaluating.");
             else evaluateCalculation(engine, resources, request.getAsJsonObject("calculation"), result);
         }
         output.println(new Gson().toJson(result));
@@ -314,6 +344,436 @@ public class SkyViewValidator {
     }
 }
 
+// Read the model's resolved metadata without invoking expressions or
+// extracting annotations from source text.
+class SkyViewRealizations {
+    record Location(String file, int line, int column) {}
+    record Endpoint(String role, String qualifiedName, List<String> chain, String file, String kind, String owner,
+        List<String> types) {}
+    record Field(String file, int line, int column, String name, String qualifiedName, String kind, String type, boolean required) {}
+    record Fields(List<Field> fields, List<String> issues) {}
+    record Member(String file, int line, int column, String name, String qualifiedName, String kind, String direction, String type,
+        String typeKind, List<Field> fields, List<String> fieldIssues) {}
+    record Payload(List<Member> members, List<String> issues) {}
+    record Subject(String file, int line, int column, String name, String qualifiedName, String kind,
+        String owner, List<String> types, String direction, List<Endpoint> endpoints, List<Member> payload, List<String> payloadIssues) {}
+    record Relation(String file, int line, int column, String kind, String qualifiedName, String owner,
+        boolean negated, List<Endpoint> endpoints) {}
+    record Value(String kind, String value) {}
+    record Entry(String type, Location metadata, Location definition, Subject element, Map<String, Value> properties) {}
+    record Extraction(List<Entry> annotations, JsonArray problems, List<Relation> relationships, JsonArray relationshipIssues) {}
+
+    private static final String family = "SkyViewAaC::";
+    private static final Set<String> scalarFieldTypes = Set.of("ScalarValues::Boolean", "ScalarValues::Integer",
+        "ScalarValues::Real", "ScalarValues::String");
+    private final Map<String, Resource> resources;
+    private final Map<String, String> sources;
+    private final Map<Resource, String> projectNames = new IdentityHashMap<>();
+    private final List<Entry> annotations = new ArrayList<>();
+    private final JsonArray problems = new JsonArray();
+    private final Set<Element> anchors = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final List<Element> candidates = new ArrayList<>();
+    private final List<Relation> relationships = new ArrayList<>();
+    private final JsonArray relationshipIssues = new JsonArray();
+
+    SkyViewRealizations(Map<String, Resource> resources, Map<String, String> sources) {
+        this.resources = resources;
+        this.sources = sources;
+        resources.forEach((name, resource) -> projectNames.put(resource, name));
+    }
+
+    Extraction result() { return new Extraction(annotations, problems, relationships, relationshipIssues); }
+
+    void collect() {
+        for (var resource : resources.values()) {
+            var contents = resource.getAllContents();
+            while (contents.hasNext()) {
+                var object = contents.next();
+                if (object instanceof ConnectionUsage || object instanceof SatisfyRequirementUsage || object instanceof RequirementVerificationMembership) {
+                    candidates.add((Element)object);
+                }
+                if (!(object instanceof MetadataUsage metadata) || metadata.eIsProxy() || location(metadata) == null) continue;
+                if (!(metadata.getMetadataDefinition() instanceof MetadataDefinition definition) || definition.eIsProxy()) continue;
+                String type = qualifiedName(definition);
+                if (type != null && type.startsWith(family)) {
+                    collect(metadata, definition, type);
+                } else if (TypeUtil.getSupertypesOf(definition).stream().map(SkyViewRealizations::qualifiedName)
+                        .anyMatch(name -> name != null && name.startsWith(family))) {
+                    problem(metadata, "unsupportedRealizationClassifier", "Use a directly supported realization metadata definition.");
+                }
+            }
+        }
+        if (problems.isEmpty()) collectRelationships();
+    }
+
+    private void collect(MetadataUsage metadata, MetadataDefinition definition, String type) {
+        var metadataLocation = location(metadata);
+        var definitionLocation = location(definition);
+        var typings = metadata.getOwnedTyping().stream().filter(typing -> !typing.isImplied()).toList();
+        if (typings.size() != 1 || typings.getFirst().getType() != definition) {
+            problem(metadata, "unsupportedRealizationClassifier", "Use one explicitly typed realization metadata definition.");
+            return;
+        }
+        if (definitionLocation == null) {
+            problem(metadata, "unknownRealizationDefinition", "Realization metadata must resolve to the library source in this project snapshot.");
+            return;
+        }
+        var subjects = metadata.getAnnotatedElement();
+        if (subjects.size() != 1) {
+            problem(metadata, "ambiguousRealizationSubject", "Realization metadata must annotate exactly one named project element.");
+            return;
+        }
+        var element = subjects.getFirst();
+        var subject = subject(element, type.equals(family + "Core::InterfaceBinding"));
+        if (subject == null) {
+            problem(metadata, "unsupportedRealizationSubject", "Realization metadata needs a named project element and resolved allocation endpoints.");
+            return;
+        }
+
+        var fields = new TreeMap<String, Value>();
+        boolean invalid = false;
+        for (var owned : metadata.getOwnedMember()) {
+            if (!(owned instanceof Feature field) || location(field) == null) continue;
+            var redefinitions = field.getOwnedRedefinition();
+            if (redefinitions.size() != 1 || !(redefinitions.getFirst().getRedefinedFeature() instanceof AttributeUsage property)
+                    || property.eIsProxy() || property.getOwningType() != definition || property.getDeclaredName() == null) {
+                problem(field, "unknownRealizationProperty", "A realization field must directly redefine one property of its metadata definition.");
+                invalid = true;
+                continue;
+            }
+            var name = property.getDeclaredName();
+            var value = value(field);
+            if (value == null) {
+                problem(field, "unsupportedRealizationValue", "Realization property " + name + " needs one explicit string literal or resolved enumeration value.");
+                invalid = true;
+            } else if (fields.putIfAbsent(name, value) != null) {
+                problem(field, "duplicateRealizationProperty", "Realization property " + name + " was specified more than once.");
+                invalid = true;
+            }
+        }
+        if (!invalid) {
+            annotations.add(new Entry(type, metadataLocation, definitionLocation, subject, fields));
+            anchors.add(element);
+            if (element.getOwner() instanceof Type owner) anchors.add(owner);
+            if (element instanceof Feature feature) {
+                feature.getOwnedTyping().stream().map(typing -> typing.getType())
+                    .filter(target -> location(target) != null).forEach(anchors::add);
+            }
+        }
+    }
+
+    private static Value value(Feature field) {
+        var relationships = field.getOwnedRelationship().stream().filter(FeatureValue.class::isInstance)
+            .map(FeatureValue.class::cast).toList();
+        if (relationships.size() != 1) return null;
+        var binding = relationships.getFirst();
+        if (binding.isDefault() || binding.isInitial()) return null;
+        var expression = binding.getValue();
+        if (expression instanceof LiteralString literal && literal.getValue() != null) {
+            return new Value("string", literal.getValue());
+        }
+        if (expression instanceof FeatureReferenceExpression reference && reference.getReferent() instanceof EnumerationUsage enumeration
+                && enumeration.getEnumerationDefinition() != null && !enumeration.getEnumerationDefinition().eIsProxy()
+                && enumeration.getEnumerationDefinition().getEnumeratedValue().contains(enumeration)) {
+            var name = qualifiedName(enumeration);
+            if (name != null) return new Value("enumeration", name);
+        }
+        return null;
+    }
+
+    private Subject subject(Element element, boolean interfaceBinding) {
+        var location = location(element);
+        var name = qualifiedName(element);
+        if (location == null || name == null || element.getDeclaredName() == null) return null;
+        String direction = null;
+        List<String> types = List.of();
+        if (element instanceof Feature feature) {
+            var flow = feature.getDirection();
+            if (flow != null) direction = flow.getLiteral();
+            types = feature.getType().stream().map(SkyViewRealizations::qualifiedName)
+                .filter(Objects::nonNull).distinct().sorted().toList();
+        } else if (element instanceof Type type) {
+            types = type.getOwnedSpecialization().stream().filter(specialization -> !specialization.isImplied())
+                .map(specialization -> qualifiedName(specialization.getGeneral())).filter(Objects::nonNull).distinct().sorted().toList();
+        }
+        List<Endpoint> endpoints = null;
+        if (element instanceof AllocationUsage allocation) {
+            endpoints = connectorEndpoints(allocation);
+            if (endpoints.isEmpty()) return null;
+        }
+        var payload = interfaceBinding ? payload(element) : new Payload(List.of(), List.of());
+        return new Subject(location.file(), location.line(), location.column(), element.getDeclaredName(), name,
+            element.eClass().getName(), qualifiedName(element.getOwner()), types, direction, endpoints, payload.members(), payload.issues());
+    }
+
+    private Payload payload(Element element) {
+        if (!(element instanceof PortDefinition || element instanceof PortUsage
+                || element instanceof InterfaceDefinition || element instanceof InterfaceUsage)) {
+            return new Payload(List.of(), List.of("Select a port or interface definition or usage for a typed payload."));
+        }
+        var type = (Type)element;
+        if (type instanceof ConjugatedPortDefinition || type.isConjugated()) {
+            return new Payload(List.of(), List.of("Conjugated port and interface payloads are unsupported."));
+        }
+        var contexts = new ArrayList<Type>();
+        contexts.add(type);
+        if (type instanceof Feature usage) {
+            var typings = usage.getOwnedTyping().stream().filter(typing -> !typing.isImplied()).toList();
+            if (!typings.isEmpty()) {
+                var definition = typings.getFirst().getType();
+                if (typings.size() != 1 || !(definition instanceof PortDefinition || definition instanceof InterfaceDefinition)
+                        || !authored(definition) || definition instanceof ConjugatedPortDefinition || definition.isConjugated()) {
+                    return new Payload(List.of(), List.of("Use one direct, non-conjugated port or interface definition from the project."));
+                }
+                contexts.add(definition);
+            }
+        }
+        var owned = new LinkedHashSet<Feature>();
+        contexts.forEach(context -> context.getOwnedFeature().stream().filter(this::authored).forEach(owned::add));
+        var issues = new LinkedHashSet<String>();
+        for (var context : contexts) {
+            if (context.getFeature().stream().anyMatch(feature -> authored(feature) && !owned.contains(feature)
+                    && (feature.getDirection() != null || feature instanceof PortUsage))) {
+                issues.add("Inherited payload members beyond the directly selected definition are unsupported.");
+            }
+        }
+        var members = new ArrayList<Member>();
+        var names = new HashSet<String>();
+        for (var field : owned) {
+            if (field.getDirection() == null) {
+                if (field instanceof PortUsage) issues.add("Nested ports are outside the immediate payload shape.");
+                continue;
+            }
+            var member = payloadMember(field);
+            if (member == null) {
+                issues.add("Payload member " + field.getName() + " needs a named, directly typed item or attribute with a single value.");
+            } else if (!names.add(member.name())) {
+                issues.add("Payload member name " + member.name() + " is ambiguous in this interface.");
+            } else {
+                members.add(member);
+                issues.addAll(member.fieldIssues());
+            }
+        }
+        return new Payload(members, List.copyOf(issues));
+    }
+
+    private Member payloadMember(Feature feature) {
+        // A part is also an ItemUsage in the metamodel but is not a data member.
+        String kind = feature.eClass().getName();
+        if (!(kind.equals("ItemUsage") || kind.equals("AttributeUsage")) || feature.getDeclaredName() == null
+                || feature.isDerived() || feature.getOwnedSubsetting().stream().anyMatch(subsetting -> !subsetting.isImplied())
+                || !feature.getOwnedRedefinition().isEmpty() || feature.getOwnedFeature().stream().anyMatch(this::authored)
+                || feature.getOwnedRelationship().stream().anyMatch(FeatureValue.class::isInstance)) return null;
+        var source = location(feature);
+        var name = qualifiedName(feature);
+        var typings = feature.getOwnedTyping().stream().filter(typing -> !typing.isImplied()).toList();
+        if (source == null || name == null || typings.size() != 1) return null;
+        var target = typings.getFirst().getType();
+        var type = qualifiedName(target);
+        if (type == null) return null;
+        if (type.startsWith("ScalarValues::") && (!scalarFieldTypes.contains(type)
+                || target.eResource() == null || projectNames.containsKey(target.eResource()))) return null;
+        var multiplicity = feature.getMultiplicity();
+        if (multiplicity != null && authored(multiplicity)) {
+            if (multiplicity.getOwner() != feature) return null;
+            var range = FeatureUtil.getMultiplicityRangeOf(multiplicity);
+            if (range == null || !range.hasBounds(1, 1)) return null;
+        }
+        var fields = target instanceof ItemDefinition item ? recordFields(item) : new Fields(null, List.of());
+        return new Member(source.file(), source.line(), source.column(), feature.getDeclaredName(), name,
+            kind, feature.getDirection().getLiteral(), type, target.eClass().getName(), fields.fields(), fields.issues());
+    }
+
+    private Fields recordFields(ItemDefinition item) {
+        var name = qualifiedName(item);
+        if (!item.eClass().getName().equals("ItemDefinition") || !authored(item)) {
+            return new Fields(List.of(), List.of("Payload type " + name + " must be a directly declared item definition in this project."));
+        }
+        var owned = new LinkedHashSet<Feature>();
+        item.getOwnedFeature().stream().filter(this::recordFeature).forEach(owned::add);
+        var issues = new ArrayList<String>();
+        if (item.getFeature().stream().anyMatch(feature -> recordFeature(feature) && !owned.contains(feature))) {
+            issues.add("Payload type " + name + " has inherited fields outside its declared record shape.");
+        }
+        var fields = new ArrayList<Field>();
+        var names = new HashSet<String>();
+        for (var feature : owned) {
+            var field = recordField(feature, name, issues);
+            if (field == null) continue;
+            if (names.add(field.name())) fields.add(field);
+            else issues.add("Payload type " + name + " has an ambiguous field named " + field.name() + ".");
+        }
+        return new Fields(issues.isEmpty() ? fields : List.of(), issues);
+    }
+
+    private boolean recordFeature(Feature feature) {
+        return !(feature instanceof MetadataUsage) && authored(feature);
+    }
+
+    private Field recordField(Feature feature, String record, List<String> issues) {
+        String name = qualifiedName(feature);
+        String label = name == null ? "An unnamed member of " + record : "Payload field " + name;
+        var typings = feature.getOwnedTyping().stream().filter(typing -> !typing.isImplied()).toList();
+        if (!(feature instanceof AttributeUsage) || feature.getDirection() != null || feature.getDeclaredName() == null
+                || !feature.getOwnedRedefinition().isEmpty() || name == null) {
+            issues.add(label + " must be a named, non-directed attribute declared on this item definition.");
+            return null;
+        }
+        if (feature.isDerived() || feature.getOwnedRelationship().stream().anyMatch(FeatureValue.class::isInstance)
+                || feature.getOwnedFeature().stream().anyMatch(this::recordFeature)) {
+            issues.add(label + " has a computed, defaulted, or nested shape outside the record contract.");
+            return null;
+        }
+        var target = typings.size() == 1 ? typings.getFirst().getType() : null;
+        var type = qualifiedName(target);
+        if (type == null || !scalarFieldTypes.contains(type) || target.eResource() == null || projectNames.containsKey(target.eResource())) {
+            issues.add(label + " needs one directly resolved standard Boolean, Integer, Real, or String type.");
+            return null;
+        }
+        if (!(feature.getMultiplicity() instanceof MultiplicityRange multiplicity) || !authored(multiplicity) || multiplicity.getOwner() != feature
+                || !(multiplicity.getUpperBound() instanceof LiteralInteger upper) || upper.getValue() != 1) {
+            issues.add(label + " needs a directly declared literal multiplicity of [1] or [0..1].");
+            return null;
+        }
+        // Pilot exposes an explicit single-value [1] as just the upper bound.
+        var lower = multiplicity.getLowerBound();
+        if (lower != null && (!(lower instanceof LiteralInteger literal) || (literal.getValue() != 0 && literal.getValue() != 1))) {
+            issues.add(label + " needs a directly declared literal multiplicity of [1] or [0..1].");
+            return null;
+        }
+        var source = location(feature);
+        return new Field(source.file(), source.line(), source.column(), feature.getDeclaredName(), name,
+            feature.eClass().getName(), type, !(lower instanceof LiteralInteger literal) || literal.getValue() == 1);
+    }
+
+    private void collectRelationships() {
+        var requirements = Collections.newSetFromMap(new IdentityHashMap<Element, Boolean>());
+        for (var relation : candidates) {
+            if (!authored(relation)) continue;
+            if (relation instanceof ConnectionUsage connector) {
+                if (!anchors.contains(connector) && !anchors.contains(connector.getOwner())
+                        && connector.getRelatedFeature().stream().noneMatch(this::touchesAnchor)) continue;
+                var ends = connectorEndpoints(connector);
+                if (ends.isEmpty()) {
+                    relationshipProblem(connector, "A realization connector needs two directly resolved endpoints.");
+                } else {
+                    addRelationship(connector, connector, connector.eClass().getName(), false, ends);
+                }
+            } else if (relation instanceof SatisfyRequirementUsage satisfy) {
+                var subject = satisfy.getSatisfyingFeature();
+                var requirement = satisfy.getSatisfiedRequirement();
+                if (!anchors.contains(satisfy.getOwner()) && !touchesAnchor(subject) && !touchesAnchor(requirement)) continue;
+                var source = endpoint("satisfyingFeature", subject);
+                var target = endpoint("satisfiedRequirement", requirement);
+                if (requirement == satisfy || source == null || target == null) {
+                    relationshipProblem(satisfy, "A realization satisfaction needs a resolved satisfying feature and a referenced requirement.");
+                } else {
+                    requirements.add(requirement);
+                    addRelationship(satisfy, satisfy, "SatisfyRequirementUsage", satisfy.isNegated(), List.of(source, target));
+                }
+            }
+        }
+        for (var relation : candidates) {
+            if (!(relation instanceof RequirementVerificationMembership verification)) continue;
+            // A membership is an owned relationship, rather than its owner's
+            // owned member. Read its owning related element to get the objective.
+            var objective = verification.getOwningRelatedElement();
+            var container = objective == null ? null : objective.getOwner();
+            Element owner = null;
+            Feature subject = null;
+            if (container instanceof VerificationCaseUsage test && test.getObjectiveRequirement() == objective) {
+                owner = test;
+                subject = test.getSubjectParameter();
+            } else if (container instanceof VerificationCaseDefinition test && test.getObjectiveRequirement() == objective) {
+                owner = test;
+                subject = test.getSubjectParameter();
+            }
+            var verified = verification.getVerifiedRequirement();
+            if (!requirements.contains(verified) && !touchesAnchor(verified) && !touchesAnchor(owner) && !caseSubjectTouchesAnchor(subject)) continue;
+            var declaration = authored(verification) ? verification : verification.getOwnedRequirement();
+            if (!authored(declaration)) continue;
+            var source = endpoint("verificationCase", owner);
+            var target = endpoint("verifiedRequirement", verified);
+            if (verified == verification.getOwnedRequirement() || source == null || target == null) {
+                relationshipProblem(declaration, "A realization verification needs a named case and a referenced requirement.");
+            } else {
+                addRelationship(declaration, verification, "RequirementVerificationMembership", false, List.of(source, target));
+            }
+        }
+    }
+
+    private boolean caseSubjectTouchesAnchor(Feature subject) {
+        if (subject == null) return false;
+        return subject.getOwnedTyping().stream().anyMatch(typing -> touchesAnchor(typing.getType()))
+            || subject.getOwnedRelationship().stream().anyMatch(relationship -> relationship instanceof FeatureValue value
+                && value.getValue() instanceof FeatureReferenceExpression reference && touchesAnchor(reference.getReferent()));
+    }
+
+    private boolean touchesAnchor(Element element) {
+        return endpointChain(element).stream().anyMatch(endpoint -> anchors.contains(endpoint) || anchors.contains(endpoint.getOwner())
+            || endpoint instanceof Feature feature && feature.getOwnedTyping().stream().anyMatch(typing -> anchors.contains(typing.getType())));
+    }
+
+    private List<Endpoint> connectorEndpoints(ConnectionUsage connector) {
+        if (connector.getConnectorEnd().size() != 2 || connector.getTargetFeature().size() != 1) return List.of();
+        var source = endpoint("source", connector.getSourceFeature());
+        var target = endpoint("target", connector.getTargetFeature().getFirst());
+        return source == null || target == null ? List.of() : List.of(source, target);
+    }
+
+    private static List<? extends Element> endpointChain(Element element) {
+        if (element == null || element.eIsProxy()) return List.of();
+        if (element instanceof Feature feature && !feature.getChainingFeature().isEmpty()) return feature.getChainingFeature();
+        return List.of(element);
+    }
+
+    private void addRelationship(Element declaration, Element relation, String kind, boolean negated, List<Endpoint> endpoints) {
+        var source = location(declaration);
+        var owner = relation instanceof RequirementVerificationMembership membership ? membership.getOwningRelatedElement() : relation.getOwner();
+        relationships.add(new Relation(source.file(), source.line(), source.column(), kind, qualifiedName(relation),
+            qualifiedName(owner), negated, endpoints));
+    }
+
+    private Endpoint endpoint(String role, Element element) {
+        if (element == null || element.eIsProxy()) return null;
+        var chain = endpointChain(element);
+        var names = chain.stream().map(SkyViewRealizations::qualifiedName).toList();
+        if (names.stream().anyMatch(Objects::isNull)) return null;
+        var last = chain.getLast();
+        List<String> types = last instanceof Feature feature
+            ? feature.getOwnedTyping().stream().filter(typing -> !typing.isImplied())
+                .map(typing -> qualifiedName(typing.getType())).filter(Objects::nonNull).distinct().sorted().toList()
+            : List.of();
+        return new Endpoint(role, names.getLast(), names, projectNames.get(last.eResource()),
+            last.eClass().getName(), qualifiedName(last.getOwner()), types);
+    }
+
+    private static String qualifiedName(Element element) {
+        return element == null || element.eIsProxy() ? null : element.getQualifiedName();
+    }
+
+    private boolean authored(Element element) {
+        return element != null && !element.eIsProxy() && projectNames.containsKey(element.eResource()) && NodeModelUtils.getNode(element) != null;
+    }
+
+    private Location location(Element element) {
+        if (!authored(element)) return null;
+        var node = NodeModelUtils.getNode(element);
+        var position = NodeModelUtils.getLineAndColumn(node, node.getOffset());
+        return new Location(projectNames.get(element.eResource()), position.getLine(), position.getColumn());
+    }
+
+    private void problem(Element element, String code, String message) {
+        var diagnostic = SkyViewValidator.addRuleDiagnostic(element, code, message, projectNames, sources, problems);
+        if (diagnostic != null) diagnostic.addProperty("source", "SkyView realization metadata");
+    }
+
+    private void relationshipProblem(Element element, String message) {
+        var diagnostic = SkyViewValidator.addRuleDiagnostic(element, "unsupportedRealizationRelationship", message, projectNames, sources, relationshipIssues);
+        if (diagnostic != null) diagnostic.addProperty("source", "SkyView realization relationships");
+    }
+}
+
 // The editor uses the same Xtext links as validation. Locations use UTF-16
 // columns and offsets so they can be consumed directly by the browser editor.
 class SkyViewSourceIndex {
@@ -321,8 +781,10 @@ class SkyViewSourceIndex {
     record Symbol(int id, String name, String qualifiedName, String kind, String documentation, Location location, List<String> types) {}
     record Site(String file, int from, int to, int line, int column, int symbol, boolean isImport, boolean declaration, boolean alias) {}
     record Scope(int from, int to, int owner, List<Integer> symbols) {}
-    record Index(List<Symbol> symbols, List<Site> sites, List<Scope> scopes, boolean truncated, boolean referencesIncomplete) {}
-    record FileIndex(List<Symbol> symbols, List<Scope> scopes, boolean truncated) {}
+    record Declaration(String name, String qualifiedName, String kind, boolean relationship, int line, int column) {}
+    record Index(List<Symbol> symbols, List<Site> sites, List<Scope> scopes, boolean truncated, boolean referencesIncomplete,
+        List<Declaration> authored, boolean authoredTruncated) {}
+    record FileIndex(List<Symbol> symbols, List<Scope> scopes, boolean truncated, List<Declaration> authored, boolean authoredTruncated) {}
     record NameToken(String text, int start, int end) {}
     private static final Pattern qualifiedTokens = Pattern.compile(
         "(?s)(\\s+|/\\*.*?\\*/|//[^\\r\\n]*)|(::)|('(?:[^'\\\\]|\\\\.)*'|[\\p{L}_][\\p{L}\\p{N}_]*)|.");
@@ -340,6 +802,7 @@ class SkyViewSourceIndex {
     private boolean prepared;
     private boolean truncated;
     private boolean referencesIncomplete;
+    private boolean authoredTruncated;
 
     SkyViewSourceIndex(Path library, Map<String, Resource> resources, boolean libraryDocument) {
         this.library = library;
@@ -363,21 +826,25 @@ class SkyViewSourceIndex {
     Index build(String activeFile) {
         ensurePrepared(activeFile);
         var projection = new SkyViewSourceIndex(this);
-        projection.addScopes(resources.get(activeFile));
+        var active = resources.get(activeFile);
+        projection.addScopes(active);
+        var authored = projection.authoredDeclarations(active);
         return new Index(projection.symbols, sites, projection.scopes,
-            projection.truncated || projection.referencesIncomplete, projection.referencesIncomplete);
+            projection.truncated || projection.referencesIncomplete, projection.referencesIncomplete, authored, projection.authoredTruncated);
     }
 
     Index common(String activeFile) {
         ensurePrepared(activeFile);
-        return new Index(symbols, sites, List.of(), truncated || referencesIncomplete, referencesIncomplete);
+        return new Index(symbols, sites, List.of(), truncated || referencesIncomplete, referencesIncomplete, null, false);
     }
 
     FileIndex fileIndex(String activeFile) {
         var projection = new SkyViewSourceIndex(this);
-        projection.addScopes(resources.get(activeFile));
+        var active = resources.get(activeFile);
+        projection.addScopes(active);
+        var authored = projection.authoredDeclarations(active);
         return new FileIndex(projection.symbols.subList(symbols.size(), projection.symbols.size()), projection.scopes,
-            projection.truncated || projection.referencesIncomplete);
+            projection.truncated || projection.referencesIncomplete, authored, projection.authoredTruncated);
     }
 
     private void ensurePrepared(String activeFile) {
@@ -452,10 +919,43 @@ class SkyViewSourceIndex {
             addScopes(active);
         }
         dependencies.remove(name);
+        var authored = exports == null ? null : authoredDeclarations(active);
         var summary = new SkyViewSourceDelta.Summary(exports == null ? Set.of() : exports, lookups, dependencies,
             SkyViewSourceDelta.hasSyntaxErrors(active) || truncated || referencesIncomplete);
         return new SkyViewSourceDelta.Shard(new Index(symbols, sites, scopes, truncated || referencesIncomplete,
-            referencesIncomplete), symbolKeys, summary);
+            referencesIncomplete, authored, authoredTruncated), symbolKeys, summary);
+    }
+
+    // Include authored declarations even when the editor cannot offer a name.
+    // Implicit memberships and expressions within a declaration have no coverage of their own.
+    private List<Declaration> authoredDeclarations(Resource active) {
+        if (!projectNames.containsKey(active) || SkyViewSourceDelta.hasSyntaxErrors(active)) return null;
+        var result = new ArrayList<Declaration>();
+        var contents = active.getAllContents();
+        while (contents.hasNext()) {
+            if (!(contents.next() instanceof Element element) || element.eIsProxy() || element.eContainer() == null
+                || element instanceof Membership) continue;
+            var type = element.eClass();
+            var kind = type.getName();
+            var name = nameNode(element);
+            // Named requirements and case usages are expressions in the native metamodel.
+            if (name == null && element instanceof Expression) continue;
+            boolean relationship = type.getEAllSuperTypes().stream().anyMatch(base ->
+                base.getName().equals("Connector") || base.getName().equals("Dependency"))
+                || kind.equals("Dependency");
+            if (name == null && !(element instanceof Namespace) && !relationship && !(element instanceof Import)
+                && !kind.equals("Comment") && !kind.equals("Documentation") && !kind.equals("TextualRepresentation")) continue;
+            var node = NodeModelUtils.getNode(element);
+            if (node == null || node.getLength() == 0 || NodeModelUtils.findActualSemanticObjectFor(node) != element) continue;
+            if (result.size() >= 5000) {
+                authoredTruncated = true;
+                break;
+            }
+            var at = NodeModelUtils.getLineAndColumn(node, node.getOffset());
+            result.add(new Declaration(element.escapedName(), element.getQualifiedName(), kind, relationship,
+                at.getLine(), at.getColumn()));
+        }
+        return result;
     }
 
     private void addScopes(Resource active) {
@@ -621,11 +1121,14 @@ class SkyViewSourceDelta {
     }
 
     Delta build() {
-        var old = request.getAsJsonObject("previous");
+        var prior = request.get("previous");
+        var old = prior == null || prior.isJsonNull() ? new JsonObject() : prior.getAsJsonObject();
+        var requested = request.get("changed");
+        var changes = requested == null || requested.isJsonNull() ? new JsonArray() : requested.getAsJsonArray();
         var changed = new LinkedHashSet<String>();
         var exports = new HashMap<String, Set<String>>();
         boolean uncertain = false;
-        for (var entry : request.getAsJsonArray("changed")) {
+        for (var entry : changes) {
             String name = entry.getAsString();
             changed.add(name);
             if (old.has(name)) {

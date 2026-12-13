@@ -36,7 +36,11 @@ package SharedPresentation {
             connector attachments reserve separate positions and stay clear of visible port glyphs.
             Conflicts on manual or locked routes are reported in browser previews and SVG exports.
             Preview detours preserve the authored geometry. Moved relationship labels retain
-            their placement and a leader shows which connector they identify. */
+            their placement and a leader shows which connector they identify.
+            Inspect the selected file's native model coverage across saved views in the project.
+            Resolve each relationship separately from its endpoints and disclose unavailable
+            evidence. Use the owning file and view identity to navigate to a matching view.
+            Coverage inspection leaves semantic source and shared view geometry unchanged. */
     }
     part def ViewStore {
         doc /* Versioned source-adjacent JSON owns selection, geometry and local arrangement settings.

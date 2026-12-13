@@ -38,25 +38,33 @@ HTTP = build_opener(ProxyHandler({}))
 INDEX_WAIT_SECONDS = 120
 NAVIGATION_FIXTURE = "synthetic-warm-navigation"
 PROJECTION_REVISION_HEADER = "SkyView-Projection-Revision"
+SCENE_REVISION_HEADER = "SkyView-Scene-Revision"
 
 
-def request(base, path, method="GET", body=None, headers=None, timeout=130, timings=None):
+def request(base, path, method="GET", body=None, headers=None, timeout=130, timings=None, metadata=None):
     data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
     req = Request(base + path, data=data, method=method, headers={"Content-Type": "application/json", **(headers or {})})
     try:
-        with HTTP.open(req, timeout=timeout) as response:
-            if timings is not None:
-                for metric in response.headers.get("Server-Timing", "").split(","):
+        response = HTTP.open(req, timeout=timeout)
+    except HTTPError as error:
+        # urllib reports a successful conditional GET as an exception.
+        if error.code != 304 or metadata is None:
+            detail = error.read(1000).decode("utf-8", errors="replace")
+            raise RuntimeError(f"{method} {path}: HTTP {error.code}: {detail}") from error
+        response = error
+    with response:
+        if metadata is not None:
+            metadata.update(status=response.status, headers=response.headers)
+        if timings is not None:
+            for line in response.headers.get_all("Server-Timing", []):
+                for metric in line.split(","):
                     name, separator, value = metric.strip().partition(";dur=")
                     if separator:
-                        duration = float(value)
+                        duration = float(value.split(";", 1)[0])
                         if not math.isfinite(duration) or duration < 0:
                             raise ValueError(f"{path}: invalid duration for {name}")
                         timings[name] = duration
-            return response.read()
-    except HTTPError as error:
-        detail = error.read(1000).decode("utf-8", errors="replace")
-        raise RuntimeError(f"{method} {path}: HTTP {error.code}: {detail}") from error
+        return response.read()
 
 
 @contextmanager
@@ -386,6 +394,21 @@ def write_navigation_models(project):
     return files
 
 
+def write_navigation_support_files(project, count):
+    paths = []
+    fingerprint = hashlib.sha256()
+    for number in range(count):
+        relative = f"support/group-{number // 50:04d}/note-{number:05d}.md"
+        file = project / relative
+        if number % 50 == 0:
+            file.parent.mkdir(parents=True)
+        data = f"# Supporting note {number}\n".encode("utf-8")
+        file.write_bytes(data)
+        paths.append(relative)
+        fingerprint.update(relative.encode("utf-8") + b"\0" + data + b"\0")
+    return paths, fingerprint.hexdigest()
+
+
 def write_navigation_views(project, first):
     subject = Path(first).stem + "::Assembly"
     sender, receiver = subject + "::sender", subject + "::receiver"
@@ -403,8 +426,15 @@ def write_navigation_views(project, first):
     return config, {"path": path.relative_to(project).as_posix(), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
 
 
-def navigation_request(base, measurements, operation, path, *, file=None, view=None, method="GET", body=None, headers=None):
+def navigation_request(base, measurements, operation, path, *, file=None, view=None, method="GET", body=None,
+                       headers=None, cache=None):
     timings = {}
+    metadata = {}
+    previous = cache.get(path) if cache is not None else None
+    validator = "ETag" if method == "GET" else SCENE_REVISION_HEADER
+    if previous:
+        condition = "If-None-Match" if method == "GET" else SCENE_REVISION_HEADER
+        headers = {**(headers or {}), condition: previous[0]}
     measurement = {"operation": operation, "serverTimingMs": timings}
     if file:
         measurement["file"] = file
@@ -415,7 +445,7 @@ def navigation_request(base, measurements, operation, path, *, file=None, view=N
     measurements.append(measurement)
     started = time.perf_counter_ns()
     try:
-        payload = request(base, path, method, body, headers, timings=timings)
+        payload = request(base, path, method, body, headers, timings=timings, metadata=metadata)
     except RuntimeError as error:
         if isinstance(error.__cause__, HTTPError):
             measurement["httpStatus"] = error.__cause__.code
@@ -423,15 +453,24 @@ def navigation_request(base, measurements, operation, path, *, file=None, view=N
     finally:
         measurement["ms"] = round((time.perf_counter_ns() - started) / 1_000_000, 3)
     measurement["responseBytes"] = len(payload)
-    return json.loads(payload)
+    measurement["httpStatus"] = metadata["status"]
+    tag = metadata["headers"].get(validator)
+    if metadata["status"] in (204, 304):
+        if not previous or previous[0] != tag or payload or metadata["status"] != (304 if method == "GET" else 204):
+            raise RuntimeError(f"{path}: invalid confirmation of cached response")
+        return previous[1]
+    value = json.loads(payload)
+    if cache is not None and tag:
+        cache[path] = (tag, value)
+    return value
 
 
-def open_navigation_model(base, requests, file, projection_revision):
+def open_navigation_model(base, requests, file, projection_revision, cache):
     name = file["path"]
     path = file_path(name)
     subject = Path(name).stem + "::Assembly"
-    headers = {PROJECTION_REVISION_HEADER: projection_revision} if projection_revision else {}
-    document = navigation_request(base, requests, "model_file", path, file=name, headers=headers)
+    headers = {PROJECTION_REVISION_HEADER: projection_revision or "observed"}
+    document = navigation_request(base, requests, "model_file", path, file=name, headers=headers, cache=cache)
     source = document["content"]
     fingerprint = hashlib.sha256(source.encode("utf-8")).hexdigest()
     projected = {element["id"]: element for element in document["model"]["elements"]}
@@ -458,17 +497,20 @@ def navigation_index_observation(reply):
     return {"revision": reply.get("sourceRevision"), **{key: status.get(key) for key in keys}}
 
 
-def warm_navigation(binary, sample):
+def warm_navigation(binary, sample, support_count=0):
     with tempfile.TemporaryDirectory(prefix="skyview-warm-navigation-") as temporary:
         root = Path(temporary).resolve()
         project, workspace = root / "project", root / "workspace"
         workspace.mkdir()
         files = write_navigation_models(project)
+        supporting, support_hash = write_navigation_support_files(project, support_count)
         active = files[:4]
         first = active[0]["path"]
         config, view_file = write_navigation_views(project, first)
         requests = []
         sample.update(files=files, view=view_file, bytes=sum(file["bytes"] for file in files), requests=requests)
+        if supporting:
+            sample["supportingFiles"] = {"count": len(supporting), "sha256": support_hash}
         started = time.monotonic()
         with serve(binary, project, workspace) as (base, pid):
             build = json.loads(request(base, "/api/about"))["build"]
@@ -480,13 +522,19 @@ def warm_navigation(binary, sample):
             sample["standards"] = {key: identity[key] for key in ("bundle", "lockSHA256", "adapterSHA256", "runtimeSHA256")}
             wait_for_index_status(base, len(files))
             sample["backgroundReadyMs"] = round((time.monotonic() - started) * 1000, 3)
-            file_list = f"{PROJECT}/files"
+            file_list = f"{PROJECT}/files?observed=1"
             before = navigation_request(base, requests, "model_list", file_list)
             sample["indexBefore"] = navigation_index_observation(before)
-            navigation_request(base, requests, "project_tree", f"{PROJECT}/tree")
+            tree = navigation_request(base, requests, "project_tree", f"{PROJECT}/tree?observed=1")
+            if supporting:
+                listed = [entry["name"] for entry in tree["entries"]
+                          if entry["kind"] == "file" and entry["name"].startswith("support/")]
+                if sorted(listed) != supporting:
+                    raise RuntimeError("The project tree did not preserve the synthetic supporting files")
+            cache = {}
             projection_revision = None
             for file in [*active, *active, active[0]]:
-                projection_revision = open_navigation_model(base, requests, file, projection_revision)
+                projection_revision = open_navigation_model(base, requests, file, projection_revision, cache)
             path = file_path(first) + "/views"
             if navigation_request(base, requests, "saved_views", path, file=first) != config:
                 raise RuntimeError(f"{first}: saved layouts differ from the fixture")
@@ -496,7 +544,7 @@ def warm_navigation(binary, sample):
             for view in (config["views"][0], config["views"][1], config["views"][0]):
                 preview = path + "/preview?format=scene&view=" + view["id"]
                 scene = navigation_request(base, requests, "saved_scene", preview, file=first, view=view["id"],
-                                           method="POST", body=config, headers=headers)
+                                           method="POST", body=config, headers=headers, cache=cache)
                 if ({node["key"] for node in scene["nodes"]} != {node["element"] for node in view["nodes"]} or
                     {edge["key"] for edge in scene["edges"]} != {edge["element"] for edge in view["edges"]}):
                     raise RuntimeError(f"{first}: saved scene {view['id']} differs from its selected layout")
@@ -512,6 +560,27 @@ def warm_navigation(binary, sample):
     for row in requests:
         durations.setdefault(row["operation"], []).append(row["ms"])
     sample["samples"] = {operation: {"ms": round(statistics.median(values), 3)} for operation, values in durations.items()}
+
+
+def verify_warm_navigation(sample):
+    requests = sample["requests"]
+    model_statuses = [row["httpStatus"] for row in requests if row["operation"] == "model_file"]
+    scene_statuses = [row["httpStatus"] for row in requests if row["operation"] == "saved_scene"]
+    confirmed_bytes = sum(row["responseBytes"] for row in requests if row["httpStatus"] in (204, 304))
+    before, after = sample["indexBefore"], sample["indexAfter"]
+    passed = (model_statuses == [200] * 4 + [304] * 5 and scene_statuses == [200, 200, 204]
+              and confirmed_bytes == 0 and sample["navigationNativeRuns"] == 0
+              and sample["navigationIndexedFiles"] == 0 and before["state"] == after["state"] == "ready"
+              and bool(before["revision"]) and before["revision"] == after["revision"])
+    sample["reuseVerification"] = {
+        "passed": passed, "modelHTTPStatuses": model_statuses, "sceneHTTPStatuses": scene_statuses,
+        "confirmedResponseBytes": confirmed_bytes,
+    }
+    if not passed:
+        raise RuntimeError(
+            "Warm navigation requires five cached model visits (304), one cached scene (204), "
+            "empty conditional response bodies and no native indexing on an unchanged, ready snapshot"
+        )
 
 
 def benchmark(binary, fixture, verify_background, workload):
@@ -629,6 +698,10 @@ def main():
                         help="also measure background indexing at startup and after external file changes")
     parser.add_argument("--verify-large-project", action="store_true",
                         help="also verify a 40-file project and an inactive second project")
+    parser.add_argument("--verify-warm-navigation", action="store_true",
+                        help="require unchanged model and scene reuse without additional native indexing")
+    parser.add_argument("--navigation-support-files", type=int, default=0,
+                        help="number of synthetic supporting files for the warm navigation fixture")
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument("--workbench", dest="workload", action="store_const", const="all",
                           help="also sample model parsing, saved views and process memory")
@@ -644,8 +717,13 @@ def main():
         parser.error("provide an existing executable and at least one sample")
     if args.workload == "workbench" and (args.verify_background or args.verify_large_project):
         parser.error("background and large-project checks require native indexing")
+    if args.workload == "workbench" and args.verify_warm_navigation:
+        parser.error("strict warm navigation requires native indexing")
     if args.workload == "warm-navigation" and (args.fixture or args.verify_background or args.verify_large_project):
         parser.error("warm navigation uses its own synthetic fixture and prepares its index before measuring")
+    if args.navigation_support_files < 0 or (args.navigation_support_files and
+            args.workload != "warm-navigation" and not args.verify_warm_navigation):
+        parser.error("--navigation-support-files needs a nonnegative count and a warm navigation fixture")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     scope = "Disposable bundled projects and their saved views on an isolated loopback server"
     if args.workload == "warm-navigation":
@@ -655,6 +733,9 @@ def main():
               "configuration": {"workload": args.workload, "samplesPerFixture": args.samples,
                                 "background": args.verify_background, "largeProject": args.verify_large_project,
                                 "fixtureStorage": tempfile.gettempdir()}, "fixtures": {}}
+    if args.workload == "warm-navigation" or args.verify_warm_navigation:
+        report["configuration"].update(verifyWarmNavigation=args.verify_warm_navigation,
+                                       navigationSupportFiles=args.navigation_support_files)
 
     def write_report():
         args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -662,7 +743,9 @@ def main():
     write_report()
     try:
         report["host"] = host_identity(args.workload != "workbench")
-        fixtures = (NAVIGATION_FIXTURE,) if args.workload == "warm-navigation" else args.fixture or FIXTURES
+        fixtures = (NAVIGATION_FIXTURE,) if args.workload == "warm-navigation" else tuple(args.fixture or FIXTURES)
+        if args.verify_warm_navigation and NAVIGATION_FIXTURE not in fixtures:
+            fixtures += (NAVIGATION_FIXTURE,)
         for fixture in fixtures:
             runs = []
             report["fixtures"][fixture] = {"runs": runs}
@@ -671,7 +754,9 @@ def main():
                 if fixture == NAVIGATION_FIXTURE:
                     sample = {}
                     runs.append(sample)  # Keep completed measurements in the report if a request fails.
-                    warm_navigation(binary, sample)
+                    warm_navigation(binary, sample, args.navigation_support_files)
+                    if args.verify_warm_navigation:
+                        verify_warm_navigation(sample)
                 else:
                     runs.append(benchmark(binary, fixture, args.verify_background, args.workload))
             report["fixtures"][fixture]["summary"] = summarize(runs)

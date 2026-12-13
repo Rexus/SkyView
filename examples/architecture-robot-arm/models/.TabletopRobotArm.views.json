@@ -1,0 +1,56 @@
+{
+  "version": 2,
+  "views": [
+    {
+      "id": "system-overall",
+      "title": "System overall",
+      "owner": ".",
+      "subject": "TabletopRobotArm::ArmExperiment",
+      "width": 950,
+      "height": 550,
+      "presentation": true,
+      "nodes": [
+        {"element": "TabletopRobotArm::ArmExperiment::console", "x": 32, "y": 61, "width": 300, "height": 218, "detail": true},
+        {"element": "TabletopRobotArm::ArmExperiment::controller", "x": 618, "y": 61, "width": 300, "height": 218, "detail": true},
+        {"element": "TabletopRobotArm::ArmExperiment::runtime", "x": 320, "y": 401, "width": 310, "height": 117, "detail": true}
+      ],
+      "edges": [
+        {
+          "element": "TabletopRobotArm::ArmExperiment::jointStateTopic",
+          "from": "TabletopRobotArm::ArmExperiment::controller",
+          "to": "TabletopRobotArm::ArmExperiment::console",
+          "points": [[618, 139], [332, 139]],
+          "label": [475, 123]
+        },
+        {
+          "element": "TabletopRobotArm::ArmExperiment::statusService",
+          "from": "TabletopRobotArm::ArmExperiment::console",
+          "to": "TabletopRobotArm::ArmExperiment::controller",
+          "points": [[332, 172], [618, 172]],
+          "label": [475, 156]
+        },
+        {
+          "element": "TabletopRobotArm::ArmExperiment::moveAction",
+          "from": "TabletopRobotArm::ArmExperiment::console",
+          "to": "TabletopRobotArm::ArmExperiment::controller",
+          "points": [[332, 205], [618, 205]],
+          "label": [475, 189]
+        },
+        {
+          "element": "TabletopRobotArm::ArmExperiment::consoleDeployment",
+          "from": "TabletopRobotArm::ArmExperiment::console",
+          "to": "TabletopRobotArm::ArmExperiment::runtime",
+          "points": [[182, 279], [182, 343], [405, 343], [405, 401]],
+          "label": [279, 325]
+        },
+        {
+          "element": "TabletopRobotArm::ArmExperiment::controllerDeployment",
+          "from": "TabletopRobotArm::ArmExperiment::controller",
+          "to": "TabletopRobotArm::ArmExperiment::runtime",
+          "points": [[768, 279], [768, 343], [545, 343], [545, 401]],
+          "label": [676, 325]
+        }
+      ]
+    }
+  ]
+}

@@ -140,6 +140,8 @@ function collectRequests(page, base, report) {
     const view = url.searchParams.get('view')
     const route = document ? 'document' : url.pathname + (view ? `?view=${view}` : '')
     const row = { operation: report.operation, route, method: request.method(), startMs: rounded(now() - report.started) }
+    if (row.method === 'GET' && url.pathname.startsWith(filesEndpoint + '/') && url.pathname.endsWith('/views') &&
+        request.headers()['if-none-match']) row.savedCatalogueCheck = true
     report.requests.push(row)
     pending.set(request, row)
   })
@@ -154,6 +156,11 @@ function collectRequests(page, base, report) {
     )
     if (row.route === filesEndpoint) {
       row.fileInventory = /\bfiles;(?:dur=[\d.]+;)?desc="(observed|fresh)"/.exec(row.serverTiming ?? '')?.[1]
+    }
+    if (row.savedCatalogueCheck && row.status === 304) {
+      row.catalogueReceiptMatched = headers.etag === response.request().headers()['if-none-match']
+      // There is no body to consume. Retain the request to observe any failure event.
+      row.endMs = rounded(now() - report.started)
     }
     // The workbench ignores the body for a missing optional autosave. Chromium
     // can omit requestfinished in that case, although the request is settled.
@@ -173,7 +180,7 @@ function collectRequests(page, base, report) {
   page.on('requestfailed', request => finish(request, true))
 }
 
-function modelRequests(rows) {
+function fileRequests(rows) {
   // Directory/catalog polls, disk revision HEADs and Git status are routine while idle.
   return rows.filter(row => row.method !== 'HEAD' && row.route.startsWith(filesEndpoint + '/'))
 }
@@ -182,7 +189,7 @@ async function waitForSettled(report) {
   const start = now() - report.started
   const deadline = now() + 30_000
   do {
-    const rows = modelRequests(report.requests.filter(row => row.operation === report.operation))
+    const rows = fileRequests(report.requests.filter(row => row.operation === report.operation))
     const latest = Math.max(start, ...rows.map(row => row.endMs ?? row.startMs))
     const lastReferenceRequests = new Map(rows.filter(row => row.route.endsWith('/source-index')).map(row => [row.route, row]))
     const retryPending = [...lastReferenceRequests.values()].some(row => row.status === 429 && !row.error)
@@ -194,7 +201,9 @@ async function waitForSettled(report) {
 }
 
 function requestCounts(rows) {
-  const models = modelRequests(rows)
+  const files = fileRequests(rows)
+  const models = files.filter(row => !row.savedCatalogueCheck)
+  const catalogues = files.filter(row => row.savedCatalogueCheck)
   const serverTimingMs = {}
   for (const row of models) {
     for (const [phase, ms] of Object.entries(row.serverTimingMs ?? {})) {
@@ -204,6 +213,10 @@ function requestCounts(rows) {
   return {
     requests: rows.length, documents: rows.filter(row => row.route === 'document').length,
     modelRequests: models.length, scenePreviews: models.filter(row => row.route.includes('/views/preview')).length,
+    savedCatalogueChecks: catalogues.length,
+    savedCatalogueConfirmations: catalogues.filter(row => row.status === 304 && row.catalogueReceiptMatched && !row.error).length,
+    savedCatalogueResponses: catalogues.filter(row => row.status === 200).length,
+    savedCatalogueFailures: catalogues.filter(row => row.error || (row.status !== undefined && row.status >= 400)).length,
     observedFileLists: rows.filter(row => row.fileInventory === 'observed').length,
     freshFileLists: rows.filter(row => row.fileInventory === 'fresh').length,
     referenceRequests: models.filter(row => row.route.endsWith('/source-index')).length,
@@ -399,7 +412,13 @@ async function replay(page, target, report) {
     await expectLayout(page, layouts[0])
   })
   assert.equal(await page.evaluate(() => performance.timeOrigin), doc, 'model and view switches must stay in the document')
-  await measure(report, 'idle across directory polls', () => delay(21_000), { settle: false })
+  await measure(report, 'idle across directory polls', async () => {
+    await delay(21_000)
+    if (args.mode === 'candidate') {
+      const observedChecks = report.requests.filter(row => row.operation === report.operation && row.savedCatalogueCheck)
+      await eventually(() => observedChecks.every(row => row.endMs !== undefined), 3000, 'idle saved-catalogue checks did not settle')
+    }
+  }, { settle: false })
   report.indexAfterUnchangedNavigation = await readIndex()
   report.unchangedDelta = {
     nativeRuns: report.indexAfterUnchangedNavigation.nativeRuns - report.indexBefore.nativeRuns,
@@ -412,7 +431,14 @@ async function replay(page, target, report) {
     assert.equal(report.steps[`open ${reader}`].referenceRequests, 0, 'returning to an unchanged file must reuse its verified index')
     assert.equal(report.requests.filter(row => row.operation !== 'initial open' && row.route.endsWith('/validate')).length, 0,
       'unchanged navigation sent an independent validation request for saved source')
-    assert.equal(report.steps['idle across directory polls'].modelRequests, 0, 'model, scene or index requests continued without edits')
+    const idle = report.steps['idle across directory polls']
+    assert.equal(idle.modelRequests, 0, 'model, scene or index requests continued without edits')
+    assert.ok(idle.savedCatalogueChecks >= 1 && idle.savedCatalogueChecks <= 3,
+      'expected one to three bounded saved-catalogue checks across 21 seconds')
+    assert.equal(idle.savedCatalogueResponses, 0, 'idle checks downloaded the unchanged saved catalogue')
+    assert.equal(idle.savedCatalogueFailures, 0, 'idle saved-catalogue checks failed or were cancelled')
+    assert.equal(idle.savedCatalogueConfirmations, idle.savedCatalogueChecks,
+      'idle checks must confirm the known saved catalogue with HTTP 304')
     await verifyExplicitReload(page, base, report, picker, sourceContains)
     report.operation = 'restore saved view after delayed reload'
     await choose(layouts[0])

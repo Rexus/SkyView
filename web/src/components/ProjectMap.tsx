@@ -206,6 +206,25 @@ function Packages({ tree, file, onOpen, onMenu }: {
   </details> : null
 }
 
+function ProjectFolder({ activeFile, summary, children }: {
+  activeFile?: string
+  summary: ReactNode
+  children: () => ReactNode
+}) {
+  // An unopened folder has no rows. Keep previously visited rows mounted so
+  // collapsing a branch preserves its model summaries and package selections.
+  const [open, setOpen] = useState<boolean | undefined>(activeFile ? true : undefined)
+  useEffect(() => {
+    if (activeFile) setOpen(true)
+  }, [activeFile])
+  return <details open={open} onToggle={event => {
+    if (event.target === event.currentTarget) setOpen(event.currentTarget.open)
+  }}>
+    {summary}
+    {(open !== undefined || activeFile) && <div className="project-tree-level">{children()}</div>}
+  </details>
+}
+
 export default function ProjectMap({ files, file, view, views, viewError, layoutDrafts, sourceDirtyFile, onOpen, onOpenDiagram = onOpen, onOpenDocument, onEvaluate, onMoveToFile, actions }: {
   files: FileInfo[]
   file: FileResponse | null
@@ -226,11 +245,12 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
   const [treeError, setTreeError] = useState('')
   const [showHidden, setShowHidden] = useState(false)
   const treeRequest = useRef(0)
+  const checkedFiles = useRef(files)
   const fileStamps = useMemo(() => new Map(files.map(file => [file.name, `${file.modified}:${file.size}`])), [files])
-  const refreshTree = useCallback(async (signal: AbortSignal) => {
+  const refreshTree = useCallback(async (signal: AbortSignal, observed = !showHidden) => {
     const request = ++treeRequest.current
     try {
-      const entries = await listProjectTree(signal)
+      const entries = await listProjectTree(signal, observed)
       if (signal.aborted || request !== treeRequest.current) return
       setTree(current => current?.length === entries.length && current.every((item, index) => {
         const other = entries[index]
@@ -241,12 +261,25 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
       if (signal.aborted || request !== treeRequest.current) return
       setTreeError(error instanceof Error ? error.message : String(error))
     }
-  }, [])
+  }, [showHidden])
   useEffect(() => {
     const request = new AbortController()
     void refreshTree(request.signal)
     return () => request.abort()
-  }, [files, refreshTree])
+  }, [refreshTree])
+  useEffect(() => {
+    // The initial file list and tree load in parallel. Let the tree finish
+    // before deciding whether a new model path requires another directory walk.
+    if (checkedFiles.current === files || (!tree && !treeError)) return
+    checkedFiles.current = files
+    if (tree && !treeError) {
+      const models = new Set(tree.filter(entry => entry.kind === 'model').map(entry => entry.name))
+      if (models.size === files.length && files.every(item => models.has(item.name))) return
+    }
+    const request = new AbortController()
+    void refreshTree(request.signal, false)
+    return () => request.abort()
+  }, [files, tree, treeError, refreshTree])
   useDirectoryRefresh(refreshTree, !!PROJECT_ID && !EXAMPLE_PROJECT)
   const changedFiles = Object.keys(layoutDrafts ?? {})
   if (sourceDirtyFile) changedFiles.push(sourceDirtyFile)
@@ -315,18 +348,18 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
         }}><Ellipsis size={14} aria-hidden="true" /></button>
     </div>
   }
-  function rowsAt(prefix: string) {
+  function rowsAt(prefix: string): ReactNode {
     const rows = children.get(prefix) ?? []
     return <>{rows.map(entry => {
         const { name: path, kind } = entry
         const name = path.slice(prefix.length)
-        if (kind === 'directory') return <details key={path} open={file?.name.startsWith(path + '/')}>
-          <summary className={modelFolders.has(path) ? 'explorer-row' : 'explorer-row explorer-row-muted'}>
+        if (kind === 'directory') return <ProjectFolder key={path} activeFile={file?.name.startsWith(path + '/') ? file.name : undefined}
+          summary={<summary className={modelFolders.has(path) ? 'explorer-row' : 'explorer-row explorer-row-muted'}>
             <Folder size={15} aria-hidden="true" /> <span>{name}</span>
             {changedFiles.some(file => file.startsWith(path + '/')) && <UnsavedDot label="Contains unsaved changes" />}
-          </summary>
-          <div className="project-tree-level">{rowsAt(path + '/')}</div>
-        </details>
+          </summary>}>
+          {() => rowsAt(path + '/')}
+        </ProjectFolder>
         if (kind === 'file') return artifactRow(path, name, isModelSource(entry))
         return <ModelEntry key={path} name={name} path={path} stamp={fileStamps.get(path)}
           projectionRevision={file?.projectionRevision}

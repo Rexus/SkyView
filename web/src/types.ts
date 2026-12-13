@@ -42,11 +42,19 @@ export interface DocumentationAnnotation {
   declaration: Span
 }
 
+export interface TextualRepresentation {
+  language: string
+  text: string
+  source: string
+  declaration: Span
+}
+
 export interface SysmlElement {
   file?: string
   declarationId?: string
   shortName?: string
   expression?: string
+  textualRepresentations?: TextualRepresentation[]
   constraintRole?: string
   valueId?: string
   implicit?: boolean

@@ -1,0 +1,3 @@
+module github.com/Rexus/SkyView/examples/architecture-storefront/src
+
+go 1.25

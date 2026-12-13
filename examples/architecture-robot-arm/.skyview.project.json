@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Tabletop robot arm",
+  "defaultView": {
+    "file": "models/TabletopRobotArm.sysml",
+    "id": "system-overall"
+  },
+  "origin": {
+    "kind": "example",
+    "example": "architecture-robot-arm"
+  }
+}

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Rexus/SkyView/internal/projects"
@@ -27,6 +28,57 @@ type sourceIndexPreparation struct {
 	event         uint64
 }
 
+func (p sourceIndexPreparation) current(project *Server) bool {
+	return p.generation == project.indexGeneration.Load() && p.event == project.indexSourceEvents.Load()
+}
+
+// Priority hints share the ordinary worker and are coalesced per project.
+// The worker observes the latest saved revision when it takes a hint.
+type sourceIndexPriority struct {
+	mu       sync.Mutex
+	projects []*Server
+}
+
+func (q *sourceIndexPriority) add(project *Server) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if !slices.Contains(q.projects, project) {
+		q.projects = append(q.projects, project)
+	}
+}
+
+func (q *sourceIndexPriority) pop() *Server {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.projects) == 0 {
+		return nil
+	}
+	project := q.projects[0]
+	q.projects[0] = nil
+	q.projects = q.projects[1:]
+	return project
+}
+
+func (q *sourceIndexPriority) pending() bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.projects) > 0
+}
+
+func (q *sourceIndexPriority) next(preparations map[*Server]sourceIndexPreparation, seen map[*Server]bool) *Server {
+	for project := q.pop(); project != nil; project = q.pop() {
+		if project.indexInventoryRetired.Load() {
+			continue
+		}
+		last := preparations[project]
+		if last.current(project) && (seen[project] || last.ready || last.timedOut) {
+			continue
+		}
+		return project
+	}
+	return nil
+}
+
 func (s *Server) handleRetrySourceIndex(w http.ResponseWriter, _ *http.Request) {
 	if s.indexWake == nil {
 		writeError(w, http.StatusServiceUnavailable, "Background indexing is unavailable.", nil)
@@ -43,6 +95,7 @@ func (s *Server) handleRetrySourceIndex(w http.ResponseWriter, _ *http.Request) 
 		editorIndexes.forgetProject(s)
 		forgetSourceGraph(s)
 		s.setIndexProgress("queued", 0, total)
+		s.queueSourceIndexPriority()
 		s.wakeSourceIndex()
 	}
 	s.indexJobsMu.Unlock()
@@ -58,16 +111,35 @@ func (s *Server) StartSourceIndexing(ctx context.Context) {
 func startSourceIndexing(ctx context.Context, apps []*Server) {
 	wake := make(chan struct{}, 1)
 	watcher := newSourceIndexWatcher(ctx)
+	priority := &sourceIndexPriority{}
 	for _, app := range apps {
 		app.indexContext, app.indexWatcher, app.indexWake = ctx, watcher, wake
+		app.indexPriority = priority
 	}
-	go runSourceIndexing(ctx, wake, apps, watcher)
+	go runSourceIndexing(ctx, wake, apps, watcher, priority, (*Server).prepareSourceIndex)
 }
 
 func (s *Server) wakeSourceIndex() {
 	select {
 	case s.indexWake <- struct{}{}:
 	default:
+	}
+}
+
+func (s *Server) queueSourceIndexPriority() {
+	if s.indexPriority != nil && !s.indexInventoryRetired.Load() {
+		s.indexPriority.add(s)
+	}
+}
+
+func (s *Server) prioritizeColdSourceIndex() {
+	if s.indexPriority == nil || !s.indexOpened.CompareAndSwap(false, true) {
+		return
+	}
+	progress := s.indexProgress.Load()
+	if progress == nil || progress.State == "queued" || progress.State == "stale" {
+		s.queueSourceIndexPriority()
+		s.wakeSourceIndex()
 	}
 }
 
@@ -103,6 +175,7 @@ func (s *Server) invalidateSourceIndex() {
 	if s.indexWake != nil {
 		s.setIndexProgress("stale", 0, 0)
 		s.indexSource.Store(nil)
+		s.queueSourceIndexPriority()
 		s.wakeSourceIndex()
 	}
 }
@@ -115,7 +188,8 @@ func (s *Server) supersedeIndexJobs() {
 	}
 }
 
-func runSourceIndexing(ctx context.Context, wake <-chan struct{}, apps []*Server, watcher sourceIndexWatcher) {
+func runSourceIndexing(ctx context.Context, wake <-chan struct{}, apps []*Server, watcher sourceIndexWatcher,
+	priority *sourceIndexPriority, prepare func(*Server, context.Context, sourceIndexPreparation) (sourceIndexPreparation, bool)) {
 	if watcher != nil {
 		defer watcher.close()
 	}
@@ -125,24 +199,36 @@ func runSourceIndexing(ctx context.Context, wake <-chan struct{}, apps []*Server
 	for ctx.Err() == nil {
 		seen := make(map[*Server]bool)
 		pending := false
+		runProject := func(project *Server) {
+			seen[project] = true
+			last := preparations[project]
+			if project.indexInventoryRetired.Load() || (last.ready && project.example != nil && last.current(project)) {
+				return
+			}
+			project.scheduleSourceIndexInventory(false)
+			next, more := prepare(project, ctx, last)
+			preparations[project] = next
+			pending = pending || more
+		}
 		for _, app := range apps {
 			for _, id := range app.sourceIndexProjects() {
 				if ctx.Err() != nil {
 					return
 				}
+				// Give an opened or edited project a turn before the next
+				// ordinary project. Always advance the ordinary sweep, even
+				// when there are more priority hints to process.
+				if urgent := priority.next(preparations, seen); urgent != nil {
+					runProject(urgent)
+				}
 				project, _, err := app.project(id)
 				if err != nil {
 					continue
 				}
-				seen[project] = true
-				last := preparations[project]
-				if last.ready && project.example != nil && last.generation == project.indexGeneration.Load() {
-					continue // Bundled sources cannot change while the server is running.
+				if seen[project] && preparations[project].current(project) {
+					continue // The priority turn already prepared this revision.
 				}
-				project.scheduleSourceIndexInventory(false)
-				next, more := project.prepareSourceIndex(ctx, last)
-				preparations[project] = next
-				pending = pending || more
+				runProject(project)
 			}
 		}
 		maps.DeleteFunc(preparations, func(project *Server, _ sourceIndexPreparation) bool {
@@ -155,9 +241,9 @@ func runSourceIndexing(ctx context.Context, wake <-chan struct{}, apps []*Server
 			return true
 		})
 		var nextRound <-chan time.Time
-		if pending {
+		if pending || priority.pending() {
 			// Give interactive checks and edits a chance to use the native runner
-			// between rounds. Each project gets at most one batch per round.
+			// between rounds.
 			nextRound = time.After(500 * time.Millisecond)
 		}
 		select {
@@ -177,19 +263,25 @@ func runSourceIndexing(ctx context.Context, wake <-chan struct{}, apps []*Server
 func (s *Server) sourceIndexProjects() []string {
 	s.catalogMu.Lock()
 	ids := slices.Sorted(maps.Keys(s.localProjects))
+	var openedExamples []string
+	for id, project := range s.projectServers {
+		if project.example != nil {
+			openedExamples = append(openedExamples, id)
+		}
+	}
 	s.catalogMu.Unlock()
 	list, _ := projects.List(s.projectRoot())
 	for _, project := range list {
 		ids = append(ids, project.ID)
 	}
 	ids = append(ids, "workspace")
-	for _, project := range bundledProjects() {
-		ids = append(ids, project.ID)
-	}
-	return ids
+	// Unopened bundled examples do not compete with workspace projects for
+	// the native checker. Opening an example queues it through project().
+	slices.Sort(openedExamples)
+	return append(ids, openedExamples...)
 }
 
-func (s *Server) storeObservedSourceRevision(generation, event uint64, revision, projection *string, total int, watched bool) bool {
+func (s *Server) storeObservedSourceRevision(generation, event uint64, revision *string, projection *projectionObservation, total int, watched bool) bool {
 	s.indexJobsMu.Lock()
 	defer s.indexJobsMu.Unlock()
 	if generation != s.indexGeneration.Load() || event != s.indexSourceEvents.Load() {
@@ -205,8 +297,12 @@ func (s *Server) storeObservedSourceRevision(generation, event uint64, revision,
 			}
 		}
 	}
-	if watched && (changed || revision == nil) {
+	prioritize := watched && (changed || revision == nil)
+	if prioritize {
 		s.supersedeIndexJobs()
+		if projection != nil {
+			projection.generation = s.indexGeneration.Load()
+		}
 		s.setIndexProgress("stale", 0, total)
 	} else if changed && revision != nil {
 		s.setIndexProgressAt(generation, "stale", 0, total)
@@ -215,6 +311,9 @@ func (s *Server) storeObservedSourceRevision(generation, event uint64, revision,
 		s.indexSource.Store(revision)
 	}
 	s.indexProjection.Store(projection)
+	if prioritize {
+		s.queueSourceIndexPriority()
+	}
 	return true
 }
 
@@ -232,11 +331,14 @@ func sourceRevisionSnapshots(files map[string]string) (normalized, exact [sha256
 	return normalized, normalized
 }
 
-// Keep observation and publication ordered with other source scans and edits.
-// Native work can proceed after this short, lexical-only phase.
+// Serialize watcher and periodic observations through publication. File and
+// diagram reads can proceed during the scan, but a multi-file edit (including
+// rollback) must never be observed partway through.
 func (s *Server) observeSourceSnapshot(ctx context.Context, generation, event uint64, watched bool) (map[string]string, [sha256.Size]byte, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.indexObservationMu.Lock()
+	defer s.indexObservationMu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	var snapshot [sha256.Size]byte
 	if err := ctx.Err(); err != nil {
 		return nil, snapshot, err
@@ -244,16 +346,18 @@ func (s *Server) observeSourceSnapshot(ctx context.Context, generation, event ui
 	if generation != s.indexGeneration.Load() || event != s.indexSourceEvents.Load() {
 		return nil, snapshot, errSourceIndexChanged
 	}
-	files, err := s.nativeSnapshotLocked("", nil)
+	files, observation, err := s.readProjectionSnapshot(generation)
 	if ctx.Err() != nil {
 		return nil, snapshot, ctx.Err()
 	}
-	var revision, projection *string
+	var revision *string
+	var projection *projectionObservation
 	if err == nil {
 		normalized, exact := sourceRevisionSnapshots(files)
 		snapshot = normalized
-		nativeDigest, exactDigest := hex.EncodeToString(normalized[:]), hex.EncodeToString(exact[:])
-		revision, projection = &nativeDigest, &exactDigest
+		nativeDigest := hex.EncodeToString(normalized[:])
+		observation.revision = hex.EncodeToString(exact[:])
+		revision, projection = &nativeDigest, &observation
 	}
 	if !s.storeObservedSourceRevision(generation, event, revision, projection, len(files), watched) {
 		return nil, snapshot, errSourceIndexChanged

@@ -157,11 +157,21 @@ func (w *sourceWatch) notify(watch uint32, mask uint32, name string) {
 	directory := mask&syscall.IN_ISDIR != 0 || name == ""
 	topology := directory && mask&(syscall.IN_CREATE|syscall.IN_DELETE|syscall.IN_MOVED_FROM|syscall.IN_MOVED_TO) != 0
 	ext := filepath.Ext(name)
+	if !overflow && !lost && !directory && mask&sourceWatchMask != 0 && strings.HasSuffix(name, ".views.json") {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		for project, watches := range w.projects {
+			if watches[watch] {
+				project.savedViewChanges.Add(1)
+			}
+		}
+		return // Saved layout changes do not invalidate native source indexing.
+	}
 	if !overflow && !lost && (mask&sourceWatchMask == 0 ||
 		strings.HasPrefix(name, ".") || name == "node_modules") {
 		return
 	}
-	semantic := overflow || directory || ext == ".sysml" || ext == ".kerml" || name == standardsFile
+	semantic := overflow || lost || directory || ext == ".sysml" || ext == ".kerml" || name == standardsFile
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	for project, watches := range w.projects {
@@ -170,6 +180,10 @@ func (w *sourceWatch) notify(watch uint32, mask uint32, name string) {
 		}
 		project.indexWatchChanges.Add(1)
 		project.indexInventoryDirty.Store(true)
+		if semantic {
+			// Conditional navigation must see the event before native work is queued.
+			project.indexModelChanges.Add(1)
+		}
 		if overflow || lost || topology {
 			project.indexWatchCoverage.Store(0)
 		}

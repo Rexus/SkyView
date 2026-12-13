@@ -17,12 +17,30 @@ Choose a workspace in the header and a project in **Projects**. Start in **Examp
 explore a bundled model. Use **Project actions → Duplicate project** to make an editable copy.
 The bundled model stays read-only and the copy belongs to its destination workspace.
 
-Use **Add project** to create a project, import a ZIP of an existing project, or
-[import a Git snapshot](#work-with-git). On supported local deployments you can also
-[open an existing folder](#open-a-local-folder) or [clone a Git repository](#work-with-git).
-For a ZIP, use `.` for the whole archive or a
+In **Add project → New project**, choose **Blank project**, an engineering template, or a bundled
+example. Each template uses Unrestricted SysML.
+Choose **Include repository folders** with a blank project or an engineering template to prepare
+folders for implementation, contracts, generated artifacts, deployment and verification.
+For an engineering template or repository setup, set an optional **Root package** and choose
+**Preview files** to inspect the paths before creating the project.
+Use **Local** to [open an approved folder](#open-a-local-folder),
+**Git** to [clone a repository or download a snapshot](#work-with-git), or **Upload** to import
+a ZIP. For a ZIP, use `.` for the whole archive or a
 relative directory such as `models/subsystem`. The archive and extracted project must fit
 within 64 MiB limits and each file within 16 MiB. Keep symlinks out of the archive.
+
+## Find engineering artifacts
+
+Open **Help → Engineering overview** to find requirements, functions, architecture, verification
+and saved views in the current project. Open an entry to see its declaration or saved view. Use
+**Model diagram** on a named declaration to open the corresponding model scope. With an element
+selected, Guided can suggest a next step based on its resolved relationships. The overview
+identifies pending or incomplete source information.
+
+**Help → Assistance settings** controls personal guidance. **Guided** gives contextual next steps,
+**Tips** gives shorter prompts, and **Professional** keeps the overview available on demand.
+Choose **Custom** to set the level for each discipline. These settings follow your account.
+The guided-tour switch, document validation and autocomplete have their own controls.
 
 ## Explore the SkyView architecture
 
@@ -70,6 +88,32 @@ rechecks the saved files. Model validation runs through the separate **Validatio
 
 If an open file changes on disk, use **Reload file** in Code to read the new version.
 SkyView keeps unsaved edits open. Copy edits you want to keep before reverting and reloading.
+If the open file is moved or removed outside SkyView, each work area shows **File unavailable on
+disk** and pauses the old projection. You can copy a retained draft from Code or Split. Open the
+file at its new location in **Projects**, or restore it at the original path to resume there.
+
+## Use the Diagram toolbar
+
+Choose a model scope or saved view, then use **Element properties** to inspect a selected element.
+In editable diagrams, use **Auto layout** to arrange movable boxes and **Diagram actions** for tools
+such as **Layout properties** and SVG export.
+
+The question mark at the right opens **Diagram help**. For layout-specific guidance, open the arrow
+next to **Auto layout** and choose [Auto layout help](#arrange-and-save-views).
+
+In **Model diagram**, open **View coverage** to see how the current file's elements and relationships
+appear across the project's saved views. Choose a view listed for an entry to open it. An omitted
+connector can appear in the report even when both endpoint cards are visible in the view. Coverage
+reports unsupported model content and flags results it cannot determine while data is unavailable.
+Opening the report preserves source and saved layouts.
+
+## Use the Code toolbar
+
+Use the Code toolbar to fold sections, validate SysML, and save or revert edits. **History** opens
+saved versions when available. In Split, Code has its own toolbar beside the diagram.
+
+The question mark at the right opens **Code help**. See [Navigate the model](#navigate-the-model)
+for source navigation and [Validate the model](#validate-the-model) for the checklist actions.
 
 ## Create elements and connections
 
@@ -192,8 +236,9 @@ the **Parts** list under a model file in the Project map offer the same command.
 element and press **Shift+F10** to open its context menu with the keyboard.
 
 Choose an existing file and its destination owner, or choose **Create new file** and pick
-a folder. Review the suggested PascalCase file name and package name. Editing either changes
-the destination. A blank package name places the declaration at the new file's model root.
+a folder. Review the suggested file and package names. The project’s shared naming settings apply
+to the suggested names. Advisory rules let you edit either name. A blank package name places the
+declaration at the new file's model root.
 A folder organizes files, while a package or root determines a declaration's qualified name.
 
 Choose **Preview move** to see the new qualified name and affected files and saved views.
@@ -265,7 +310,8 @@ the saved model. Layout changes have their own view history.
 
 Use the arrow by **Auto layout** to choose Automatic, a connection direction such as
 **Left to right**, a single row or column, or a grid. Auto layout arranges movable boxes in
-the current scope or saved view. A locked box keeps its placement.
+the current scope or saved view. A locked box keeps its placement. Choose **Auto layout help**
+at the bottom of the dropdown to return to this topic.
 
 In an editable saved view, select one model element and drag its right, bottom, or corner
 handle to resize it. Press **Esc** during a drag to cancel. Right-click a box and choose
@@ -322,22 +368,30 @@ unavailable, compare the pinned bundle with the configured bundles before retryi
 
 ## Open a local folder
 
-In **Add project → Local folder**, choose an approved location or a recent folder from this
-browser session. Click a child folder to select it. Double-click it or press Enter to browse it.
-Use the breadcrumbs or **Parent folder** to go back. Press Enter in **Server folder path** to
-browse a path inside the approved location. **Open folder** opens the selected folder on the
-computer running SkyView. Saves edit its original files. Open a read-only mount for inspection.
+In **Add project → Local**, enter a display name or leave it blank to use the folder name.
+Choose **Browse…** and select an approved location or a recent folder from this browser session.
+Click a child to select it. Double-click it or press Enter to browse it. Use the breadcrumbs,
+**Parent folder**, or **Server folder path** to navigate inside the approved location.
 
-In native single-user mode, follow **Authorize a server location** to approve a new directory
-from the host terminal, then choose **Refresh approved locations**. For containers, ask the operator for an
-approved mount. Use **Upload ZIP** when the files are only on the browser's computer.
-Opening the same model folder again reuses its project. Use **Project actions → Unregister
-folder** to remove it from the workspace. Its source files and SkyView history stay on the
-server, so you can reopen it later.
+**Select folder** returns the path to the form. **Cancel** keeps your previous choice.
+**Open folder** registers the selected directory on the computer running SkyView. Saves edit
+its original files. A read-only mount can be opened for inspection.
+
+- **Native Linux or WSL.** Start the server with `-local-folder-approvals`. In the server terminal,
+  run `skyview local-folder authorize -workspace <workspace> -name <id> -directory <path>` and
+  then choose **Refresh approved locations** in **Browse folders**. In WSL, use the Linux path
+  visible to the service.
+- **Containers.** Ask the operator to mount the directory and approve the path inside the container.
+- **Hosted SkyView.** Use **Git → Download snapshot** to import from a public repository or
+  **Upload** to import a ZIP from your device.
+
+Opening the same model directory reuses its project, name and history. **Project actions →
+Unregister folder** removes it from the workspace selector and keeps its files and SkyView
+history available for reopening.
 
 ## Work with Git
 
-On standalone SkyView, open a checkout with **Add project → Local folder** in an
+On standalone SkyView, open a checkout with **Add project → Local** in an
 [approved local folder](#open-a-local-folder), or choose **Add project → Git** and enter an HTTPS or SSH
 repository address. Choose a branch and, if needed, a model directory such as `architecture`, then
 select **Clone repository**. For private
@@ -362,8 +416,8 @@ standalone session with Git. To review a newer revision, import it separately.
 Open the **Validation** checklist in Code or Split. **Check current file** gives fast
 feedback on the current draft. **Validate project** checks the project against the
 active bundle with the official SysML checker and includes the open draft. Open **Issues**
-or a diagnostic marker to inspect the message and jump to a source location. The
-question mark on the right of the Code toolbar opens validation help.
+or a diagnostic marker to inspect the message and jump to a source location. You can also reach this
+topic from [Code help](#use-the-code-toolbar).
 
 Use **Requirements** to review coverage and trace relationships. A declared verification
 case is a plan. The existence of a case alone does not establish a passing result.

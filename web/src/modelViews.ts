@@ -9,9 +9,11 @@ export interface ModelViews {
   draftError?: string
 }
 
-export async function loadModelViews(file: string, signal: AbortSignal): Promise<ModelViews> {
-  const response = await fetch(viewPath(file), { signal })
-  if (response.status === 404) return { config: { version: 2, views: [] }, etag: '' }
+export async function loadModelViews(file: string, signal: AbortSignal, previous?: ModelViews): Promise<ModelViews> {
+  const headers = previous?.etag ? { 'If-None-Match': previous.etag } : undefined
+  const response = await fetch(viewPath(file), { signal, headers, cache: 'no-store' })
+  if (response.status === 304 && previous?.etag && response.headers.get('ETag') === previous.etag) return previous
+  if (response.status === 404) return previous?.etag === '' ? previous : { config: { version: 2, views: [] }, etag: '' }
   if (!response.ok) throw new Error('Saved views could not be loaded.')
   return { config: await response.json(), etag: response.headers.get('ETag') ?? '' }
 }
@@ -29,13 +31,17 @@ async function loadDraft(file: string, signal: AbortSignal) {
 
 export function useModelViews(file?: string, recoverDraft = false, revision?: number) {
   const [state, setState] = useState<Record<string, { data?: ModelViews; draftTag?: string; error?: string }>>({})
+  const latest = useRef(state)
+  latest.current = state
   const [reload, setReload] = useState(0)
   const generations = useRef(new Map<string, number>())
   const draftRevisions = useRef(new Map<string, { base: string; etag: string }>())
   const pendingDrafts = useRef(new Map<string, Promise<void>>())
+  const activeLoad = useRef<AbortController | null>(null)
   useEffect(() => {
     if (!file) return
     const request = new AbortController()
+    activeLoad.current = request
     const generation = generations.current.get(file)
     const autosave = recoverDraft
       ? loadDraft(file, request.signal).then(draft => ({ draft, error: '' }))
@@ -66,9 +72,26 @@ export function useModelViews(file?: string, recoverDraft = false, revision?: nu
       if (!request.signal.aborted && generations.current.get(file) === generation) {
         setState(current => ({ ...current, [file]: { ...current[file], error: String(error.message ?? error) } }))
       }
+    }).finally(() => {
+      if (activeLoad.current === request) activeLoad.current = null
     })
-    return () => request.abort()
+    return () => {
+      request.abort()
+      if (activeLoad.current === request) activeLoad.current = null
+    }
   }, [file, recoverDraft, revision, reload])
+  const refreshSaved = useCallback(async (name: string, signal: AbortSignal, stillCurrent: () => boolean) => {
+    const previous = latest.current[name]?.data
+    const generation = generations.current.get(name)
+    if (!previous || activeLoad.current || pendingDrafts.current.has(name) || !stillCurrent()) return
+    const catalog = await loadModelViews(name, signal, previous)
+    if (catalog.etag === previous.etag || signal.aborted || !stillCurrent() || activeLoad.current ||
+        pendingDrafts.current.has(name) || generations.current.get(name) !== generation ||
+        latest.current[name]?.data !== previous) return
+    draftRevisions.current.set(name, { base: catalog.etag, etag: '' })
+    setState(current => ({ ...current, [name]: { data: catalog } }))
+    return catalog
+  }, [])
   const autosave = useCallback((name: string, revision: string, base: string, config?: ViewConfig) => {
     const generation = generations.current.get(name)
     const previous = pendingDrafts.current.get(name)
@@ -115,6 +138,7 @@ export function useModelViews(file?: string, recoverDraft = false, revision?: nu
     autosave,
     waitForDrafts,
     invalidate,
+    refreshSaved,
     publish: (name: string, data: ModelViews) => {
       generations.current.set(name, (generations.current.get(name) ?? 0) + 1)
       draftRevisions.current.set(name, { base: data.etag, etag: '' })

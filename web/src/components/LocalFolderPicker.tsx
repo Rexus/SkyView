@@ -2,9 +2,11 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowUp, ChevronRight, Folder, FolderOpen, HardDrive, RefreshCw } from 'lucide-react'
 import { listLocalFolderRoots, listLocalFolders, type LocalFolderListing, type LocalFolderRoots } from '../projects'
 import { HelpLabel } from './HelpCenter'
+import Modal from './Modal'
 
 type RecentFolder = { root: string; path: string }
-type BrowseRequest = { path: string; focusList: boolean; openName?: string }
+export type LocalFolderSelection = RecentFolder & { readOnly?: true }
+type BrowseRequest = { path: string; focusList?: boolean; select?: boolean }
 type Browser = {
   root: string
   input: string
@@ -27,34 +29,37 @@ function readRecentFolders(): RecentFolder[] {
   return []
 }
 
-function rememberFolder(root: string, path: string) {
+export function rememberLocalFolder({ root, path }: LocalFolderSelection) {
+  if (path === '.') return
   const recent = [{ root, path }, ...readRecentFolders().filter(item => item.root !== root || item.path !== path)].slice(0, 5)
   try { window.sessionStorage.setItem(recentKey, JSON.stringify(recent)) }
-  catch { /* Keep these shortcuts in memory if storage is unavailable. */ }
-  return recent
+  catch { /* The folder browser works without session storage. */ }
 }
 
-export default function LocalFolderPicker({ disabled, readOnly = false, onOpen }: {
-  disabled: boolean
-  readOnly?: boolean
-  onOpen: (root: string, path: string, name: string) => void
+export default function LocalFolderPicker({ initialFolder, onSelect, onClose, disabled = false }: {
+  initialFolder?: LocalFolderSelection
+  onSelect: (folder: LocalFolderSelection) => void
+  onClose: () => void
+  disabled?: boolean
 }) {
+  const formId = useId()
   const pathId = useId()
   const serverHintId = useId()
   const listMessageId = useId()
   const list = useRef<HTMLUListElement>(null)
-  const activeBrowse = useRef<BrowseRequest | undefined>(undefined)
-  const registration = useRef({ onOpen, allowed: !disabled && !readOnly })
-  registration.current = { onOpen, allowed: !disabled && !readOnly }
+  const selection = useRef({ onSelect, allowed: !disabled })
+  selection.current = { onSelect, allowed: !disabled }
   const [catalog, setCatalog] = useState<LocalFolderRoots>({ roots: [], localApprovals: false })
   const [refresh, setRefresh] = useState(0)
   const [loadingRoots, setLoadingRoots] = useState(true)
   const [rootsError, setRootsError] = useState('')
-  const [browser, setBrowser] = useState<Browser>(locations)
+  const [browser, setBrowser] = useState<Browser>(() => initialFolder
+    ? { root: initialFolder.root, input: initialFolder.path, pending: { path: initialFolder.path } }
+    : locations)
+  const activeBrowse = useRef(browser.pending)
   const [focusedRow, setFocusedRow] = useState('')
   const [picked, setPicked] = useState<string>()
-  const [recent, setRecent] = useState(readRecentFolders)
-  const [name, setName] = useState('')
+  const [recent] = useState(readRecentFolders)
 
   useEffect(() => {
     const request = new AbortController()
@@ -73,17 +78,18 @@ export default function LocalFolderPicker({ disabled, readOnly = false, onOpen }
   }, [refresh])
 
   const { root, pending, listing } = browser
+  const approvedRoot = catalog.roots.includes(root)
   useEffect(() => {
-    if (!root || !pending) return
+    if (!root || !pending || loadingRoots || rootsError || !approvedRoot) return
     const request = new AbortController()
     listLocalFolders(root, pending.path, request.signal).then(result => {
       if (request.signal.aborted || activeBrowse.current !== pending) return
       setBrowser(current => current.pending === pending ? {
         root, listing: result, input: current.input === pending.path ? result.path : current.input, focusList: pending.focusList,
       } : current)
-      if (result.path !== '.') setRecent(rememberFolder(root, result.path))
-      if (pending.openName !== undefined && registration.current.allowed) {
-        registration.current.onOpen(root, result.path, pending.openName)
+      if (pending.select && selection.current.allowed) {
+        activeBrowse.current = undefined
+        selection.current.onSelect({ root, path: result.path, readOnly: result.readOnly })
       }
     }).catch(error => {
       if (request.signal.aborted) return
@@ -92,7 +98,7 @@ export default function LocalFolderPicker({ disabled, readOnly = false, onOpen }
       } : current)
     })
     return () => request.abort()
-  }, [root, pending])
+  }, [root, pending, loadingRoots, rootsError, approvedRoot])
 
   const rows = root ? listing?.folders ?? [] : catalog.roots
   const tabStop = rows.includes(focusedRow) ? focusedRow : rows[0]
@@ -105,13 +111,12 @@ export default function LocalFolderPicker({ disabled, readOnly = false, onOpen }
     setBrowser(current => ({ ...current, focusList: false }))
   }, [browser.focusList, pending, listing, root, disabled, loadingRoots])
 
-  const browse = (nextRoot: string, path: string, focusList: boolean, openName?: string) => {
+  const browse = (nextRoot: string, next: BrowseRequest) => {
     if (disabled) return
-    const next = { path, focusList, openName }
     activeBrowse.current = next
     setPicked(undefined)
     setBrowser(current => ({
-      root: nextRoot, input: path, listing: current.root === nextRoot ? current.listing : undefined,
+      root: nextRoot, input: next.path, listing: current.root === nextRoot ? current.listing : undefined,
       pending: next,
     }))
   }
@@ -120,7 +125,7 @@ export default function LocalFolderPicker({ disabled, readOnly = false, onOpen }
     setRootsError('')
     setLoadingRoots(true)
     setRefresh(attempt => attempt + 1)
-    if (root) browse(root, listing?.path ?? '.', false)
+    if (root) browse(root, { path: listing?.path ?? '.' })
   }
   const goToLocations = () => {
     activeBrowse.current = undefined
@@ -142,33 +147,44 @@ export default function LocalFolderPicker({ disabled, readOnly = false, onOpen }
   const segments = currentPath === '.' ? [] : currentPath.split('/')
   const recentFolders = recent.filter(item => catalog.roots.includes(item.root))
   const selectedChild = picked && rows.includes(picked) ? picked : undefined
-  const selectedFolder = pending?.openName !== undefined ? pending.path : selectedChild ?? currentPath
+  const selectedFolder = pending?.select ? pending.path : selectedChild ?? currentPath
   const selectedListing = !pending && !browser.error && browser.input.trim() === currentPath && selectedFolder === currentPath
     ? listing : undefined
-  const listMessage = pending ? 'Loading folder…' : loadingRoots ? 'Loading approved locations…'
+  const listMessage = loadingRoots ? 'Loading approved locations…' : pending && !rootsError ? 'Loading folder…'
     : !rows.length && !rootsError && !browser.error ? root ? 'No subfolders' : 'No approved locations yet' : ''
-  const canOpen = !disabled && !readOnly && !loadingRoots && !rootsError && !pending && !browser.error &&
-    !!listing && catalog.roots.includes(root) && browser.input.trim() === currentPath
+  const canSelect = !disabled && !loadingRoots && !rootsError && !pending && !browser.error &&
+    !!listing && approvedRoot && browser.input.trim() === currentPath
   const goToPath = () => {
     const path = browser.input.trim()
-    if (root && path) browse(root, path, false)
+    if (root && path) browse(root, { path })
   }
-  const browseRow = (path: string) => browse(root || path, root ? path : '.', true)
+  const browseRow = (path: string) => browse(root || path, { path: root ? path : '.', focusList: true })
   const refreshLabel = root ? 'Refresh folder' : 'Refresh approved locations'
+  const close = () => {
+    activeBrowse.current = undefined
+    onClose()
+  }
 
-  return <form className="project-form local-folder-picker" onSubmit={event => {
+  return <Modal title="Browse folders" wide onClose={close} footer={<>
+    <button className="btn" type="button" onClick={close}>Cancel</button>
+    <button className="btn btn-primary" type="submit" form={formId} disabled={!canSelect}>
+      <FolderOpen size={15} aria-hidden="true" /> Select folder
+    </button>
+  </>}>
+  <form id={formId} className="project-form local-folder-picker" onSubmit={event => {
     event.preventDefault()
-    if (!canOpen) return
-    if (selectedFolder === currentPath) onOpen(root, currentPath, name)
-    else browse(root, selectedFolder, false, name)
+    if (!canSelect || !listing) return
+    if (selectedFolder === currentPath) onSelect({ root, path: listing.path, readOnly: listing.readOnly })
+    else browse(root, { path: selectedFolder, select: true })
   }}>
-    <p id={serverHintId} className="form-hint">Browse approved folders and mounts on the computer running SkyView. Use Upload ZIP for files on this browser’s device.</p>
+    <p id={serverHintId} className="form-hint">Browse approved folders and mounts on the computer running SkyView.
+      Use Upload for ZIP files on this browser’s device.</p>
     <div className="field">
       <HelpLabel label="Server folder path" htmlFor={pathId} topic="open-a-local-folder" />
       <div className="local-folder-address">
         <input id={pathId} className="input" value={browser.input} aria-describedby={serverHintId}
           placeholder={!root ? 'Choose an approved location' : undefined}
-          autoComplete="off" spellCheck={false} disabled={disabled || !root || pending?.openName !== undefined} maxLength={1024}
+          autoComplete="off" spellCheck={false} readOnly={!root} disabled={disabled || pending?.select} maxLength={1024}
           onChange={event => {
             const input = event.target.value
             setPicked(undefined)
@@ -186,7 +202,8 @@ export default function LocalFolderPicker({ disabled, readOnly = false, onOpen }
     </div>
     <div className="local-folder-toolbar">
       {root && <button className="icon-button" type="button" title="Parent folder" aria-label="Parent folder"
-        disabled={disabled || !listing || !segments.length} onClick={() => browse(root, segments.slice(0, -1).join('/') || '.', true)}>
+        disabled={disabled || !listing || !segments.length} onClick={() => browse(root,
+          { path: segments.slice(0, -1).join('/') || '.', focusList: true })}>
         <ArrowUp size={15} aria-hidden="true" />
       </button>}
       <nav className="local-folder-path" aria-label="Folder location">
@@ -195,13 +212,15 @@ export default function LocalFolderPicker({ disabled, readOnly = false, onOpen }
             ? <button className="local-folder-crumb" type="button" disabled={disabled} onClick={goToLocations}>Locations</button>
             : <span aria-current="location">Locations</span>}</li>
           {root && <li><ChevronRight size={13} aria-hidden="true" />{segments.length
-            ? <button className="local-folder-crumb" type="button" disabled={disabled} onClick={() => browse(root, '.', true)}>{root}</button>
+            ? <button className="local-folder-crumb" type="button" disabled={disabled}
+              onClick={() => browse(root, { path: '.', focusList: true })}>{root}</button>
             : <span aria-current="location">{root}</span>}</li>}
           {segments.map((segment, index) => {
             const path = segments.slice(0, index + 1).join('/')
             return <li key={path}><ChevronRight size={13} aria-hidden="true" />{index === segments.length - 1
               ? <span aria-current="location">{segment}</span>
-              : <button className="local-folder-crumb" type="button" disabled={disabled} onClick={() => browse(root, path, true)}>{segment}</button>}</li>
+              : <button className="local-folder-crumb" type="button" disabled={disabled}
+                onClick={() => browse(root, { path, focusList: true })}>{segment}</button>}</li>
           })}
         </ol>
       </nav>
@@ -236,7 +255,7 @@ export default function LocalFolderPicker({ disabled, readOnly = false, onOpen }
         <ul className="local-folder-list" role="list" aria-label="Recent folders" onKeyDown={moveFocus}>
           {recentFolders.map(item => <li key={JSON.stringify([item.root, item.path])}>
             <button type="button" className="local-folder-row" disabled={disabled || loadingRoots}
-              onClick={() => browse(item.root, item.path, true)}>
+              onClick={() => browse(item.root, { path: item.path, focusList: true })}>
               <Folder size={16} aria-hidden="true" /><span>{item.root} / {item.path}</span><ChevronRight size={14} aria-hidden="true" />
             </button>
           </li>)}
@@ -253,18 +272,14 @@ export default function LocalFolderPicker({ disabled, readOnly = false, onOpen }
       <code>skyview local-folder authorize -workspace &lt;workspace&gt; -name &lt;id&gt; -directory &lt;path&gt;</code>
       <p className="form-hint">SkyView must be started with <code>-local-folder-approvals</code> to use these approvals.</p>
     </details>}
-    {root && <label className="field"><span className="field-label">Project name (optional)</span>
-        <input className="input" value={name} onChange={event => setName(event.target.value)} disabled={disabled || readOnly} maxLength={120} />
-      </label>}
     {listing && <div className="local-folder-selection">
       <p className="field-label">Selected folder</p>
       <p>{root}{selectedFolder !== '.' && ` / ${selectedFolder}`}</p>
       {selectedListing?.readOnly
         ? <p className="form-hint" role="status">This folder is mounted read-only on the SkyView server. You can open it to inspect the model.</p>
-        : <p className="form-hint">SkyView opens this folder in place. {selectedListing
-          ? 'Saves edit the original files.' : 'The server checks access when you open it.'}</p>}
+        : <p className="form-hint">{selectedListing
+          ? 'SkyView opens this folder in place. Saves edit the original files.' : 'The server checks access when you select this folder.'}</p>}
     </div>}
-    {readOnly && <p className="form-hint">Choose a writable workspace to open a project.</p>}
-    <button className="btn btn-primary" type="submit" disabled={!canOpen}><FolderOpen size={15} aria-hidden="true" /> Open folder</button>
   </form>
+  </Modal>
 }

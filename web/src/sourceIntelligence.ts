@@ -2,6 +2,7 @@ import { acceptCompletion, autocompletion, snippet, type Completion, type Comple
 import { syntaxTree } from '@codemirror/language'
 import { Prec, StateEffect } from '@codemirror/state'
 import { closeHoverTooltips, Decoration, EditorView, hoverTooltip, keymap, ViewPlugin, type Tooltip, type ViewUpdate } from '@codemirror/view'
+import type { RealizationDefinition } from './projects.ts'
 import { keywords } from './sourceLanguage.ts'
 import { keywordHelp, sysmlLanguageSpec } from './sourceHelp.ts'
 
@@ -52,9 +53,15 @@ export interface SourceSymbolMenuTarget {
   items: { label: string; shortcut: string; disabled?: boolean; run: () => void }[]
 }
 
+export interface SourceRealizationLibrary {
+  path: string
+  definitions: readonly Pick<RealizationDefinition, 'name' | 'qualifiedName' | 'kind' | 'support'>[]
+}
+
 export interface EditorActions {
   file: string
   latest?: { document: string; index: SourceIndex }
+  realizationLibrary?: SourceRealizationLibrary
   indexFor: (document: string) => Promise<SourceIndex | undefined>
   suggestName?: (content: string, offset: number, kind: string, isDef: boolean) => Promise<string>
   navigate: (target: SourceLocation, view: EditorView) => void
@@ -88,9 +95,19 @@ const declarationSnippets = [
   { kind: 'requirement', definition: true }, { kind: 'action', definition: true },
 ]
 
-function complete(context: CompletionContext, { file, latest, suggestName, notice }: EditorActions) {
+const annotationReference = /@([\t ]*)((?:(?:'(?:[^'\\]|\\.)*'|[A-Za-z_$][\w$]*)[\t ]*::[\t ]*)*)('(?:[^'\\]|\\.)*'?|[A-Za-z_$][\w$]*)?$/
+
+export function completeSource(context: CompletionContext, { file, latest, realizationLibrary, suggestName, notice }: EditorActions) {
+  const tree = syntaxTree(context.state)
+  if (['comment', 'documentationBody', 'string'].includes(tree.resolveInner(context.pos, -1).name)) return null
+  const annotation = context.matchBefore(annotationReference)
+  const metadata = annotation?.text.match(annotationReference)
+  if (annotation && metadata) {
+    const token = tree.resolveInner(annotation.from, 1)
+    if (token.from < annotation.from && symbolTokens.has(token.name)) return null
+    return completeMetadata(context, annotation.from, metadata, latest, realizationLibrary)
+  }
   const word = context.matchBefore(/'(?:[^'\\\n]|\\.)*'?|[A-Za-z_$][\w$]*/)
-  if (['comment', 'string'].includes(syntaxTree(context.state).resolveInner(context.pos, -1).name)) return null
   const from = word?.from ?? context.pos
   const line = context.state.doc.lineAt(from)
   const before = context.state.doc.sliceString(line.from, from)
@@ -123,15 +140,68 @@ function complete(context: CompletionContext, { file, latest, suggestName, notic
     })
     if (options.some(option => option.label.startsWith(prefix.replace(/\s+/g, ' ')))) {
       if (first !== from) return { from: first, options }
-      const normal = completeSymbols(context, file, latest, from, before)
+      const normal = completeSymbols(context, file, latest, from, before, realizationLibrary)
       return { from, options: [...options, ...normal] }
     }
   }
-  const options = completeSymbols(context, file, latest, from, before)
+  const options = completeSymbols(context, file, latest, from, before, realizationLibrary)
   return options.length ? { from, options } : null
 }
 
-function completeSymbols(context: CompletionContext, file: string, latest: EditorActions['latest'], from: number, before: string) {
+function completeMetadata(context: CompletionContext, annotation: number, match: RegExpMatchArray,
+  latest?: EditorActions['latest'], library?: SourceRealizationLibrary) {
+  if (!latest) return null
+  const qualifier = match[2].match(/'(?:[^'\\]|\\.)*'|[A-Za-z_$][\w$]*/g)?.join('::') ?? ''
+  const partial = (match[3] ?? '').toLowerCase()
+  const from = annotation + 1 + match[1].length
+  const typed = qualifier ? qualifier.toLowerCase() + '::' + partial : partial
+  const options: Completion[] = []
+  const offered = new Set<number>()
+  if (library) {
+    const definitions = new Map(library.definitions.filter(item => item.kind === 'metadata')
+      .map(item => [item.qualifiedName, item]))
+    const resident = new Map<string, SourceSymbol>()
+    const foreign = new Set<string>()
+    for (const symbol of latest.index.symbols) {
+      if (!symbol.qualifiedName || !symbol.location || !definitions.has(symbol.qualifiedName)) continue
+      if (!inRealizationLibrary(symbol, library)) foreign.add(symbol.qualifiedName)
+      else if (symbol.kind === 'MetadataDefinition') resident.set(symbol.qualifiedName, symbol)
+    }
+    for (const [qualified, definition] of definitions) {
+      const local = qualified.slice(qualified.indexOf('::') + 2)
+      const matchesName = qualified.toLowerCase().startsWith(typed) || local.toLowerCase().startsWith(typed) ||
+        (!qualifier && definition.name.toLowerCase().startsWith(partial))
+      if (!matchesName) continue
+      const symbol = resident.get(qualified)
+      if (!symbol || foreign.has(qualified)) continue
+      offered.add(symbol.id)
+      options.push({ label: definition.name, detail: definition.support, type: 'type',
+        apply: qualified, info: () => symbolCard(symbol) })
+    }
+  }
+  if (latest.document.slice(0, annotation) === context.state.doc.sliceString(0, annotation)) {
+    const seen = new Set<string>()
+    for (const symbol of visibleSymbols(latest.index, annotation)) {
+      // Deduplicate by visible spelling before filtering kind so nearer declarations shadow metadata.
+      const reference = qualifier ? symbol.qualifiedName : symbol.name
+      if (!reference || seen.has(reference)) continue
+      seen.add(reference)
+      if (offered.has(symbol.id) || symbol.kind !== 'MetadataDefinition' || !symbol.name.toLowerCase().startsWith(partial)) continue
+      if (qualifier && reference.slice(0, reference.lastIndexOf('::')) !== qualifier) continue
+      options.push({ label: symbol.name, detail: symbolKind(symbol.kind), type: 'type',
+        apply: reference, info: () => symbolCard(symbol) })
+    }
+  }
+  return options.length ? { from, options, filter: false as const } : null
+}
+
+function inRealizationLibrary(symbol: SourceSymbol, library: SourceRealizationLibrary) {
+  const { location } = symbol
+  return !!location && location.file === library.path && !location.library && !location.artifact
+}
+
+function completeSymbols(context: CompletionContext, file: string, latest: EditorActions['latest'], from: number, before: string,
+  library?: SourceRealizationLibrary) {
   const line = context.state.doc.lineAt(from)
   const member = before.match(/((?:'(?:[^'\\]|\\.)+'|[\w$]+)(?:\s*::\s*(?:'(?:[^'\\]|\\.)+'|[\w$]+))*)(\s*)(::|\.)\s*$/)
   if (from === context.pos && !context.explicit && !member) return []
@@ -158,12 +228,17 @@ function completeSymbols(context: CompletionContext, file: string, latest: Edito
     }
   }
   const seen = new Set<string>()
-  const options: Completion[] = symbols.filter(symbol => !seen.has(symbol.name) && seen.add(symbol.name)).map(symbol => ({
-    label: symbol.name,
-    detail: symbolKind(symbol.kind),
-    type: symbol.kind.includes('Package') ? 'namespace' : symbol.kind.endsWith('Usage') ? 'property' : 'type',
-    info: () => symbolCard(symbol),
-  }))
+  const options: Completion[] = symbols.filter(symbol => !seen.has(symbol.name) && seen.add(symbol.name)).map(symbol => {
+    const definition = library && symbol.kind === 'EnumerationDefinition' && inRealizationLibrary(symbol, library)
+      ? library.definitions.find(item => item.kind === 'enumeration' && item.qualifiedName === symbol.qualifiedName)
+      : undefined
+    return {
+      label: symbol.name,
+      detail: definition?.support ?? symbolKind(symbol.kind),
+      type: symbol.kind.includes('Package') ? 'namespace' : symbol.kind.endsWith('Usage') ? 'property' : 'type',
+      info: () => symbolCard(symbol),
+    }
+  })
   if (!member && !importing) {
     for (const keyword of keywords) {
       if (seen.has(keyword)) continue
@@ -407,12 +482,12 @@ export function sourceIntelligence(actions: () => EditorActions) {
       }
     }, { decorations: plugin => plugin.decorations }),
     autocompletion({ override: [async context => {
-      const available = complete(context, actions())
+      const available = completeSource(context, actions())
       if (!actions().latest && context.explicit && !available?.options.some(option => option.type === 'snippet')) {
         try { await actions().indexFor(context.state.doc.toString()) } catch { /* keywords remain available */ }
-        return context.aborted ? null : complete(context, actions())
+        return context.aborted ? null : completeSource(context, actions())
       }
-      return context.aborted ? null : available ?? complete(context, actions())
+      return context.aborted ? null : available ?? completeSource(context, actions())
     }] }),
     hoverTooltip(async (view, position, side): Promise<Tooltip | null> => {
       const node = syntaxTree(view.state).resolveInner(position, side)

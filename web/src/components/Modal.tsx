@@ -10,16 +10,17 @@ interface ModalProps {
   footer?: ReactNode
   wide?: boolean
   className?: string
+  suspended?: boolean
   onClose: () => void
 }
 
-export default function Modal({ title, subtitle, icon, headerContent, children, footer, wide, className, onClose }: ModalProps) {
+export default function Modal({ title, subtitle, icon, headerContent, children, footer, wide, className, suspended, onClose }: ModalProps) {
   const ref = useRef<HTMLDivElement>(null)
   const titleId = useId()
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (suspended || e.key !== 'Escape' || e.defaultPrevented) return
       const dialogs = document.querySelectorAll('.overlay > [aria-modal="true"]')
       if (dialogs[dialogs.length - 1] === ref.current) {
         e.preventDefault()
@@ -28,7 +29,7 @@ export default function Modal({ title, subtitle, icon, headerContent, children, 
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, suspended])
 
   useEffect(() => {
     const previous = document.activeElement
@@ -43,7 +44,7 @@ export default function Modal({ title, subtitle, icon, headerContent, children, 
   }, [])
 
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="overlay" inert={suspended} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} className={['modal', wide && 'wide', className].filter(Boolean).join(' ')}
         role="dialog" aria-modal="true" aria-labelledby={titleId}
         onKeyDown={event => {

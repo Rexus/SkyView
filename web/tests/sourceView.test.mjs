@@ -82,7 +82,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
       })
     }
     await act(async () => root.render(createElement(SourceView, { ...props, key: 'project-one/Example.sysml' })))
-    const help = host.querySelector('.source-toolbar > .context-help [aria-label="Help for Validation"]')
+    const help = host.querySelector('.source-toolbar > .context-help [aria-label="Help for Code"]')
     assert.ok(help.querySelector('.lucide-circle-help'))
     assert.ok(validationMenu().querySelector('.lucide-list-checks'))
     assert.equal(validationMenu().parentElement.closest('.source-toolbar-main').nextElementSibling, help.parentElement)
@@ -688,22 +688,22 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.equal(view.state.doc.toString(), saved)
     assert.equal(host.querySelector('.cm-source-change'), null)
 
-    let reloads = 0
-    await act(async () => root.render(createElement(SourceView, {
-      ...props, key: 'changes/Example.sysml', linkedElement: null, file: { ...props.file, content: saved },
-      diskChange: 'changed', onReloadDiskFile: () => { reloads++ },
+    const openSource = diskChange => act(async () => root.render(createElement(SourceView, {
+      ...props, key: 'changes/Example.sysml', linkedElement: null, file: { ...props.file, content: saved }, diskChange,
     })))
-    const diskNotice = host.querySelector('.source-disk-notice')
-    const reloadFile = diskNotice.querySelector('button')
-    assert.match(diskNotice.textContent, /File changed on disk/)
+    await openSource('changed')
     assert.equal(host.querySelector('.source-sync-status'), null)
-    await act(async () => reloadFile.click())
-    assert.equal(reloads, 1)
-    await edit(saved + '\n// unsaved draft')
-    assert.match(diskNotice.textContent, /Your unsaved edits are still open/)
-    assert.ok(reloadFile.disabled)
-    await act(async () => reloadFile.click())
-    assert.equal(reloads, 1, 'reloading must preserve the unsaved draft')
+    const retainedDraft = saved + '\n// unsaved draft'
+    await edit(retainedDraft)
+    assert.equal(sourceButton('Save').disabled, false, 'a stale save is still checked by the server')
+    await openSource('missing')
+    assert.equal(view.state.doc.toString(), retainedDraft)
+    assert.equal(view.state.readOnly, true)
+    assert.equal(sourceButton('Save').disabled, true)
+    await openSource(undefined)
+    assert.equal(view.state.doc.toString(), retainedDraft)
+    assert.equal(view.state.readOnly, false)
+    assert.equal(sourceButton('Save').disabled, false)
 
     await act(async () => root.unmount())
     root = null

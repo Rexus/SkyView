@@ -254,16 +254,16 @@ func (s *Server) handleReadLibrarySource(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]string{"content": content})
 }
 
-func (s *Server) handleReadProjectKerML(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleReadProjectSource(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	base, ok := strings.CutSuffix(name, ".kerml")
-	if !ok || !projects.ModelPath(base+".sysml") {
-		writeError(w, http.StatusBadRequest, "Invalid project KerML source path", nil)
+	base, kerML := strings.CutSuffix(name, ".kerml")
+	if !projects.ModelPath(name) && !(kerML && projects.ModelPath(base+".sysml")) {
+		writeError(w, http.StatusBadRequest, "Invalid project model source path", nil)
 		return
 	}
 	data, err := s.readProjectFile(name, maxFileSize)
 	if err != nil {
-		writeError(w, http.StatusNotFound, "KerML source is unavailable", nil)
+		writeError(w, http.StatusNotFound, "Model source is unavailable", nil)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")

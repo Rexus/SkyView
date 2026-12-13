@@ -1,6 +1,8 @@
-import { Check, ChevronDown } from 'lucide-react'
+import { useContext } from 'react'
+import { BookOpen, Check, ChevronDown } from 'lucide-react'
 import type { LayoutChoice } from '../flowLayout'
 import ActionMenu from './ActionMenu'
+import { OpenGuide } from './HelpCenter'
 
 type ArrangementProps = {
   choice: LayoutChoice
@@ -39,6 +41,7 @@ export default function ArrangementSelect({ choice, onChange, disabled }: Arrang
 }
 
 export function ArrangementMenu({ choice, onChange, disabled }: ArrangementProps) {
+  const openGuide = useContext(OpenGuide)
   const current = valueOf(choice)
   const selected = options.find(option => valueOf(option.choice) === current) ?? automatic
   const item = (option: typeof options[number]) => <button key={option.label} type="button" disabled={disabled}
@@ -46,12 +49,17 @@ export function ArrangementMenu({ choice, onChange, disabled }: ArrangementProps
     <Check size={14} aria-hidden="true" />{option.label}
   </button>
 
-  return <ActionMenu label="Layout arrangement" description={`Layout arrangement · ${selected.label}`} iconOnly disabled={disabled}
+  return <ActionMenu label="Layout arrangement" description={`Layout arrangement · ${selected.label}`} iconOnly
     className="arrangement-menu" trigger={<ChevronDown size={13} aria-hidden="true" />} restoreFocus floating>
     {item(automatic)}
     {groups.map(group => <div className="arrangement-group" key={group.label} role="group" aria-label={group.label}>
       <span aria-hidden="true">{group.label}</span>
       {group.options.map(item)}
     </div>)}
+    <div className="arrangement-group">
+      <button type="button" aria-haspopup="dialog" onClick={() => openGuide('arrange-and-save-views')}>
+        <BookOpen size={14} aria-hidden="true" />Auto layout help
+      </button>
+    </div>
   </ActionMenu>
 }
