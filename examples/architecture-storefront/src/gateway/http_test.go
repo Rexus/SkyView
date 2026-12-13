@@ -5,6 +5,7 @@ package gateway
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -12,10 +13,19 @@ import (
 )
 
 func TestRoutesToConfiguredProviders(t *testing.T) {
+	const browseSKU = "desk lamp + shade & base"
+	const redirectSKU = "temporary-stock"
 	catalogue := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "GET" || r.URL.Path != "/catalogue-v2" || r.URL.Query().Get("sku") != "desk-lamp" {
+		query := r.URL.Query()
+		sku := query.Get("sku")
+		if r.Method != "GET" || r.URL.Path != "/catalogue-v2" || len(query) != 1 ||
+			len(query["sku"]) != 1 || (sku != browseSKU && sku != redirectSKU) {
 			t.Errorf("unexpected catalogue request %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if sku == redirectSKU {
+			http.Redirect(w, r, "/unconfigured", http.StatusTemporaryRedirect)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -24,7 +34,7 @@ func TestRoutesToConfiguredProviders(t *testing.T) {
 	defer catalogue.Close()
 
 	ordering := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "POST" || r.URL.Path != "/orders-v2" {
+		if r.Method != "POST" || r.URL.Path != "/orders-v2" || r.URL.RawQuery != "" {
 			t.Errorf("unexpected order request %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -48,9 +58,22 @@ func TestRoutesToConfiguredProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 	browse := httptest.NewRecorder()
-	g.Browse(browse, httptest.NewRequest(http.MethodGet, "/products?sku=desk-lamp", nil))
+	g.Browse(browse, httptest.NewRequest(http.MethodGet, "/products?"+url.Values{"sku": {browseSKU}}.Encode(), nil))
 	if browse.Code != http.StatusOK || !strings.Contains(browse.Body.String(), "Desk lamp") {
 		t.Fatalf("catalogue response %d %q", browse.Code, browse.Body)
+	}
+	refused := httptest.NewRecorder()
+	unconfigured := g.catalogue
+	unconfigured.Path = "/unconfigured"
+	g.forward(refused, httptest.NewRequest(http.MethodGet, "/products", nil), unconfigured,
+		nil, nil, http.StatusOK)
+	if refused.Code != http.StatusBadGateway || !strings.Contains(refused.Body.String(), "service destination unavailable") {
+		t.Fatalf("unconfigured provider response %d %q", refused.Code, refused.Body)
+	}
+	redirected := httptest.NewRecorder()
+	g.Browse(redirected, httptest.NewRequest(http.MethodGet, "/products?sku="+redirectSKU, nil))
+	if redirected.Code != http.StatusBadGateway {
+		t.Fatalf("redirect response %d %q", redirected.Code, redirected.Body)
 	}
 	order := httptest.NewRecorder()
 	g.Submit(order, jsonRequest("/checkout", `{"orderKey":"smoke","sku":"desk-lamp","quantity":2}`))

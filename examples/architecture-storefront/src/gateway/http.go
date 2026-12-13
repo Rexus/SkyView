@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +23,7 @@ const requestLimit = 8 << 10
 type Gateway struct {
 	catalogue   url.URL
 	ordering    url.URL
-	client      *http.Client
+	transport   *http.Transport
 	acceptances Acceptances
 }
 
@@ -40,13 +41,7 @@ func New(catalogueOrigin string, catalogue httpconfig.Operation, orderingOrigin 
 	return &Gateway{
 		catalogue: catalogueURL,
 		ordering:  orderingURL,
-		client: &http.Client{
-			Transport: transport,
-			Timeout:   6 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		transport: transport,
 	}, nil
 }
 
@@ -70,9 +65,7 @@ func (g *Gateway) Browse(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected one sku", http.StatusBadRequest)
 		return
 	}
-	target := g.catalogue
-	target.RawQuery = url.Values{"sku": {sku}}.Encode()
-	g.forward(w, r, target, nil, http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
+	g.forward(w, r, g.catalogue, url.Values{"sku": {sku}}, nil, http.StatusOK, http.StatusNotFound, http.StatusBadRequest)
 }
 
 type orderSubmission struct {
@@ -88,7 +81,7 @@ func (g *Gateway) Submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body, _ := json.Marshal(order)
-	g.forward(w, r, g.ordering, body, http.StatusCreated, http.StatusBadRequest,
+	g.forward(w, r, g.ordering, nil, body, http.StatusCreated, http.StatusBadRequest,
 		http.StatusConflict, http.StatusServiceUnavailable)
 }
 
@@ -121,17 +114,28 @@ func (g *Gateway) Status(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(event)
 }
 
-func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, target url.URL, body []byte, success int, failures ...int) {
-	request, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), bytes.NewReader(body))
+func (g *Gateway) forward(w http.ResponseWriter, r *http.Request, provider url.URL, query url.Values, body []byte, success int, failures ...int) {
+	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, r.Method, provider.String(), bytes.NewReader(body))
 	if err != nil {
 		http.Error(w, "service request unavailable", http.StatusBadGateway)
 		return
 	}
+	// The configured provider determines the destination. Shopper input is query data.
+	request.URL.RawQuery = query.Encode()
 	request.Header.Set("Accept", "application/json")
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	response, err := g.client.Do(request)
+	destination := *request.URL
+	destination.RawQuery = ""
+	if destination != g.catalogue && destination != g.ordering {
+		http.Error(w, "service destination unavailable", http.StatusBadGateway)
+		return
+	}
+	// Make one transport request to the configured endpoint without following redirects.
+	response, err := g.transport.RoundTrip(request)
 	if err != nil {
 		http.Error(w, "service unavailable", http.StatusBadGateway)
 		return
