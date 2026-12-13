@@ -323,7 +323,7 @@ func (s *Server) updateLocalFolder(w http.ResponseWriter, id string, record loca
 	if remove {
 		delete(s.localProjects, id)
 		if project := s.projectServers[id]; project != nil {
-			project.invalidateSourceIndex()
+			project.retireSourceIndexInventory()
 		}
 		delete(s.projectServers, id)
 		s.wakeSourceIndex()

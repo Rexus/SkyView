@@ -33,7 +33,9 @@ package SharedPresentation {
             choose per-container Flow, Horizontal, Vertical or Grid; pin boxes relative to their
             containing layout, lock interiors; preview and save. Auto layout arranges unlocked
             interiors around pinned siblings before arranging enclosing groups. Independent
-            connector attachments reserve separate positions. Moved relationship labels retain
+            connector attachments reserve separate positions and stay clear of visible port glyphs.
+            Conflicts on manual or locked routes are reported in browser previews and SVG exports.
+            Preview detours preserve the authored geometry. Moved relationship labels retain
             their placement and a leader shows which connector they identify. */
     }
     part def ViewStore {

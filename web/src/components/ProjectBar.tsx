@@ -1,19 +1,23 @@
 import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, Upload, GitBranch, Download, Boxes, CircleCheck, Copy, FolderOpen, GitFork, Lock, RefreshCw, Settings2, Trash2, X } from 'lucide-react'
+import { Plus, Upload, GitBranch, Download, Boxes, CircleCheck, Copy, FolderOpen, Lock, RefreshCw, Settings2, Trash2, X } from 'lucide-react'
 import { API_BASE, PROJECT_ID, WORKSPACE_ID } from '../api'
 import { useDirectoryRefresh } from '../useDirectoryRefresh'
 import { cloneRepository, createProject, createWorkspace, importRepository, openLocalFolder, projectRequest, removeProject, removeWorkspace, renameWorkspace, repositoryDisplayOrigin, updateProject, uploadProject, type ExampleInfo, type ProjectInfo, type WorkspaceInfo } from '../projects'
 import LocalFolderPicker from './LocalFolderPicker'
-import RepositoryCloneForm from './RepositoryCloneForm'
+import GitProjectForm, { type GitProjectFields } from './GitProjectForm'
 import Modal from './Modal'
 import { ConfirmModal } from './modals'
 import ActionMenu from './ActionMenu'
 import ToolbarButton from './ToolbarButton'
-import { ContextHelp, HelpLabel } from './HelpCenter'
+import { ContextHelp } from './HelpCenter'
 import './ProjectBar.css'
 
-type Mode = 'examples' | 'new' | 'upload' | 'git' | 'local' | 'clone'
+const addProjectTabs = [
+  ['examples', Boxes, 'Examples'], ['new', Plus, 'New project'], ['local', FolderOpen, 'Local folder'],
+  ['git', GitBranch, 'Git'], ['upload', Upload, 'Upload ZIP'],
+] as const
+type Mode = typeof addProjectTabs[number][0]
 type Selection = { workspaceId: string; projectId?: string }
 const defaultWorkspace: WorkspaceInfo = { id: 'default', name: 'Default workspace' }
 const projectWorkspace = (project: ProjectInfo) => project.workspaceId || defaultWorkspace.id
@@ -48,7 +52,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
   onCheckSourceIndex?: () => void
   onRepositoryAvailable?: (available: boolean) => void
 }) {
-  const repositoryId = useId()
+  const projectTabsId = useId()
   const [projects, setProjects] = useState<ProjectInfo[]>([])
   const [workspaces, setWorkspaces] = useState<WorkspaceInfo[]>([defaultWorkspace])
   const [catalogReady, setCatalogReady] = useState(false)
@@ -61,8 +65,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
   const [examples, setExamples] = useState<ExampleInfo[]>([])
   const [mode, setMode] = useState<Mode>('examples')
   const [name, setName] = useState('')
-  const [repository, setRepository] = useState('')
-  const [ref, setRef] = useState('HEAD')
+  const [gitFields, setGitFields] = useState<GitProjectFields>({ name: '', repository: '', ref: '', directory: '' })
   const [directory, setDirectory] = useState('.')
   const [archive, setArchive] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
@@ -92,6 +95,7 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
     setProjects(catalog.projects)
     setWorkspaces(catalog.workspaces ?? [defaultWorkspace])
     setLocalFolders(!!catalog.localFolders)
+    if (!catalog.localFolders) setMode(current => current === 'local' ? 'examples' : current)
     setGitActions(!!catalog.gitActions)
     setCatalogReady(true)
   }, [])
@@ -230,9 +234,10 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
   const submit = (event: FormEvent) => {
     event.preventDefault()
     if (mode === 'new') void run(() => createProject(name, undefined, projectDestination))
-    if (mode === 'git') void run(() => importRepository(name, repository, ref, directory, projectDestination))
     if (mode === 'upload' && archive) void run(() => uploadProject(name, archive, directory, projectDestination))
   }
+  const projectTabs = addProjectTabs.filter(([value]) => value !== 'local' || localFolders)
+  const selectProjectMode = (value: Mode) => { setMode(value); setError('') }
 
   return <>
     {workspaceHost && createPortal(<div className="workspace-picker">
@@ -340,42 +345,71 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
       {projectStandards}
     </section>
     {dialog === 'addProject' && <Modal title="Add project" subtitle={`Add a project to ${activeWorkspace?.name ?? workspaceId}.`} wide onClose={close}>
-      <div className="project-tabs" role="tablist" aria-label="Add a project">
-        {([['examples', Boxes, 'Examples'], ['new', Plus, 'New project'], ['local', FolderOpen, 'Local folder'], ['clone', GitFork, 'Clone Git'], ['upload', Upload, 'Upload ZIP'], ['git', GitBranch, 'Git snapshot']] as const)
-          .filter(([value]) => (value !== 'local' || localFolders) && (value !== 'clone' || gitActions)).map(([value, Icon, title]) =>
-          <button type="button" role="tab" aria-selected={mode === value} className={`btn ${mode === value ? 'btn-primary' : ''}`} key={value} disabled={busy} onClick={() => { setMode(value); setError('') }}><Icon size={14} /> {title}</button>)}
+      <div className="project-tabs" role="tablist" aria-label="Add a project" onKeyDown={event => {
+        if (busy || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+        const index = projectTabs.findIndex(([value]) => value === mode)
+        if (index < 0) return
+        const last = projectTabs.length - 1
+        let next: number
+        switch (event.key) {
+          case 'ArrowLeft':
+            next = index === 0 ? last : index - 1
+            break
+          case 'ArrowRight':
+            next = index === last ? 0 : index + 1
+            break
+          case 'Home':
+            next = 0
+            break
+          case 'End':
+            next = last
+            break
+          default:
+            return
+        }
+        event.preventDefault()
+        selectProjectMode(projectTabs[next][0])
+        event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
+      }}>
+        {projectTabs.map(([value, Icon, title]) => <button key={value} type="button" role="tab"
+          id={`${projectTabsId}-tab-${value}`} aria-controls={`${projectTabsId}-panel-${value}`}
+          aria-selected={mode === value} tabIndex={mode === value ? 0 : -1} disabled={busy}
+          className={`btn ${mode === value ? 'btn-primary primary-focus' : ''}`} onClick={() => selectProjectMode(value)}>
+          <Icon size={14} aria-hidden="true" /> {title}
+        </button>)}
       </div>
-      {mode === 'examples' ? <div className="project-examples">
-        <p className="form-hint">Start an editable copy. The bundled example stays available for your next experiment.</p>
-        {examples.map(example => <div className="project-example" key={example.id}>
-          <div><strong>{example.name}</strong>{example.description && <p>{example.description}</p>}</div>
-          <button className="btn" disabled={busy} onClick={() => void run(() => createProject(example.name, example.id, projectDestination))}>Use example</button>
-        </div>)}
-      </div> : mode === 'clone' ? <RepositoryCloneForm busy={busy} disabled={saving || !gitActions || !!activeWorkspace?.readOnly}
-        onClone={(title, remote, branch, root) => void run(() => cloneRepository(title, remote, branch, root, projectDestination))} /> :
-        mode === 'local' ? <LocalFolderPicker disabled={busy || saving} readOnly={!!activeWorkspace?.readOnly}
-        onOpen={(root, path, title) => void run(() => openLocalFolder(root, path, title, projectDestination))} /> : <form className="project-form" onSubmit={submit}>
-        <label className="field"><span className="field-label">Project name{mode === 'upload' ? ' (optional for exported projects)' : ''}</span>
-          <input className="input" value={name} maxLength={120} required={mode !== 'upload'} disabled={busy} onChange={e => setName(e.target.value)} placeholder="My project" /></label>
-        {mode === 'upload' && <label className="field"><span className="field-label">ZIP archive</span>
-          <input className="input" type="file" accept=".zip,application/zip" required disabled={busy} onChange={e => setArchive(e.target.files?.[0] || null)} />
-          <span className="form-hint">Up to 64 MiB total, 16 MiB per file. Include at least one .sysml model. Relative paths, assets and saved views are kept.</span></label>}
-        {mode === 'git' && <>
-          <div className="field">
-            <HelpLabel label="Public repository URL" htmlFor={repositoryId} topic="work-with-git" />
-            <input id={repositoryId} className="input" type="url" required value={repository} disabled={busy} onChange={e => setRepository(e.target.value)} placeholder="https://github.com/owner/repository" />
-          </div>
-          <label className="field"><span className="field-label">Branch, tag or commit</span><input className="input" required value={ref} disabled={busy} onChange={e => setRef(e.target.value)} /></label>
-          <p className="form-hint">Public GitHub.com and GitLab.com repositories. HEAD selects the default branch. Imports are independent snapshots; export your edits for review. Private or self-hosted repositories can be uploaded as ZIP files.</p>
+      {projectTabs.map(([value]) => <section className="project-tab-panel" key={value} role="tabpanel"
+        id={`${projectTabsId}-panel-${value}`} aria-labelledby={`${projectTabsId}-tab-${value}`}
+        hidden={mode !== value} tabIndex={mode === value ? 0 : -1}>
+        {mode === value && <>
+          {mode === 'examples' ? <div className="project-examples">
+            <p className="form-hint">Start an editable copy. The bundled example stays available for your next experiment.</p>
+            {examples.map(example => <div className="project-example" key={example.id}>
+              <div><strong>{example.name}</strong>{example.description && <p>{example.description}</p>}</div>
+              <button className="btn" disabled={busy} onClick={() => void run(() => createProject(example.name, example.id, projectDestination))}>Use example</button>
+            </div>)}
+          </div> : mode === 'git' ? <GitProjectForm fields={gitFields} busy={busy} disabled={saving || !!activeWorkspace?.readOnly}
+            canClone={gitActions} onChange={fields => { setGitFields(fields); setError('') }}
+            onAdd={(action, { name, repository, ref, directory }) => {
+              const add = action === 'clone' ? cloneRepository : importRepository
+              void run(() => add(name, repository, ref, directory, projectDestination))
+            }} /> : mode === 'local' ? <LocalFolderPicker disabled={busy || saving} readOnly={!!activeWorkspace?.readOnly}
+            onOpen={(root, path, title) => void run(() => openLocalFolder(root, path, title, projectDestination))} /> : <form className="project-form" onSubmit={submit}>
+            <label className="field"><span className="field-label">Project name{mode === 'upload' ? ' (optional for exported projects)' : ''}</span>
+              <input className="input" value={name} maxLength={120} required={mode !== 'upload'} disabled={busy} onChange={e => setName(e.target.value)} placeholder="My project" /></label>
+            {mode === 'upload' && <label className="field"><span className="field-label">ZIP archive</span>
+              <input className="input" type="file" accept=".zip,application/zip" required disabled={busy} onChange={e => setArchive(e.target.files?.[0] || null)} />
+              <span className="form-hint">Up to 64 MiB total, 16 MiB per file. Include at least one .sysml model. Relative paths, assets and saved views are kept.</span></label>}
+            {mode === 'upload' && <label className="field"><span className="field-label">Directory inside archive</span>
+              <input className="input" value={directory} disabled={busy} onChange={e => setDirectory(e.target.value)} placeholder="." />
+              <span className="form-hint">Use . for the root or a path such as models/drone. A single enclosing ZIP folder is removed before this selection.</span></label>}
+            <button className="btn btn-primary" disabled={busy || saving} type="submit">{busy ? 'Preparing project…' : mode === 'new' ? 'Create project' : 'Import project'}</button>
+          </form>}
+          {busy && mode === 'examples' && <p role="status">Preparing project…</p>}
+          {error && <p className="form-error" role="alert">{error}</p>}
+          {!localFolders && <p className="form-hint project-local-note">Server folders and existing Git checkouts can also be made available by the person running SkyView.</p>}
         </>}
-        {(mode === 'upload' || mode === 'git') && <label className="field"><span className="field-label">Directory inside {mode === 'git' ? 'repository' : 'archive'}</span>
-          <input className="input" value={directory} disabled={busy} onChange={e => setDirectory(e.target.value)} placeholder="." />
-          <span className="form-hint">Use . for the root or a path such as models/drone. A single enclosing ZIP folder is removed before this selection.</span></label>}
-        <button className="btn btn-primary" disabled={busy || saving} type="submit">{busy ? 'Preparing project…' : mode === 'new' ? 'Create project' : 'Import project'}</button>
-      </form>}
-      {busy && mode === 'examples' && <p role="status">Preparing project…</p>}
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {!localFolders && <p className="form-hint project-local-note">Server folders and existing Git checkouts can also be made available by the person running SkyView.</p>}
+      </section>)}
     </Modal>}
     {(dialog === 'addWorkspace' || dialog === 'workspaceSettings') && <Modal
       title={dialog === 'addWorkspace' ? 'New workspace' : 'Workspace settings'}

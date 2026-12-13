@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { Boxes } from 'lucide-react'
 import { addViewConnection, addViewElement, addViewMember, isDiagramRelationship, relationshipEnds, viewKeyFor, viewReference, type ViewMember } from '../viewSelection'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
-import { API_BASE, PALETTE_PREVIEW_HEADER, type NewElement } from '../api'
+import { API_BASE, PALETTE_PREVIEW_HEADER, projectionHeaders, type NewElement } from '../api'
 import type { FileResponse, SysmlElement } from '../types'
 import { ACTION_FLOW_PROJECTION, ACTION_FLOW_VIEW, actionFlowScopes } from '../actionFlow'
 import { diagramCreation, type DiagramAuthoring, type DiagramCreation, type MenuItem, type PlaceRelationship } from '../diagramAuthoring'
@@ -56,7 +56,9 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  const [actionPreview, setActionPreview] = useState<{ key: string; config: ViewConfig }>()
  const actionScopes = actionFlowScopes(file.model)
  const activeAction = actionScopes.find(e => e.id === actionScope) ?? actionScopes[0]
- const actionKey = JSON.stringify([file.name, file.revision, activeAction?.qname])
+ const modelVersion = JSON.stringify([file.name, file.revision, file.projectionRevision])
+ const unversionedModel = file.projectionRevision ? undefined : file.model
+ const actionKey = JSON.stringify([modelVersion, activeAction?.qname])
  const editorConfig = onLayoutChange ? layoutDraft?.config ?? initial?.config ?? null : localConfig
  const config = automatic ? (actionPreview?.key === actionKey ? actionPreview.config : null) : editorConfig
  const saved = onLayoutChange ? layoutDraft?.base.config ?? initial?.config ?? null : localSaved
@@ -77,11 +79,11 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  const [svg, setSvg] = useState('')
  const [scene, setScene] = useState<DiagramScene | null>(null)
  const [previewView, setPreviewView] = useState<SharedView | null>(null)
- const [rendered, setRendered] = useState<{ config: ViewConfig; file: string; revision: string; palette?: string } | null>(null)
+ const [rendered, setRendered] = useState<{ config: ViewConfig; modelVersion: string; unversionedModel?: FileResponse['model']; palette?: string } | null>(null)
  const paletteVersion = palettePreview ?? paletteRevision
  // Keep the canvas at its current size during a paint-only preview.
  const layoutReady = previewView?.id === selected && rendered?.config === config &&
-  rendered.file === file.name && rendered.revision === file.revision
+  rendered.modelVersion === modelVersion && rendered.unversionedModel === unversionedModel
  const previewReady = layoutReady && rendered.palette === paletteVersion
  const [saving, setSaving] = useState(false)
  const savingNow = useRef(false)
@@ -132,7 +134,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   setError('')
   const query = new URLSearchParams({ scope: activeAction.qname })
   fetch(`${API_BASE}/files/${encodeURIComponent(file.name)}/diagram/action-flow?${query}`, {
-   headers: { 'If-Match': file.revision }, signal: stop.signal,
+   headers: projectionHeaders(file), signal: stop.signal,
   }).then(async response => {
    const data = await response.json()
    if (!response.ok) throw new Error(data.error)
@@ -142,12 +144,12 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
    }
   }).catch(reason => { if (!stop.signal.aborted) setError(String(reason.message ?? reason)) })
   return () => stop.abort()
- }, [automatic, activeAction, file.name, file.revision, actionKey])
+ }, [automatic, activeAction, actionKey])
  useEffect(() => {
   if (!config || !view) return
   const stop = new AbortController()
   if (previewView?.id !== selected) setSvg('')
-  const headers = { 'Content-Type': 'application/json', 'If-Match': file.revision,
+  const headers = { 'Content-Type': 'application/json', ...projectionHeaders(file),
    ...(palettePreview && { [PALETTE_PREVIEW_HEADER]: palettePreview }) }
   const render = () => {
    fetch(`${base}/preview?format=scene&view=${encodeURIComponent(selected)}`, { method: 'POST', signal: stop.signal, headers, body: JSON.stringify(config) })
@@ -155,7 +157,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
     .then((drawing: DiagramScene) => {
      if (stop.signal.aborted) return
      setSvg(drawing.svg); setScene(drawing); setPreviewView(view); setError('')
-     setRendered({ config, file: file.name, revision: file.revision, palette: paletteVersion })
+     setRendered({ config, modelVersion, unversionedModel, palette: paletteVersion })
      if (fitAfterPreview.current === selected) {
       fitAfterPreview.current = undefined
       setFitRevision(revision => revision + 1)
@@ -167,7 +169,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   const timer = !automatic && (dirty || palettePreview) ? setTimeout(render, 120) : undefined
   if (timer === undefined) render()
   return () => { clearTimeout(timer); stop.abort() }
- }, [automatic, base, config, dirty, selected, file.name, file.revision, palettePreview, paletteVersion, view])
+ }, [automatic, base, config, dirty, selected, modelVersion, unversionedModel, palettePreview, paletteVersion, view])
  const applyView = (next: SharedView, refit = false) => {
   if (refit) fitAfterPreview.current = next.id
   setConfig(current => current && (saved && sameLayout(next, savedView)
@@ -196,7 +198,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  }
  const openSettings = () => { setInlineSettings(true); onOpenSettings?.() }
  const currentScene = previewView?.id === selected && (!actionFlow ||
-  previewView?.subject === view.subject && rendered?.file === file.name && rendered.revision === file.revision)
+  previewView?.subject === view.subject && rendered?.modelVersion === modelVersion && rendered.unversionedModel === unversionedModel)
   ? scene : null
  useEffect(() => {
   if (selectedId !== null || !currentScene) return
@@ -556,7 +558,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   setSaving(true)
   onLayoutSaving?.(true)
   try {
-   const response = await fetch(`${API_BASE}/files/${encodeURIComponent(file.name)}/diagram/nodes`, {headers:{'If-Match':file.revision}})
+   const response = await fetch(`${API_BASE}/files/${encodeURIComponent(file.name)}/diagram/nodes`, { headers: projectionHeaders(file) })
    if (!response.ok) throw new Error('Could not load native diagram elements.')
    glyphs = await response.json()
   } catch (e) { setError(String(e)); return }

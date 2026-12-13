@@ -115,7 +115,7 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 				return nil, example, openErr
 			}
 			child = &Server{example: content, exampleOwner: s, exampleID: id, defaultView: example.DefaultView, recursive: true,
-				native: s.native, standardProfiles: s.standardProfiles, indexContext: s.indexContext, indexWake: s.indexWake}
+				native: s.native, standardProfiles: s.standardProfiles, indexContext: s.indexContext, indexWatcher: s.indexWatcher, indexWake: s.indexWake}
 			s.projectServers[id] = child
 		}
 		return child, example, nil
@@ -137,7 +137,7 @@ func (s *Server) project(id string) (*Server, projects.Info, error) {
 	child := s.projectServers[id]
 	if child == nil {
 		child = &Server{workspace: root, recursive: true, native: s.native, standardProfiles: s.standardProfiles,
-			indexContext: s.indexContext, indexWake: s.indexWake, localFolder: folder, defaultView: info.DefaultView}
+			indexContext: s.indexContext, indexWatcher: s.indexWatcher, indexWake: s.indexWake, localFolder: folder, defaultView: info.DefaultView}
 		if folder != nil {
 			child.localState = s.localProjectState(id)
 		} else if gitState != nil {

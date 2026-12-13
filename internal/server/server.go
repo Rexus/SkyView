@@ -31,43 +31,52 @@ var sampleModel = examples.Starter()
 
 // Server is the SkyView HTTP application.
 type Server struct {
-	workspace           string
-	mu                  sync.Mutex
-	catalogMu           sync.Mutex
-	projectServers      map[string]*Server
-	localProjects       map[string]localProject
-	localRoots          map[string]projects.Directory
-	localApprovals      bool
-	localFolder         *projects.Directory
-	localStateRoot      *os.Root
-	localState          *projects.Directory
-	localRecords        map[string]localFolderRecord
-	selfModel           bool
-	recursive           bool
-	example             fs.FS
-	exampleOwner        *Server
-	exampleID           string
-	defaultView         *projects.DefaultView
-	projections         projectProjections
-	native              *standards.Runner
-	standardProfiles    map[string]*standards.Runner
-	sourceIndexMu       sync.Mutex
-	indexContext        context.Context
-	indexWake           chan struct{}
-	indexSource         atomic.Pointer[string]
-	indexProgress       atomic.Pointer[projectIndexProgress]
-	indexGeneration     atomic.Uint64
-	indexRuns           atomic.Uint64
-	indexFiles          atomic.Uint64
-	indexWatchEvents    atomic.Uint64
-	indexWatchActive    atomic.Bool
-	indexInventoryDirty atomic.Bool
-	indexInventory      atomic.Pointer[sourceIndexInventory]
-	indexJobsMu         sync.Mutex
-	indexJobs           map[sourceIndexKey]*projectSourceIndexJob
-	renamePreview       *sourceRename
-	moveFilePreview     *moveFilePreview
-	renameReceipts      []renameReceipt
+	workspace             string
+	mu                    sync.Mutex
+	catalogMu             sync.Mutex
+	projectServers        map[string]*Server
+	localProjects         map[string]localProject
+	localRoots            map[string]projects.Directory
+	localApprovals        bool
+	localFolder           *projects.Directory
+	localStateRoot        *os.Root
+	localState            *projects.Directory
+	localRecords          map[string]localFolderRecord
+	selfModel             bool
+	recursive             bool
+	example               fs.FS
+	exampleOwner          *Server
+	exampleID             string
+	defaultView           *projects.DefaultView
+	projections           projectProjections
+	native                *standards.Runner
+	standardProfiles      map[string]*standards.Runner
+	sourceIndexMu         sync.Mutex
+	indexContext          context.Context
+	indexWatcher          sourceIndexWatcher
+	indexWake             chan struct{}
+	indexSource           atomic.Pointer[string]
+	indexProjection       atomic.Pointer[string]
+	indexSourceEvents     atomic.Uint64
+	indexProgress         atomic.Pointer[projectIndexProgress]
+	indexGeneration       atomic.Uint64
+	indexRuns             atomic.Uint64
+	indexFiles            atomic.Uint64
+	indexWatchEvents      atomic.Uint64
+	indexWatchChanges     atomic.Uint64
+	indexWatchActive      atomic.Bool
+	indexWatchCoverage    atomic.Uint64
+	indexInventoryDirty   atomic.Bool
+	indexInventoryBusy    atomic.Bool
+	indexInventoryQueued  atomic.Bool
+	indexInventoryRetired atomic.Bool
+	indexInventory        atomic.Pointer[sourceIndexInventory]
+	indexInventoryWatch   *sourceInventoryWatch
+	indexJobsMu           sync.Mutex
+	indexJobs             map[sourceIndexKey]*projectSourceIndexJob
+	renamePreview         *sourceRename
+	moveFilePreview       *moveFilePreview
+	renameReceipts        []renameReceipt
 }
 
 // New creates a server rooted at the given workspace directory. If the

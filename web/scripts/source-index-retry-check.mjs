@@ -24,6 +24,9 @@ export async function verifySourceIndexRetry(page, base, view) {
   const { id } = await project.json()
   const projectURL = new URL(`/api/projects/${id}`, base).href
   const files = `${projectURL}/files`
+  const filesURL = new URL(files)
+  const isListingURL = url => url.origin === filesURL.origin && url.pathname === filesURL.pathname &&
+    (url.search === '' || url.search === '?observed=1')
   for (const [name, content] of [[sourceFile, source], [typesFile, types]]) {
     const response = await page.request.post(files, { data: { name, content } })
     assert.equal(response.status(), 201, await response.text())
@@ -37,7 +40,8 @@ export async function verifySourceIndexRetry(page, base, view) {
   let retries = 0
   const releaseFailure = Promise.withResolvers()
   const releaseSuccess = Promise.withResolvers()
-  await page.route(files, async route => {
+  await page.route(isListingURL, async route => {
+    if (route.request().method() !== 'GET') return route.fallback()
     const response = await route.fetch()
     const projectFiles = await response.json()
     // Both attempts index the same saved source revision.
@@ -64,7 +68,13 @@ export async function verifySourceIndexRetry(page, base, view) {
   const address = new URL(base)
   address.search = new URLSearchParams({ project: id, file: sourceFile })
   await page.addInitScript(wait => localStorage.setItem('skyview-wait-for-reference-index', String(wait)), shouldWait)
-  await page.goto(address.href)
+  const [initialListing] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'GET' && isListingURL(new URL(response.url()))),
+    page.goto(address.href),
+  ])
+  assert.ok(initialListing.ok(), `Fixture file listing returned ${initialListing.status()}`)
+  const { sourceIndex } = await initialListing.json()
+  assert.deepEqual(sourceIndex, progress, 'the initial listing supplies the controlled index state')
   await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
   const tab = page.getByRole('button', { name: view, exact: true })
   const notice = page.locator('.source-index-notice')

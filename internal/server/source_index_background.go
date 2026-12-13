@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Rexus/SkyView/internal/projects"
@@ -22,7 +24,7 @@ type sourceIndexPreparation struct {
 	completed     int
 	ready         bool
 	timedOut      bool
-	watcher       sourceIndexWatcher
+	event         uint64
 }
 
 func (s *Server) handleRetrySourceIndex(w http.ResponseWriter, _ *http.Request) {
@@ -55,10 +57,11 @@ func (s *Server) StartSourceIndexing(ctx context.Context) {
 
 func startSourceIndexing(ctx context.Context, apps []*Server) {
 	wake := make(chan struct{}, 1)
+	watcher := newSourceIndexWatcher(ctx)
 	for _, app := range apps {
-		app.indexContext, app.indexWake = ctx, wake
+		app.indexContext, app.indexWatcher, app.indexWake = ctx, watcher, wake
 	}
-	go runSourceIndexing(ctx, wake, apps)
+	go runSourceIndexing(ctx, wake, apps, watcher)
 }
 
 func (s *Server) wakeSourceIndex() {
@@ -70,23 +73,25 @@ func (s *Server) wakeSourceIndex() {
 
 func (s *Server) noticeWatchedSourceChange(semantic bool) {
 	s.indexWatchEvents.Add(1)
+	s.indexWatchChanges.Add(1)
 	s.indexInventoryDirty.Store(true)
-	if semantic {
-		if revision := s.indexSource.Load(); revision != nil {
-			files, err := s.nativeSnapshot("", nil)
-			if err != nil {
-				s.invalidateSourceIndex()
-				return
-			}
-			normalizeEditorSources(files)
-			snapshot := sourceIndexSnapshot(files)
-			if hex.EncodeToString(snapshot[:]) != *revision && revision == s.indexSource.Load() {
-				s.invalidateSourceIndex()
-				return
-			}
-		}
+	defer s.wakeSourceIndex()
+	defer s.scheduleSourceIndexInventory(false)
+	if !semantic {
+		return
 	}
-	s.wakeSourceIndex()
+	s.indexJobsMu.Lock()
+	event := s.indexSourceEvents.Add(1)
+	generation := s.indexGeneration.Load()
+	// Byte offsets from the old observation are unverified until we see
+	// the new snapshot, even if normalization leaves the index valid.
+	s.indexProjection.Store(nil)
+	s.indexJobsMu.Unlock()
+	ctx := s.indexContext
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_, _, _ = s.observeSourceSnapshot(ctx, generation, event, true)
 }
 
 // A committed edit supersedes any queued or running work for the old snapshot.
@@ -94,6 +99,7 @@ func (s *Server) invalidateSourceIndex() {
 	s.indexJobsMu.Lock()
 	defer s.indexJobsMu.Unlock()
 	s.supersedeIndexJobs()
+	s.indexProjection.Store(nil)
 	if s.indexWake != nil {
 		s.setIndexProgress("stale", 0, 0)
 		s.indexSource.Store(nil)
@@ -109,8 +115,7 @@ func (s *Server) supersedeIndexJobs() {
 	}
 }
 
-func runSourceIndexing(ctx context.Context, wake <-chan struct{}, apps []*Server) {
-	watcher := newSourceIndexWatcher(ctx)
+func runSourceIndexing(ctx context.Context, wake <-chan struct{}, apps []*Server, watcher sourceIndexWatcher) {
 	if watcher != nil {
 		defer watcher.close()
 	}
@@ -131,10 +136,10 @@ func runSourceIndexing(ctx context.Context, wake <-chan struct{}, apps []*Server
 				}
 				seen[project] = true
 				last := preparations[project]
-				last.watcher = watcher
 				if last.ready && project.example != nil && last.generation == project.indexGeneration.Load() {
 					continue // Bundled sources cannot change while the server is running.
 				}
+				project.scheduleSourceIndexInventory(false)
 				next, more := project.prepareSourceIndex(ctx, last)
 				preparations[project] = next
 				pending = pending || more
@@ -184,74 +189,113 @@ func (s *Server) sourceIndexProjects() []string {
 	return ids
 }
 
-func (s *Server) storePreparedSourceRevision(generation uint64, revision *string, total int) bool {
+func (s *Server) storeObservedSourceRevision(generation, event uint64, revision, projection *string, total int, watched bool) bool {
 	s.indexJobsMu.Lock()
 	defer s.indexJobsMu.Unlock()
-	if generation != s.indexGeneration.Load() {
+	if generation != s.indexGeneration.Load() || event != s.indexSourceEvents.Load() {
 		return false
 	}
-	if previous := s.indexSource.Load(); previous != nil && revision != nil {
-		if *previous == *revision {
-			return true
+	previous := s.indexSource.Load()
+	changed := previous != nil && (revision == nil || *previous != *revision)
+	if watched && previous == nil && revision != nil {
+		for key := range s.indexJobs {
+			if *revision != hex.EncodeToString(key.snapshot[:]) {
+				changed = true
+				break
+			}
 		}
+	}
+	if watched && (changed || revision == nil) {
+		s.supersedeIndexJobs()
+		s.setIndexProgress("stale", 0, total)
+	} else if changed && revision != nil {
 		s.setIndexProgressAt(generation, "stale", 0, total)
 	}
-	s.indexSource.Store(revision)
+	if previous == nil || changed {
+		s.indexSource.Store(revision)
+	}
+	s.indexProjection.Store(projection)
 	return true
+}
+
+// sourceRevisionSnapshots normalizes the source for native indexing and keeps
+// the exact byte identity needed by saved lexical projections.
+func sourceRevisionSnapshots(files map[string]string) (normalized, exact [sha256.Size]byte) {
+	for _, source := range files {
+		if strings.Contains(source, "\r") {
+			exact = sourceIndexSnapshot(files)
+			normalizeEditorSources(files)
+			return sourceIndexSnapshot(files), exact
+		}
+	}
+	normalized = sourceIndexSnapshot(files)
+	return normalized, normalized
+}
+
+// Keep observation and publication ordered with other source scans and edits.
+// Native work can proceed after this short, lexical-only phase.
+func (s *Server) observeSourceSnapshot(ctx context.Context, generation, event uint64, watched bool) (map[string]string, [sha256.Size]byte, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var snapshot [sha256.Size]byte
+	if err := ctx.Err(); err != nil {
+		return nil, snapshot, err
+	}
+	if generation != s.indexGeneration.Load() || event != s.indexSourceEvents.Load() {
+		return nil, snapshot, errSourceIndexChanged
+	}
+	files, err := s.nativeSnapshotLocked("", nil)
+	if ctx.Err() != nil {
+		return nil, snapshot, ctx.Err()
+	}
+	var revision, projection *string
+	if err == nil {
+		normalized, exact := sourceRevisionSnapshots(files)
+		snapshot = normalized
+		nativeDigest, exactDigest := hex.EncodeToString(normalized[:]), hex.EncodeToString(exact[:])
+		revision, projection = &nativeDigest, &exactDigest
+	}
+	if !s.storeObservedSourceRevision(generation, event, revision, projection, len(files), watched) {
+		return nil, snapshot, errSourceIndexChanged
+	}
+	return files, snapshot, err
 }
 
 func (s *Server) prepareSourceIndex(ctx context.Context, last sourceIndexPreparation) (sourceIndexPreparation, bool) {
 	generation := s.indexGeneration.Load()
-	reconcile := s.indexInventoryDirty.Swap(false) || last.generation != generation || time.Since(last.inventoriedAt) >= sourceIndexRescan
+	event := s.indexSourceEvents.Load()
+	reconcile := last.event != event || last.generation != generation || time.Since(last.inventoriedAt) >= sourceIndexRescan
 	if (last.ready || last.timedOut) && !reconcile {
 		return last, false
 	}
 	if reconcile {
-		inventory := s.scanSourceIndexInventory(ctx)
-		if ctx.Err() == nil && generation == s.indexGeneration.Load() {
-			s.indexInventory.Store(&inventory)
-			if last.watcher != nil && s.example == nil {
-				last.watcher.sync(s, inventory.directories)
-			}
-		}
+		last.event = event
 		last.inventoriedAt = time.Now()
 	}
-	files, err := s.nativeSnapshot("", nil)
-	if ctx.Err() != nil || generation != s.indexGeneration.Load() {
+	files, snapshot, err := s.observeSourceSnapshot(ctx, generation, event, false)
+	if ctx.Err() != nil || generation != s.indexGeneration.Load() || errors.Is(err, errSourceIndexChanged) {
 		return sourceIndexPreparation{}, false
 	}
 	if errors.Is(err, standards.ErrEmptySnapshot) {
-		if !s.storePreparedSourceRevision(generation, nil, 0) {
-			return sourceIndexPreparation{}, false
-		}
 		s.setIndexProgressAt(generation, "ready", 0, 0)
-		return sourceIndexPreparation{key: sourceIndexKey{project: s}, generation: generation, inventoriedAt: last.inventoriedAt, ready: true}, false
+		return sourceIndexPreparation{key: sourceIndexKey{project: s}, generation: generation, event: event, inventoriedAt: last.inventoriedAt, ready: true}, false
 	}
 	if err != nil {
-		if !s.storePreparedSourceRevision(generation, nil, 0) {
-			return sourceIndexPreparation{}, false
-		}
 		s.setIndexProgressAt(generation, "unavailable", 0, 0)
-		return sourceIndexPreparation{generation: generation, inventoriedAt: last.inventoriedAt}, false
+		return sourceIndexPreparation{generation: generation, event: event, inventoriedAt: last.inventoriedAt}, false
 	}
 	total := len(files)
-	normalizeEditorSources(files)
-	snapshot := sourceIndexSnapshot(files)
-	revision := hex.EncodeToString(snapshot[:])
-	if !s.storePreparedSourceRevision(generation, &revision, total) {
-		return sourceIndexPreparation{}, false
-	}
 	runner, err := s.projectRunner()
 	if err != nil {
 		s.setIndexProgressAt(generation, "unavailable", 0, total)
-		return sourceIndexPreparation{generation: generation, inventoriedAt: last.inventoriedAt}, false
+		return sourceIndexPreparation{generation: generation, event: event, inventoriedAt: last.inventoriedAt}, false
 	}
 	key := sourceIndexKey{project: s, runner: runner, snapshot: snapshot}
 	if key != last.key || last.generation != generation {
 		if !s.cancelObsoleteSourceIndexes(key, generation) {
 			return sourceIndexPreparation{}, false
 		}
-		last = sourceIndexPreparation{key: key, generation: generation, inventoriedAt: last.inventoriedAt, watcher: last.watcher}
+		last = sourceIndexPreparation{key: key, generation: generation, event: event, inventoriedAt: last.inventoriedAt}
 	}
 	if last.ready {
 		s.setIndexProgressAt(generation, "ready", total, total)

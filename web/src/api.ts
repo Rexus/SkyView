@@ -19,6 +19,13 @@ export const EXAMPLE_PROJECT = PROJECT_ID.startsWith('example-')
 const api = appPath('/api')
 export const API_BASE = `${api}/projects/${encodeURIComponent(PROJECT_ID)}`
 export const PALETTE_PREVIEW_HEADER = 'SkyView-Preview-Palette'
+const PROJECTION_REVISION_HEADER = 'SkyView-Projection-Revision'
+
+export function projectionHeaders(file: Pick<FileResponse, 'revision' | 'projectionRevision'>): Record<string, string> {
+  const headers: Record<string, string> = { 'If-Match': file.revision }
+  if (file.projectionRevision) headers[PROJECTION_REVISION_HEADER] = file.projectionRevision
+  return headers
+}
 
 class ApiError extends Error {
   diagnostics?: unknown
@@ -31,7 +38,7 @@ class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, received?: (response: Response) => void): Promise<T> {
   if (!PROJECT_ID) throw new Error('Choose a project first')
   const res = await fetch(API_BASE + path, {
     ...init,
@@ -45,6 +52,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!res.ok) {
     throw new ApiError(data.error ?? `HTTP ${res.status}`, res.status, data.diagnostics)
   }
+  received?.(res)
   return data as T
 }
 
@@ -63,12 +71,13 @@ type ProjectFiles = {
   files: FileInfo[]
   defaultView?: { file: string; id: string }
   sourceRevision?: string
+  projectionRevision?: string
   sourceIndex?: ProjectIndexProgress
 }
 
-export async function listProjectFiles(signal?: AbortSignal): Promise<ProjectFiles> {
+export async function listProjectFiles(signal?: AbortSignal, { observed = false }: { observed?: boolean } = {}): Promise<ProjectFiles> {
   if (!PROJECT_ID) return { files: [] }
-  const project = await request<ProjectFiles>('/files', { signal, cache: 'no-store' })
+  const project = await request<ProjectFiles>(observed ? '/files?observed=1' : '/files', { signal, cache: 'no-store' })
   return { ...project, files: project.files ?? [] }
 }
 
@@ -83,17 +92,21 @@ export async function listProjectTree(signal: AbortSignal): Promise<ProjectEntry
 
 export const artifactDownload = (path: string) => API_BASE + '/artifact?' + new URLSearchParams({ path, download: '1' })
 
-export function getFile(name: string, signal?: AbortSignal): Promise<FileResponse> {
-  return request<FileResponse>(`/files/${encodeURIComponent(name)}`, { signal, cache: 'no-store' })
+export function getFile(name: string, signal?: AbortSignal, projectionRevision?: string): Promise<FileResponse> {
+  const headers = projectionRevision ? { [PROJECTION_REVISION_HEADER]: projectionRevision } : undefined
+  return request<FileResponse>(`/files/${encodeURIComponent(name)}`, { signal, headers, cache: 'no-store' })
 }
 
 const pendingFileReads = new Map<string, Promise<FileResponse>>()
 
-export function getFileForNavigation(name: string): Promise<FileResponse> {
-  const pending = pendingFileReads.get(name)
+export function getFileForNavigation(name: string, projectionRevision?: string): Promise<FileResponse> {
+  const key = JSON.stringify([name, projectionRevision])
+  const pending = pendingFileReads.get(key)
   if (pending) return pending
-  const task = getFile(name).finally(() => { if (pendingFileReads.get(name) === task) pendingFileReads.delete(name) })
-  pendingFileReads.set(name, task)
+  const task = getFile(name, undefined, projectionRevision).finally(() => {
+    if (pendingFileReads.get(key) === task) pendingFileReads.delete(key)
+  })
+  pendingFileReads.set(key, task)
   return task
 }
 
@@ -116,10 +129,17 @@ export function evaluateCalculation(file: string, content: string | undefined, n
 }
 
 
-export function getSourceIndex(name: string, content: string, signal: AbortSignal): Promise<SourceIndex> {
-  return retryNativeBusy(() => request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
+export async function getSourceIndex(name: string, content: string, signal: AbortSignal): Promise<SourceIndex> {
+  let savedSnapshot: SourceIndex['savedSnapshot']
+  const index = await retryNativeBusy(() => request<SourceIndex>(`/files/${encodeURIComponent(name)}/source-index`, {
     method: 'POST', body: JSON.stringify({ content }), signal,
+  }, response => {
+    const fileRevision = response.headers.get('SkyView-Source-Revision')
+    const projectRevision = response.headers.get('SkyView-Project-Source-Revision')
+    const standards = response.headers.get('SkyView-Source-Standards')
+    if (fileRevision && projectRevision && standards) savedSnapshot = { fileRevision, projectRevision, standards }
   }), signal)
+  return savedSnapshot ? { ...index, savedSnapshot } : index
 }
 
 export interface LibraryCatalog {

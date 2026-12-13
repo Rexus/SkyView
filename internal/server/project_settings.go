@@ -92,8 +92,9 @@ func (s *Server) updateProject(w http.ResponseWriter, id string, settings projec
 	}
 	if remove {
 		if project := s.projectServers[id]; project != nil {
-			project.invalidateSourceIndex()
+			project.retireSourceIndexInventory()
 		}
+		delete(s.projectServers, id)
 		s.wakeSourceIndex()
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	} else {

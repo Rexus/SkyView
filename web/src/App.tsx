@@ -45,6 +45,7 @@ import {
   addElement,
   addRelationship,
   addSatisfy,
+  ApiError,
   applyMoveFile,
   applySourceRename,
   createFile,
@@ -165,6 +166,7 @@ const MAX_UNDO = 50
 const sidebarStorageKey = 'skyview-sidebar-visible'
 const propertiesStorageKey = 'skyview-properties-placement'
 const workbenchProject = JSON.stringify([WORKSPACE_ID, PROJECT_ID])
+type SavedWorkbenchSession = WorkbenchSession & { projection?: { file: string; revision: string } }
 const viewModes: Tab[] = ['diagram', 'split', 'source', 'grid', 'requirements']
 const useMacShortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
 const showsSource = (tab: Tab) => tab === 'source' || tab === 'split'
@@ -214,6 +216,7 @@ export default function App() {
   const [files, setFiles] = useState<FileInfo[]>([])
   const [projectSourceRevision, setProjectSourceRevision] = useState<string>()
   const [projectIndex, setProjectIndex] = useState<ProjectIndexProgress>()
+  const [sourceIndexEpoch, setSourceIndexEpoch] = useState(0)
   const [file, setFile] = useState<FileResponse | null>(null)
   const [sourceDiskChange, setSourceDiskChange] = useState<{ file: FileResponse; kind: 'changed' | 'missing' }>()
   const diskChange = sourceDiskChange && sourceDiskChange.file === file ? sourceDiskChange.kind : undefined
@@ -226,7 +229,7 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [openingFile, setOpeningFile] = useState<string>()
   const [session] = useState(() => {
-    const saved = history.state?.skyviewWorkbench as WorkbenchSession | undefined
+    const saved = history.state?.skyviewWorkbench as SavedWorkbenchSession | undefined
     return saved?.project === workbenchProject && viewModes.includes(saved.mode) && Array.isArray(saved.tabs?.kept)
       ? saved : undefined
   })
@@ -365,8 +368,9 @@ export default function App() {
   }, [])
   useEffect(() => {
     if (loading || !file) return
-    const saved: WorkbenchSession = {
+    const saved: SavedWorkbenchSession = {
       project: workbenchProject, mode: tab, tabs: modelTabs, closedFile: diagramVisible ? undefined : file.name,
+      projection: file.projectionRevision ? { file: file.name, revision: file.projectionRevision } : undefined,
     }
     history.replaceState({ ...history.state, skyviewWorkbench: saved }, '')
     if (about?.mode === 'single-user' && PROJECT_ID && (diagramVisible || !showsDiagram(tab))) {
@@ -374,7 +378,7 @@ export default function App() {
         file: file.name, mode: tab, view: diagramView || undefined, scope: scopeRequest?.element,
       })
     }
-  }, [about?.mode, loading, file?.name, tab, modelTabs, diagramVisible, diagramView, scopeRequest?.element])
+  }, [about?.mode, loading, file?.name, file?.projectionRevision, tab, modelTabs, diagramVisible, diagramView, scopeRequest?.element])
   useEffect(() => {
     const restored = resumedView.current
     if (!restored || !diagramChoices || restored.file !== file?.name || restored.view !== diagramView) return
@@ -502,8 +506,8 @@ export default function App() {
       else setPropertiesState('open')
     }
   }
-  const activeDraft = useRef({ tab, sourceDirty, viewDirty, saving: saving || layoutSaving, selectedId, inspectorVisible })
-  activeDraft.current = { tab, sourceDirty, viewDirty, saving: saving || layoutSaving, selectedId, inspectorVisible }
+  const activeDraft = useRef({ tab, sourceDirty, viewDirty, saving: saving || layoutSaving, loading, selectedId, inspectorVisible })
+  activeDraft.current = { tab, sourceDirty, viewDirty, saving: saving || layoutSaving, loading, selectedId, inspectorVisible }
   useEffect(() => {
     if (!sourceDirty && !viewDirty && !saving && !layoutSaving) return
     const protect = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
@@ -573,30 +577,77 @@ export default function App() {
   }, [layoutDrafts, autosaveLayout, pushToast])
 
   const fileListRequest = useRef(0)
+  const observedProjectRevision = useRef<string | undefined>(undefined)
+  const observedProjectionRevision = useRef<string | undefined>(undefined)
+  const pendingProjectionRefresh = useRef(false)
   const refreshFiles = useCallback(async (signal?: AbortSignal) => {
     const request = ++fileListRequest.current
     try {
-      const { files: next, sourceRevision, sourceIndex } = await listProjectFiles(signal)
+      // Polling can reuse the watcher inventory. Refreshes after edits read disk directly.
+      const { files: next, sourceRevision, projectionRevision, sourceIndex } = await listProjectFiles(signal, { observed: Boolean(signal) })
       if (signal?.aborted || request !== fileListRequest.current) return
+      if (projectionRevision && projectionRevision !== observedProjectionRevision.current) {
+        const opened = currentFile.current
+        if (opened && projectionRevision !== opened.projectionRevision) pendingProjectionRefresh.current = true
+        observedProjectionRevision.current = projectionRevision
+      }
+      observedProjectRevision.current = sourceRevision
       setProjectSourceRevision(sourceRevision)
-      setProjectIndex(sourceIndex)
+      setProjectIndex(current => {
+        if (!current || !sourceIndex) return sourceIndex
+        return current.state === sourceIndex.state && current.phase === sourceIndex.phase &&
+          current.completed === sourceIndex.completed && current.total === sourceIndex.total &&
+          current.failure?.code === sourceIndex.failure?.code &&
+          current.failure?.message === sourceIndex.failure?.message ? current : sourceIndex
+      })
       setFiles(current => current.length === next.length && current.every((item, index) => {
         const other = next[index]
         return item.name === other.name && item.size === other.size && item.modified === other.modified
       }) ? current : next)
       const opened = currentFile.current
-      if (!opened || EXAMPLE_PROJECT || !showsSource(activeDraft.current.tab)) return
-      const revision = await getFileRevision(opened.name, signal)
-      if (signal?.aborted || request !== fileListRequest.current || opened !== currentFile.current) return
-      setSourceDiskChange(current => {
-        if (revision === opened.revision) return undefined
-        const kind = revision === null ? 'missing' : 'changed'
-        return current?.file === opened && current.kind === kind ? current : { file: opened, kind }
-      })
+      if (!opened || EXAMPLE_PROJECT) return
+      const currentRequest = () => !signal?.aborted && request === fileListRequest.current && opened === currentFile.current
+      if (showsSource(activeDraft.current.tab)) {
+        const revision = await getFileRevision(opened.name, signal)
+        if (!currentRequest()) return
+        setSourceDiskChange(current => {
+          if (revision === opened.revision) return undefined
+          const kind = revision === null ? 'missing' : 'changed'
+          return current?.file === opened && current.kind === kind ? current : { file: opened, kind }
+        })
+        if (revision !== opened.revision) return
+      }
+      const canRefreshProjection = () => {
+        const { sourceDirty, viewDirty, saving, loading } = activeDraft.current
+        return !sourceDirty && !viewDirty && !saving && !loading && !authoringPending.current
+      }
+      if (!pendingProjectionRefresh.current || !canRefreshProjection()) return
+      if (!next.some(item => item.name === opened.name)) {
+        pendingProjectionRefresh.current = false
+        return
+      }
+      const navigation = openSequence.current
+      const refreshed = await getFile(opened.name, signal, projectionRevision)
+      if (!currentRequest() || navigation !== openSequence.current || !canRefreshProjection()) return
+      const sourceChanged = refreshed.revision !== opened.revision
+      if (sourceChanged && showsSource(activeDraft.current.tab)) {
+        setSourceDiskChange({ file: opened, kind: 'changed' })
+        return
+      }
+      pendingProjectionRefresh.current = false
+      if (!sourceChanged && refreshed.projectionRevision && refreshed.projectionRevision === opened.projectionRevision) return
+      const selected = activeDraft.current.selectedId
+      if (selected && !byId(refreshed.model, selected)) selectElement(null)
+      setFile(refreshed)
+      if (sourceChanged) {
+        setUndoStack([])
+        setRedoStack([])
+        setSourceEditorRevision(value => value + 1)
+      }
     } catch {
       /* the workspace may be briefly unavailable */
     }
-  }, [])
+  }, [selectElement])
   useDirectoryRefresh(refreshFiles, !!PROJECT_ID && (!EXAMPLE_PROJECT || showsSource(tab)))
 
   const reopenRepository = async () => {
@@ -616,6 +667,7 @@ export default function App() {
   const retryIndex = async () => {
     try {
       await retryProjectSourceIndex()
+      setSourceIndexEpoch(value => value + 1)
       await refreshFiles()
       pushToast('info', 'Source index check queued.')
       return true
@@ -704,7 +756,7 @@ export default function App() {
     setLoading(changingModel)
     setOpeningFile(changingModel ? name : undefined)
     try {
-      const doc = changingModel ? await getFileForNavigation(name) : existing
+      const doc = changingModel ? await getFileForNavigation(name, existing?.projectionRevision) : existing
       if (request !== openSequence.current) return false
       if (changingModel) {
         setFile(doc)
@@ -759,7 +811,15 @@ export default function App() {
   }
 
   useEffect(() => {
-    const initialFiles = startupFileList.current ??= listProjectFiles()
+    const route = new URLSearchParams(location.search)
+    const requested = route.get('file')
+    const projection = session?.projection
+    const hint = projection?.file === requested && typeof projection?.revision === 'string' &&
+      /^[0-9a-f]{64}$/.test(projection.revision) ? projection.revision : undefined
+    // The explicit route can open through the file GET while the catalogue is still loading.
+    const requestedFile = requested && !waitingForLocalMode ? getFileForNavigation(requested, hint) : undefined
+    const catalogRequest = fileListRequest.current
+    const initialFiles = startupFileList.current ??= listProjectFiles(undefined, { observed: true })
     if (waitingForLocalMode) {
       void initialFiles.catch(() => {})
       return
@@ -767,44 +827,66 @@ export default function App() {
     let cancelled = false
     const startupRequest = openSequence.current
     const isCurrent = () => !cancelled && startupRequest === openSequence.current
+    const pruneTabs = (available: (name: string) => boolean) => setModelTabs(tabs => ({
+      kept: tabs.kept.filter(item => available(item.file)),
+      preview: tabs.preview && available(tabs.preview.file) ? tabs.preview : undefined,
+    }))
+    const filesReady = initialFiles.then(result => {
+      if (cancelled || catalogRequest !== fileListRequest.current) return result
+      const { files, sourceRevision, projectionRevision, sourceIndex } = result
+      setFiles(files)
+      if (!observedProjectRevision.current) {
+        observedProjectRevision.current = sourceRevision
+        setProjectSourceRevision(sourceRevision)
+      }
+      observedProjectionRevision.current ??= projectionRevision
+      const opened = currentFile.current
+      if (projectionRevision && opened && projectionRevision !== opened.projectionRevision) {
+        pendingProjectionRefresh.current = true
+      }
+      setProjectIndex(sourceIndex)
+      if (isCurrent()) {
+        const modelNames = new Set(files.map(item => item.name))
+        // The file GET decides whether the explicit route's saved tabs remain usable.
+        pruneTabs(name => name === requested || modelNames.has(name))
+      }
+      return result
+    })
+    // Later catalogue refreshes can recover from an independent startup listing failure.
+    if (requestedFile) void filesReady.catch(() => {})
     ;(async () => {
       try {
-        const { files: fs, defaultView, sourceRevision, sourceIndex } = await initialFiles
-        if (cancelled) return
-        setFiles(fs)
-        setProjectSourceRevision(sourceRevision)
-        setProjectIndex(sourceIndex)
+        const listing = requestedFile ? undefined : await filesReady
         if (!isCurrent()) return
-        const modelNames = new Set(fs.map(item => item.name))
-        setModelTabs(tabs => ({
-          kept: tabs.kept.filter(item => modelNames.has(item.file)),
-          preview: tabs.preview && modelNames.has(tabs.preview.file) ? tabs.preview : undefined,
-        }))
-        if (fs.length > 0) {
-          const route = new URLSearchParams(location.search)
-          const requested = route.get('file')
-          if (requested && !modelNames.has(requested)) throw new Error(`Requested model ${requested} is not in this workspace`)
-          const restored = workbenchLocation && modelNames.has(workbenchLocation.file) ? workbenchLocation : undefined
-          const openingView = !session && !restored && !route.has('file') && !route.has('view') && !route.has('scope') &&
-            defaultView && modelNames.has(defaultView.file) ? defaultView : undefined
-          const doc = await getFileForNavigation(requested || restored?.file || openingView?.file || fs[0].name)
-          if (isCurrent()) {
-            setFile(doc)
-            const view = route.get('view') ?? restored?.view ?? openingView?.id ?? null
-            const rememberedScope = restored?.scope && byId(doc.model, restored.scope) ? restored.scope : undefined
-            const scope = !view ? route.get('scope') ?? rememberedScope : undefined
-            if (restored) {
-              setActiveTab(restored.mode)
-              if (view && view !== ACTION_FLOW_VIEW) resumedView.current = { file: doc.name, view }
-            }
-            chooseDiagramView(view, doc.name, {
-              scope, title: scope ? displayName(byId(doc.model, scope)) : undefined,
-              visible: session?.closedFile !== doc.name || Boolean(view || scope),
-            })
-          }
+        const restored = workbenchLocation && listing?.files.some(item => item.name === workbenchLocation.file)
+          ? workbenchLocation : undefined
+        const defaultView = listing?.defaultView
+        const openingView = !session && !restored && !route.has('file') && !route.has('view') && !route.has('scope') &&
+          defaultView && listing?.files.some(item => item.name === defaultView.file) ? defaultView : undefined
+        const name = requested || restored?.file || openingView?.file || listing?.files[0]?.name
+        if (!name) return
+        const doc = await (requestedFile ?? getFileForNavigation(name, listing?.projectionRevision))
+        if (!isCurrent()) return
+        setFile(doc)
+        const view = route.get('view') ?? restored?.view ?? openingView?.id ?? null
+        const rememberedScope = restored?.scope && byId(doc.model, restored.scope) ? restored.scope : undefined
+        const scope = !view ? route.get('scope') ?? rememberedScope : undefined
+        if (restored) {
+          setActiveTab(restored.mode)
+          if (view && view !== ACTION_FLOW_VIEW) resumedView.current = { file: doc.name, view }
         }
+        chooseDiagramView(view, doc.name, {
+          scope, title: scope ? displayName(byId(doc.model, scope)) : undefined,
+          visible: session?.closedFile !== doc.name || Boolean(view || scope),
+        })
       } catch (err) {
-        if (isCurrent()) pushToast('error', err instanceof Error ? err.message : String(err))
+        if (!isCurrent()) return
+        if (requested && err instanceof ApiError && err.status === 404) {
+          pruneTabs(name => name !== requested)
+          pushToast('error', `Requested model ${requested} is not in this workspace`)
+        } else {
+          pushToast('error', err instanceof Error ? err.message : String(err))
+        }
       } finally {
         if (isCurrent()) setLoading(false)
       }
@@ -2157,6 +2239,12 @@ export default function App() {
                       }}
                       onApplyRename={(token, line, column) => applyProjectRename(file.name, file.revision, token, { line, column })}
                       sourceIndexVersion={`${file.revision}:${standards?.lockSHA256 ?? ''}:${projectSourceRevision ?? ''}`}
+                      sourceIndexIdentity={projectSourceRevision && standards?.state === 'verified' ? {
+                        project: workbenchProject,
+                        projectRevision: projectSourceRevision,
+                        standards: standards.lockSHA256,
+                        epoch: sourceIndexEpoch,
+                      } : undefined}
                       projectIndex={projectIndex}
                       onRetryProjectIndex={retryIndex}
                       onOpenSource={requestSourceLocation}

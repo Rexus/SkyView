@@ -30,6 +30,8 @@ export interface SourceIndex {
   sites: SourceSite[]
   scopes: { from: number; to: number; owner?: number; symbols: number[] }[]
   truncated: boolean
+  referencesIncomplete?: boolean
+  savedSnapshot?: { fileRevision: string; projectRevision: string; standards: string }
 }
 export interface SourceRenameTarget { symbol: SourceSymbol; line: number; column: number }
 export interface SourceRenamePreview {

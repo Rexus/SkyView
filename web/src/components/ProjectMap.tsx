@@ -48,10 +48,11 @@ function tabActions(target: ProjectTarget, onMenu: (menu: ProjectMenu) => void, 
   }
 }
 
-function ModelEntry({ name, path, stamp, active, view, views, viewError, draft, sourceDirty, onOpen, onOpenDiagram, onMenu, actionsOpen, canMove }: {
+function ModelEntry({ name, path, stamp, projectionRevision, active, view, views, viewError, draft, sourceDirty, onOpen, onOpenDiagram, onMenu, actionsOpen, canMove }: {
   name: string
   path: string
   stamp?: string
+  projectionRevision?: string
   active?: FileResponse
   view: string | null
   views?: ModelViews
@@ -84,12 +85,12 @@ function ModelEntry({ name, path, stamp, active, view, views, viewError, draft, 
     if (!needsSummary) return
     let current = true
     setError('')
-    getFileForNavigation(path).then(file => {
+    getFileForNavigation(path, projectionRevision).then(file => {
       if (current) setSummary({ stamp, tree: modelTree(file.model, path) })
     })
       .catch(() => { if (current) setError('Packages could not be loaded.') })
     return () => { current = false }
-  }, [needsSummary, path, stamp])
+  }, [needsSummary, path, stamp, projectionRevision])
   const nestedViews = useModelViews(open && !active ? path : undefined)
   const catalog = active ? views : nestedViews.data
   const catalogError = active ? viewError : nestedViews.error
@@ -272,28 +273,32 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
   }, [menu])
   const canMove = !!onMoveToFile && !EXAMPLE_PROJECT
   const menuItems = menu?.modelFile ? 2 + Number(!!onOpenDocument) + Number(!!onEvaluate) : menu?.artifact ? 2 : 1
-  const entries = new Map<string, ProjectEntry>()
-  const modelFolders = new Set<string>()
-  for (const entry of tree ?? files.map<ProjectEntry>(item => ({ name: item.name, kind: 'model' }))) {
-    const segments = entry.name.split('/')
-    if (!showHidden && (entry.skyview || segments.some(segment => segment.startsWith('.')))) continue
-    for (let i = 1; i < segments.length; i++) {
-      const name = segments.slice(0, i).join('/')
-      entries.set(name, { name, kind: 'directory' })
-      if (isModelSource(entry)) modelFolders.add(name)
+  const { children, modelFolders } = useMemo(() => {
+    const entries = new Map<string, ProjectEntry>()
+    const modelFolders = new Set<string>()
+    for (const entry of tree ?? files.map<ProjectEntry>(item => ({ name: item.name, kind: 'model' }))) {
+      const segments = entry.name.split('/')
+      if (!showHidden && (entry.skyview || segments.some(segment => segment.startsWith('.')))) continue
+      for (let i = 1; i < segments.length; i++) {
+        const name = segments.slice(0, i).join('/')
+        entries.set(name, { name, kind: 'directory' })
+        if (isModelSource(entry)) modelFolders.add(name)
+      }
+      entries.set(entry.name, entry)
     }
-    entries.set(entry.name, entry)
-  }
-  const children = new Map<string, ProjectEntry[]>()
-  for (const entry of entries.values()) {
-    const parent = entry.name.slice(0, entry.name.lastIndexOf('/') + 1)
-    const siblings = children.get(parent) ?? []
-    siblings.push(entry)
-    children.set(parent, siblings)
-  }
-  const priority = (entry: ProjectEntry) => entry.kind === 'directory'
-    ? modelFolders.has(entry.name) ? 0 : 2
-    : isModelSource(entry) ? 1 : 3
+    const children = new Map<string, ProjectEntry[]>()
+    for (const entry of entries.values()) {
+      const parent = entry.name.slice(0, entry.name.lastIndexOf('/') + 1)
+      const siblings = children.get(parent) ?? []
+      siblings.push(entry)
+      children.set(parent, siblings)
+    }
+    const priority = (entry: ProjectEntry) => entry.kind === 'directory'
+      ? modelFolders.has(entry.name) ? 0 : 2
+      : isModelSource(entry) ? 1 : 3
+    for (const siblings of children.values()) siblings.sort((a, b) => priority(a) - priority(b) || a.name.localeCompare(b.name))
+    return { children, modelFolders }
+  }, [files, tree, showHidden])
   function artifactRow(path: string, name: string, modelSource = false) {
     const Icon = modelSource ? FileCode2 : File
     return <div className="model-tree-line" key={path}>
@@ -311,7 +316,7 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
     </div>
   }
   function rowsAt(prefix: string) {
-    const rows = (children.get(prefix) ?? []).sort((a, b) => priority(a) - priority(b) || a.name.localeCompare(b.name))
+    const rows = children.get(prefix) ?? []
     return <>{rows.map(entry => {
         const { name: path, kind } = entry
         const name = path.slice(prefix.length)
@@ -324,6 +329,7 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
         </details>
         if (kind === 'file') return artifactRow(path, name, isModelSource(entry))
         return <ModelEntry key={path} name={name} path={path} stamp={fileStamps.get(path)}
+          projectionRevision={file?.projectionRevision}
           active={file?.name === path ? file : undefined}
           view={view} views={views} viewError={viewError} draft={layoutDrafts?.[path]}
           sourceDirty={sourceDirtyFile === path} onOpen={onOpen} onOpenDiagram={onOpenDiagram} onMenu={setMenu}
@@ -339,7 +345,7 @@ export default function ProjectMap({ files, file, view, views, viewError, layout
         </button>
       </ActionMenu>}
     </div>
-    {entries.size ? rowsAt('') : <p className="explorer-message">
+    {children.size ? rowsAt('') : <p className="explorer-message">
       {tree?.length ? 'No visible files in this project.' : 'No files in this project.'}
     </p>}
     {treeError && <p className="explorer-message" role="status">{treeError}</p>}

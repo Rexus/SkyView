@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure SkyView indexing and workbench operations on disposable bundled projects."""
+"""Measure SkyView indexing and workbench operations on disposable projects."""
 
 import argparse
 from contextlib import contextmanager
@@ -36,6 +36,8 @@ FIXTURES = {
 }
 HTTP = build_opener(ProxyHandler({}))
 INDEX_WAIT_SECONDS = 120
+NAVIGATION_FIXTURE = "synthetic-warm-navigation"
+PROJECTION_REVISION_HEADER = "SkyView-Projection-Revision"
 
 
 def request(base, path, method="GET", body=None, headers=None, timeout=130, timings=None):
@@ -360,6 +362,158 @@ def verify_large_project(binary):
         return rows
 
 
+def write_navigation_models(project):
+    models = project / "models"
+    models.mkdir(parents=True)
+    # Keep the source above 4 MiB without creating thousands of extra model elements.
+    comments = "// Public synthetic project documentation for navigation measurements.\n" * 1600
+    files = []
+    for number in range(40):
+        package = f"Navigation{number:02}"
+        path = models / f"{package}.sysml"
+        source = f"""package {package} {{
+    part def Component;
+    part def Assembly {{
+        part sender : Navigation39::Component;
+        part receiver : Component;
+        dependency transferPath from sender to receiver;
+    }}
+}}
+{comments}""".encode("utf-8")
+        path.write_bytes(source)
+        files.append({"path": path.relative_to(project).as_posix(), "bytes": len(source),
+                      "sha256": hashlib.sha256(source).hexdigest()})
+    return files
+
+
+def write_navigation_views(project, first):
+    subject = Path(first).stem + "::Assembly"
+    sender, receiver = subject + "::sender", subject + "::receiver"
+    left = {"element": sender, "x": 40, "y": 60, "width": 180, "height": 110}
+    right = {**left, "element": receiver, "x": 380}
+    route = {"element": subject + "::transferPath", "from": sender, "to": receiver, "points": [[220, 115], [380, 115]],
+             "label": [300, 103]}
+    common = {"owner": ".", "subject": subject, "width": 650, "height": 330, "presentation": True}
+    config = {"version": 2, "views": [
+        {**common, "id": "overview", "title": "Assembly overview", "nodes": [left, right], "edges": [route]},
+        {**common, "id": "detail", "title": "Sender detail", "nodes": [left], "edges": []},
+    ]}
+    path = (project / first).with_name(f".{Path(first).stem}.views.json")
+    path.write_text(json.dumps(config) + "\n", encoding="utf-8", newline="\n")
+    return config, {"path": path.relative_to(project).as_posix(), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+
+def navigation_request(base, measurements, operation, path, *, file=None, view=None, method="GET", body=None, headers=None):
+    timings = {}
+    measurement = {"operation": operation, "serverTimingMs": timings}
+    if file:
+        measurement["file"] = file
+    if view:
+        measurement["view"] = view
+    if headers and PROJECTION_REVISION_HEADER in headers:
+        measurement["projectionRevisionSent"] = True
+    measurements.append(measurement)
+    started = time.perf_counter_ns()
+    try:
+        payload = request(base, path, method, body, headers, timings=timings)
+    except RuntimeError as error:
+        if isinstance(error.__cause__, HTTPError):
+            measurement["httpStatus"] = error.__cause__.code
+        raise
+    finally:
+        measurement["ms"] = round((time.perf_counter_ns() - started) / 1_000_000, 3)
+    measurement["responseBytes"] = len(payload)
+    return json.loads(payload)
+
+
+def open_navigation_model(base, requests, file, projection_revision):
+    name = file["path"]
+    path = file_path(name)
+    subject = Path(name).stem + "::Assembly"
+    headers = {PROJECTION_REVISION_HEADER: projection_revision} if projection_revision else {}
+    document = navigation_request(base, requests, "model_file", path, file=name, headers=headers)
+    source = document["content"]
+    fingerprint = hashlib.sha256(source.encode("utf-8")).hexdigest()
+    projected = {element["id"]: element for element in document["model"]["elements"]}
+    if (document["name"] != name or fingerprint != file["sha256"] or document["revision"] != fingerprint[:16] or
+            projected.get(subject + "::sender", {}).get("typeId") != "Navigation39::Component"):
+        raise RuntimeError(f"{name}: incorrect model revision or sibling type projection")
+    revision = document.get("projectionRevision")
+    headers = {"If-Match": document["revision"]}
+    if revision:
+        headers[PROJECTION_REVISION_HEADER] = revision
+    nodes = navigation_request(base, requests, "automatic_nodes", path + "/diagram/nodes", file=name, headers=headers)
+    if not all(subject + "::" + item in nodes for item in ("sender", "receiver")):
+        raise RuntimeError(f"{name}: automatic view dropped a model node")
+    index = navigation_request(base, requests, "source_index", path + "/source-index",
+                               file=name, method="POST", body={"content": source})
+    if not any(site["file"] == name and site["declaration"] for site in index["sites"]):
+        raise RuntimeError(f"{name}: cached index is missing the active declarations")
+    return revision
+
+
+def navigation_index_observation(reply):
+    status = reply["sourceIndex"]
+    keys = ("state", "completed", "total", "nativeRuns", "indexedFiles", "watchEvents", "watching")
+    return {"revision": reply.get("sourceRevision"), **{key: status.get(key) for key in keys}}
+
+
+def warm_navigation(binary, sample):
+    with tempfile.TemporaryDirectory(prefix="skyview-warm-navigation-") as temporary:
+        root = Path(temporary).resolve()
+        project, workspace = root / "project", root / "workspace"
+        workspace.mkdir()
+        files = write_navigation_models(project)
+        active = files[:4]
+        first = active[0]["path"]
+        config, view_file = write_navigation_views(project, first)
+        requests = []
+        sample.update(files=files, view=view_file, bytes=sum(file["bytes"] for file in files), requests=requests)
+        started = time.monotonic()
+        with serve(binary, project, workspace) as (base, pid):
+            build = json.loads(request(base, "/api/about"))["build"]
+            sample["build"] = {key: build.get(key) for key in (
+                "version", "tag", "revision", "sourceState", "official", "goVersion", "executableSHA256")}
+            identity = json.loads(request(base, f"{PROJECT}/standards"))
+            if identity["state"] != "verified":
+                raise RuntimeError(identity.get("error") or "The installed native checker could not be verified")
+            sample["standards"] = {key: identity[key] for key in ("bundle", "lockSHA256", "adapterSHA256", "runtimeSHA256")}
+            wait_for_index_status(base, len(files))
+            sample["backgroundReadyMs"] = round((time.monotonic() - started) * 1000, 3)
+            file_list = f"{PROJECT}/files"
+            before = navigation_request(base, requests, "model_list", file_list)
+            sample["indexBefore"] = navigation_index_observation(before)
+            navigation_request(base, requests, "project_tree", f"{PROJECT}/tree")
+            projection_revision = None
+            for file in [*active, *active, active[0]]:
+                projection_revision = open_navigation_model(base, requests, file, projection_revision)
+            path = file_path(first) + "/views"
+            if navigation_request(base, requests, "saved_views", path, file=first) != config:
+                raise RuntimeError(f"{first}: saved layouts differ from the fixture")
+            headers = {"If-Match": active[0]["sha256"][:16]}
+            if projection_revision:
+                headers[PROJECTION_REVISION_HEADER] = projection_revision
+            for view in (config["views"][0], config["views"][1], config["views"][0]):
+                preview = path + "/preview?format=scene&view=" + view["id"]
+                scene = navigation_request(base, requests, "saved_scene", preview, file=first, view=view["id"],
+                                           method="POST", body=config, headers=headers)
+                if ({node["key"] for node in scene["nodes"]} != {node["element"] for node in view["nodes"]} or
+                    {edge["key"] for edge in scene["edges"]} != {edge["element"] for edge in view["edges"]}):
+                    raise RuntimeError(f"{first}: saved scene {view['id']} differs from its selected layout")
+            after = navigation_request(base, requests, "model_list", file_list)
+            sample["indexAfter"] = navigation_index_observation(after)
+            sample["workbenchPeakRSSKiB"] = peak_rss(pid)
+
+    initial, final = sample["indexBefore"], sample["indexAfter"]
+    sample["navigationNativeRuns"] = final["nativeRuns"] - initial["nativeRuns"]
+    sample["navigationIndexedFiles"] = final["indexedFiles"] - initial["indexedFiles"]
+    sample["projectionRevisionRequests"] = sum(row.get("projectionRevisionSent", False) for row in requests)
+    durations = {}
+    for row in requests:
+        durations.setdefault(row["operation"], []).append(row["ms"])
+    sample["samples"] = {operation: {"ms": round(statistics.median(values), 3)} for operation, values in durations.items()}
+
+
 def benchmark(binary, fixture, verify_background, workload):
     active, alternate = FIXTURES[fixture]
     bundled = ROOT / "examples" / fixture
@@ -480,6 +634,8 @@ def main():
                           help="also sample model parsing, saved views and process memory")
     workload.add_argument("--workbench-only", dest="workload", action="store_const", const="workbench",
                           help="run the parse, render and routing smoke checks without a native toolchain")
+    workload.add_argument("--warm-navigation-only", dest="workload", action="store_const", const="warm-navigation",
+                          help="measure repeated model and diagram requests after indexing a synthetic project")
     parser.set_defaults(workload="index")
     parser.add_argument("--output", type=Path, default=Path("bin/source-index-benchmark.json"))
     args = parser.parse_args()
@@ -488,9 +644,14 @@ def main():
         parser.error("provide an existing executable and at least one sample")
     if args.workload == "workbench" and (args.verify_background or args.verify_large_project):
         parser.error("background and large-project checks require native indexing")
+    if args.workload == "warm-navigation" and (args.fixture or args.verify_background or args.verify_large_project):
+        parser.error("warm navigation uses its own synthetic fixture and prepares its index before measuring")
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    scope = "Disposable bundled projects and their saved views on an isolated loopback server"
+    if args.workload == "warm-navigation":
+        scope = "Warm model and view HTTP navigation on an isolated synthetic project"
     report = {"schemaVersion": 1, "startedAt": datetime.now(timezone.utc).isoformat(), "status": "running",
-              "scope": "Disposable bundled projects and their saved views on an isolated loopback server",
+              "scope": scope,
               "configuration": {"workload": args.workload, "samplesPerFixture": args.samples,
                                 "background": args.verify_background, "largeProject": args.verify_large_project,
                                 "fixtureStorage": tempfile.gettempdir()}, "fixtures": {}}
@@ -501,12 +662,18 @@ def main():
     write_report()
     try:
         report["host"] = host_identity(args.workload != "workbench")
-        for fixture in args.fixture or FIXTURES:
+        fixtures = (NAVIGATION_FIXTURE,) if args.workload == "warm-navigation" else args.fixture or FIXTURES
+        for fixture in fixtures:
             runs = []
             report["fixtures"][fixture] = {"runs": runs}
             for attempt in range(args.samples):
                 print(f"{fixture}: sample {attempt + 1}/{args.samples}", flush=True)
-                runs.append(benchmark(binary, fixture, args.verify_background, args.workload))
+                if fixture == NAVIGATION_FIXTURE:
+                    sample = {}
+                    runs.append(sample)  # Keep completed measurements in the report if a request fails.
+                    warm_navigation(binary, sample)
+                else:
+                    runs.append(benchmark(binary, fixture, args.verify_background, args.workload))
             report["fixtures"][fixture]["summary"] = summarize(runs)
         if args.verify_large_project:
             print("40-file project and inactive project", flush=True)

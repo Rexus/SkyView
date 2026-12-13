@@ -18,6 +18,7 @@ type FileResponse struct {
 	Model               *sysml.Model       `json:"model"`
 	Diagnostics         []sysml.Diagnostic `json:"diagnostics"`
 	Revision            string             `json:"revision"`
+	ProjectionRevision  string             `json:"projectionRevision,omitempty"`
 	AddedElementID      string             `json:"addedElementId,omitempty"`
 	AddedRelationshipID string             `json:"addedRelationshipId,omitempty"`
 	RenameUndoToken     string             `json:"renameUndoToken,omitempty"`
@@ -28,25 +29,53 @@ type FileResponse struct {
 }
 
 func (s *Server) makeFileResponse(name, content string) FileResponse {
-	m := s.projectModel(name, content)
+	return s.makeFileResponseAtRevision(name, content, "")
+}
+
+func (s *Server) makeFileResponseAtRevision(name, content, revision string) FileResponse {
+	m, projectionRevision := s.projectProjectionAtRevision(name, content, revision)
 	return FileResponse{
-		Name:        name,
-		Content:     content,
-		Model:       m,
-		Diagnostics: m.Diagnostics,
-		Revision:    revisionOf(content),
+		Name:               name,
+		Content:            content,
+		Model:              m,
+		Diagnostics:        m.Diagnostics,
+		Revision:           revisionOf(content),
+		ProjectionRevision: projectionRevision,
 	}
 }
 
 func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
-	files, err := s.listFiles()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), nil)
-		return
+	started := time.Now()
+	var files []FileInfo
+	observed := false
+	if r.URL.Query().Get("observed") == "1" {
+		var status string
+		files, status = s.observedModelFiles()
+		s.scheduleSourceIndexInventory(true)
+		observed = status == "ready"
+		w.Header().Add("Server-Timing", fmt.Sprintf(`inventory;desc="%s"`, status))
+		if s.indexInventoryBusy.Load() || s.indexInventoryQueued.Load() {
+			w.Header().Add("Server-Timing", `inventory-refresh;desc="pending"`)
+		}
 	}
+	source := "observed"
+	if !observed {
+		source = "fresh"
+		var err error
+		files, err = s.listFiles()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error(), nil)
+			return
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Add("Server-Timing", fmt.Sprintf(`files;dur=%.6f;desc="%s"`, time.Since(started).Seconds()*1000, source))
 	response := map[string]any{"files": files}
 	if revision := s.indexSource.Load(); revision != nil {
 		response["sourceRevision"] = *revision
+	}
+	if revision := s.indexProjection.Load(); revision != nil {
+		response["projectionRevision"] = *revision
 	}
 	if progress := s.indexProgress.Load(); progress != nil {
 		status := *progress
@@ -107,8 +136,10 @@ func (s *Server) handleCreateFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetFile(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	lockWait := time.Since(started)
 	w.Header().Set("Cache-Control", "no-store")
 	name := r.PathValue("name")
 	content, err := s.readFile(name)
@@ -121,7 +152,11 @@ func (s *Server) handleGetFile(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
-	writeJSON(w, http.StatusOK, s.makeFileResponse(name, content))
+	started = time.Now()
+	response := s.makeFileResponseAtRevision(name, content, r.Header.Get(projectionRevisionHeader))
+	w.Header().Set("Server-Timing", fmt.Sprintf("lock;dur=%.6f, projection;dur=%.6f",
+		lockWait.Seconds()*1000, time.Since(started).Seconds()*1000))
+	writeJSON(w, http.StatusOK, response)
 }
 
 type saveFileRequest struct {

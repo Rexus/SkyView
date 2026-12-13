@@ -16,7 +16,7 @@ import { attachmentSide, clearConnector, samePoint, type RouteEdits } from '../c
 import { emptyMoves, stepMoves, type BoxPositions, type MoveHistoryActions, type PlacementHistory } from '../layoutMoveHistory'
 import type { Point } from '../sharedViews'
 import { Link2, Plus } from 'lucide-react'
-import { API_BASE, PALETTE_PREVIEW_HEADER, getLayout, putLayout, rememberLayoutArrangement, type NewElement } from '../api'
+import { API_BASE, PALETTE_PREVIEW_HEADER, getLayout, projectionHeaders, putLayout, rememberLayoutArrangement, type NewElement } from '../api'
 import { diagramCreation, type DiagramAuthoring } from '../diagramAuthoring'
 import type {
   DiagramMode,
@@ -263,19 +263,20 @@ export default function DiagramView({
   const model = file.model
   const [glyphs, setGlyphs] = useState<Record<string, SceneNode>>({})
   const [glyphError, setGlyphError] = useState('')
-  const [glyphRevision, setGlyphRevision] = useState('')
+  const [glyphRevision, setGlyphRevision] = useState<string | SysmlModel>()
+  const requestedGlyphRevision = file.projectionRevision ? file.revision + ':' + file.projectionRevision : file.model
   useEffect(() => {
     const stop = new AbortController()
     setGlyphError('')
-    const headers = { 'If-Match': file.revision, ...(palettePreview && { [PALETTE_PREVIEW_HEADER]: palettePreview }) }
+    const headers = { ...projectionHeaders(file), ...(palettePreview && { [PALETTE_PREVIEW_HEADER]: palettePreview }) }
     const timer = setTimeout(() => {
       fetch(`${API_BASE}/files/${encodeURIComponent(file.name)}/diagram/nodes`, { signal: stop.signal, headers })
         .then(async response => { if (!response.ok) throw new Error((await response.json()).error || 'Could not draw model elements'); return response.json() })
-        .then(value => { if (!stop.signal.aborted) { setGlyphs(value); setGlyphRevision(file.revision) } })
-        .catch(error => { if (!stop.signal.aborted) { setGlyphError(error.message); setGlyphRevision(file.revision) } })
+        .then(value => { if (!stop.signal.aborted) { setGlyphs(value); setGlyphRevision(requestedGlyphRevision) } })
+        .catch(error => { if (!stop.signal.aborted) { setGlyphError(error.message); setGlyphRevision(requestedGlyphRevision) } })
     }, palettePreview ? 100 : 0)
     return () => { clearTimeout(timer); stop.abort() }
-  }, [file.name, file.revision, paletteRevision, palettePreview])
+  }, [file.name, requestedGlyphRevision, paletteRevision, palettePreview])
   const [projection, setProjection] = useState<{ scope: string; mode: DiagramMode }>()
   const [arrangementDraft, setArrangementDraft] = useState<{ scope: string; choice: LayoutChoice }>()
   const [selectedScope, setSelectedScope] = useState<string>()
@@ -343,11 +344,11 @@ export default function DiagramView({
     setRouteOverride(current => current?.key === scopeKey ? current : undefined)
   }, [scopeKey])
   useEffect(() => {
-    if (scopeId && layoutLoaded && glyphRevision === file.revision) {
+    if (scopeId && layoutLoaded && glyphRevision === requestedGlyphRevision) {
       if (skipAuthorFit.current === file.revision) skipAuthorFit.current = undefined
       else setFitRevision(revision => revision + 1)
     }
-  }, [scopeKey, scopeId, layoutLoaded, glyphRevision, file.revision])
+  }, [scopeKey, scopeId, layoutLoaded, glyphRevision, requestedGlyphRevision])
   const [nodes, setNodes, onNodesChange] = useNodesState<DiagramFlowNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
 
@@ -821,7 +822,7 @@ export default function DiagramView({
       </DiagramToolbar>
 
       {glyphError && <p role="alert">{glyphError}</p>}
-      {layoutLoaded && glyphRevision === file.revision && routedEdges.some(edge => edge.data?.unrouted) && <p className="shared-render-status" role="status">
+      {layoutLoaded && glyphRevision === requestedGlyphRevision && routedEdges.some(edge => edge.data?.unrouted) && <p className="shared-render-status" role="status">
         No clear route was found for some connectors. Try moving the boxes apart.
       </p>}
       <div className="diagram-wrap">

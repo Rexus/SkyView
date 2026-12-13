@@ -322,12 +322,14 @@ unavailable, compare the pinned bundle with the configured bundles before retryi
 
 ## Open a local folder
 
-In **Add project → Local folder**, choose an approved location and navigate its folder list
-or enter a path inside it. Press Enter to browse to the typed path. **Open folder** opens
-the displayed folder in place on the computer running SkyView.
+In **Add project → Local folder**, choose an approved location or a recent folder from this
+browser session. Click a child folder to select it. Double-click it or press Enter to browse it.
+Use the breadcrumbs or **Parent folder** to go back. Press Enter in **Server folder path** to
+browse a path inside the approved location. **Open folder** opens the selected folder on the
+computer running SkyView. Saves edit its original files. Open a read-only mount for inspection.
 
 In native single-user mode, follow **Authorize a server location** to approve a new directory
-from the host terminal, then refresh approved locations. For containers, ask the operator for an
+from the host terminal, then choose **Refresh approved locations**. For containers, ask the operator for an
 approved mount. Use **Upload ZIP** when the files are only on the browser's computer.
 Opening the same model folder again reuses its project. Use **Project actions → Unregister
 folder** to remove it from the workspace. Its source files and SkyView history stay on the
@@ -336,8 +338,9 @@ server, so you can reopen it later.
 ## Work with Git
 
 On standalone SkyView, open a checkout with **Add project → Local folder** in an
-[approved local folder](#open-a-local-folder), or use **Clone Git** with an HTTPS or SSH repository
-address. Choose a branch and, if needed, a model directory such as `architecture`. For private
+[approved local folder](#open-a-local-folder), or choose **Add project → Git** and enter an HTTPS or SSH
+repository address. Choose a branch and, if needed, a model directory such as `architecture`, then
+select **Clone repository**. For private
 repositories, the SkyView server needs a credential helper or SSH agent with permission to access
 the repository.
 
@@ -347,9 +350,11 @@ fast-forward updates, stage model files, commit staged changes or push. A branch
 an upstream can be published to its configured remote. Resolve divergent branches or
 conflicts in Git before retrying.
 
-Use **Git snapshot** to import an independent copy of a public GitHub.com or GitLab.com
-repository at a branch, tag or commit. Choose `.` or a relative folder inside the repository.
-The import records the resolved commit. To review a newer revision, import it separately.
+In the same **Git** tab, use **Download snapshot** to import an independent copy of a public GitHub.com
+or GitLab.com repository at a branch, tag or commit. Leave the ref blank to use the default branch.
+Choose `.` or a relative folder inside the repository. The import records the resolved commit and
+has no Git synchronization. Hosted SkyView supports snapshots. A working checkout requires a
+standalone session with Git. To review a newer revision, import it separately.
 [Read the repository workflow and setup details](https://github.com/Rexus/SkyView/blob/main/docs/projects.md#work-with-a-git-checkout).
 
 ## Validate the model

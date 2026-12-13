@@ -116,7 +116,31 @@ export async function verifyFirstModelDiagram(page, base) {
   await page.reload()
   await assertDiagram('root', 'Entire model', 'containment', ['Operations'])
 
+  const navigationState = () => page.evaluate(project => {
+    const select = label => document.querySelector(`select[aria-label="${label}"]`)?.value
+    const canvas = document.querySelector('[aria-label="Interactive SysML diagram"]')
+    return {
+      route: location.search,
+      activeFile: document.querySelector('.project-model-file[data-active="true"]')?.title,
+      openingFile: document.querySelector('.model-open-notice')?.title,
+      inert: document.querySelector('.workbench-surface')?.inert,
+      scope: select('Model scope'),
+      projection: select('Diagram projection'),
+      view: select('Diagram view'),
+      tabs: history.state?.skyviewWorkbench?.tabs,
+      rememberedScopes: Object.fromEntries(Object.keys(localStorage)
+        .filter(key => key.startsWith('skyview-model-scope:') && key.includes(project))
+        .map(key => [key, localStorage.getItem(key)])),
+      frames: [...(canvas?.querySelectorAll('.diagram-scope-frame span') ?? [])].map(frame => {
+        const { x, y, width, height } = frame.getBoundingClientRect()
+        return { title: frame.textContent, x, y, width, height }
+      }),
+      cards: [...(canvas?.querySelectorAll('.react-flow__node') ?? [])].map(node => node.dataset.id),
+    }
+  }, id).catch(error => ({ captureError: error.message }))
+
   // A file read already in flight must not replace a later selection.
+  const beforeRush = await navigationState()
   const requested = Promise.withResolvers()
   const release = Promise.withResolvers()
   await page.route(`${files}/Standalone.sysml`, async route => {
@@ -127,15 +151,30 @@ export async function verifyFirstModelDiagram(page, base) {
   }, { times: 1 })
   await openFile('Standalone.sysml')
   await requested.promise
-  const lateFile = page.waitForResponse(response => response.url() === `${files}/Standalone.sysml`)
+  let lateFile, failedWhileHeld, whileHeld
   try {
     await openFile('Overview.sysml')
     await assertDiagram('Overview', 'Overview', 'interconnection', ['Overview::Subsystem'])
+  } catch (error) {
+    failedWhileHeld = error
   } finally {
+    whileHeld = await navigationState()
+    lateFile = page.waitForResponse(response => response.url() === `${files}/Standalone.sysml`)
     release.resolve()
   }
-  await lateFile
-  await assertDiagram('Overview', 'Overview', 'interconnection', ['Overview::Subsystem'])
+  let releaseStatus, releaseFailure
+  try {
+    releaseStatus = (await lateFile).status()
+    if (!failedWhileHeld) await assertDiagram('Overview', 'Overview', 'interconnection', ['Overview::Subsystem'])
+  } catch (error) {
+    releaseFailure = error
+  }
+  if (failedWhileHeld || releaseFailure) {
+    const afterRelease = await navigationState()
+    const phase = failedWhileHeld ? 'before' : 'after'
+    throw new Error(`Latest model diagram was incorrect ${phase} releasing an earlier file response. ` +
+      JSON.stringify({ beforeRush, whileHeld, afterRelease, releaseStatus }), { cause: failedWhileHeld ?? releaseFailure })
+  }
 
   // An inactive expanded model is refreshed when its inventory stamp changes.
   await operations.getByRole('button', { name: 'Operations', exact: true }).waitFor()

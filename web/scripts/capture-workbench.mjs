@@ -20,6 +20,7 @@ import { verifySourceIndexRetry } from './source-index-retry-check.mjs'
 import { verifyStructuralAuthoring } from './structural-authoring-check.mjs'
 import { verifyRelationshipAuthoring } from './relationship-authoring-check.mjs'
 import { verifyRelationshipDrawing } from './relationship-drawing-check.mjs'
+import { verifyConnectorCrossings } from './connector-crossings-check.mjs'
 import { verifyPartOwnership } from './part-ownership-check.mjs'
 import { verifyTypedFlowAuthoring } from './typed-flow-authoring-check.mjs'
 import { verifyAnnotationAuthoring } from './annotation-authoring-check.mjs'
@@ -205,6 +206,11 @@ try {
       assert.deepEqual(errors, [], `expected no browser errors during ${check.name}`)
       await authoringPage.close()
     }
+    const crossingPage = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+    crossingPage.on('pageerror', error => errors.push(error.message))
+    await verifyConnectorCrossings(crossingPage, base, resolve(binary))
+    assert.deepEqual(errors, [], 'expected no browser errors during connector crossing verification')
+    await crossingPage.close()
     const changeReview = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
     changeReview.on('pageerror', error => errors.push(error.message))
     await verifyDiagramChangeReview(changeReview, base)
@@ -213,7 +219,7 @@ try {
     for (const check of [verifyLocalFolderPicker, verifyRecentProjectsNavigation]) {
       const localProjects = await browser.newPage({ viewport, colorScheme: 'light', locale: 'en-US', reducedMotion: 'reduce' })
       localProjects.on('pageerror', error => errors.push(error.message))
-      await check(localProjects, base)
+      await check(localProjects, base, localFolderFixture)
       assert.deepEqual(errors, [], `expected no browser errors during ${check.name}`)
       await localProjects.close()
     }

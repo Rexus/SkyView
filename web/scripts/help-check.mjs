@@ -140,16 +140,33 @@ export async function verifyHelpJourney(page, base, version, restartServer) {
   await page.getByRole('button', { name: 'Close project settings' }).click()
   await page.getByRole('button', { name: 'Add project', exact: true }).click()
   const project = page.getByRole('dialog', { name: 'Add project', exact: true })
-  await project.getByRole('tab', { name: 'Git snapshot' }).click()
-  const repositoryHelp = project.getByRole('button', { name: 'Help for Public repository URL' })
+  await project.getByRole('tab', { selected: true }).press('End')
+  await project.getByRole('tab', { name: 'Upload ZIP', selected: true }).press('ArrowLeft')
+  const git = project.getByRole('tabpanel', { name: 'Git', exact: true })
+  assert.equal(await project.getByRole('tab', { name: 'Git', exact: true }).evaluate(tab => tab === document.activeElement), true)
+  const checkExplanation = async (control, text) => {
+    const explanation = git.getByRole('tooltip').filter({ hasText: text })
+    await explanation.waitFor()
+    const [buttonBox, explanationBox] = await Promise.all([control.boundingBox(), explanation.boundingBox()])
+    assert.ok(buttonBox && explanationBox && explanationBox.y >= buttonBox.y + buttonBox.height - 1,
+      'Git action explanations stay below the action without covering other controls')
+  }
+  const clone = project.getByRole('button', { name: 'Clone repository' })
+  await clone.focus()
+  await checkExplanation(clone, /working checkout/)
+  const snapshot = project.getByRole('button', { name: 'Download snapshot' })
+  await snapshot.hover()
+  await checkExplanation(snapshot, /independent copy pinned to a commit/)
+  const repositoryHelp = project.getByRole('button', { name: 'Help for Repository URL' })
   await repositoryHelp.focus()
   await page.keyboard.press('Enter')
-  await project.getByRole('region', { name: 'Public repository URL help' })
+  await project.getByRole('region', { name: 'Repository URL help' })
     .getByRole('button', { name: 'Read in user guide' }).click()
   await guide.getByRole('heading', { name: 'Work with Git', exact: true }).waitFor()
   await page.keyboard.press('Escape')
   await guide.waitFor({ state: 'hidden' })
   assert.equal(await repositoryHelp.evaluate(element => element === document.activeElement), true)
+  await verifyGitSubmissions(page, origin, project, git, clone, snapshot)
   await page.keyboard.press('Escape')
   await project.waitFor({ state: 'hidden' })
 
@@ -158,4 +175,75 @@ export async function verifyHelpJourney(page, base, version, restartServer) {
   await setTourEnabled(true)
   if (await tourSwitch.isVisible()) await helpMenu.click()
   await tour.getByRole('button', { name: 'Close guided tour', exact: true }).click()
+}
+
+async function verifyGitSubmissions(page, origin, project, git, clone, snapshot) {
+  const clonePath = '/api/projects/git/clone'
+  const snapshotPath = '/api/projects/git'
+  const catalogURL = `${origin}/api/projects`
+  const gitURL = url => url.origin === origin && [clonePath, snapshotPath].includes(url.pathname)
+  const submissions = []
+  const intercepted = submission => `Git submission ${submission} intercepted by the capture fixture.`
+  const intercept = async route => {
+    const request = route.request()
+    if (request.method() !== 'POST') return route.fallback()
+    submissions.push({ path: new URL(request.url()).pathname, body: request.postDataJSON() })
+    await route.fulfill({ status: 422, json: { error: intercepted(submissions.length) } })
+  }
+  const catalogWithoutClone = async route => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const response = await route.fetch({ maxRedirects: 0 })
+    assert.ok(response.ok(), 'expected the real disposable project catalog')
+    const catalog = await response.json()
+    await route.fulfill({ response, json: { ...catalog, gitActions: false } })
+  }
+  await page.route(gitURL, intercept)
+  try {
+    assert.equal(new URL(page.url()).searchParams.get('workspace'), 'default')
+    assert.ok(await clone.evaluate(button => button.form &&
+      button.form.querySelector('button[value="snapshot"]')?.form === button.form), 'Clone and Snapshot share the same Git form')
+    await git.getByLabel('Project name', { exact: true }).fill('Capture cart')
+    const repository = git.getByLabel('Repository URL', { exact: true })
+    const ref = git.getByLabel(/^Branch, tag or commit \(optional\)/)
+    const fields = { name: 'Capture cart', repository: 'https://github.com/example/cart.git', directory: 'models/cart' }
+    await git.getByLabel('Model directory (optional)', { exact: true }).fill(fields.directory)
+    await repository.fill(fields.repository)
+    await ref.fill('HEAD')
+    await clone.press('Enter')
+    await git.getByRole('alert').filter({ hasText: /Enter a branch name for the working checkout/ }).waitFor()
+    await repository.fill('https://github.com/example/cart/tree/main')
+    await snapshot.click()
+    await git.getByRole('alert').filter({ hasText: /Use a public HTTPS repository URL/ }).waitFor()
+    assert.deepEqual(submissions, [], 'invalid branch and repository inputs must stay in the form')
+
+    await repository.fill(fields.repository)
+    await ref.fill('')
+    await clone.press('Enter')
+    await project.getByText(intercepted(1), { exact: true }).waitFor()
+    await snapshot.click()
+    await project.getByText(intercepted(2), { exact: true }).waitFor()
+    const expected = [
+      { path: clonePath, body: { ...fields, ref: '' } },
+      { path: snapshotPath, body: { ...fields, ref: 'HEAD' } },
+    ]
+    assert.deepEqual(submissions, expected)
+
+    await page.route(catalogURL, catalogWithoutClone)
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await git.getByText(/Cloning is unavailable in this session/).waitFor()
+    assert.equal(await clone.getAttribute('aria-disabled'), 'true')
+    await clone.focus()
+    assert.ok(await clone.evaluate(button => button === document.activeElement))
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Space')
+    // Click through aria-disabled to exercise the button's actual pointer handling.
+    await clone.click({ force: true })
+    assert.deepEqual(submissions, expected, 'a disabled clone must issue neither Git request')
+    await snapshot.click()
+    await project.getByText(intercepted(3), { exact: true }).waitFor()
+    assert.deepEqual(submissions, [...expected, expected[1]], 'the restricted catalog still allows a snapshot')
+  } finally {
+    await page.unroute(catalogURL, catalogWithoutClone)
+    await page.unroute(gitURL, intercept)
+  }
 }

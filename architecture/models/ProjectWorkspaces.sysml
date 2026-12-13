@@ -23,8 +23,10 @@ package ProjectWorkspaces {
     }
     part def Browser {
         doc /* Choose a workspace in the header and a project in the Projects panel. Both selectors use the same add and management controls.
-            Upload ZIP, request a Git snapshot, open a standalone Git checkout, copy an example,
-            or export for review.
+            Upload ZIP, copy an example, or export for review. The Add project Git tab shares
+            repository fields while keeping clone and commit-pinned snapshot actions explicit.
+            The local folder chooser navigates approved server locations and revalidates the
+            selected directory before opening it in place.
             Refresh the catalog and project listings without switching the active project or replacing an open draft.
             Project switching unloads drafts, diagnostics and undo state after an unsaved-edit check.
             A native browser tab can remember the last file, diagram scope and editor mode for each
@@ -95,8 +97,14 @@ package ProjectWorkspaces {
               supported endpoints in Properties. Relationship deletion removes its saved omissions.
               These relationship edits retain exact source and presentation preimages for guarded undo and redo.
             Removing a selection from a saved view changes only the presentation. Saved model
-            projections are reusable within the exact project source snapshot. Drafts are evaluated
-            independently and external source changes invalidate a cached projection. */
+            projections share linked declarations across files in the exact project source snapshot.
+            Read-only navigation can reuse the linked snapshot while the observed exact source
+            revision matches it. The native reference index uses normalized source. The browser
+            reuses bounded verified saved results only for the same project, file revision and
+            standards lock. Drafts and source edits use current source, and observed disk changes
+            supersede the affected results. Reopening an explicitly addressed document does not
+            wait for the full file listing. The server refreshes the watched browsing inventory
+            independently of native indexing and expires incomplete or superseded observations. */
     }
     part def WorkspaceService {
         part catalog : ProjectCatalog;
@@ -172,20 +180,23 @@ package ProjectWorkspaces {
         }
         use case importRepository {
             subject system : WorkspaceService = service;
-            objective { doc /* Import a public branch/tag/commit and selected subdirectory.
+            objective { doc /* Choose Download snapshot in the Git tab for a public branch,
+                tag, or commit and selected subdirectory.
                 Review recorded provenance; export changes for review in the repository owner workflow. */ }
         }
         use case openLocalFolder {
             subject system : WorkspaceService = service;
             objective { doc /* Operator authorizes a directory or a mounted parent root. Browser
-                opens a selected folder in place over a loopback connection, sees it after restart,
+                can type a location or browse from an approved root, confirm a folder in place over
+                a loopback connection, see it after restart,
                 and can remove its registration while retaining its files. History, drafts and index
                 caches remain in server state. Opening the same directory through an alternate
                 approved location returns the original project. */ }
         }
         use case synchronizeRepository {
             subject system : WorkspaceService = service;
-            objective { doc /* Open or clone a working tree with its selected model directory.
+            objective { doc /* Open an approved working tree or choose Clone repository in the
+                Git tab with its selected model directory.
                 Edit and save the original source, review branch and pending changes, and
                 explicitly stage, commit and synchronize. A diverged upstream leaves local
                 changes for external resolution. */ }

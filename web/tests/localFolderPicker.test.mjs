@@ -14,9 +14,11 @@ test('local folders browse approved locations, ignore stale answers and open onl
   const previousAct = globalThis.IS_REACT_ACT_ENVIRONMENT
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   let catalog = { roots: [], localApprovals: true }
+  let rootFolders = ['Archive files', 'Teams & Tests']
   const calls = []
   const opened = []
   let finishOldRequest
+  let finishChildRequest
   const response = (data, ok = true) => ({ ok, status: ok ? 200 : 404, json: async () => data })
   globalThis.fetch = async (input, init) => {
     const url = new URL(input, 'http://localhost')
@@ -26,11 +28,15 @@ test('local folders browse approved locations, ignore stale answers and open onl
     calls.push({ root, path, signal: init.signal })
     if (!root) return response(catalog)
     if (root === 'studio') return new Promise(resolve => { finishOldRequest = resolve })
-    if (path === '.') return response({ path, folders: ['Archive files', 'Teams & Tests'] })
+    if (path === '.') return response({ path, folders: rootFolders })
     if (path === 'Teams & Tests' || path === '/srv/approved/Teams & Tests') {
       return response({ path: 'Teams & Tests', folders: ['Teams & Tests/model files'] })
     }
-    if (path === 'Teams & Tests/model files') return response({ path, folders: [], readOnly: true })
+    if (path === 'Teams & Tests/model files') {
+      const readOnly = response({ path, folders: [], readOnly: true })
+      if (!finishChildRequest) return new Promise(resolve => { finishChildRequest = () => resolve(readOnly) })
+      return readOnly
+    }
     return response({ error: 'The folder is unavailable or cannot be opened' }, false)
   }
   const temp = await mkdtemp(fileURLToPath(new URL('./.folder-picker-', import.meta.url)))
@@ -57,6 +63,14 @@ test('local folders browse approved locations, ignore stale answers and open onl
       assert.ok(item, `missing button ${name}`)
       item.focus()
       item.click()
+    })
+    const browseChild = async name => act(async () => {
+      const item = button(name)
+      assert.ok(item, `missing folder ${name}`)
+      item.focus()
+      const enter = new dom.window.KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Enter' })
+      item.dispatchEvent(enter)
+      assert.equal(enter.defaultPrevented, true)
     })
     const enterPath = async path => {
       const input = host.querySelector('.local-folder-address input')
@@ -94,6 +108,10 @@ test('local folders browse approved locations, ignore stale answers and open onl
     assert.equal(button('STALE'), undefined)
     assert.equal(button('Parent folder').disabled, true)
     assert.equal(document.activeElement, button('Archive files'))
+    rootFolders = ['Archive files', 'New folder', 'Teams & Tests']
+    await click('Refresh folder')
+    assert.ok(button('New folder'), 'refresh must reload the displayed directory')
+    await act(async () => button('Archive files').focus())
     await act(async () => document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown', {
       key: 'End', bubbles: true, cancelable: true,
     })))
@@ -101,11 +119,25 @@ test('local folders browse approved locations, ignore stale answers and open onl
     assert.equal(button('Archive files').tabIndex, -1)
     assert.equal(button('Teams & Tests').tabIndex, 0)
     await click('Teams & Tests')
+    assert.equal(button('Teams & Tests').getAttribute('aria-pressed'), 'true')
+    assert.equal(calls.at(-1).path, '.', 'a single click selects a child without browsing')
+    await browseChild('Teams & Tests')
+    assert.match(host.textContent, /Saves edit the original files/)
     await click('model files')
+    assert.match(host.textContent, /The server checks access when you open it/)
+    assert.doesNotMatch(host.textContent, /Saves edit the original files|mounted read-only/)
+    await browseChild('model files')
+    assert.match(host.textContent, /Loading folder/)
+    assert.doesNotMatch(host.textContent, /Saves edit the original files|mounted read-only/)
+    await act(async () => finishChildRequest())
     assert.match(host.textContent, /No subfolders/)
     assert.match(host.textContent, /mounted read-only/)
     assert.equal(button('Open folder').disabled, false, 'a read-only mount can still open for inspection')
     assert.equal(host.querySelector('[aria-current="location"]').textContent, 'model files')
+    await click('Locations')
+    const recent = host.querySelector('ul[aria-label="Recent folders"]')
+    assert.ok(recent.textContent.includes('archive / Teams & Tests/model files'))
+    await click('archive / Teams & Tests/model files')
     await click('Parent folder')
     assert.equal(document.activeElement, button('model files'))
     assert.equal(host.querySelector('[aria-current="location"]').textContent, 'Teams & Tests')
@@ -127,9 +159,10 @@ test('local folders browse approved locations, ignore stale answers and open onl
     assert.deepEqual(opened, [['archive', 'Teams & Tests', '']])
 
     catalog = { roots: [], localApprovals: true }
-    await click('Refresh approved locations')
+    await click('Refresh folder')
     assert.match(host.querySelector('[role="alert"]').textContent, /no longer approved/)
     assert.equal(button('Open folder').disabled, true)
+    assert.equal(host.querySelector('ul[aria-label="Recent folders"]'), null)
   } finally {
     if (mounted) await act(async () => mounted.unmount())
     globalThis.fetch = previousFetch

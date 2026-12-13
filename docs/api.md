@@ -205,7 +205,16 @@ relationship identity/direction and their canonical drawing. `scene.svg` is the 
 that validated view. The browser attaches these objects to its common interactive canvas; it never
 infers semantic elements from SVG markup. The CLI uses the same drawing engine directly.
 Scene previews report `scene` and `routing` durations in milliseconds through `Server-Timing`.
-The routing duration is part of scene generation.
+The routing duration is part of scene generation. File reads, diagram glyphs and scene previews
+also report time spent waiting for the project lock and preparing the source projection.
+
+File read responses may include a `projectionRevision` for the saved project snapshot.
+Clients can send it as `SkyView-Projection-Revision` on file navigation, glyph, Action flow
+or view preview requests to reuse the snapshot already open in the client. The server checks
+the requested file's current bytes, and `If-Match` still applies to diagram requests.
+If the snapshot is unavailable or an observed source change superseded it, SkyView
+collects the current source. Ordinary file reads without the header and edit and publication
+operations use current source.
 
 Sidecar GET and successful PUT return `ETag`. Clients send optional `If-View-Match` on PUT to
 protect an existing sidecar against concurrent changes; mismatches return 409. Browser saves use
@@ -256,7 +265,22 @@ active file, and a `truncated` flag for bounded results. Sites use zero-based UT
 one-based line and column numbers. A reference with symbol ID zero has no indexed target.
 Each completion scope may include an `owner` symbol ID for the declaration that owns it.
 The project file list can include a `sourceRevision` fingerprint for the latest SysML and KerML
-snapshot observed by background indexing. It can change before a new index is ready.
+snapshot observed by background indexing. It uses editor-normalized line endings and can change
+before a new index is ready. Verified saved-source index responses include `SkyView-Source-Revision`,
+`SkyView-Project-Source-Revision` and `SkyView-Source-Standards`. These identify the exact saved file,
+normalized project snapshot and configured standards lock that the response used. Draft results
+do not carry a saved-source receipt.
+
+The file list also reports `projectionRevision` when the background watcher has observed an
+exact project snapshot. Read-only file and scene requests may send an earlier model response's
+`SkyView-Projection-Revision` to reuse its linked projection while that revision is current.
+Model edits still verify current source revisions independently.
+
+The workbench can request `/files?observed=1` for opening and polling. SkyView refreshes the
+observed file inventory independently of native indexing. A recent, complete observation can
+still answer while a metadata refresh is in flight. If a change supersedes the inventory or the
+server cannot establish its coverage or freshness, the request uses the current disk listing.
+Without `observed=1`, the file list reads the current directory on each request.
 `GET /api/projects/{project}/standards/libraries` lists browsable source and metadata paths and their pinned release.
 `GET /api/standards/library?file={path}` returns read-only UTF-8 source or release-supplied `.meta.json`
 and `.project.json` from the verified installation. `GET /api/standards/library-index?file={path}`

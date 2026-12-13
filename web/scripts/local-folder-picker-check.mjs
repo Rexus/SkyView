@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 const primary = 'picker-primary'
 const secondary = 'picker-secondary'
 const nested = 'Vehicle Team/Cart Design'
+const modelFile = 'model/CartDesign.sysml'
 const approvedLater = 'picker-live-approved'
 const liveProject = 'Live Cart'
 
@@ -20,6 +21,7 @@ async function assertOpenedLocalProject(page, base, expectedName, expectedFile) 
  const files = await page.request.get(new URL(`/api/projects/${id}/files`, base).href)
  assert.equal(files.status(), 200)
  assert.ok((await files.json()).files.some(file => file.name === expectedFile), `missing ${expectedFile} in ${expectedName}`)
+ return id
 }
 
 export async function prepareLocalFolderPickerFixture(workspace, fixtureDirectory) {
@@ -29,13 +31,14 @@ export async function prepareLocalFolderPickerFixture(workspace, fixtureDirector
  await mkdir(join(primaryFolder, nested, 'model'), { recursive: true })
  await mkdir(join(primaryFolder, 'Archive'), { recursive: true })
  await mkdir(secondaryFolder, { recursive: true })
- await writeFile(join(primaryFolder, nested, 'model', 'CartDesign.sysml'), 'package CartDesign { part cart; }\n')
+ const writableModel = join(primaryFolder, nested, modelFile)
+ await writeFile(writableModel, 'package CartDesign { part cart; }\n')
  const approvalFolder = join(fixtureDirectory, 'approved-later')
  await mkdir(join(approvalFolder, liveProject, 'model'), { recursive: true })
  await writeFile(join(approvalFolder, liveProject, 'model', 'ApprovedCart.sysml'), 'package ApprovedCart { part cart; }\n')
  return {
   args: ['-project-root', `${primary}=${primaryFolder}`, '-project-root', `${secondary}=${secondaryFolder}`, '-local-folder-approvals'],
-  approvalFolder,
+  approvalFolder, writableModel,
  }
 }
 
@@ -70,7 +73,7 @@ export async function verifyLiveFolderApproval(page, base, { binary, workspace, 
  await assertOpenedLocalProject(page, base, liveProject, 'model/ApprovedCart.sysml')
 }
 
-export async function verifyLocalFolderPicker(page, base) {
+export async function verifyLocalFolderPicker(page, base, { writableModel }) {
  await page.goto(base.href)
  const closeTour = page.getByRole('button', { name: 'Close guided tour', exact: true })
  if (await closeTour.isVisible()) await closeTour.click()
@@ -89,6 +92,8 @@ export async function verifyLocalFolderPicker(page, base) {
  assert.notEqual(await page.locator('html').getAttribute('data-theme'), priorTheme)
  await addProject.click()
  await localFolder.press('Enter')
+ const desktop = page.viewportSize()
+ await page.setViewportSize({ width: 430, height: 760 })
  await locations.getByRole('button', { name: primary, exact: true }).waitFor()
  assert.equal(await open.isEnabled(), false)
  const registrations = []
@@ -115,9 +120,17 @@ export async function verifyLocalFolderPicker(page, base) {
   const team = subfolders.getByRole('button', { name: 'Vehicle Team', exact: true })
   assert.equal(await team.evaluate(button => button === document.activeElement), true)
   await team.press('Enter')
-  await subfolders.getByRole('button', { name: 'Cart Design', exact: true }).press('Enter')
+  const design = subfolders.getByRole('button', { name: 'Cart Design', exact: true })
+  await design.click()
+  assert.equal(await design.getAttribute('aria-pressed'), 'true')
+  await design.dblclick()
   await dialog.getByRole('navigation', { name: 'Folder location' }).getByText('Cart Design', { exact: true }).waitFor()
   assert.equal(await open.isEnabled(), true)
+  const added = subfolders.getByRole('button', { name: 'Added later', exact: true })
+  assert.equal(await added.count(), 0)
+  await mkdir(join(dirname(dirname(writableModel)), 'Added later'))
+  await dialog.getByRole('button', { name: 'Refresh folder', exact: true }).click()
+  await added.waitFor()
 
   const path = dialog.getByRole('textbox', { name: 'Server folder path', exact: true })
   await path.fill('Unavailable folder')
@@ -132,6 +145,12 @@ export async function verifyLocalFolderPicker(page, base) {
   await path.press('Enter')
   await dialog.getByRole('navigation', { name: 'Folder location' }).getByText('Cart Design', { exact: true }).waitFor()
   assert.equal(await open.isEnabled(), true)
+  await dialog.getByRole('button', { name: 'Parent folder', exact: true }).press('Enter')
+  await design.click()
+  assert.equal(await design.getAttribute('aria-pressed'), 'true')
+  assert.equal(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), true,
+   'the folder chooser must fit a narrow dialog without horizontal scrolling')
+  if (desktop) await page.setViewportSize(desktop)
 
   const [response] = await Promise.all([
    page.waitForResponse(item => new URL(item.url()).pathname === '/api/projects/local' && item.request().method() === 'POST'),
@@ -139,7 +158,27 @@ export async function verifyLocalFolderPicker(page, base) {
   ])
   assert.equal(response.status(), 201, 'the server registers the selected folder')
   assert.deepEqual(registrations, [{ root: primary, path: nested, name: '' }])
-  await assertOpenedLocalProject(page, base, 'Cart Design', 'model/CartDesign.sysml')
+  const id = await assertOpenedLocalProject(page, base, 'Cart Design', modelFile)
+
+  await addProject.click()
+  await localFolder.press('Enter')
+  await dialog.getByRole('list', { name: 'Recent folders' }).getByRole('button', { name: `${primary} / ${nested}`, exact: true }).click()
+  await dialog.getByRole('navigation', { name: 'Folder location' }).getByText('Cart Design', { exact: true }).waitFor()
+  const [reopened] = await Promise.all([
+   page.waitForResponse(item => new URL(item.url()).pathname === '/api/projects/local' && item.request().method() === 'POST'),
+   open.press('Enter'),
+  ])
+  assert.equal(reopened.status(), 200, 'a recent folder must reuse its existing registration')
+  assert.equal((await reopened.json()).id, id)
+  await dialog.waitFor({ state: 'hidden' })
+
+  const model = new URL(`/api/projects/${id}/files/${encodeURIComponent(modelFile)}`, base).href
+  const { revision, content } = await (await page.request.get(model)).json()
+  const changed = content.replace('part cart;', 'part cart; part controller;')
+  assert.notEqual(changed, content)
+  const saved = await page.request.put(model, { data: { content: changed }, headers: { 'If-Match': revision } })
+  assert.ok(saved.ok(), await saved.text())
+  assert.equal(await readFile(writableModel, 'utf8'), changed, 'save must update the original folder file')
  } finally {
   page.off('request', registered)
  }

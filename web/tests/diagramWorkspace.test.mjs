@@ -37,19 +37,20 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     }
     const host = document.querySelector('#root'); root = createRoot(host)
     const file = { name: 'Model.sysml', content: 'package Test { part existing; }', revision: 'source-one', model: { elements: [{id: 'existing', shortName: 'EX', qname: 'Test::existing', name: 'Existing part', kind: 'part'}] } }
-    let actions
+    let actions, loadedCatalog
     const settingsHost = document.createElement('div'); host.after(settingsHost)
     const receiveActions = value => { actions = value }
-    function Harness({ model, settingsHost }) {
+    function Harness({ model, settingsHost, epoch }) {
       const [view, setView] = useState(() => new URLSearchParams(location.search).get('view'))
-      const catalog = useModelViews(model.name)
+      const catalog = useModelViews(model.name, false, epoch)
+      loadedCatalog = catalog.data
       return createElement(DiagramWorkspace, {
         file: model, view, catalog: catalog.data, catalogError: catalog.error,
         onOpen: setView, onSelected: setView, onSaved: saved => catalog.publish(model.name, saved), onDirtyChange: () => {},
         onActions: receiveActions, settingsHost,
       }, navigation => createElement('div', { id: 'model-diagram' }, navigation))
     }
-    const render = (model, key, target) => act(async () => root.render(createElement(Harness, { model, key, settingsHost: target })))
+    const render = (model, key, target, epoch) => act(async () => root.render(createElement(Harness, { model, key, settingsHost: target, epoch })))
     const picker = () => host.querySelector('[aria-label="Diagram view"]')
     const choose = value => act(async () => {
       picker().value = value
@@ -77,6 +78,12 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     await choose('view:overview'); await pause()
     assert.equal(picker().value, 'view:overview')
     assert.ok(host.querySelector('[aria-label="Diagram viewport tools"]'))
+    const initialCatalog = loadedCatalog
+    const initialPreviewRequest = lastPreview
+    await render(file, 'first', undefined, 1)
+    await pause()
+    assert.equal(loadedCatalog, initialCatalog, 'an unchanged view ETag keeps the original catalogue')
+    assert.equal(lastPreview, initialPreviewRequest, 'rechecking an unchanged catalogue does not request another scene')
     const pan = host.querySelector('[aria-label="Pan diagram"]')
     await act(async () => pan.click())
     assert.equal(pan.getAttribute('aria-pressed'), 'true')

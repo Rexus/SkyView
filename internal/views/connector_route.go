@@ -204,40 +204,6 @@ func reserveSavedTrack(points []routePoint, occupied []routeLeg, sourcePort, tar
 	return occupied
 }
 
-type savedAttachment struct{ point, stub routePoint }
-
-func savedAttachments(point routePoint, node SceneNode, fixed bool) []savedAttachment {
-	left, right, top, bottom := node.X, node.X+node.Width, node.Y, node.Y+node.Height
-	cx, cy := (left+right)/2, (top+bottom)/2
-	makeAttachment := func(p routePoint, side int) savedAttachment {
-		q := p
-		q[side/2] += []float64{-savedConnectorStub, savedConnectorStub}[side%2]
-		return savedAttachment{p, q}
-	}
-	var choices []savedAttachment
-	switch {
-	case point[0] == left:
-		choices = append(choices, makeAttachment(point, 0))
-	case point[0] == right:
-		choices = append(choices, makeAttachment(point, 1))
-	case point[1] == top:
-		choices = append(choices, makeAttachment(point, 2))
-	case point[1] == bottom:
-		choices = append(choices, makeAttachment(point, 3))
-	}
-	outer := []savedAttachment{makeAttachment(routePoint{left, cy}, 0), makeAttachment(routePoint{right, cy}, 1),
-		makeAttachment(routePoint{cx, top}, 2), makeAttachment(routePoint{cx, bottom}, 3)}
-	if fixed {
-		outer = []savedAttachment{makeAttachment(routePoint{left, point[1]}, 0), makeAttachment(routePoint{right, point[1]}, 1)}
-	}
-	for _, end := range outer {
-		if !slices.Contains(choices, end) {
-			choices = append(choices, end)
-		}
-	}
-	return choices
-}
-
 func repairSavedRoute(view View, edge SceneEdge, obstacles []routeObstacle, from, to SceneNode, sourcePort, targetPort bool, occupied []routeLeg, keepAttachments bool) []routePoint {
 	x, y := view.origin()
 	right, bottom := x+view.Width, y+view.Height
@@ -248,8 +214,10 @@ func repairSavedRoute(view View, edge SceneEdge, obstacles []routeObstacle, from
 	var best []routePoint
 	bestCost := math.Inf(1)
 	bestCrowding := routeCrowding{math.Inf(1), math.Inf(1)}
-	starts := savedAttachments(edge.Points[0], from, sourcePort)
-	ends := savedAttachments(edge.Points[len(edge.Points)-1], to, targetPort)
+	first, last := edge.Points[0], edge.Points[len(edge.Points)-1]
+	portConflict := !savedAttachmentClearsPorts(first, from, sourcePort) || !savedAttachmentClearsPorts(last, to, targetPort)
+	starts := savedAttachments(first, from, sourcePort)
+	ends := savedAttachments(last, to, targetPort)
 	if keepAttachments {
 		starts, ends = starts[:1], ends[:1]
 	}
@@ -258,8 +226,10 @@ func repairSavedRoute(view View, edge SceneEdge, obstacles []routeObstacle, from
 			consider := func(points []routePoint) {
 				points = compactSavedRoute(points)
 				if len(points) < 2 || len(points) > 40 ||
-					!savedDeparture(start.point, points[1], from.X, from.Y, from.X+from.Width, from.Y+from.Height) ||
-					!savedDeparture(end.point, points[len(points)-2], to.X, to.Y, to.X+to.Width, to.Y+to.Height) ||
+					!savedDeparture(points[0], points[1], from.X, from.Y, from.X+from.Width, from.Y+from.Height) ||
+					!savedDeparture(points[len(points)-1], points[len(points)-2], to.X, to.Y, to.X+to.Width, to.Y+to.Height) ||
+					!savedAttachmentClearsPorts(points[0], from, sourcePort) ||
+					!savedAttachmentClearsPorts(points[len(points)-1], to, targetPort) ||
 					!clearSavedRoute(points, obstacles, edge) {
 					return
 				}
@@ -277,6 +247,14 @@ func repairSavedRoute(view View, edge SceneEdge, obstacles []routeObstacle, from
 				consider([]routePoint{start.point, end.point})
 			}
 			a, b := start.stub, end.stub
+			if portConflict && start.point[1] == a[1] && end.point[1] == b[1] {
+				if !sourcePort {
+					consider([]routePoint{{start.point[0], end.point[1]}, end.point})
+				}
+				if !targetPort {
+					consider([]routePoint{start.point, {end.point[0], start.point[1]}})
+				}
+			}
 			if !within(a) || !within(b) || bestCrowding == (routeCrowding{}) && routeDistance(start.point, end.point) > bestCost {
 				continue
 			}

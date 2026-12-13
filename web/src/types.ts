@@ -114,6 +114,7 @@ export interface FileResponse {
   model: SysmlModel
   diagnostics: Diagnostic[]
   revision: string
+  projectionRevision?: string
 }
 
 export interface FileInfo {

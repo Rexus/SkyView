@@ -38,7 +38,8 @@ export async function verifyRelationshipDrawing(page, base) {
  const diagram = page.getByLabel('Interactive SysML diagram')
  const menu = page.getByRole('menu', { name: 'Choose a relationship', exact: true })
  const path = diagram.locator('.react-flow__connection-path')
- const handle = (element, direction) => diagram.locator(`[data-native-id="${element}"] [data-handleid="draw-relationship-${direction}"]`)
+ const card = element => diagram.locator(`[data-native-id="${element}"]`)
+ const handle = (element, direction) => card(element).locator(`[data-handleid="draw-relationship-${direction}"]`)
  const edge = kind => diagram.locator(`.diagram-relationship[data-kind="${kind}"] .relationship-line`)
  const point = async element => {
   await element.waitFor()
@@ -47,6 +48,7 @@ export async function verifyRelationshipDrawing(page, base) {
  }
  const preview = async (from, to) => {
   await diagram.focus()
+  await card(from).hover()
   const start = await point(handle(from, 'out'))
   await page.mouse.move(start.x, start.y)
   await page.mouse.down()

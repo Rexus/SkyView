@@ -65,7 +65,7 @@ func RetargetPresentedRelationship(view View, before, after *sysml.Model, id str
 	preserve := (!changeSource || reattachTerminal(points, source, sourcePort, sourceVisible)) &&
 		(!changeTarget || reattachTerminalReversed(points, target, targetPort, targetVisible))
 	points = slices.Compact(points)
-	if !preserve || !retargetRouteClear(view, sceneEdge, points, source, target, obstacles) {
+	if !preserve || !retargetRouteClear(view, sceneEdge, points, source, target, sourceVisible, targetVisible, obstacles) {
 		if old.RouteMoved {
 			return view, false, fmt.Errorf("reset the manual connector route or omit the connector before changing its endpoint boxes")
 		}
@@ -84,7 +84,7 @@ func RetargetPresentedRelationship(view View, before, after *sysml.Model, id str
 		}
 		sceneEdge.Points = []routePoint{start, end}
 		points = repairSavedRoute(view, sceneEdge, obstacles, source, target, sourceVisible, targetVisible, occupied, false)
-		if !retargetRouteClear(view, sceneEdge, points, source, target, obstacles) {
+		if !retargetRouteClear(view, sceneEdge, points, source, target, sourceVisible, targetVisible, obstacles) {
 			return view, false, fmt.Errorf("move the boxes to leave room for the connector or omit it before changing endpoints")
 		}
 	}
@@ -253,12 +253,14 @@ func reattachTerminalReversed(points []routePoint, box SceneNode, port float64, 
 	return ok
 }
 
-func retargetRouteClear(view View, edge SceneEdge, points []routePoint, source, target SceneNode, obstacles []routeObstacle) bool {
+func retargetRouteClear(view View, edge SceneEdge, points []routePoint, source, target SceneNode, sourcePort, targetPort bool, obstacles []routeObstacle) bool {
 	limit := 20
 	if view.Presentation {
 		limit = 40
 	}
 	if len(points) < 2 || len(points) > limit ||
+		!savedAttachmentClearsPorts(points[0], source, sourcePort) ||
+		!savedAttachmentClearsPorts(points[len(points)-1], target, targetPort) ||
 		!savedDeparture(points[0], points[1], source.X, source.Y, source.X+source.Width, source.Y+source.Height) ||
 		!savedDeparture(points[len(points)-1], points[len(points)-2], target.X, target.Y, target.X+target.Width, target.Y+target.Height) {
 		return false

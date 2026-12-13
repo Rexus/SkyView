@@ -176,6 +176,18 @@ Add `--verify-large-project` to check a 40-file background pass, a second inacti
 new project creation, warm restart, cache repair, and compressed cache size. The report includes
 the native run count before and after navigation, child CPU time, and peak child resident memory.
 
+Use `--warm-navigation-only` to measure workbench requests after indexing a larger synthetic
+project. It switches among four model files and two saved views, recording end-to-end HTTP
+latency, available server timings, response sizes, and the change in native indexing counters.
+Use the same checker and fixture storage for before-and-after measurements. This workload
+measures server requests, including source collection, index lookup and toolchain verification.
+The [browser replay](../web/scripts/warm-navigation-check.mjs) measures visible workbench load,
+index readiness and resolved reference links separately. Its `--prepare` mode creates a
+disposable fixture and workspace for a dedicated loopback listener. Run `--mode baseline` first
+and supply that report through `--baseline` in candidate mode. The comparison also checks
+unchanged navigation, a saved-view reload while the initial file list is pending, an external
+sibling edit, a retained draft and stale-save refusal.
+
 | Scenario | What it measures |
 | --- | --- |
 | `cold_saved` | First request with an empty project index cache and a fresh server |
@@ -194,6 +206,9 @@ on the same machine with the same fixture hashes and checker. A cold sample star
 index cache. The operating system's file cache and preinstalled checker can already be warm.
 To compare mounted and native filesystems on WSL, set `TMPDIR` to an existing directory on the
 filesystem you want to measure and record that location alongside the report.
+Record where the pinned toolchain lives as well. If a Windows-mounted toolchain dominates
+verification time, install the same pinned bundle on the Linux filesystem and rerun the comparison
+with `SKYVIEW_SYSML_HOME` pointing to that installation. Both runs must verify the same lock.
 
 ### Release performance baseline
 

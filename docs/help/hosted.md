@@ -21,14 +21,15 @@ revision with the handoff so the reviewer can identify the snapshot.
 
 ## Review a public Git snapshot
 
-1. Select the destination workspace and choose **Add project → Git snapshot**.
+1. Select the destination workspace and choose **Add project → Git**.
 2. Enter the public GitHub or GitLab URL and the commit or tag agreed with the reviewer. Select
-   the model's subdirectory if needed, then import it.
+   the model's subdirectory if needed, then choose **Download snapshot**.
 3. Check the resolved commit beneath the project selector. Open the relevant model in **Split**
    to review the saved diagram alongside the matching SysML source.
 
-For a private repository, create a ZIP of the project directory from your approved checkout and upload it
-to the receiving workspace. A snapshot remains at the imported revision. Import another snapshot
+Cloning a working checkout is available in standalone sessions with Git. For a private repository,
+create a ZIP of the project directory from your approved checkout and upload it to the receiving
+workspace. A snapshot remains at the imported revision. Import another snapshot
 to review later changes. See [Work with Git](./README.md#work-with-git) for URL and ref syntax.
 
 ## Operate a hosted deployment

@@ -196,7 +196,7 @@ func TestSourceIndexInventoryKeepsMetadataAndExcludesPrivateInputs(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	project.prepareSourceIndex(t.Context(), sourceIndexPreparation{})
+	project.updateSourceIndexInventory(t.Context(), project.indexGeneration.Load(), nil)
 	response := projectCall(t, project.Handler(), http.MethodGet, "/api/projects/workspace/source-index/inventory", nil, http.StatusOK)
 	var inventory sourceIndexInventory
 	if err := json.Unmarshal(response.Body.Bytes(), &inventory); err != nil || inventory.State != "ready" || len(inventory.Files) != 4 {
@@ -264,7 +264,8 @@ func TestProjectIndexCancelsObsoleteSnapshot(t *testing.T) {
 		t.Fatal("a committed edit left an obsolete job running")
 	}
 	revision := "older-input"
-	if s.storePreparedSourceRevision(beforeEdit, &revision, 1) || s.indexSource.Load() != nil ||
+	if s.storeObservedSourceRevision(beforeEdit, s.indexSourceEvents.Load(), &revision, &revision, 1, false) ||
+		s.indexSource.Load() != nil || s.indexProjection.Load() != nil ||
 		s.cancelObsoleteSourceIndexes(before, beforeEdit) {
 		t.Fatal("obsolete preparation was allowed to update the current source identity or jobs")
 	}

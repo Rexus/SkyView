@@ -8,7 +8,8 @@ The project map follows the selected directory's folder and file paths. Model fi
 folders that contain them appear first at each level. Supporting files and folders use muted text.
 While the page is visible, SkyView refreshes the project picker and file listings about every ten
 seconds and when you return to the window. New and removed entries appear without replacing the
-open document or discarding edits.
+open document or discarding edits. Opening a link to a specific saved diagram brings up the diagram
+while the project file list loads independently.
 Dot-prefixed files and SkyView metadata are hidden by default. Choose **Model actions → Show hidden
 files** to see them in their actual folders. Git internals and private workspace state stay outside
 the project map.
@@ -51,16 +52,18 @@ legacy files.
 | Examples workspace | Browse the drone, inverted pendulum and starter system shipped in this build. Use **Project actions → Duplicate project** to create an editable copy in any writable workspace. |
 | New project | Creates a project containing `System.sysml`. |
 | Local folder | On an approved standalone root, opens the original folder and remembers it in the chosen workspace. |
-| Clone Git | In standalone mode, creates a working checkout and opens a selected model directory. |
+| Git | Fill in the repository once, then clone a working checkout in standalone mode or download a snapshot from a public GitHub.com or GitLab.com repository. |
 | Upload ZIP | Imports a directory from a ZIP on your computer. Nested paths, binary assets, model text and view files are retained. |
-| Git snapshot | Imports a public GitHub.com or GitLab.com repository at a branch, tag or commit, optionally selecting a subdirectory. |
 | Export project | Downloads saved models, view files, layouts, supporting assets and a manifest as a ZIP for review or re-import. Save your source draft before exporting. |
 
-For a Git snapshot, enter the repository URL (for example `https://github.com/owner/repository`),
-its branch/tag/commit (`HEAD` means the default branch), and the directory to use (`.` means the root).
-SkyView resolves the ref to a full commit ID before downloading [1][2]. The project bar shows the
+For **Download snapshot**, enter a public HTTPS repository URL such as `https://github.com/owner/repository`,
+its branch, tag or commit, and the model directory. Leave the ref blank or enter `HEAD` to use the default
+branch. Leave the directory blank or enter `.` to use the repository root. SkyView resolves the ref to a
+full commit ID before downloading [1][2]. The project bar shows the
 imported ref, commit and directory; the manifest preserves the complete provenance. A branch moving
 later cannot silently change the imported files. Import again to create another independent snapshot.
+This action is also available on hosted SkyView. Use **Upload ZIP** for an offline copy of a private or
+self-hosted repository.
 
 For both ZIP and Git imports, one common enclosing archive folder is removed before selecting the
 requested directory. For example, `repo-main/models/cart/Plant.sysml` with directory `models/cart`
@@ -87,12 +90,15 @@ For example, a Windows folder under `C:\Users` is available under `/mnt/c/Users`
 WSL setup. A browser on another computer can upload its project as a ZIP.
 
 1. Run the standalone service at its loopback address, then choose **Add project → Local folder**.
-2. Select an approved location and open its child folders from the list. Use the breadcrumbs or
-   **Parent folder** to go back. Type a path and press Enter to browse to it. Relative paths start
-   at the approved root. Absolute and `~/` paths must stay inside that root.
-3. Choose **Open folder** to register the displayed directory in the selected workspace. Saves edit
-   its files directly, and SkyView keeps the registration, drafts, source history and index caches
-   in the server's data directory. Portable view and layout files belong to the project.
+2. Choose an approved location, or return to an approved directory from **Recent folders** in this
+   browser session. Select a child folder with a click or Space. Double-click it or press Enter to
+   browse its contents. Use **Parent folder**, the breadcrumbs, or **Refresh folder** as needed.
+   You can also type a **Server folder path** and press Enter. Paths start at the approved root.
+   Absolute and `~/` paths must resolve inside that root.
+3. Choose **Open folder** to register the selected directory in the workspace. Saves edit its files
+   directly. An open read-only mount supports inspection. SkyView keeps the registration, drafts,
+   source history and index caches in the server's data directory. Portable view and layout files
+   belong to the project.
 
 Opening the same model directory from another approved location returns the existing project. Its
 name, workspace and links stay the same. A different model directory, worktree or clone is a separate
@@ -114,7 +120,7 @@ go run ./cmd/skyview local-folder authorize -workspace ./workspace -name models 
 ```
 
 In the picker, choose **Refresh approved locations** and then **models**. Keep the same workspace
-and flag when restarting SkyView. Use `skyview.exe` and Windows paths for a native Windows install.
+and flag when restarting SkyView.
 The host terminal grants an exact directory. The browser only browses and opens approved locations.
 Hosted mode uses its account workspaces. Container deployments use explicitly mounted roots.
 
@@ -162,8 +168,9 @@ in the [run guide](local-development.md) suffices for uploads, snapshots and exa
 ### Work with a Git checkout
 
 1. In standalone mode, open an approved checkout or model folder with **Add project → Local folder**.
-   For a remote checkout, choose **Clone Git**, enter its HTTPS or SSH URL, optional branch and
-   model directory, then choose **Clone repository**. Native installs use the Git executable on
+   For a remote checkout, choose **Add project → Git**, enter its HTTPS or SSH URL, optional branch and
+   model directory, then choose **Clone repository**. The clone action uses a branch name. Leave it blank
+   to use the remote's default branch. Native installs use the Git executable on
    the server's `PATH` (`git.exe` on Windows). A standalone container uses the Git bundled in the
    image. Use the loopback launch shown above for standalone repository operations in a Linux container.
 2. Before editing, review the project source, model directory, origin and current branch under

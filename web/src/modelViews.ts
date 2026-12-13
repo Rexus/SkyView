@@ -28,7 +28,7 @@ async function loadDraft(file: string, signal: AbortSignal) {
 }
 
 export function useModelViews(file?: string, recoverDraft = false, revision?: number) {
-  const [state, setState] = useState<Record<string, { data?: ModelViews; error?: string }>>({})
+  const [state, setState] = useState<Record<string, { data?: ModelViews; draftTag?: string; error?: string }>>({})
   const [reload, setReload] = useState(0)
   const generations = useRef(new Map<string, number>())
   const draftRevisions = useRef(new Map<string, { base: string; etag: string }>())
@@ -48,8 +48,20 @@ export function useModelViews(file?: string, recoverDraft = false, revision?: nu
       if (recoverDraft && draftRevisions.current.get(file)?.base !== catalog.etag) {
         draftRevisions.current.set(file, { base: catalog.etag, etag: recovered?.etag ?? '' })
       }
-      const data = { ...catalog, draft: recovered?.config, draftError: recovery?.error }
-      setState(current => ({ ...current, [file]: { data } }))
+      const draftTag = recovered?.etag
+      setState(current => {
+        const previous = current[file]
+        const saved = previous?.data
+        const sameCatalog = Boolean(catalog.etag) && saved?.etag === catalog.etag
+        const config = sameCatalog ? saved.config : catalog.config
+        const sameDraft = sameCatalog && draftTag && draftTag === previous?.draftTag
+        const draft = sameDraft ? saved?.draft : recovered?.config
+        const draftError = recovery?.error
+        if (saved && !previous?.error && saved.config === config && saved.draft === draft && saved.draftError === draftError) {
+          return current
+        }
+        return { ...current, [file]: { data: { ...catalog, config, draft, draftError }, draftTag } }
+      })
     }).catch(error => {
       if (!request.signal.aborted && generations.current.get(file) === generation) {
         setState(current => ({ ...current, [file]: { ...current[file], error: String(error.message ?? error) } }))

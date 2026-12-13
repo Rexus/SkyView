@@ -1,6 +1,10 @@
 package server
 
-import "net/http"
+import (
+	"fmt"
+	"net/http"
+	"time"
+)
 
 // The same handlers serve legacy files and project-scoped files. Project identity
 // is resolved once per request; each project retains one shared write lock.
@@ -64,7 +68,11 @@ func (s *Server) registerFileRoutes(mux *http.ServeMux) {
 	for _, route := range routes {
 		mux.HandleFunc(route.method+" /api"+route.path, func(w http.ResponseWriter, r *http.Request) { route.handle(s, w, r) })
 		mux.HandleFunc(route.method+" /api/projects/{project}"+route.path, func(w http.ResponseWriter, r *http.Request) {
+			started := time.Now()
 			project, _, err := s.project(r.PathValue("project"))
+			if route.method == http.MethodGet && route.path == "/files" {
+				w.Header().Add("Server-Timing", fmt.Sprintf("catalog;dur=%.6f", time.Since(started).Seconds()*1000))
+			}
 			if err != nil {
 				writeError(w, 404, err.Error(), nil)
 				return

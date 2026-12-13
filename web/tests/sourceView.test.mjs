@@ -47,7 +47,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     const diagnostic = { severity: 'warning', message: 'Unresolved type Vehcle',
       range: { start: from, end: from + 6 }, line: 2, column: 16, hint: 'Check the type name.' }
     const props = {
-      file: { name: 'Example.sysml', content: source, revision: 'one', diagnostics: [], model: { elements: [
+      file: { name: 'Example.sysml', content: source, revision: 'one', diagnostics: [diagnostic], model: { elements: [
         { id: 'rover', kind: 'part', spans: {
           decl: { start: source.indexOf('part'), end: source.indexOf(';') + 1 },
           name: { start: source.indexOf('rover'), end: source.indexOf('rover') + 5 },
@@ -120,7 +120,11 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.deepEqual([...host.querySelectorAll('.cm-line.cm-linked-declaration')].map(line => line.textContent),
       ['  part rover : Vehcle;'])
     assert.equal(caretElement, undefined, 'revealing a declaration does not report an editor-driven selection')
-    assert.equal(requests.length, 1, 'initial source is checked automatically')
+    assert.equal(requests.length, 0, 'the saved projection already includes diagnostics')
+    assert.equal(host.querySelector('.cm-lintRange-warning')?.textContent, 'Vehcle',
+      'saved diagnostics are shown without another projection request')
+    await validate()
+    assert.equal(requests.length, 1, 'an explicit check still runs for unchanged source')
     assert.equal(requests[0].content, source)
     await act(async () => requests[0].resolve([diagnostic]))
     assert.equal(host.querySelector('.cm-lintRange-warning')?.textContent, 'Vehcle')
@@ -321,26 +325,30 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     const next = model.lastIndexOf('Vehicle')
     const first = { file: 'Example.sysml', from: start, to: start + 7, line: 1, column: start + 1, symbol: 1 }
     let applied, contextDefinition
+    const memberIndexRequests = []
     function WithReferences(props) {
       const [selection, setSelection] = useState()
       return createElement(SourceView, { ...props, referenceSelection: selection, onReferenceSelection: setSelection })
     }
     await act(async () => root.render(createElement(WithReferences, {
       ...props, key: 'rename/Example.sysml', linkedElement: null, file: { ...props.file, content: model },
-      onIndexSource: async () => ({
-        symbols: [
-          { id: 1, name: 'Vehicle', qualifiedName: 'Types::Vehicle', kind: 'PartDefinition', location: { file: 'Types.sysml', line: 1, column: 1, library: false } },
-          { id: 2, name: 'rover', qualifiedName: 'Example::rover', types: ['Types::Vehicle'], kind: 'PartUsage',
-            location: { file: 'Example.sysml', line: 1, column: rover + 1, library: false } },
-          { id: 3, name: 'camera', qualifiedName: 'Types::Vehicle::camera', kind: 'PartUsage', documentation: 'Captures inspection images.',
-            location: { file: 'Types.sysml', line: 3, column: 5, library: false } },
-          { id: 4, name: 'Example', qualifiedName: 'Example', kind: 'Package',
-            location: { file: 'Example.sysml', line: 1, column: 9, library: false } },
-        ],
-        sites: [first, { ...first, from: next, to: next + 7, column: next + 1 }, { ...first, from: rover, to: rover + 5, symbol: 2 }],
-        scopes: [{ from: 0, to: model.length, owner: 4, symbols: [1, 2] },
-          { from: model.indexOf('part'), to: start + 8, owner: 2, symbols: [] }], truncated: false,
-      }),
+      onIndexSource: async document => {
+        memberIndexRequests.push(document)
+        return {
+          symbols: [
+            { id: 1, name: 'Vehicle', qualifiedName: 'Types::Vehicle', kind: 'PartDefinition', location: { file: 'Types.sysml', line: 1, column: 1, library: false } },
+            { id: 2, name: 'rover', qualifiedName: 'Example::rover', types: ['Types::Vehicle'], kind: 'PartUsage',
+              location: { file: 'Example.sysml', line: 1, column: rover + 1, library: false } },
+            { id: 3, name: 'camera', qualifiedName: 'Types::Vehicle::camera', kind: 'PartUsage', documentation: 'Captures inspection images.',
+              location: { file: 'Types.sysml', line: 3, column: 5, library: false } },
+            { id: 4, name: 'Example', qualifiedName: 'Example', kind: 'Package',
+              location: { file: 'Example.sysml', line: 1, column: 9, library: false } },
+          ],
+          sites: [first, { ...first, from: next, to: next + 7, column: next + 1 }, { ...first, from: rover, to: rover + 5, symbol: 2 }],
+          scopes: [{ from: 0, to: model.length, owner: 4, symbols: [1, 2] },
+            { from: model.indexOf('part'), to: start + 8, owner: 2, symbols: [] }], truncated: false,
+        }
+      },
       onPreviewRename: async (line, column, name) => {
         assert.deepEqual([line, column, name], [1, start + 1, 'Aircraft'])
         return { token: 'approved', changes: [{ ...first, before: 'Vehicle', after: 'Aircraft' },
@@ -412,7 +420,18 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
       view.dispatch({ selection: { anchor: start + 1 } })
       view.contentDOM.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'F2', bubbles: true, cancelable: true }))
     })
-    assert.equal(host.querySelectorAll('.cm-semantic-occurrence').length, 2)
+    const occurrenceRanges = [...view.contentDOM.querySelectorAll('.cm-semantic-occurrence')]
+      .map(mark => [view.posAtDOM(mark), view.posAtDOM(mark, mark.childNodes.length)])
+      .sort(([a], [b]) => a - b)
+    const highlighted = []
+    for (const [from, to] of occurrenceRanges) {
+      const previous = highlighted.at(-1)
+      assert.ok(to > from, 'each semantic decoration covers source text')
+      if (previous && from <= previous[1]) previous[1] = Math.max(previous[1], to)
+      else highlighted.push([from, to])
+    }
+    assert.deepEqual(highlighted, [[start, start + 'Vehicle'.length], [next, next + 'Vehicle'.length]],
+      'only the two resolved Vehicle occurrences are highlighted, even if a separate decoration splits a token span')
     assert.ok(document.querySelector('[role="dialog"]'), 'F2 opens semantic rename')
     assert.doesNotMatch(host.querySelector('.source-toolbar').textContent, /Rename symbol/)
     const rename = document.querySelector('[role="dialog"]')
@@ -426,11 +445,13 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.equal(applied, undefined, 'preview does not save files')
     await act(async () => [...rename.querySelectorAll('button')].find(button => button.textContent === 'Apply and save').click())
     assert.equal(applied, 'approved')
+    assert.deepEqual(memberIndexRequests, [model], 'the current saved source has one verified index request')
     await act(async () => view.dispatch({ changes: { from: rover + 5, insert: '.' }, selection: { anchor: rover + 6 }, userEvent: 'input.type' }))
     await pause(250)
     const camera = currentCompletions(view.state).find(option => option.label === 'camera')
     assert.ok(camera, 'dot opens members of the resolved feature type')
     assert.match(camera.info(camera).textContent, /Captures inspection images.*Source Types.sysml:3:5/)
+    assert.deepEqual(memberIndexRequests, [model], 'dot completion uses the unchanged owner prefix before delayed draft indexing')
     const importing = 'package Example { private import ScalarValues::*; private import Missing::*; }'
     const scalar = importing.indexOf('ScalarValues')
     const missing = importing.indexOf('Missing')
@@ -443,7 +464,32 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
       symbols: [{ id: 1, name: 'ScalarValues', kind: 'LibraryPackage', location: library }],
       scopes: [], truncated: false,
     }
+    const resolvedImportFragments = () => {
+      const current = EditorView.findFromDOM(host.querySelector('.cm-editor'))
+      const fragments = [...current.contentDOM.querySelectorAll('.cm-source-import')]
+      const offsets = new Set(fragments.map(fragment => fragment.dataset.sourceImport))
+      assert.deepEqual([...offsets], [String(scalar)], 'only the resolved ScalarValues import has a native link')
+      const ranges = fragments.map(fragment => ({
+        fragment, from: current.posAtDOM(fragment), to: current.posAtDOM(fragment, fragment.childNodes.length),
+      })).sort((a, b) => a.from - b.from)
+      let end = scalar
+      for (const { fragment, from, to } of ranges) {
+        assert.equal(from, end, 'linked import fragments cover adjacent source text')
+        assert.ok(to > from)
+        assert.equal(fragment.textContent, importing.slice(from, to))
+        end = to
+      }
+      assert.equal(end, scalar + 'ScalarValues'.length, 'the native link covers the whole resolved import token')
+      return fragments
+    }
     let openedImport
+    const checkImportNavigation = async destination => {
+      for (const fragment of resolvedImportFragments()) {
+        openedImport = undefined
+        await act(async () => fragment.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true })))
+        assert.deepEqual(openedImport, destination, 'plain click on each fragment opens the resolved read-only source')
+      }
+    }
     let resolveIndex, rejectIndex
     const delayedIndex = () => new Promise((resolve, reject) => { resolveIndex = resolve; rejectIndex = reject })
     const renderImports = version => act(async () => root.render(createElement(SourceView, {
@@ -461,21 +507,62 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.ok(notice().nextElementSibling.matches('.source-breadcrumbs'), 'the notice stays above the code breadcrumb')
     assert.equal(host.querySelector('.source-editor').hasAttribute('inert'), false, 'Code opens while indexing by default')
     await act(async () => resolveIndex(importIndex))
-    const link = host.querySelector('.cm-source-import')
-    assert.equal(link?.textContent, 'ScalarValues')
-    assert.equal(host.querySelectorAll('.cm-source-import').length, 1, 'unresolved imports receive no link')
-    await act(async () => link.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true })))
-    assert.deepEqual(openedImport, library, 'plain click opens the resolved read-only source')
+    await checkImportNavigation(library)
     await renderImports('project-source-after-edit')
     await pause(25)
     assert.equal(host.querySelector('.cm-source-import'), null, 'a changed sibling file clears obsolete links')
     await act(async () => resolveIndex({
       ...importIndex, symbols: [{ ...importIndex.symbols[0], location: { ...library, file: 'Renamed.kerml' } }],
     }))
-    const newLink = host.querySelector('.cm-source-import')
-    assert.ok(newLink, 'the still-open Code view refreshes the link')
-    await act(async () => newLink.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true })))
-    assert.equal(openedImport.file, 'Renamed.kerml')
+    await checkImportNavigation({ ...library, file: 'Renamed.kerml' })
+
+    const savedRequests = []
+    const cacheIdentity = { project: '/api/projects/cache-example', projectRevision: 'initial-snapshot', standards: 'pinned-lock', epoch: 0 }
+    const verifiedSaved = { fileRevision: 'saved-file-rev', projectRevision: cacheIdentity.projectRevision, standards: cacheIdentity.standards }
+    const renderCachedSource = (key, identity = cacheIdentity, receipt = verifiedSaved, changes = {}) =>
+      act(async () => root.render(createElement(SourceView, {
+        ...props, key, linkedElement: null, waitForReferences: true,
+        file: { ...props.file, content: importing, revision: verifiedSaved.fileRevision, ...changes },
+        sourceIndexVersion: 'saved-reference-cache-fixture', sourceIndexIdentity: identity,
+        onIndexSource: async document => {
+          savedRequests.push(document)
+          return { ...importIndex, truncated: true, referencesIncomplete: true, savedSnapshot: receipt }
+        },
+      })))
+    await renderCachedSource('cache-load')
+    await pause(25)
+    assert.deepEqual(savedRequests, [importing])
+    resolvedImportFragments()
+    await renderCachedSource('cache-remount')
+    assert.equal(host.querySelector('.source-editor[inert]'), null, 'the verified saved index opens without a preparation wait')
+    resolvedImportFragments()
+    await pause(25)
+    assert.equal(savedRequests.length, 1, 'a remount at the same verified snapshot does not request another index')
+
+    await renderCachedSource('cache-remount', { ...cacheIdentity, epoch: 1 })
+    await pause(25)
+    assert.equal(savedRequests.length, 2, 'an explicit project retry invalidates a successful same-revision result')
+    await renderCachedSource('same-bytes-new-file', cacheIdentity, verifiedSaved, { name: 'Another.sysml' })
+    await pause(25)
+    assert.equal(savedRequests.length, 3, 'an identical saved source in another file has a different index')
+    await renderCachedSource('changed-file-revision', cacheIdentity, verifiedSaved, { revision: 'new-file-rev' })
+    await pause(25)
+    assert.equal(savedRequests.length, 4, 'the raw active-file revision is part of the key')
+    const changedProject = { ...cacheIdentity, projectRevision: 'new-sibling-snapshot' }
+    await renderCachedSource('receipt-mismatch', changedProject)
+    await pause(25)
+    assert.equal(savedRequests.length, 5, 'a sibling edit requests the new project snapshot')
+    await renderCachedSource('receipt-mismatch-remount', changedProject)
+    await pause(25)
+    assert.equal(savedRequests.length, 6, 'a live result without a matching saved snapshot receipt cannot be reused')
+    const changedStandards = { ...cacheIdentity, standards: 'new-standards-lock' }
+    await renderCachedSource('changed-standards', changedStandards)
+    await pause(25)
+    assert.equal(savedRequests.length, 7, 'a different standards bundle does not receive cached links')
+    await renderCachedSource('project-scope', { ...cacheIdentity, project: '/api/projects/other-project' })
+    await pause(25)
+    assert.equal(savedRequests.length, 8, 'a separate project does not receive cached links')
+
     const renderWaiting = async key => {
       await act(async () => root.render(createElement(SourceView, {
         ...props, key, linkedElement: null, waitForReferences: true,
@@ -496,7 +583,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
       .find(button => button.textContent === 'Retry').click())
     await act(async () => resolveIndex(importIndex))
     assert.equal(host.querySelector('.source-editor[inert], .source-index-notice'), null, 'ready links open the waiting editor')
-    assert.ok(host.querySelector('.cm-source-import'))
+    resolvedImportFragments()
 
     await renderWaiting('override-wait/Example.sysml')
     await act(async () => [...host.querySelectorAll('.source-index-actions button')]
@@ -504,7 +591,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.equal(host.querySelector('.source-editor[inert]'), null)
     assert.match(notice().textContent, /Indexing references/)
     await act(async () => resolveIndex(importIndex))
-    assert.ok(host.querySelector('.cm-source-import'), 'the override leaves indexing running')
+    resolvedImportFragments()
 
     let projectIndexRetries = 0
     const renderProjectIndex = projectIndex => act(async () => root.render(createElement(SourceView, {
@@ -550,7 +637,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     assert.equal(projectIndexRetries, 2, 'a saved-file failure queues a project retry before progress polling catches up')
     await act(async () => resolveIndex(importIndex))
     assert.equal(host.querySelector('.source-editor[inert], .source-index-notice'), null)
-    assert.ok(host.querySelector('.cm-source-import'))
+    resolvedImportFragments()
 
     await renderRecovering('project-recovered/Example.sysml', failedProject)
     await pause(25)
@@ -559,7 +646,7 @@ test('source validation highlights drafts, explains fixes and rejects obsolete r
     await act(async () => resolveIndex(importIndex))
     assert.equal(host.querySelector('.source-editor[inert], .source-index-notice'), null,
       'background recovery attaches the saved document at the same revision')
-    assert.ok(host.querySelector('.cm-source-import'))
+    resolvedImportFragments()
 
     const retryAccepted = Promise.withResolvers()
     const requestedDocuments = []
