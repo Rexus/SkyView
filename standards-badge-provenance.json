@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "tag": "v0.16.0",
+  "revision": "0c3e57444834a23d37de0f2bb7ec8b5c4ee3256d",
+  "report": "https://github.com/Rexus/SkyView/releases/download/v0.16.0/sysml-validation.json",
+  "reportDigest": "sha256:bebfb5e9a45484581311fcadf1d129a81af6e6eae7a3ae133362abdc2e87742b",
+  "imageDigest": "sha256:334121a79424e2b6656d515e22eaca372aaa1994810a4cc1f61596b67f86e846"
+}
