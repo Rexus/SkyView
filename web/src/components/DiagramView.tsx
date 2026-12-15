@@ -8,6 +8,7 @@ import {
 } from '@xyflow/react'
 import { layoutArrangement, type LayoutChoice } from '../flowLayout'
 import { canPlaceElement, type DropPosition } from '../elementDrag'
+import { draftDiagramIdentities, sameDraftAttachments } from '../diagramDraftIdentity'
 import { visibleOwner } from '../sourceNavigation'
 import { isDiagramRelationship, isSavedRelationship, relationshipEnds, relationshipName } from '../viewSelection'
 import { routeModelEdges } from '../modelDiagramRouting'
@@ -42,6 +43,7 @@ import type { SysmlNodeData } from './SysmlNode'
 import type { SceneNode } from '../diagramScene'
 import DiagramCanvas from './DiagramCanvas'
 import DiagramToolbar from './DiagramToolbar'
+import { DiagramDraftNotice } from './DiagramChangeReview'
 import { connectModelPorts, resolveDiagramPortConnection, type AddDiagramConnection } from '../diagramConnections'
 import { directRelationshipTargets, type RelationshipDrawing } from '../relationshipAuthoring'
 import { type NoteFlowNode } from './NoteNode'
@@ -79,6 +81,8 @@ interface Props {
   paletteRevision?: string
   palettePreview?: string
   file: FileResponse
+  draft?: FileResponse
+  draftActive?: boolean
   selectedId: string | null
   onSelect: (id: string | null) => void
   onAddElement: (parent?: string) => void
@@ -205,14 +209,14 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
 
   if (mode === 'interconnection') {
     for (const conn of edgeEls) {
-      const [source, target] = relationshipEnds(conn)
+      const [source, target] = relationshipEnds(conn, nodeIds)
       if (!source || !target || !nodeIds.has(source) || !nodeIds.has(target)) continue
       const sourcePort = byId(model, conn.sourcePortId ?? conn.sourceId)
       const targetPort = byId(model, conn.targetPortId ?? conn.targetId)
-      const sourceMatch = sourcePort
+      const sourceMatch = sourcePort && (!conn.sourceDiagramIds?.length || conn.sourceDiagramIds[0] === source)
         ? portsByNode.get(source)?.find((p) => p.id === sourcePort.id)
         : undefined
-      const targetMatch = targetPort
+      const targetMatch = targetPort && (!conn.targetDiagramIds?.length || conn.targetDiagramIds[0] === target)
         ? portsByNode.get(target)?.find((p) => p.id === targetPort.id)
         : undefined
       const name = relationshipName(conn)
@@ -265,14 +269,21 @@ export default function DiagramView({
   paletteRevision, palettePreview, file,
   selectedId,
   onSelect,
-  readOnly,
+  readOnly: projectReadOnly,
+  draft,
+  draftActive,
   onAddElement,
   onAddConnection,
   onOpenAddConnection,
   authoring,
   onNotice,
 }: Props) {
-  const model = file.model
+  const liveModel = draftActive && draft?.diagramNodes ? draft : undefined
+  const model = liveModel?.model ?? file.model
+  const identities = useMemo(() => liveModel ? draftDiagramIdentities(file, liveModel) : undefined, [file, liveModel])
+  const draftId = useCallback((id?: string | null) => id ? identities?.savedToDraft.get(id) ?? id : undefined, [identities])
+  const selectedNodeId = draftId(selectedId)
+  const readOnly = projectReadOnly || draftActive
   const coverageId = useId()
   const coverageButtonId = `${coverageId}-toggle`
   const focusCoverage = useRef(false)
@@ -280,7 +291,8 @@ export default function DiagramView({
   const coverage = useViewCoverage(file.name, `${file.revision}:${coverageVersion}`, coverageOpen)
   const gapKeys = useMemo(() => highlightCoverage && coverage?.report
     ? coverageGaps(coverage.report) : undefined, [coverage, highlightCoverage])
-  const [glyphs, setGlyphs] = useState<Record<string, SceneNode>>({})
+  const [savedGlyphs, setGlyphs] = useState<Record<string, SceneNode>>({})
+  const glyphs = liveModel?.diagramNodes ?? savedGlyphs
   const [glyphError, setGlyphError] = useState('')
   const [glyphRevision, setGlyphRevision] = useState<string | SysmlModel>()
   const requestedGlyphRevision = file.projectionRevision ? file.revision + ':' + file.projectionRevision : file.model
@@ -303,25 +315,30 @@ export default function DiagramView({
     try { return scopeStorageKey ? localStorage.getItem(scopeStorageKey) : null }
     catch { return null }
   }, [scopeStorageKey])
-  const preferredScope = useMemo(() => defaultModelScope(model), [model])
+  const savedPreferredScope = useMemo(() => defaultModelScope(file.model), [file.model])
+  const draftPreferredScope = draftId(savedPreferredScope)
+  const preferredScope = draftPreferredScope && byId(model, draftPreferredScope) ? draftPreferredScope : model.rootId
+  const requestedDraftScope = draftId(requestedScope?.element)
+  const rememberedDraftScope = draftId(rememberedScope)
   const scopes = useMemo(() => {
     const choices = diagramScopes(model)
     const root = byId(model, model.rootId)
     if (root) choices.unshift(root)
     const preferred = byId(model, preferredScope)
     if (preferred && !choices.some(item => item.id === preferred.id)) choices.push(preferred)
-    for (const id of [requestedScope?.element, rememberedScope ?? undefined]) {
+    for (const id of [requestedDraftScope, rememberedDraftScope]) {
       const element = byId(model, id)
       if (element && (element.kind === 'part' || element.kind === 'package') &&
         !choices.some(item => item.id === element.id)) choices.push(element)
     }
     return choices
-  }, [model, preferredScope, rememberedScope, requestedScope])
-  const scopeId = [selectedScope, requestedScope?.element, rememberedScope].find(
+  }, [model, preferredScope, rememberedDraftScope, requestedDraftScope])
+  const scopeId = [draftId(selectedScope), requestedDraftScope, rememberedDraftScope].find(
     id => scopes.some(item => item.id === id),
   ) ?? preferredScope
   const scope = useMemo(() => byId(model, scopeId), [model, scopeId])
-  const projectionKey = scopeStorageKey && `${scopeStorageKey}:projection:${scopeId}`
+  const layoutScope = identities?.draftToSaved.get(scopeId) ?? scopeId
+  const projectionKey = scopeStorageKey && `${scopeStorageKey}:projection:${layoutScope}`
   const rememberedProjection = useMemo(() => {
     try {
       const saved = projectionKey && localStorage.getItem(projectionKey)
@@ -329,45 +346,50 @@ export default function DiagramView({
     } catch { return undefined }
   }, [projectionKey])
   const defaultProjection = useMemo(() => {
-    if (!scope) return 'containment'
-    const children = childrenOf(model, scope.id)
-    return children.some(item => isDiagramRelationship(model, item) ||
-      (scope.kind === 'package' && isDiagramNode(item))) ? 'interconnection' : 'containment'
-  }, [model, scope])
-  const mode = projection?.scope === scopeId ? projection.mode : rememberedProjection ?? defaultProjection
-  const setMode = (mode: DiagramMode) => setProjection({ scope: scopeId, mode })
+    const savedScope = byId(file.model, layoutScope)
+    const projectedScope = savedScope ?? byId(model, scopeId)
+    if (!projectedScope) return 'containment'
+    const projectedModel = savedScope ? file.model : model
+    const children = childrenOf(projectedModel, projectedScope.id)
+    return children.some(item => isDiagramRelationship(projectedModel, item) ||
+      (projectedScope.kind === 'package' && isDiagramNode(item))) ? 'interconnection' : 'containment'
+  }, [file.model, layoutScope, model, scopeId])
+  const mode = projection?.scope === layoutScope ? projection.mode : rememberedProjection ?? defaultProjection
+  const setMode = (mode: DiagramMode) => setProjection({ scope: layoutScope, mode })
   useEffect(() => {
-    if (!scopeStorageKey || !scopeId || (scopeId !== selectedScope && scopeId !== requestedScope?.element)) return
+    if (draftActive || !scopeStorageKey || !scopeId || (scopeId !== selectedScope && scopeId !== requestedScope?.element)) return
     try { localStorage.setItem(scopeStorageKey, scopeId) }
     catch { /* Browsing remains available when storage is blocked. */ }
-  }, [scopeStorageKey, scopeId, selectedScope, requestedScope])
+  }, [draftActive, scopeStorageKey, scopeId, selectedScope, requestedScope])
   useEffect(() => {
-    if (!projectionKey || projection?.scope !== scopeId) return
+    if (draftActive || !projectionKey || projection?.scope !== scopeId) return
     try { localStorage.setItem(projectionKey, projection.mode) }
     catch { /* Projection still works when storage is blocked. */ }
-  }, [projectionKey, scopeId, projection])
+  }, [draftActive, projectionKey, scopeId, projection])
   const [layout, setLayout] = useState<LayoutFile>({})
   const [layoutLoaded, setLayoutLoaded] = useState(false)
   const [fitRevision, setFitRevision] = useState(0)
   const skipAuthorFit = useRef<string>(undefined)
   const [routeOverride, setRouteOverride] = useState<{ key: string; routes?: RouteEdits }>()
-  const scopeKey = JSON.stringify([file.name, scopeId, mode])
+  const scopeKey = JSON.stringify([file.name, layoutScope, mode])
   const placement = placementHistories?.[scopeKey]
   const choices = layout.arrangements
-  const appliedArrangement = choices && Object.hasOwn(choices, scopeId) ? choices[scopeId] : compactArrangement
-  const arrangement = arrangementDraft?.scope === scopeId ? arrangementDraft.choice : appliedArrangement
+  const appliedArrangement = choices && Object.hasOwn(choices, layoutScope) ? choices[layoutScope] : compactArrangement
+  const arrangement = arrangementDraft?.scope === layoutScope ? arrangementDraft.choice : appliedArrangement
   useEffect(() => {
+    if (draftActive) return
     setArrangementDraft(current => current?.scope === scopeId ? current : undefined)
-  }, [scopeId])
+  }, [draftActive, scopeId])
   useEffect(() => {
+    if (draftActive) return
     setRouteOverride(current => current?.key === scopeKey ? current : undefined)
-  }, [scopeKey])
+  }, [draftActive, scopeKey])
   useEffect(() => {
-    if (scopeId && layoutLoaded && glyphRevision === requestedGlyphRevision) {
+    if (layoutScope && layoutLoaded && glyphRevision === requestedGlyphRevision) {
       if (skipAuthorFit.current === file.revision) skipAuthorFit.current = undefined
       else setFitRevision(revision => revision + 1)
     }
-  }, [scopeKey, scopeId, layoutLoaded, glyphRevision, requestedGlyphRevision])
+  }, [scopeKey, layoutScope, layoutLoaded, glyphRevision, requestedGlyphRevision])
   const [nodes, setNodes, onNodesChange] = useNodesState<DiagramFlowNode>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
 
@@ -447,20 +469,22 @@ export default function DiagramView({
 
   const onNoteChange = useCallback(
     (id: string, text: string) => {
+      if (readOnly) return
       const note = layout.notes?.[id]
       if (!note) return
       persistNotes({ ...(layout.notes ?? {}), [id]: { ...note, text } })
     },
-    [layout.notes, persistNotes],
+    [layout.notes, persistNotes, readOnly],
   )
 
   const onNoteDelete = useCallback(
     (id: string) => {
+      if (readOnly) return
       const nextNotes = { ...(layout.notes ?? {}) }
       delete nextNotes[id]
       persistNotes(nextNotes)
     },
-    [layout.notes, persistNotes],
+    [layout.notes, persistNotes, readOnly],
   )
 
   const scopeNoteTarget = mode === 'containment' && scope?.kind === 'root' ? scope.id : undefined
@@ -493,22 +517,48 @@ export default function DiagramView({
   ])
 
   const highlightedId = useMemo(
-    () => visibleOwner(model, selectedId, new Set(graph.nodes.map(node => node.id))),
-    [model, selectedId, graph.nodes],
+    () => visibleOwner(model, selectedNodeId, new Set(graph.nodes.map(node => node.id))),
+    [model, selectedNodeId, graph.nodes],
   )
 
-  const saved = layout.version === LAYOUT_VERSION && scope ? layout.scopes?.[scope.id]?.[mode] : undefined
+  const saved = layout.version === LAYOUT_VERSION && scope ? layout.scopes?.[layoutScope]?.[mode] : undefined
   const automaticPositions = useMemo(() => computeLayout(graph.nodes, graph.edges, mode, appliedArrangement),
     [graph, mode, appliedArrangement])
-  const positions = useMemo(() => placement?.positions
-    ? { ...automaticPositions, ...placement.positions } : automaticPositions, [automaticPositions, placement?.positions])
-  const manualRoutes = routeOverride?.key === scopeKey ? routeOverride.routes : undefined
-  const savedRoutes = layout.version === LAYOUT_VERSION && scope ? layout.routes?.[scope.id]?.[mode] : undefined
-  const connectorLabels = scope ? layout.connectorLabels?.[scope.id]?.[mode] : undefined
+  const positions = useMemo(() => {
+    if (!placement?.positions) return automaticPositions
+    if (!identities) return { ...automaticPositions, ...placement.positions }
+    const positioned = { ...automaticPositions }
+    for (const node of graph.nodes) {
+      const previous = placement.positions[identities.draftToSaved.get(node.id) ?? node.id]
+      if (previous) positioned[node.id] = previous
+    }
+    return positioned
+  }, [automaticPositions, graph.nodes, identities, placement?.positions])
+  const layoutRoutes = routeOverride?.key === scopeKey ? routeOverride.routes : undefined
+  const savedRoutes = layout.version === LAYOUT_VERSION && scope ? layout.routes?.[layoutScope]?.[mode] : undefined
+  const layoutLabels = scope ? layout.connectorLabels?.[layoutScope]?.[mode] : undefined
+  const { manualRoutes, connectorLabels } = useMemo(() => {
+    if (!identities || (!layoutRoutes && !layoutLabels)) return { manualRoutes: layoutRoutes, connectorLabels: layoutLabels }
+    const savedScope = byId(file.model, layoutScope)
+    const previousEdges = savedScope ? new Map(buildGraph(file.model, savedScope, mode).edges.map(edge => [edge.id, edge])) : undefined
+    const manualRoutes: RouteEdits = {}, connectorLabels: NonNullable<typeof layoutLabels> = {}
+    for (const edge of graph.edges) {
+      const previousTarget = edge.data?.kind === 'containment' && identities.draftToSaved.get(edge.target)
+      const previousId = previousTarget ? `contain-${previousTarget}` : identities.draftToSaved.get(edge.id) ?? edge.id
+      const previous = previousEdges?.get(previousId)
+      if (!previous || !sameDraftAttachments(previous, edge, identities.savedToDraft)) continue
+      if (layoutRoutes?.[previousId]) manualRoutes[edge.id] = layoutRoutes[previousId]
+      if (layoutLabels?.[previousId]) connectorLabels[edge.id] = layoutLabels[previousId]
+    }
+    return { manualRoutes, connectorLabels }
+  }, [file.model, graph.edges, identities, layoutLabels, layoutRoutes, layoutScope, mode])
   const visibleNotes = useMemo(() => {
     const ids = new Set(graph.nodes.map(node => node.id))
-    return Object.values(layout.notes ?? {}).filter(note => note.targetId === scopeNoteTarget || ids.has(note.targetId))
-  }, [graph.nodes, layout.notes, scopeNoteTarget])
+    return Object.values(layout.notes ?? {}).map(note => {
+      const targetId = draftId(note.targetId)
+      return targetId && targetId !== note.targetId ? { ...note, targetId } : note
+    }).filter(note => note.targetId === scopeNoteTarget || ids.has(note.targetId))
+  }, [draftId, graph.nodes, layout.notes, scopeNoteTarget])
 
   const routeBoxes = useMemo(() => {
     const boxes = graph.nodes.flatMap(node => {
@@ -562,6 +612,7 @@ export default function DiagramView({
       data: {
         note,
         targetName: note.targetId === scopeNoteTarget ? 'Entire model' : displayName(byId(model, note.targetId)),
+        readOnly,
         onChange: onNoteChange,
         onDelete: onNoteDelete,
       },
@@ -584,9 +635,9 @@ export default function DiagramView({
     }))
 
     setNodes([...rfNodes, ...noteNodes])
-    setEdges([...routedEdges.map(edge => ({ ...edge, selected: edge.id === selectedId })), ...noteEdges])
+    setEdges([...routedEdges.map(edge => ({ ...edge, selected: edge.id === selectedNodeId })), ...noteEdges])
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [graph, visibleNotes, positions, routedEdges, scope?.id, scopeNoteTarget, selectedId, highlightedId, onNoteChange, onNoteDelete, model, glyphs])
+  }, [graph, visibleNotes, positions, routedEdges, scope?.id, scopeNoteTarget, selectedNodeId, highlightedId, onNoteChange, onNoteDelete, model, glyphs, readOnly])
 
   // Keep selection styling in sync without resetting positions.
   useEffect(() => {
@@ -602,7 +653,7 @@ export default function DiagramView({
 
   const persistLayout = useCallback(
     (positions: BoxPositions, targetScope = scope?.id, routes?: RouteEdits) => {
-      if (!targetScope) return
+      if (readOnly || !targetScope) return
       const baseScopes = layout.version === LAYOUT_VERSION ? layout.scopes ?? {} : {}
       const next: LayoutFile = {
         ...layout,
@@ -621,7 +672,7 @@ export default function DiagramView({
       setLayout(next)
       putLayout(file.name, next).catch(() => onNotice?.('Could not save diagram placement.'))
     },
-    [file.name, layout, mode, scope, onNotice],
+    [file.name, layout, mode, scope, onNotice, readOnly],
   )
 
   const recordPlacement = (changes: BoxPositions) => {
@@ -648,7 +699,7 @@ export default function DiagramView({
   const redoPlacement = placement?.redo.at(-1)
   const replayPlacement = useCallback((step: 'undo' | 'redo') => {
     const move = step === 'undo' ? undoPlacement : redoPlacement
-    if (!layoutLoaded || !move) return
+    if (readOnly || !layoutLoaded || !move) return
     const changes = step === 'undo' ? move.before : move.after
     const placed = { ...positions }
     for (const [id, point] of Object.entries(changes)) {
@@ -658,8 +709,12 @@ export default function DiagramView({
       ...stepMoves(current, move, step), positions: placed,
     }))
     persistLayout(placed)
-  }, [layoutLoaded, undoPlacement, redoPlacement, positions, onPlacementHistoryChange, file.name, scopeKey, persistLayout])
+  }, [readOnly, layoutLoaded, undoPlacement, redoPlacement, positions, onPlacementHistoryChange, file.name, scopeKey, persistLayout])
   useEffect(() => {
+    if (readOnly) {
+      onPlacementActions(null)
+      return
+    }
     onPlacementActions({
       undoMove: layoutLoaded && undoPlacement ? () => replayPlacement('undo') : undefined,
       redoMove: layoutLoaded && redoPlacement ? () => replayPlacement('redo') : undefined,
@@ -667,7 +722,7 @@ export default function DiagramView({
       redoOrder: redoPlacement?.order,
     })
     return () => onPlacementActions(null)
-  }, [layoutLoaded, onPlacementActions, replayPlacement, undoPlacement, redoPlacement])
+  }, [readOnly, layoutLoaded, onPlacementActions, replayPlacement, undoPlacement, redoPlacement])
 
   const onNodeDragStop = (_event: unknown, node: DiagramFlowNode, dragged: DiagramFlowNode[]) => {
     if (node.type === 'note') {
@@ -782,7 +837,8 @@ export default function DiagramView({
       return undefined
     })
   }
-  const creation = diagramCreation({ file, owner: scope, actions: authoring, openConnection: onOpenAddConnection,
+  const creation = diagramCreation({ file: liveModel ?? file, owner: scope, actions: readOnly ? undefined : authoring,
+    openConnection: readOnly ? undefined : onOpenAddConnection,
     create: !readOnly && layoutLoaded && authoring?.create ? create : undefined })
   const relationshipDrawing: RelationshipDrawing | undefined = !readOnly && layoutLoaded && authoring?.drawRelationship ? {
     key: JSON.stringify([file.name, file.revision, scopeId, mode]), file: file.name,
@@ -795,7 +851,7 @@ export default function DiagramView({
       }
     },
   } : undefined
-  const selectedNode = graph.nodes.some(node => node.id === selectedId) ? byId(model, selectedId ?? undefined) : undefined
+  const selectedNode = graph.nodes.some(node => node.id === selectedNodeId) ? byId(model, selectedNodeId) : undefined
   const coveredNodes = useMemo(() => gapKeys?.size ? nodes.map(node =>
     node.type === 'sysml' && hasCoverageGap(gapKeys, node.data.element)
       ? { ...node, className: cx(node.className, 'diagram-coverage-gap') } : node,
@@ -824,6 +880,7 @@ export default function DiagramView({
         <DiagramToolbar navigation={navigation} historyControls={historyControls} propertiesControl={propertiesControl}
           contentControl={coverageToggle} />
         <div className="diagram-wrap">
+          <DiagramDraftNotice />
           <div className="empty-state">
             <div className="icon-wrap">
               <Link2 size={22} />
@@ -849,7 +906,8 @@ export default function DiagramView({
         arrangement={readOnly ? undefined : { choice: arrangement, onChange: choice => setArrangementDraft({ scope: scopeId, choice }) }}
         autoLayoutDisabled={!layoutLoaded} scopeControls={<>
         <select className="select input-sm diagram-scope" aria-label="Model scope" value={scopeId} title={scope.qname}
-          onChange={e => setSelectedScope(e.target.value)}>
+          data-practice-target="lesson-model-scope"
+          onChange={e => setSelectedScope(identities?.draftToSaved.get(e.target.value) ?? e.target.value)}>
           {scopes.map(item => <option key={item.id} value={item.id}>{item.kind === 'root' ? 'Entire model' : item.qname}</option>)}
         </select>
         <select className="select input-sm diagram-projection" aria-label="Diagram projection" value={mode}
@@ -866,8 +924,8 @@ export default function DiagramView({
           }}>{savedRoutes && Object.keys(savedRoutes).length ? 'Restore saved positions and routes' : 'Restore saved positions'}</button>}</>}
       </DiagramToolbar>
 
-      {glyphError && <p role="alert">{glyphError}</p>}
-      {layoutLoaded && glyphRevision === requestedGlyphRevision && routedEdges.some(edge => edge.data?.unrouted) && <p className="shared-render-status" role="status">
+      {!liveModel && glyphError && <p role="alert">{glyphError}</p>}
+      {layoutLoaded && (liveModel || glyphRevision === requestedGlyphRevision) && routedEdges.some(edge => edge.data?.unrouted) && <p className="shared-render-status" role="status">
         No clear route was found for some connectors. Try moving the boxes apart.
       </p>}
       <div className="diagram-wrap">
@@ -892,7 +950,7 @@ export default function DiagramView({
                 const data = edge.data as EdgeData | undefined
                 onSelect(data?.connection?.id ?? null)
               }}
-              onNodeDragStop={onNodeDragStop}
+              onNodeDragStop={readOnly ? undefined : onNodeDragStop}
               isValidConnection={params => !readOnly && !!resolveDiagramPortConnection(model, params)}
               onConnect={handleConnect}
             />

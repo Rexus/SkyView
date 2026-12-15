@@ -1,5 +1,7 @@
 package sysml
 
+import "iter"
+
 // Severity levels for model diagnostics.
 const (
 	SeverityError   = "error"
@@ -67,6 +69,9 @@ type Element struct {
 	// DeclarationID is set only on a view-local reference to an inherited occurrence.
 	DeclarationID    string `json:"declarationId,omitempty"`
 	viewAncestors    []string
+	specializations  []specialization
+	sourceContext    []contextMember
+	targetContext    []contextMember
 	multiplicityDecl Span
 	Redefines        string `json:"redefines,omitempty"`
 	RedefinitionSpan Span   `json:"-"`
@@ -106,6 +111,7 @@ type Element struct {
 	SatisfierSpan          Span                    `json:"-"`
 	TypeID                 string                  `json:"typeId,omitempty"`
 	SpecializesID          string                  `json:"specializesId,omitempty"`
+	SpecializesIDs         []string                `json:"specializesIds,omitempty"`
 	SourceID               string                  `json:"sourceId,omitempty"`
 	TargetID               string                  `json:"targetId,omitempty"`
 	SourceNodeID           string                  `json:"sourceNodeId,omitempty"`
@@ -114,6 +120,8 @@ type Element struct {
 	TargetPortID           string                  `json:"targetPortId,omitempty"`
 	SourceOccurrenceID     string                  `json:"sourceOccurrenceId,omitempty"`
 	TargetOccurrenceID     string                  `json:"targetOccurrenceId,omitempty"`
+	SourceDiagramIDs       []string                `json:"sourceDiagramIds,omitempty"`
+	TargetDiagramIDs       []string                `json:"targetDiagramIds,omitempty"`
 	RequirementID          string                  `json:"requirementId,omitempty"`
 	SatisfierID            string                  `json:"satisfierId,omitempty"`
 	Children               []string                `json:"children,omitempty"`
@@ -121,6 +129,33 @@ type Element struct {
 
 	Documentation []DocumentationAnnotation `json:"documentation,omitempty"`
 	Annotation    *SourceAnnotation         `json:"annotation,omitempty"`
+}
+
+type specialization struct {
+	name string
+	span Span
+}
+
+func (e *Element) inheritedIDs() iter.Seq[string] {
+	return func(yield func(string) bool) {
+		if e.TypeID != "" && !yield(e.TypeID) {
+			return
+		}
+		if len(e.SpecializesIDs) == 0 {
+			if e.SpecializesID != "" && !yield(e.SpecializesID) {
+				return
+			}
+		} else {
+			for _, id := range e.SpecializesIDs {
+				if id != "" && !yield(id) {
+					return
+				}
+			}
+		}
+		if e.RedefinedID != "" {
+			yield(e.RedefinedID)
+		}
+	}
 }
 
 // Model is a parsed SysML v2 file plus semantic annotations.

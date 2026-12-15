@@ -2,6 +2,23 @@ import { isHorizontalFlow, layoutArrangement, type LayoutLink } from './flowLayo
 import { boxesOf, boxKey, descendants, translate, lockedParent, interiorLocked, expandCanvas } from './sharedViews.ts'
 import type { Arrangement, Box, SharedView } from './sharedViews.ts'
 import { routeEdges } from './savedDiagramRouting.ts'
+import { connectorLaneGap } from './sharedRouting.ts'
+
+const defaultPadding = 24
+type BoxSize = Pick<Box, 'width' | 'height'>
+
+export function resetLayoutLock(view: SharedView, key: string) {
+ const members = descendants(view, key)
+ return lockedParent(view, key) || boxesOf(view).some(box => members.has(boxKey(box)) && interiorLocked(box.layout))
+}
+
+export function resetPartLayout(
+ input: SharedView, key: string, defaults: ReadonlyMap<string, BoxSize>, labels?: ReadonlyMap<string, string>,
+): SharedView {
+ if (!input.nodes.some(node => node.element === key)) throw new Error('Select a part to reset its layout.')
+ if (resetLayoutLock(input, key)) throw new Error('Unlock the part, its containing group and its descendants before resetting layout.')
+ return arrangeLayout(input, labels, key, defaults)
+}
 
 /** Slide a preferred slot past occupied rectangles along a row or column. */
 function openSlot(box: Box, point: { x: number; y: number }, blockers: Box[], gap: number, pattern: Arrangement['pattern']) {
@@ -22,10 +39,23 @@ function openSlot(box: Box, point: { x: number; y: number }, blockers: Box[], ga
 
 /** Arrange from the inside out, keeping pinned boxes in their parent coordinate system. */
 export function autoLayout(input: SharedView, only?: string, labels?: ReadonlyMap<string, string>): SharedView {
+ return arrangeLayout(input, labels, only)
+}
+
+function arrangeLayout(input: SharedView, labels?: ReadonlyMap<string, string>, only?: string,
+ defaults?: ReadonlyMap<string, BoxSize>,
+): SharedView {
  const view = structuredClone(input)
  view.presentation = true
  const all = boxesOf(view), map = new Map(all.map(b => [boxKey(b), b]))
- const old = structuredClone(view)
+ const resetMembers = defaults && only ? descendants(view, only) : undefined
+ if (defaults && resetMembers) for (const n of view.nodes) {
+  if (!resetMembers.has(n.element)) continue
+  const size = defaults.get(n.element)
+  if (!size) throw new Error('Wait for the part preview before resetting layout.')
+  n.width = Math.max(size.width, ...(n.labels ?? []).map(label => label.x))
+  n.height = Math.max(size.height, ...(n.labels ?? []).map(label => label.y))
+ }
  const active = new Set<string>()
  function arrange(parent: string, recurse = true) {
   if (active.has(parent)) throw new Error('Boundary nesting contains a cycle.')
@@ -42,7 +72,9 @@ export function autoLayout(input: SharedView, only?: string, labels?: ReadonlyMa
   if (recurse) for (const child of children) arrange(boxKey(child))
   const pinned = children.filter(child => child.layout?.positionLocked)
   const movable = children.filter(child => !child.layout?.positionLocked)
-  const pattern = opts.pattern ?? 'flow', gap = opts.gap || 40, pad = opts.padding || 24
+  const pattern = opts.pattern ?? 'flow', gap = opts.gap || 40
+  const padding = opts.padding || defaultPadding
+  const pad = resetMembers ? Math.max(padding, connectorLaneGap) : padding
   const direction = pattern === 'flow' ? opts.direction : undefined
   let links: LayoutLink[] = []
   if (pattern === 'flow') {
@@ -59,7 +91,8 @@ export function autoLayout(input: SharedView, only?: string, labels?: ReadonlyMa
   const sized = movable.map(child => ({ id: boxKey(child), width: child.width, height: child.height }))
   const placements = layoutArrangement(sized, links, opts, { gap })
   const [x, y] = pinned.length ? (view.origin ?? [0, 0]) : [0, 0]
-  const left = (container?.x ?? x) + pad, top = (container?.y ?? y) + pad + (container ? 24 : 40)
+  const header = container ? resetMembers ? (defaults?.get(parent)?.height ?? 24) : 24 : 40
+  const left = (container?.x ?? x) + pad, top = (container?.y ?? y) + pad + header
   const occupied = [...pinned]
   // Clear pinned obstacles across the ranks so movable nodes keep their chosen flow direction.
   const slidePattern = direction ? (isHorizontalFlow(direction) ? 'vertical' : 'horizontal') : pattern
@@ -82,8 +115,9 @@ export function autoLayout(input: SharedView, only?: string, labels?: ReadonlyMa
    const right = Math.max(...children.map(c => c.x + c.width)) + pad
    const bottom = Math.max(...children.map(c => c.y + c.height)) + pad
    if (container) {
-    const width = right - container.x, height = bottom - container.y
-    if ('element' in container) for (const label of container.labels ?? []) { label.x *= width / container.width; label.y = Math.min(label.y, height) }
+    const width = Math.max(right - container.x, resetMembers ? container.width : 0)
+    const height = Math.max(bottom - container.y, resetMembers ? container.height : 0)
+    if (!resetMembers && 'element' in container) for (const label of container.labels ?? []) { label.x *= width / container.width; label.y = Math.min(label.y, height) }
     container.width = width; container.height = height
    }
    else {
@@ -94,7 +128,10 @@ export function autoLayout(input: SharedView, only?: string, labels?: ReadonlyMa
   active.delete(parent)
  }
  if (only && lockedParent(view, only)) throw new Error('Unlock the containing boundary before arranging its contents.')
- if (only) {
+ if (resetMembers && only) {
+  arrange(only)
+  for (const member of resetMembers) validateBoxPlacement(map.get(member)!, all)
+ } else if (only) {
   if (!map.has(only)) throw new Error('Select a boundary first.')
   arrange(only)
   // Fit the changed boundary through its ancestors. Peers move as opaque groups;
@@ -108,7 +145,14 @@ export function autoLayout(input: SharedView, only?: string, labels?: ReadonlyMa
    parent = map.get(parent)?.parent ?? ''
   }
  } else arrange('')
- routeEdges(view, old, !only, labels)
+ routeEdges(view, input, !only, labels, !!resetMembers)
+ if (resetMembers) for (let i = 0; i < input.edges.length; i++) {
+  const before = input.edges[i], after = view.edges[i]
+  if (before.routeMoved && !after.routeMoved)
+   throw new Error(`Reset layout would replace the manual route of ${before.element}.`)
+  if (!resetMembers.has(before.from) && !resetMembers.has(before.to) && JSON.stringify(before) !== JSON.stringify(after))
+   throw new Error(`Reset layout would affect a connector outside this part: ${before.element}.`)
+ }
  return view
 }
 
@@ -129,25 +173,39 @@ export function moveBox(input: SharedView, key: string, dx: number, dy: number, 
  return view
 }
 
-type BoxSize = Pick<Box, 'width' | 'height'>
-
 export function resizeLimits(
  view: SharedView, key: string, content: { minWidth?: number; minHeight?: number } = {},
 ) {
  const boxes = boxesOf(view)
  const box = boxes.find(candidate => boxKey(candidate) === key)
  if (!box || interiorLocked(box.layout) || lockedParent(view, key)) return
- const children = boxes.filter(child => child.parent === key)
+ const members = descendants(view, key)
+ members.delete(key)
+ const children = boxes.filter(child => members.has(boxKey(child)))
  const parent = boxes.find(candidate => boxKey(candidate) === box.parent)
  const legacyLabels = ('element' in box ? box.labels : undefined) ?? []
+ const clearance = (container: Box) => Math.max(connectorLaneGap, container.layout?.padding ?? defaultPadding)
+ const pad = clearance(box)
+ const right = box.x + box.width, bottom = box.y + box.height
+ const localRoutePoints = view.edges.flatMap(edge =>
+  members.has(edge.from) && members.has(edge.to) &&
+  edge.points.every(([x, y]) => x >= box.x && x <= right && y >= box.y && y <= bottom) ? edge.points : [])
+ // Keep already compact imported layouts editable. A resize may restore missing
+ // clearance, but it never reduces a legacy gap below its existing space.
+ const contentExtent = (extents: number[], size: number) => extents.reduce((minimum, extent) =>
+  Math.max(minimum, extent, Math.min(size, extent + pad)), 0)
+ const maximum = (extent: number, size: number, outer: Box) => Math.min(extent,
+  Math.max(size, extent - clearance(outer)))
  return {
   // A compact imported box may be kept at its current size, but cannot shrink past it.
   minWidth: Math.max(Math.min(box.width, content.minWidth ?? 96),
-   ...children.map(child => child.x + child.width - box.x), ...legacyLabels.map(label => label.x)),
+   contentExtent([...children.map(child => child.x + child.width - box.x), ...localRoutePoints.map(([x]) => x - box.x)], box.width),
+   ...legacyLabels.map(label => label.x)),
   minHeight: Math.max(Math.min(box.height, content.minHeight ?? 48),
-   ...children.map(child => child.y + child.height - box.y), ...legacyLabels.map(label => label.y)),
-  maxWidth: parent ? parent.x + parent.width - box.x : undefined,
-  maxHeight: parent ? parent.y + parent.height - box.y : undefined,
+   contentExtent([...children.map(child => child.y + child.height - box.y), ...localRoutePoints.map(([, y]) => y - box.y)], box.height),
+   ...legacyLabels.map(label => label.y)),
+  maxWidth: parent ? maximum(parent.x + parent.width - box.x, box.width, parent) : undefined,
+  maxHeight: parent ? maximum(parent.y + parent.height - box.y, box.height, parent) : undefined,
  }
 }
 
@@ -160,6 +218,9 @@ export function resizeBox(
  const { width, height } = size
  if (!Number.isFinite(width) || !Number.isFinite(height) || width < limits.minWidth || height < limits.minHeight) {
   throw new Error(`The box needs at least ${limits.minWidth} × ${limits.minHeight} layout units for its content.`)
+ }
+ if (width > (limits.maxWidth ?? Infinity) || height > (limits.maxHeight ?? Infinity)) {
+  throw new Error('The box needs clearance inside its containing group.')
  }
  const original = boxesOf(input).find(box => boxKey(box) === key)!
  if (width === original.width && height === original.height) return input

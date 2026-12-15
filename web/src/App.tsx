@@ -5,8 +5,10 @@ import BuildStatus from './components/BuildStatus'
 import AboutDialog from './components/AboutDialog'
 import AssistanceSettings from './components/AssistanceSettings'
 import EngineeringOverview from './components/EngineeringOverview'
+import BlankProjectLesson from './components/BlankProjectLesson'
+import { practiceFile, practiceLesson, selectedPracticeLesson, type PracticeAuthoring } from './blankProjectLesson'
 import { engineeringSelection } from './engineeringAssistance'
-import { GuidedTour, OpenGuide, UserGuide, tourSteps, useGuidedTour } from './components/HelpCenter'
+import { gettingStartedTopic, GuidedTour, OpenGuide, UserGuide, tourSteps, useGuidedTour } from './components/HelpCenter'
 import { deploymentLabel, useAbout } from './about'
 import { recentProjectLocation, rememberProjectLocation } from './recentProjects'
 import { useDirectoryRefresh } from './useDirectoryRefresh'
@@ -206,8 +208,10 @@ type ModalState =
 
 export default function App() {
   const { about, unavailable: aboutUnavailable } = useAbout()
+  const practiceWindow = selectedPracticeLesson()
+  const [practiceAuthoring, setPracticeAuthoring] = useState<PracticeAuthoring>()
   const [guide, setGuide] = useState<string>()
-  const openGuide = useCallback((topic = 'open-a-project') => setGuide(topic), [])
+  const openGuide = useCallback((topic = gettingStartedTopic) => setGuide(topic), [])
   const tour = useGuidedTour(about ? about.mode + '/' + about.account : undefined)
   const [standards, setStandards] = useState<StandardsIdentity | null>()
   const [standardsUpdates, setStandardsUpdates] = useState<ReleaseUpdates>()
@@ -495,7 +499,11 @@ export default function App() {
   const [saving, setSaving] = useState(false)
   const [partOwnerPending, setPartOwnerPending] = useState(false)
   const [sourceDirty, setSourceDirty] = useState(false)
-  const diagramChangeReview = useDiagramChangeReview(file, tab === 'split' && sourceDirty)
+  const liveSplit = !EXAMPLE_PROJECT && !diskChange && tab === 'split'
+  const splitDraftActive = liveSplit && sourceDirty
+  const diagramChangeReview = useDiagramChangeReview(file, splitDraftActive, diagramView)
+  const inspectSplitDraft = useCallback((name: string, content: string, revision: string, signal: AbortSignal) =>
+    inspectSourceDraft(name, content, revision, signal, palettePreview), [palettePreview, palette?.revision])
   const sourceWasDirty = useRef(false)
   useEffect(() => {
     const preview = modelTabs.preview
@@ -1246,7 +1254,7 @@ export default function App() {
       recordUndo(before.content, activeDraft.current.selectedId, { placement })
       if (placement) applyAuthoredPlacement(placement.after, result.revision)
       setFile(result)
-      if (element) selectElement(element.id)
+      if (element && !declaration.targetId) selectElement(element.id)
       void refreshFiles()
       pushToast('success', element
         ? `Added ${displayName(element)}${result.addedRelationshipId ? ' and its relationship' : ''}` : 'Element added')
@@ -1771,6 +1779,8 @@ export default function App() {
     realizationLibrary,
     openRealizationDefinition,
     create: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? createFromDiagram : undefined,
+    namedPart: practiceAuthoring?.goal.kind === 'part' && file?.name === practiceFile
+      ? { owner: practiceAuthoring.owner, open: () => openAddElement(practiceAuthoring.owner, 'part', false) } : undefined,
     deleteElement: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? id => openDeleteElement(id) : undefined,
     movePart: file && !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving
       ? (id, parentId) => void handleMovePartOwner(id, parentId, file.name, file.revision).catch(error =>
@@ -2141,7 +2151,7 @@ export default function App() {
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
         onOpenHelp={() => setModal({ type: 'help' })}
         onOpenGuide={openGuide}
-        onOpenTour={() => tour.onStep(0)}
+        onOpenTour={about && !practiceWindow ? () => tour.onReplay() : undefined}
         onOpenEngineeringOverview={PROJECT_ID ? () => setModal({ type: 'engineering-overview' }) : undefined}
         onOpenAssistance={() => setModal({ type: 'assistance-settings' })}
         tourAutoShow={tour.autoShow}
@@ -2208,7 +2218,7 @@ export default function App() {
               {sidebarVisible ? <PanelLeftClose size={16} aria-hidden="true" /> : <PanelLeftOpen size={16} aria-hidden="true" />}
             </button>
             {file && <>
-              <button className={cx('tab', tab === 'diagram' && 'active')} aria-pressed={tab === 'diagram'}
+              <button className={cx('tab', tab === 'diagram' && 'active')} aria-pressed={tab === 'diagram'} data-practice-target="diagram"
                 aria-description={currentLayout ? 'Unsaved diagram changes' : undefined} onClick={() => setTab('diagram')}>
                 <Network size={14} /> Diagram {currentLayout && <UnsavedDot />}
               </button>
@@ -2228,6 +2238,7 @@ export default function App() {
               <button
                 className={cx('tab', tab === 'requirements' && 'active')}
                 aria-pressed={tab === 'requirements'}
+                data-practice-target="requirements"
                 onClick={() => setTab('requirements')}
               >
                 <ListChecks size={14} /> Requirements
@@ -2306,7 +2317,9 @@ export default function App() {
                   selectedId={selectedId}
                   onSelect={selectRelatedElement}
                   onPatch={handlePatch}
-                  onAddRequirement={(parent) => openAddElement(parent, 'requirement', true)}
+                  onAddRequirement={(parent) => openAddElement(
+                    practiceAuthoring?.goal.kind === 'requirement' && file.name === practiceFile ? practiceAuthoring.owner : parent,
+                    'requirement', true)}
                   onAddSatisfy={(requirement) => openAddSatisfy(requirement)}
                   onDelete={openDeleteElement}
                   onShowInSource={handleShowInSource}
@@ -2316,7 +2329,7 @@ export default function App() {
                   source={diagramVisible && showsSource(tab) && (
                     <SourceView readOnly={EXAMPLE_PROJECT}
                       key={`${PROJECT_ID}:${file.name}:${sourceEditorRevision}`}
-                      file={file}
+                      file={file} diagramDraft={diagramChangeReview.readyDraft}
                       propertiesControl={tab === 'source' ? propertiesControl : undefined}
                       linkedElement={sourceFocus && 'id' in sourceFocus ? sourceFocus : undefined}
                       diagnosticFocus={sourceFocus && 'diagnostic' in sourceFocus ? sourceFocus : undefined}
@@ -2329,8 +2342,8 @@ export default function App() {
                       onSave={handleSaveSource}
                       diskChange={diskChange}
                       onValidate={handleValidate}
-                      onInspectDraft={inspectSourceDraft}
-                      onDraftProjectionChange={!diskChange && tab === 'split' && diagramChangeReview.enabled ? diagramChangeReview.setDraft : undefined}
+                      onInspectDraft={liveSplit ? inspectSplitDraft : undefined}
+                      onDraftProjectionChange={liveSplit ? diagramChangeReview.updateDraft : undefined}
                       onNativeValidate={fileUnavailable ? undefined : content => validateNativeFile(file.name, content)}
                       onIndexSource={!fileUnavailable && standards?.lockSHA256 ? (content, signal) => getSourceIndex(file.name, content, signal) : undefined}
                       realizationLibrary={realizationLibrary?.status === 'available' && realizationLibrary.definitions
@@ -2367,6 +2380,7 @@ export default function App() {
                     <DiagramChangeReviewContext.Provider value={EXAMPLE_PROJECT ? undefined : diagramChangeReview}>
                     <DiagramWorkspace readOnly={EXAMPLE_PROJECT}
                       key={JSON.stringify([file.name, sourceEditorRevision])} file={file} historyControls={historyControls} view={diagramView} split={tab === 'split'}
+                      draft={diagramChangeReview.candidate} draftActive={splitDraftActive} onDraftRenderStatus={diagramChangeReview.updateDrawing}
                       propertiesControl={propertiesControl}
                       catalog={modelViews.data} catalogError={modelViews.error} layoutDraft={currentLayout}
                       empty={!diagramVisible} onElementsInView={setDiagramElementIds}
@@ -2380,7 +2394,11 @@ export default function App() {
                       layoutSettingsVisible={sidebarVisible && sidebarTab === 'settings' && settingsPage === 'layout'}
                       onOpenSettings={openViewSettings} onActions={setCustomActions} selectedId={selectedId} onSelectElement={selectElement}
                       onShowInSource={element => {
-                        if (!openExternalDeclaration(element)) handleShowInSource(element.line, element.col)
+                        if (openExternalDeclaration(element)) return
+                        if (splitDraftActive && diagramChangeReview.readyDraft &&
+                            byId(diagramChangeReview.readyDraft.model, element.id) && !element.implicit) {
+                          selectElement(element.id, false)
+                        } else handleShowInSource(element.line, element.col)
                       }}
                       onOpenElementDiagram={openElementDiagram} authoring={diagramAuthoring}
                       onAddConnection={connectFromDiagram} onOpenAddConnection={openAddConnection}>
@@ -2396,7 +2414,8 @@ export default function App() {
                         }}
                         placementHistories={placementHistories[file.name]} placementRevision={placementRevision}
                         onPlacementHistoryChange={updatePlacementHistory} onPlacementActions={setPlacementActions}
-                        paletteRevision={palette?.revision} palettePreview={palettePreview} file={file} selectedId={selectedId} onSelect={selectElement}
+                        paletteRevision={palette?.revision} palettePreview={palettePreview} file={file}
+                        draft={diagramChangeReview.frame} draftActive={splitDraftActive} selectedId={selectedId} onSelect={selectElement}
                         onAddElement={openAddElement} onAddConnection={connectFromDiagram} onElementsInView={setDiagramElementIds}
                         onOpenAddConnection={openAddConnection} authoring={diagramAuthoring} />}
                     </DiagramWorkspace>
@@ -2426,6 +2445,7 @@ export default function App() {
           document.getElementById(target)?.focus()
         }}
         onPatch={handlePatch}
+        onCreateCaseMember={EXAMPLE_PROJECT ? undefined : async member => { await handleAddElement(member) }}
         onDelete={openDeleteElement}
         onRename={() => openProjectRename(selectedElement.id)}
         canStartRelationshipEdit={!sourceDirty && !saving && !layoutSaving}
@@ -2501,6 +2521,8 @@ export default function App() {
           defaultParent={modal.parent}
           defaultKind={modal.kind}
           defaultIsDef={modal.isDef}
+          practice={file.name === practiceFile && practiceAuthoring && modal.kind === practiceAuthoring.goal.kind &&
+            modal.parent === practiceAuthoring.owner ? practiceAuthoring : undefined}
           onClose={() => setModal(null)}
           onCreate={handleAddElement}
         />
@@ -2628,11 +2650,23 @@ export default function App() {
           if (artifact.view) requestOpenFile(artifact.file, artifact.view, undefined, true, true)
           else openProjectFile(artifact.file, artifact.line)
         }} />}
-      {tour.visible && <GuidedTour step={tour.step} action={tourAction} onStep={tour.onStep} onClose={tour.onClose}
-        onOptOut={tour.onOptOut} savingPreference={tour.savingPreference} preferenceError={tour.preferenceError} />}
+      {tour.visible && !practiceWindow && <GuidedTour step={tour.step} action={tourAction} onStep={tour.onStep} onClose={tour.onClose}
+        onOptOut={tour.onOptOut} returnToGettingStarted={tour.returnToGettingStarted}
+        savingPreference={tour.savingPreference} preferenceError={tour.preferenceError} />}
+      {practiceWindow && about && <BlankProjectLesson key={about.mode + '/' + about.account} name={practiceWindow} account={about.mode + '/' + about.account}
+        file={file} views={modelViews.data} activeView={diagramView} diagramVisible={diagramVisible && showsDiagram(tab)}
+        requirementsVisible={tab === 'requirements'}
+        activeViewTitle={(currentLayout?.config.views ?? modelViews.data?.config.views)?.find(view => view.id === diagramView)?.title}
+        layoutSettingsVisible={sidebarVisible && sidebarTab === 'settings' && settingsPage === 'layout'}
+        propertiesElement={inspectorVisible ? selectedElement?.id : undefined}
+        busy={saving || layoutSaving || loading} pending={sourceDirty || viewDirty || paletteDirty} changed={Boolean(diskChange)}
+        elementsInView={diagramElementIds} onGuide={() => openGuide(practiceLesson(practiceWindow).topic)}
+        onOpenModel={() => requestOpenFile(practiceFile, null, undefined, false, true)}
+        onAuthoring={setPracticeAuthoring} onAddElement={(owner, kind) => openAddElement(owner, kind, false)} onViewSettings={openViewSettings} />}
       {modal?.type === 'about' && <AboutDialog about={about} standards={standards} projectId={PROJECT_ID}
         modelRevision={file?.revision} onClose={() => setModal(null)} />}
       {guide && <UserGuide key={guide} initialTopic={guide} onClose={() => setGuide(undefined)}
+        onStartTour={about && !practiceWindow ? () => { setGuide(undefined); tour.onReplay(true) } : undefined}
         version={about ? `SkyView ${about.build.version} · ${deploymentLabel(about.mode)}` : undefined} />}
     </div>
     </OpenGuide.Provider>

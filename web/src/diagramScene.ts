@@ -1,8 +1,11 @@
+import type { SysmlElement } from './types'
+
 export interface ScenePort { id: string; name: string; type: string; y: number }
-export interface SceneNode { key: string; label?: string; elementId?: string; declarationId?: string; annotation?: boolean; parent?: string; x: number; y: number; width: number; height: number; minWidth?: number; minHeight?: number; svg: string; ports: ScenePort[] }
+export interface SceneNode { key: string; label?: string; elementId?: string; declarationId?: string; annotation?: boolean; parent?: string; x: number; y: number; width: number; height: number; minWidth?: number; minHeight?: number; defaultWidth?: number; defaultHeight?: number; svg: string; ports: ScenePort[] }
 export interface SceneEdge {
   key: string
   elementId: string
+  declarationId?: string
   from: string
   to: string
   sourcePort?: boolean
@@ -18,7 +21,7 @@ export interface SceneEdge {
   svg: string
   labelLeader?: [[number, number], [number, number]]
 }
-export interface DiagramScene { svg: string; resources: string; nodes: SceneNode[]; edges: SceneEdge[]; omitted?: Record<string, string>; diagnostics?: string[] }
+export interface DiagramScene { svg: string; resources: string; nodes: SceneNode[]; edges: SceneEdge[]; omitted?: Record<string, string>; omittedContextual?: Record<string, SysmlElement>; diagnostics?: string[] }
 export const sceneNodeId = (node: SceneNode) => node.elementId || `annotation:${node.key}`
 
 const sceneHeader = 'SkyView-Scene-Revision'

@@ -10,6 +10,7 @@ import (
 	"math"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -229,8 +230,7 @@ func (v View) Validate(m *sysml.Model) error {
 		if e.Kind != "dependency" && e.Kind != "allocation" {
 			return fmt.Errorf("edge kind %q not supported by shared-view renderer", e.Kind)
 		}
-		source, target := relationshipEndpoints(e)
-		if from == nil || to == nil || source != from.ID || target != to.ID {
+		if from == nil || to == nil || !relationshipMatches(e, from.ID, to.ID) {
 			return fmt.Errorf("edge %s endpoints differ from the native model", edge.Element)
 		}
 		if len(edge.Points) < 2 || len(edge.Points) > 20 || !within(edge.Label, v) {
@@ -296,4 +296,16 @@ func relationshipEndpoints(e *sysml.Element) (source, target string) {
 		target = e.TargetNodeID
 	}
 	return source, target
+}
+
+func relationshipMatches(e *sysml.Element, from, to string) bool {
+	source, target := relationshipEndpoints(e)
+	return endpointMatches(source, e.SourceDiagramIDs, from) && endpointMatches(target, e.TargetDiagramIDs, to)
+}
+
+func endpointMatches(defaultID string, diagramIDs []string, selected string) bool {
+	if len(diagramIDs) != 0 {
+		return slices.Contains(diagramIDs, selected)
+	}
+	return selected == defaultID
 }

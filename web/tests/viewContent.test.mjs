@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { includeViewRelationship, omitViewRelationship, removeViewElement } from '../src/viewContent.ts'
+import { relationshipEnds } from '../src/viewSelection.ts'
 
 const relation = {
  id: 'allocate', qname: 'System::allocate', name: 'allocate', kind: 'allocation',
@@ -44,4 +45,37 @@ test('removing a node omits its connector and preserves edit restrictions', () =
  const nested = structuredClone(original)
  nested.nodes[1].parent = 'usage::member'
  assert.throws(() => removeViewElement(nested, 'usage::member'), /contained boxes/)
+})
+
+test('a nested dependency uses its visible contextual member and preserves a saved overview on reinclusion', () => {
+ const dependency = { id: 'copy', qname: 'System::copy', name: 'copy', kind: 'dependency',
+  sourceId: 'disk-definition', sourceNodeId: 'host-a', sourceDiagramIds: ['host-a/disk', 'host-a'], targetId: 'target' }
+ const view = { ...original, nodes: [
+  { element: 'host-a', x: 30, y: 30, width: 310, height: 190 },
+  { ...original.nodes[0], element: 'host-a/disk', parent: 'host-a' }, original.nodes[1],
+ ], edges: [] }
+ const choices = { elements: [dependency], external: [target] }
+ const nodes = view.nodes.map(node => ({ key: node.element, elementId: node.element, label: node.element }))
+ const preview = { ...scene, nodes, omitted: {} }
+ assert.deepEqual(relationshipEnds(dependency, new Set(['host-b/disk', 'target'])), ['host-a', 'target'])
+ const detailed = includeViewRelationship(view, preview, choices, dependency)
+ assert.equal(detailed.edges[0].from, 'host-a/disk')
+ assert.equal(detailed.edges[0].to, 'target')
+ const savedOverview = { ...view, edges: [{ element: dependency.qname, from: 'host-a', to: 'target',
+  points: [[340, 130], [550, 130]], label: [450, 110], routeMoved: true }] }
+ const omitted = omitViewRelationship(savedOverview, dependency.qname)
+ const restored = includeViewRelationship(omitted, { ...preview, omitted: { copy: dependency.qname } }, choices, dependency)
+ assert.deepEqual(restored.edges, savedOverview.edges)
+})
+
+test('an omitted inherited connector reuses its saved occurrence selector and route after reopening', () => {
+ const relationship = { id: 'occurrence:host#link', declarationId: 'Base::link', kind: 'connection',
+  qname: 'System::host::link', sourceNodeId: 'host::left', targetNodeId: 'host::right' }
+ const nodes = [{ ...original.nodes[0], element: 'host::left' }, { ...original.nodes[1], element: 'host::right' }]
+ const inherited = { ...original, nodes, edges: [{ ...original.edges[0],
+  element: 'occurrence:HOST#link', from: 'host::left', to: 'host::right' }] }
+ const omitted = omitViewRelationship(inherited, inherited.edges[0].element)
+ const reopened = { ...scene, nodes: nodes.map(node => ({ key: node.element, elementId: node.element })),
+  omitted: { [relationship.id]: inherited.edges[0].element }, omittedContextual: { [relationship.id]: relationship } }
+ assert.deepEqual(includeViewRelationship(omitted, reopened, model, relationship).edges, inherited.edges)
 })

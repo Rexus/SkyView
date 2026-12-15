@@ -28,7 +28,7 @@ func ModelNodes(m *sysml.Model, palette Palette) map[string]SceneNode {
 			(e.Kind == "allocation" || e.Kind == "interface") && !e.IsDef {
 			continue
 		}
-		result[e.ID] = nativeNode(m, e, palette, 224, 0, 0, compartmentModes{}, nil)
+		result[e.ID] = nativeNode(m, e, palette, defaultNativeCardWidth, 0, 0, compartmentModes{}, nil)
 	}
 	for _, relation := range m.Elements {
 		if relation.IsDef {
@@ -53,7 +53,7 @@ func ModelNodes(m *sysml.Model, palette Palette) map[string]SceneNode {
 				e = m.Element(id)
 			}
 			if e != nil {
-				result[id] = nativeNode(m, e, palette, 224, 0, 0, compartmentModes{}, nil)
+				result[id] = nativeNode(m, e, palette, defaultNativeCardWidth, 0, 0, compartmentModes{}, nil)
 			}
 		}
 	}
@@ -188,7 +188,14 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 		}
 		minHeight += required
 	}
-	return SceneNode{Key: e.QName, ElementID: e.ID, Width: width, Height: height, MinWidth: minNativeCardWidth, MinHeight: minHeight, SVG: drawing.String(), Ports: ports}
+	minWidth := minNativeCardWidth
+	if textHeight > 0 && textHeight < height {
+		minWidth = rows.widthForHeading(identity, width, textHeight, modes)
+	}
+	return SceneNode{
+		Key: e.QName, ElementID: e.ID, Width: width, Height: height, MinWidth: minWidth, MinHeight: minHeight,
+		DefaultWidth: defaultNativeCardWidth, DefaultHeight: rows.naturalHeight(identity), SVG: drawing.String(), Ports: ports,
+	}
 }
 
 func typeWithMultiplicity(e *sysml.Element) string {

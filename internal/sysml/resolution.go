@@ -108,12 +108,10 @@ func (p *parser) member(owner *Element, name string, omit *Element, visited map[
 	}
 	p.linkElementTypes(owner)
 	var found memberMatch
-	for _, id := range []string{owner.TypeID, owner.SpecializesID, owner.RedefinedID} {
-		if id != "" {
-			found = found.merge(p.member(p.model.ByID[id], name, omit, visited))
-			if found.ambiguous {
-				break
-			}
+	for id := range owner.inheritedIDs() {
+		found = found.merge(p.member(p.model.ByID[id], name, omit, visited))
+		if found.ambiguous {
+			break
 		}
 	}
 	return found
@@ -202,8 +200,13 @@ func (p *parser) pathTokens(span Span, fallback string) []Token {
 	if span.End > span.Start {
 		raw = p.src[span.Start:span.End]
 	}
-	tokens := Lex(raw)
-	tokens = tokens[:len(tokens)-1]
+	lexed := Lex(raw)
+	tokens := lexed[:0]
+	for _, token := range lexed[:len(lexed)-1] {
+		if token.Kind != TokComment {
+			tokens = append(tokens, token)
+		}
+	}
 	if len(tokens) > 0 && tokens[0].Kind == TokPunct && tokens[0].Text == "~" {
 		tokens = tokens[1:]
 	}
@@ -285,8 +288,11 @@ func (p *parser) collectReferences() {
 	for _, e := range p.model.Elements {
 		scope := p.model.ByID[e.ParentID]
 		p.referenceMultiplicityBounds(scope, e)
-		for _, span := range []Span{e.RedefinitionSpan, e.Spans.Type, e.Spans.Specializes} {
+		for _, span := range []Span{e.RedefinitionSpan, e.Spans.Type} {
 			p.referencePath(scope, span, e, true)
+		}
+		for _, spec := range e.specializations {
+			p.referencePath(scope, spec.span, e, true)
 		}
 		if e.Kind == "derivation" && e.TypeID == "" {
 			continue

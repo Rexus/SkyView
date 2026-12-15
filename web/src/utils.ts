@@ -253,7 +253,7 @@ export function attributesOf(model: SysmlModel, el: SysmlElement): SysmlElement[
   const walk = (current: SysmlElement | undefined) => {
     if (!current || visited.has(current.id)) return
     visited.add(current.id)
-    for (const ref of [current.typeId, current.specializesId]) {
+    for (const ref of [current.typeId, ...(current.specializesIds ?? [current.specializesId])]) {
       if (!ref) continue
       const type = byId(model, ref)
       if (!type) continue
@@ -279,7 +279,7 @@ export function portsOf(model: SysmlModel, el: SysmlElement): SysmlElement[] {
   const walk = (current: SysmlElement | undefined) => {
     if (!current || visited.has(current.id)) return
     visited.add(current.id)
-    for (const ref of [current.typeId, current.specializesId]) {
+    for (const ref of [current.typeId, ...(current.specializesIds ?? [current.specializesId])]) {
       if (!ref) continue
       const type = byId(model, ref)
       if (!type) continue

@@ -1,0 +1,42 @@
+name: Publish stable standards badge
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/publish-standards-badge.yml
+      - deployment/release/publish-standards-badge.sh
+      - deployment/release/evidence.py
+  workflow_run:
+    workflows: [SkyView release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish-stable-standards-badge
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'Rexus/SkyView' &&
+      ((github.event_name == 'workflow_run' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.conclusion == 'success' &&
+        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')) ||
+       (github.event_name != 'workflow_run' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Publish the latest stable standards evidence
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash deployment/release/publish-standards-badge.sh

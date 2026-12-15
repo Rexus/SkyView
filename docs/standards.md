@@ -264,9 +264,11 @@ OMG conformance test suite. Go/frontend tests independently verify integration a
 
 ## Release evidence
 
-[![Standards evidence for the latest stable release](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2FRexus%2FSkyView%2Freleases%2Flatest%2Fdownload%2Fstandards-badge.json)](https://github.com/Rexus/SkyView/releases/latest/download/sysml-validation.json)
+[![Standards evidence for the latest stable release](https://raw.githubusercontent.com/Rexus/SkyView/screenshots/standards-badge.svg)](https://github.com/Rexus/SkyView/releases/latest/download/sysml-validation.json)
 
 The [release downloads](https://github.com/Rexus/SkyView/releases/latest) include `sysml-validation.json`.
+The public badge identifies the stable version behind its claim. The generated badge records the
+exact report link and hashes in its [provenance](https://github.com/Rexus/SkyView/blob/screenshots/standards-badge-provenance.json).
 Its schema v2 report records the source revision, application version, Go and Java runtimes, checker
 and adapter hashes, normative editions, tested source hashes and observed diagnostics. The
 **Tested scope passed** badge in About links to the report for the installed official release when
@@ -372,10 +374,13 @@ hash changed.
 ### Tool conformance
 
 SkyView's fast projection preserves authored symbolic multiplicities and their `ordered` and
-`nonunique` modifiers, inline asserted constraints, and binary feature-path bindings. It records
-documentation annotations under their declaring element, in source order. The card and Properties
-show the first owned annotation. The model API retains the name, locale, text, and byte ranges of
-each annotation.
+`nonunique` modifiers, inline asserted constraints, and binary feature-path bindings. It retains
+operand links in parenthesized sequences and recognizes `===`, `!==`, `null`, and `()` in quick
+diagnostics. The pinned native checker remains responsible for result type and cardinality.
+
+The fast projection records documentation annotations under their declaring element, in source
+order. The card and Properties show the first owned annotation. The model API retains the name,
+locale, text, and byte ranges of each annotation.
 
 Shorthand assertions that reference an existing constraint remain in the source and are reported
 as a projection gap. Use the native check for validity and constraint interpretation. The browser

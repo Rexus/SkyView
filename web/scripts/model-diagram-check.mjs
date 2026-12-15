@@ -25,9 +25,17 @@ export async function verifyFirstModelDiagram(page, base) {
 
   const address = new URL(base)
   address.search = new URLSearchParams({ project: id, file: 'Standalone.sysml' })
+  const inventory = `${files}?observed=1`
+  const heldInventory = Promise.withResolvers()
+  const releaseInventory = Promise.withResolvers()
+  const holdInventory = async route => {
+    heldInventory.resolve()
+    const response = await route.fetch()
+    await releaseInventory.promise
+    await route.fulfill({ response })
+  }
+  await page.route(inventory, holdInventory)
   await page.addInitScript(() => localStorage.setItem('skyview-wait-for-reference-index', 'true'))
-  await page.goto(address.href)
-  await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
   const model = name => page.locator('.project-model').filter({ has: page.getByRole('button', { name, exact: true }) })
   const view = page.getByLabel('Diagram view', { exact: true })
   const scope = page.getByLabel('Model scope')
@@ -46,21 +54,37 @@ export async function verifyFirstModelDiagram(page, base) {
   const useCases = ['Operations::retrieve', 'Operations::confirm']
   const operations = model('Operations.sysml')
   const automatic = operations.getByRole('button', { name: 'Model diagram', exact: true })
-  await assertDiagram('root', 'Entire model', 'containment', ['standalone'])
-  let inactiveSourceReads = 0
+  const standaloneParts = model('Standalone.sysml').getByText('Parts', { exact: true })
+  const fullSourceReads = []
   const trackInactiveReads = request => {
-    if (request.method() === 'GET' && request.url() === `${files}/Standalone.sysml`) inactiveSourceReads++
+    if (request.method() === 'GET' && request.url() === `${files}/Standalone.sysml`) {
+      fullSourceReads.push({ projection: request.headers()['skyview-projection-revision'], cached: !!request.headers()['if-none-match'] })
+    }
   }
-  page.on('request', trackInactiveReads)
   try {
+    await page.goto(address.href)
+    await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
+    await heldInventory.promise
+    await assertDiagram('root', 'Entire model', 'containment', ['standalone'])
+    await standaloneParts.waitFor()
+    page.on('request', trackInactiveReads)
     await operations.getByRole('button', { name: 'Expand Operations.sysml', exact: true }).click()
     await automatic.click()
     await operations.locator('button[data-active="true"][title="Operations.sysml"]').waitFor()
     await assertDiagram('Operations', 'Operations', 'interconnection', useCases)
+    const summaryCheck = page.waitForResponse(response => response.url() === `${files}/Standalone.sysml` &&
+      ['GET', 'HEAD'].includes(response.request().method()))
+    releaseInventory.resolve()
+    const checked = await summaryCheck
+    assert.equal(checked.request().method(), 'HEAD', 'late inventory should confirm the inactive file without rebuilding its projection')
+    assert.equal(checked.status(), 200)
+    await standaloneParts.waitFor()
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-    assert.equal(inactiveSourceReads, 0, 'leaving an opened model should reuse its compact tree summary')
+    assert.deepEqual(fullSourceReads, [], 'leaving an opened model should reuse its compact tree summary')
   } finally {
+    releaseInventory.resolve()
     page.off('request', trackInactiveReads)
+    await page.unroute(inventory, holdInventory)
   }
 
   assert.equal(await scope.inputValue(), 'Operations', 'first-open diagram should use the file’s sole package scope')

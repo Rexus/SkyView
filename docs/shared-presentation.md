@@ -26,8 +26,13 @@ does not run auto layout; other SkyView instances display its saved geometry.
    **Single column**, or **Grid**. Grid also offers a column count.
    Enter **X** and **Y** in absolute canvas units, or use **Width** and **Height** to resize a box.
    Select one model element and drag its right, bottom, or corner handle for the same size edit.
-   **Esc** cancels a drag. Valid sizes leave room for children and the native glyph. Compact
-   imported cards can keep their existing size.
+   **Esc** cancels a drag. Both controls reserve room for displayed descendants, compartments and
+   interior connector paths. Compact imported cards can keep their existing clearances.
+   Right-click a part and choose **Reset layout** to restore its default card size and arrange the
+   displayed boxes inside it. The selected part keeps its position and the surrounding diagram
+   keeps its placement. Reset uses the saved arrangement choices and shares the normal Undo and Redo
+   history. Unlock the subtree before resetting. If a reset would replace an authored route or needs
+   space outside its containing group, SkyView leaves the current layout in place and shows the conflict.
    For a boundary, choose **Group**, **Tier**, **Zone**, or **Network**. Imported classifications
    stay as recorded until explicitly changed. These labels describe presentation only.
    Under **Whole view**, set **Canvas width** and **Canvas height** or choose **Fit canvas to
@@ -76,6 +81,12 @@ your projection choice for each scope. Links and tabs for a specific scope open 
 In **Interconnection**, a resolved satisfaction or verification link can show a requirement
 from another project file. Open **Show in Code** on its card to go to the declaration in
 that file. Include the same relationship in a saved view to download it as SVG.
+
+A saved view can place a connector on a selected nested port's card and show a dependency on
+the selected component within an enclosing usage. An overview can attach the same relationship to
+a containing card along its endpoint path. An inherited connector follows the selected usage's own
+member cards. **Show in Code** opens the shared declaration, and the renderer rejects endpoints
+from another usage or an edge in the opposite direction.
 
 Dragging a box records a placement step for that model scope and projection. Use **Undo** or
 **Redo** in the diagram toolbar to move the affected boxes back or forward in Diagram or Split.

@@ -1,6 +1,8 @@
+import { X } from 'lucide-react'
 import { boxesOf, boxKey, descendants, interiorLocked, lockedAncestor, relationshipLayoutTarget } from '../sharedViews'
 import type { DiagramScene } from '../diagramScene'
 import type { SysmlElement, SysmlModel } from '../types'
+import type { MenuItem } from '../diagramAuthoring'
 import type { Arrangement, SharedView } from '../sharedViews'
 import { resizeLimits } from '../sharedLayout'
 import { canEditSavedConnector } from '../savedDiagramRouting'
@@ -10,6 +12,7 @@ import LayoutNumberField from './LayoutNumberField'
 import LayoutTextField from './LayoutTextField'
 import CompartmentSettings from './CompartmentSettings'
 import PresentationLabels from './PresentationLabels'
+import ToolbarButton from './ToolbarButton'
 
 interface Props {
  view: SharedView
@@ -25,12 +28,13 @@ interface Props {
  onCanvasSize: (size: { width: number; height: number }) => void
  onFitCanvas: () => void
  canvasReady: boolean
+ resetLayout?: MenuItem
 }
 
 const boundaryKinds = [['group', 'Group'], ['tier', 'Tier'], ['zone', 'Zone'], ['network', 'Network']] as const
 
 export default function SharedSettings({ view, model, scene, target, onChange, onArrange, onClose, onTarget,
- onResize, onPosition, onCanvasSize, onFitCanvas, canvasReady }: Props) {
+ onResize, onPosition, onCanvasSize, onFitCanvas, canvasReady, resetLayout }: Props) {
  const boxes = boxesOf(view), box = boxes.find(b => boxKey(b) === target)
  const relationship = view.edges.find(edge => relationshipLayoutTarget(edge.element) === target)
  const container = !target || !!box && ('id' in box || boxes.some(b => b.parent === target))
@@ -71,14 +75,16 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
  const update = (change: (v: SharedView) => void) => { const v = structuredClone(view); v.presentation = true; change(v); onChange(v) }
  const layout = (patch: Partial<Arrangement>) => update(v => { const b = boxesOf(v).find(b => boxKey(b) === target); if (b) b.layout = { ...options, ...patch }; else v.layout = { ...options, ...patch } })
  const pattern = options.pattern ?? 'flow'
- return <aside className="shared-settings" aria-label="Layout properties">
+ return <aside className="shared-settings" aria-label="Layout properties" data-practice-whole-view={!target || undefined}>
   <div className="shared-settings-head">
    <strong>{target ? nameOf(target) : 'Whole view'}</strong>
-   <ContextHelp label="Layout properties" topic="arrange-and-save-views" />
-   {onClose && <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close layout properties">×</button>}
+   <div className="toolbar-end-actions">
+    <ContextHelp label="Layout properties" topic="arrange-and-save-views" />
+    {onClose && <ToolbarButton icon={X} label="Close layout properties" onClick={onClose} />}
+   </div>
   </div>
   <label>Layout target
-   <select className="select" aria-label="Settings target" value={target} onChange={e => onTarget(e.target.value)}>
+   <select className="select" aria-label="Settings target" value={target} onChange={e => onTarget(e.target.value)} data-practice-target="layout-target">
     <option value="">Whole view</option>
     {!!view.nodes.length && <optgroup label="Model elements">{view.nodes.map(node => option(node.element))}</optgroup>}
     {!!view.boundaries?.length && <optgroup label="Layout boundaries">{view.boundaries.map(boundary => option(boundary.id))}</optgroup>}
@@ -104,7 +110,7 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
    {relationship && !canEditSavedConnector(view, relationship.from, relationship.to) &&
     <p>Unlock the containing group to edit this caption.</p>}
    {!target && <>
-    <label>View title<input className="input" value={view.title} onChange={e => update(v => { v.title = e.target.value })} /></label>
+    <label>View title<input className="input" value={view.title} onChange={e => update(v => { v.title = e.target.value })} data-practice-target="view-title" /></label>
     <label>Owner folder<input className="input" value={view.owner} onChange={e => update(v => { v.owner = e.target.value })} /></label>
     <div className="shared-dimensions" key={view.id}>
      <LayoutNumberField label="Canvas width" value={view.width} disabled={frozen || !canvasReady}
@@ -149,6 +155,8 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
       max={dimensions?.maxHeight} onValue={height => onResize(target, { width: box.width, height })} />
     </div>
     {frozen && <p>Unlock placement and contents to resize this box.</p>}
+    {resetLayout && <button className="btn" type="button" disabled={resetLayout.disabled}
+     title={resetLayout.description} onClick={resetLayout.run}>{resetLayout.label}</button>}
    </>}
    {(!target || node) && <CompartmentSettings view={view} node={node} disabled={frozen}
     onChange={(key, value) => update(v => {

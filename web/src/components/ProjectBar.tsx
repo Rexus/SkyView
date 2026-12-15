@@ -449,8 +449,10 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
       }}>
       <div className="project-settings-heading">
         <h3 id="project-settings-title" ref={projectSettingsHeading} tabIndex={-1}>Project settings</h3>
-        <ContextHelp label="Project settings" topic="configure-a-project" />
-        <ToolbarButton icon={X} label="Close project settings" onClick={closeProjectSettings} disabled={busy} />
+        <div className="toolbar-end-actions">
+          <ContextHelp label="Project settings" topic="configure-a-project" />
+          <ToolbarButton icon={X} label="Close project settings" onClick={closeProjectSettings} disabled={busy} />
+        </div>
       </div>
       {managedProject && <form className="project-form" onSubmit={event => void submitSettings(event)}>
         <label className="field">

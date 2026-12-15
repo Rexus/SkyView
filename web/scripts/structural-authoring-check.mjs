@@ -313,7 +313,13 @@ export async function verifyStructuralAuthoring(page, base) {
  const dropped = await drop
  assert.ok(dropped.ok(), await dropped.text())
  const droppedPart = assertCreated(await dropped.json(), 'part', false, subject)
- await diagram.locator(`.react-flow__node[data-id="${droppedPart.id}"]`).waitFor()
+ const droppedCard = diagram.locator(`.react-flow__node[data-id="${droppedPart.id}"]`)
+ await droppedCard.waitFor()
+ await page.getByRole('button', { name: 'Split', exact: true }).click()
+ await droppedCard.press('Shift+F10')
+ await page.getByRole('menuitem', { name: 'Show in Code', exact: true }).click()
+ const code = page.getByRole('region', { name: 'Model source' })
+ await code.locator('.cm-activeLine.cm-line').filter({ hasText: `part ${droppedPart.name};` }).waitFor()
 
  const example = new URL(base)
  example.search = new URLSearchParams({

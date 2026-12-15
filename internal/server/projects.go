@@ -245,6 +245,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		Name               string `json:"name"`
 		Example            string `json:"example"`
 		Template           string `json:"template"`
+		Practice           string `json:"practice"`
 		RootPackage        string `json:"rootPackage"`
 		RepositoryTemplate bool   `json:"repositoryTemplate"`
 		WorkspaceID        string `json:"workspaceId"`
@@ -253,14 +254,22 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, err.Error(), nil)
 		return
 	}
-	if (request.Example != "" && (request.Template != "" || request.RepositoryTemplate)) ||
+	if (request.Practice != "" && (request.Example != "" || request.Template != "" || request.RepositoryTemplate)) ||
+		(request.Example != "" && (request.Template != "" || request.RepositoryTemplate)) ||
 		(request.Template == "" && !request.RepositoryTemplate && request.RootPackage != "") {
 		writeError(w, 400, "Choose one starting point and set a root package only for an engineering template or repository setup.", nil)
 		return
 	}
 	files := map[string][]byte{"System.sysml": []byte(starterModel("System.sysml"))}
 	manifest := projects.Manifest{Name: request.Name, WorkspaceID: request.WorkspaceID, Origin: projects.Origin{Kind: "new"}}
-	if request.Template != "" || request.RepositoryTemplate {
+	if request.Practice != "" {
+		source := practiceProjectSource(request.Practice)
+		if source == "" {
+			writeError(w, 400, "practice checkpoint not found", nil)
+			return
+		}
+		files["System.sysml"] = []byte(source)
+	} else if request.Template != "" || request.RepositoryTemplate {
 		var err error
 		files, manifest.DefaultView, err = planEngineeringProject(request.Template, request.RootPackage, request.RepositoryTemplate)
 		if err != nil {

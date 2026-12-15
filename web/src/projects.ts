@@ -83,9 +83,10 @@ export async function projectRequest<T>(path: string, init?: RequestInit): Promi
   if (data === undefined) throw new Error('SkyView returned an invalid response.')
   return data as T
 }
-export function createProject(name: string, example?: string, workspaceId?: string, engineering?: EngineeringProject) {
+export function createProject(name: string, example?: string, workspaceId?: string,
+  startingPoint?: EngineeringProject & { practice?: 'requirements' | 'context' | 'architecture' | 'detailed-design' | 'verification' }) {
   return projectRequest<ProjectInfo>('projects', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, example, workspaceId, ...engineering }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, example, workspaceId, ...startingPoint }),
   })
 }
 

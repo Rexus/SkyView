@@ -183,4 +183,184 @@ export async function verifyLayoutResize(page, base) {
  const exampleCard = diagram.locator('.native-diagram-node:not(.annotation)').first()
  await exampleCard.click()
  assert.equal(await handles.count(), 0, 'read-only views have no resize controls')
+ await exampleCard.click({ button: 'right' })
+ assert.equal(await page.getByRole('menuitem', { name: 'Reset layout', exact: true }).count(), 0)
+}
+
+// Use semantic nesting with a two-level saved layout, rather than a presentation
+// boundary, so resize checks exercise the same parent glyph as the workbench.
+export async function verifyNestedLayoutResize(page, base) {
+ const source = `package NestedLayout {
+    port def Signal;
+    part def Device { port signal : Signal; }
+    part plant {
+        part enclosure {
+            part module {
+                part transmitter : Device;
+                part receiver : Device;
+                connection telemetry connect transmitter.signal to receiver.signal;
+            }
+        }
+        part sibling;
+    }
+}
+`
+ const subject = 'NestedLayout::plant'
+ const enclosure = subject + '::enclosure'
+ const module = enclosure + '::module'
+ const transmitter = module + '::transmitter'
+ const receiver = module + '::receiver'
+ const sibling = subject + '::sibling'
+ const telemetry = module + '::telemetry'
+ const name = 'NestedLayout.sysml'
+ const projects = new URL('/api/projects', base).href
+ const project = await page.request.post(projects, { data: { name: 'Nested layout fixture' } })
+ if (!project.ok()) assert.fail(await project.text())
+ const { id } = await project.json()
+ const files = projects + '/' + id + '/files'
+ const created = await page.request.post(files, { data: { name, content: source } })
+ if (!created.ok()) assert.fail(await created.text())
+ const model = files + '/' + name
+ const { revision } = await created.json()
+ const original = {
+  id: 'nested-layout', title: 'Nested layout review', owner: '.', subject, presentation: true, width: 1180, height: 610,
+  nodes: [
+   { element: enclosure, x: 40, y: 45, width: 790, height: 460 },
+   { element: module, parent: enclosure, x: 80, y: 155, width: 595, height: 265, layout: { pattern: 'horizontal' } },
+   { element: transmitter, parent: module, x: 120, y: 235, width: 160, height: 88 },
+   { element: receiver, parent: module, x: 480, y: 260, width: 140, height: 90 },
+   { element: sibling, x: 900, y: 60, width: 190, height: 120 },
+  ],
+  edges: [{ element: telemetry, from: transmitter, to: receiver, points: [[280, 276], [480, 276]], label: [382, 257] }],
+ }
+ const config = { version: 2, views: [original] }
+ const linked = await page.request.put(model + '/views', { data: config, headers: { 'If-Match': revision } })
+ if (!linked.ok()) assert.fail(await linked.text())
+
+ const address = new URL(base)
+ address.search = new URLSearchParams({ project: id, file: name, view: original.id })
+ await page.goto(address.href)
+ const tour = page.getByRole('button', { name: 'Close guided tour', exact: true })
+ if (await tour.isVisible()) await tour.click()
+ const viewSelector = page.getByLabel('Diagram view', { exact: true })
+ await viewSelector.locator('option:checked').filter({ hasText: original.title }).waitFor({ state: 'attached' })
+ const diagram = page.getByLabel('Interactive SysML diagram')
+ const card = key => diagram.locator('[data-view-key="' + key + '"]')
+ const frame = card(enclosure)
+ const inner = card(module)
+ const dims = card => card.evaluate(node => ({ width: parseFloat(node.style.width), height: parseFloat(node.style.height) }))
+ const atSize = (target, width, height) => page.waitForFunction(({ target, width, height }) => {
+  const box = document.querySelector('[data-view-key="' + target + '"]')
+  return box?.style.width === width + 'px' && box?.style.height === height + 'px'
+ }, { target, width, height })
+ await atSize(enclosure, 790, 460)
+ const undo = page.getByRole('button', { name: 'Undo', exact: true })
+ const redo = page.getByRole('button', { name: 'Redo', exact: true })
+ const clickHeader = options => frame.click({ position: { x: 20, y: 15 }, ...options })
+ await clickHeader()
+ const handle = frame.getByRole('button', { name: 'Resize width and height of enclosure', exact: true })
+ await handle.waitFor()
+ await page.getByRole('button', { name: 'Zoom out', exact: true }).click()
+ const preview = frame.locator('.diagram-node-resize-preview')
+ const dragBelowMinimum = async () => {
+  await handle.hover()
+  const { x, y, width, height } = await handle.boundingBox()
+  const zoom = (await frame.boundingBox()).width / 790
+  const cx = x + width / 2, cy = y + height / 2
+  await page.mouse.move(cx, cy)
+  await page.mouse.down()
+  await page.mouse.move(cx - zoom * 300, cy - zoom * 230, { steps: 8 })
+  await preview.waitFor()
+  assert.deepEqual(await dims(preview), { width: 659, height: 399 })
+  assert.deepEqual(await dims(frame), { width: 790, height: 460 }, 'the live outline cannot overlap the inner part')
+ }
+ await dragBelowMinimum()
+ await page.keyboard.press('Escape')
+ await page.mouse.up()
+ await preview.waitFor({ state: 'detached' })
+ assert.equal(await undo.isDisabled(), true)
+ await dragBelowMinimum()
+ await page.mouse.up()
+ await atSize(enclosure, 659, 399)
+ await undo.click()
+ await atSize(enclosure, 790, 460)
+
+ await clickHeader({ button: 'right' })
+ await page.getByRole('menuitem', { name: 'Layout properties', exact: true }).click()
+ const layout = page.getByLabel('Layout properties', { exact: true })
+ const width = layout.getByRole('spinbutton', { name: 'Width', exact: true })
+ const height = layout.getByRole('spinbutton', { name: 'Height', exact: true })
+ assert.equal(await width.getAttribute('min'), '659')
+ assert.equal(await height.getAttribute('min'), '399')
+ for (const [field, smaller, message] of [[width, '658', 'Minimum 659.'], [height, '398', 'Minimum 399.']]) {
+  await field.fill(smaller)
+  await field.press('Enter')
+  assert.equal(await field.getAttribute('aria-invalid'), 'true', 'numeric editing refuses the same clipped size')
+  const alert = layout.getByRole('alert').filter({ hasText: message })
+  await alert.waitFor()
+  assert.equal(await field.getAttribute('aria-describedby'), await alert.getAttribute('id'))
+ }
+ await atSize(enclosure, 790, 460)
+ await width.fill('700')
+ await width.press('Enter')
+ await atSize(enclosure, 700, 460)
+ await height.fill('410')
+ await height.press('Enter')
+ await atSize(enclosure, 700, 410)
+ assert.deepEqual(await dims(inner), { width: 595, height: 265 })
+
+ const reset = layout.getByRole('button', { name: 'Reset layout', exact: true })
+ const lock = inner.getByRole('button', { name: 'Lock layout for module', exact: true })
+ await lock.click()
+ assert.equal(await reset.isDisabled(), true, 'a placement lock protects the subtree')
+ await undo.click()
+ await page.waitForFunction(() => {
+  const action = [...document.querySelectorAll('.shared-settings button')].find(button => button.textContent === 'Reset layout')
+  return action && !action.disabled
+ })
+ await clickHeader({ button: 'right' })
+ await page.getByRole('menuitem', { name: 'Reset layout', exact: true }).click()
+ await page.waitForFunction(keys => keys.every(key => document.querySelector('[data-view-key="' + key + '"]')?.style.width === '224px'),
+  [transmitter, receiver])
+ const resetSize = await dims(frame)
+ assert.ok(resetSize.width < 700 && resetSize.height < 410)
+ await undo.click()
+ await atSize(enclosure, 700, 410)
+ assert.deepEqual(await dims(inner), { width: 595, height: 265 })
+ await redo.click()
+ await atSize(enclosure, resetSize.width, resetSize.height)
+
+ const published = page.waitForResponse(response => response.url() === model + '/views' && response.request().method() === 'PUT')
+ await page.getByRole('button', { name: 'Save views', exact: true }).click()
+ assert.ok((await published).ok())
+ const data = await (await page.request.get(model + '/views')).json()
+ const changed = data.views.find(view => view.id === original.id)
+ const byKey = new Map(changed.nodes.map(n => [n.element, n]))
+ const outer = byKey.get(enclosure)
+ assert.deepEqual([outer.x, outer.y], [40, 45])
+ assert.deepEqual(byKey.get(sibling), original.nodes.at(-1))
+ for (const key of [module, transmitter, receiver]) {
+  const child = byKey.get(key), container = byKey.get(child.parent)
+  assert.ok(child.x >= container.x + 24 && child.y >= container.y + 24)
+  assert.ok(child.x + child.width + 24 <= container.x + container.width)
+  assert.ok(child.y + child.height + 24 <= container.y + container.height)
+ }
+ assert.deepEqual(changed.edges.map(({ element, from, to }) => ({ element, from, to })), [{ element: telemetry, from: transmitter, to: receiver }])
+ assert.equal(await (await page.request.get(model + '/download')).text(), source)
+
+ const svg = await (await page.request.get(model + '/views/' + original.id)).text()
+ assert.doesNotMatch(svg, /diagram-node-resize/)
+ for (const key of [enclosure, module, transmitter, receiver]) {
+  const geometry = await page.evaluate(({ svg, key }) => {
+   const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+   const outline = doc.querySelector('[data-model="' + key + '"] .diagram-card-outline')
+   return [outline?.getAttribute('width'), outline?.getAttribute('height')]
+  }, { svg, key })
+  const live = await card(key).locator('.diagram-card-outline').evaluate(outline =>
+   [outline.getAttribute('width'), outline.getAttribute('height')])
+  assert.deepEqual(geometry, live, 'saved SVG matches the actual nested browser outline for ' + key)
+ }
+ await page.reload()
+ await atSize(enclosure, resetSize.width, resetSize.height)
+ assert.deepEqual(await (await page.request.get(model + '/views')).json(), data)
 }

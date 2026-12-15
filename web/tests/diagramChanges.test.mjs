@@ -65,7 +65,7 @@ test('an isolated rename is matched through Unicode and CRLF spans, preserving d
   ])
   const changes = compareDiagramChanges(old, next)
   assert.deepEqual(changes, [{ id: 'Probe::newName', previousId: 'Probe::oldName', label: 'Probe::newName', kind: 'modified' }])
-  assert.deepEqual([...diagramChangeMarks([], changes)], [['Probe::oldName', { kind: 'modified', draft: true }]])
+  assert.deepEqual([...diagramChangeMarks([], changes)], [['Probe::newName', { kind: 'modified', draft: true }]])
 })
 
 test('a rename updates relationship references without marking the relationship or owned port as edited', () => {
@@ -84,7 +84,7 @@ test('a rename updates relationship references without marking the relationship 
   const after = fixture('renamedNode', 'renamedNode')
   const changes = compareDiagramChanges(before, after)
   assert.deepEqual(changes, [{ id: 'Probe::renamedNode', previousId: 'Probe::left node', label: 'Probe::renamedNode', kind: 'modified' }])
-  assert.deepEqual([...diagramChangeMarks([], changes)], [['Probe::left node', { kind: 'modified', draft: true }]])
+  assert.deepEqual([...diagramChangeMarks([], changes)], [['Probe::renamedNode', { kind: 'modified', draft: true }]])
   assert.deepEqual([...diagramChangeMarks(changes, [])], [['Probe::renamedNode', { kind: 'modified' }]])
 })
 
@@ -136,7 +136,7 @@ test('moving an unchanged declaration identifies its owner change without markin
   const after = ownershipFixture({ nested: true })
   const changes = compareDiagramChanges(before.file, after.file)
   assert.deepEqual(changes, [{ id: after.partId, previousId: before.partId, label: after.partId, kind: 'modified' }])
-  assert.deepEqual([...diagramChangeMarks([], changes)], [[before.partId, { kind: 'modified', draft: true }]])
+  assert.deepEqual([...diagramChangeMarks([], changes)], [[after.partId, { kind: 'modified', draft: true }]])
   assert.deepEqual(compareDiagramChanges(after.file, before.file), [
     { id: before.partId, previousId: after.partId, label: before.partId, kind: 'modified' },
   ])
@@ -180,11 +180,13 @@ test('retargeting a path with the same projected definitions still marks the rel
   ])
 })
 
-test('draft-only additions and removals stay in the review list instead of the saved canvas', () => {
+test('marks follow draft additions and renamed identities as the canvas updates', () => {
   const baseline = [{ id: 'previous', kind: 'added' }, { id: 'gone', kind: 'deleted' }]
-  const draft = [{ id: 'draft-only', kind: 'added' }, { id: 'draft-deleted', kind: 'deleted' }, { id: 'older', kind: 'modified' }]
+  const draft = [{ id: 'draft-only', kind: 'added' }, { id: 'draft-deleted', kind: 'deleted' },
+    { id: 'renamed', previousId: 'older', kind: 'modified' }]
   assert.deepEqual([...diagramChangeMarks(baseline, draft)], [
-    ['previous', { kind: 'added' }], ['older', { kind: 'modified', draft: true }],
+    ['previous', { kind: 'added' }], ['draft-only', { kind: 'added', draft: true }],
+    ['renamed', { kind: 'modified', draft: true }],
   ])
 })
 

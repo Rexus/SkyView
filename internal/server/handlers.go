@@ -13,23 +13,25 @@ import (
 	"github.com/Rexus/SkyView/internal/projects"
 	"github.com/Rexus/SkyView/internal/standards"
 	"github.com/Rexus/SkyView/internal/sysml"
+	"github.com/Rexus/SkyView/internal/views"
 )
 
 // FileResponse is the complete document state returned to the client.
 type FileResponse struct {
-	Name                string             `json:"name"`
-	Content             string             `json:"content"`
-	Model               *sysml.Model       `json:"model"`
-	Diagnostics         []sysml.Diagnostic `json:"diagnostics"`
-	Revision            string             `json:"revision"`
-	ProjectionRevision  string             `json:"projectionRevision,omitempty"`
-	AddedElementID      string             `json:"addedElementId,omitempty"`
-	AddedRelationshipID string             `json:"addedRelationshipId,omitempty"`
-	RenameUndoToken     string             `json:"renameUndoToken,omitempty"`
-	RenamedElementID    string             `json:"renamedElementId,omitempty"`
-	ProjectEditToken    string             `json:"projectEditToken,omitempty"`
-	AffectedViewFiles   []string           `json:"affectedViewFiles,omitempty"`
-	MovedElementID      string             `json:"movedElementId,omitempty"`
+	Name                string                      `json:"name"`
+	Content             string                      `json:"content"`
+	Model               *sysml.Model                `json:"model"`
+	Diagnostics         []sysml.Diagnostic          `json:"diagnostics"`
+	Revision            string                      `json:"revision"`
+	DiagramNodes        *map[string]views.SceneNode `json:"diagramNodes,omitempty"`
+	ProjectionRevision  string                      `json:"projectionRevision,omitempty"`
+	AddedElementID      string                      `json:"addedElementId,omitempty"`
+	AddedRelationshipID string                      `json:"addedRelationshipId,omitempty"`
+	RenameUndoToken     string                      `json:"renameUndoToken,omitempty"`
+	RenamedElementID    string                      `json:"renamedElementId,omitempty"`
+	ProjectEditToken    string                      `json:"projectEditToken,omitempty"`
+	AffectedViewFiles   []string                    `json:"affectedViewFiles,omitempty"`
+	MovedElementID      string                      `json:"movedElementId,omitempty"`
 }
 
 func (s *Server) makeFileResponse(name, content string) FileResponse {
@@ -38,11 +40,15 @@ func (s *Server) makeFileResponse(name, content string) FileResponse {
 
 func (s *Server) makeFileResponseAtRevision(name, content, revision string) FileResponse {
 	m, projectionRevision := s.projectProjectionAtRevision(name, content, revision)
+	return projectedFileResponse(name, content, m, projectionRevision)
+}
+
+func projectedFileResponse(name, content string, model *sysml.Model, projectionRevision string) FileResponse {
 	return FileResponse{
 		Name:               name,
 		Content:            content,
-		Model:              m,
-		Diagnostics:        m.Diagnostics,
+		Model:              model,
+		Diagnostics:        model.Diagnostics,
 		Revision:           revisionOf(content),
 		ProjectionRevision: projectionRevision,
 	}
@@ -281,35 +287,83 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	var req struct {
+		Content             *string `json:"content"`
+		IncludeModel        bool    `json:"includeModel"`
+		IncludeDiagramNodes bool    `json:"includeDiagramNodes"`
+	}
+	var requestErr error
+	if r.ContentLength != 0 {
+		requestErr = decodeJSON(r, &req)
+	}
+	if requestErr == nil && req.IncludeModel {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	if requestErr == nil && req.IncludeDiagramNodes && req.IncludeModel && req.Content != nil {
+		release := waitForDraftProjection(r.Context())
+		if release == nil {
+			return
+		}
+		defer release()
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if r.Context().Err() != nil {
+		return
+	}
 	name := r.PathValue("name")
 	content, err := s.readFile(name)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
-	var req struct {
-		Content      *string `json:"content"`
-		IncludeModel bool    `json:"includeModel"`
+	if requestErr != nil {
+		writeError(w, http.StatusBadRequest, requestErr.Error(), nil)
+		return
 	}
-	if r.ContentLength != 0 {
-		if err := decodeJSON(r, &req); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error(), nil)
+	if req.IncludeDiagramNodes && (!req.IncludeModel || req.Content == nil) {
+		writeError(w, http.StatusBadRequest, "draft diagram nodes require content and includeModel", nil)
+		return
+	}
+	if req.IncludeModel && r.Header.Get("If-Match") != revisionOf(content) {
+		writeError(w, http.StatusConflict, "The saved source changed. Reopen it before reviewing this draft.", nil)
+		return
+	}
+	if r.Context().Err() != nil {
+		return
+	}
+	started := time.Now()
+	var resp FileResponse
+	if req.IncludeDiagramNodes {
+		parse, status, err := s.draftProjectProjection(name, content)
+		if err != nil {
+			writeError(w, status, err.Error(), nil)
 			return
 		}
-		if req.IncludeModel && r.Header.Get("If-Match") != revisionOf(content) {
-			writeError(w, http.StatusConflict, "The saved source changed. Reopen it before reviewing this draft.", nil)
+		if r.Context().Err() != nil {
 			return
 		}
+		resp = projectedFileResponse(name, *req.Content, parse(*req.Content), "")
+	} else {
 		if req.Content != nil {
 			content = *req.Content
 		}
+		resp = s.makeFileResponse(name, content)
 	}
-	started := time.Now()
-	resp := s.makeFileResponse(name, content)
 	w.Header().Set("Server-Timing", fmt.Sprintf("model;dur=%.6f", time.Since(started).Seconds()*1000))
 	if req.IncludeModel {
+		if r.Context().Err() != nil {
+			return
+		}
+		if req.IncludeDiagramNodes && !hasProjectionErrors(resp.Model) {
+			palette, err := s.diagramPreviewPalette(r)
+			if err != nil {
+				writeError(w, http.StatusUnprocessableEntity, err.Error(), nil)
+				return
+			}
+			nodes := views.ModelNodes(resp.Model, palette)
+			resp.DiagramNodes = &nodes
+		}
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
@@ -331,6 +385,12 @@ func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error(), nil)
 		return
 	}
+	kind := strings.TrimSpace(req.Kind)
+	caseMember := sysml.IsCaseMemberKind(kind)
+	if caseMember && (req.LinkTo != "" || req.LinkKind != "") {
+		writeError(w, http.StatusUnprocessableEntity, "case member edits take one selected declaration", nil)
+		return
+	}
 	if req.LinkKind != "" && req.LinkTo == "" {
 		writeError(w, http.StatusUnprocessableEntity, "select an existing element for the requested link", nil)
 		return
@@ -342,8 +402,7 @@ func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, err.Error(), nil)
 		return
 	}
-	kind := strings.TrimSpace(req.Kind)
-	if expected := r.Header.Get("If-Match"); (expected != "" || req.LinkTo != "" || kind == "comment" ||
+	if expected := r.Header.Get("If-Match"); (expected != "" || req.LinkTo != "" || caseMember || kind == "comment" ||
 		kind == "metadata" || req.About != "") && expected != revisionOf(src) {
 		writeError(w, http.StatusConflict, "source changed; reopen the model before adding an element", nil)
 		return
@@ -377,9 +436,19 @@ func (s *Server) handleAddElement(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.writeFile(name, out); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), nil)
-		return
+	if kind == "objective" {
+		for _, child := range outModel.Children(added) {
+			if child.Kind == "verify" && child.RequirementID == req.TargetID {
+				relation = child.ID
+				break
+			}
+		}
+	}
+	if out != src {
+		if err := s.writeFile(name, out); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error(), nil)
+			return
+		}
 	}
 	response := s.makeFileResponse(name, out)
 	response.AddedElementID = added

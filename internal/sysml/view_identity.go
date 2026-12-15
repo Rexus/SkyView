@@ -41,6 +41,7 @@ func (m *Model) Select(key string) (*Element, error) {
 	if key == "" {
 		return nil, fmt.Errorf("empty model identity")
 	}
+	p := parser{model: m}
 	if encoded, ok := strings.CutPrefix(key, occurrenceSelector); ok {
 		base, chain, valid := strings.Cut(encoded, "#")
 		anchorKey, err := url.PathUnescape(base)
@@ -58,14 +59,14 @@ func (m *Model) Select(key string) (*Element, error) {
 				return nil, fmt.Errorf("invalid occurrence identity %q", key)
 			}
 		}
-		element, err := (&parser{model: m}).viewPath(anchor, names)
+		element, err := p.viewPath(anchor, names)
 		if err != nil {
 			return nil, err
 		}
 		if element.DeclarationID == "" {
 			return nil, fmt.Errorf("occurrence identity %q no longer refers to an inherited member", key)
 		}
-		return element, nil
+		return p.bindViewRelationship(element, anchor, names), nil
 	}
 	element, err := m.selectDeclaration(key)
 	if element != nil || err != nil {
@@ -73,7 +74,6 @@ func (m *Model) Select(key string) (*Element, error) {
 	}
 	// A native qualified name can also reach an inherited member through a
 	// specific usage. Preserve that path alongside the declaration.
-	p := parser{model: m}
 	tokens := p.pathTokens(Span{}, key)
 	if len(tokens) >= 3 && len(tokens)%2 == 1 && tokens[0].Kind == TokIdent {
 		names := make([]string, 0, len(tokens)/2)
@@ -93,7 +93,11 @@ func (m *Model) Select(key string) (*Element, error) {
 			return nil, fmt.Errorf("ambiguous model identity %q", key)
 		}
 		if roots.element != nil {
-			return p.viewPath(roots.element, names)
+			element, err := p.viewPath(roots.element, names)
+			if err != nil {
+				return nil, err
+			}
+			return p.bindViewRelationship(element, roots.element, names), nil
 		}
 	}
 	return nil, fmt.Errorf("model identity %q not found", key)
@@ -134,6 +138,10 @@ func occurrenceKey(anchor *Element, memberNames []string) string {
 }
 
 func (p *parser) viewPath(anchor *Element, names []string) (*Element, error) {
+	return p.walkViewPath(anchor, names, nil)
+}
+
+func (p *parser) walkViewPath(anchor *Element, names []string, visit func(*Element, string) bool) (*Element, error) {
 	if anchor == nil {
 		return nil, fmt.Errorf("occurrence anchor is missing from the project")
 	}
@@ -147,17 +155,24 @@ func (p *parser) viewPath(anchor *Element, names []string) (*Element, error) {
 		if match.element == nil {
 			return nil, fmt.Errorf("member %q not found in %s", name, current.QName)
 		}
-		if len(contextNames) == 0 && match.element.ParentID == current.ID {
-			current, owner = match.element, match.element
-			continue
-		}
-		parent := owner.ID
-		if len(contextNames) != 0 {
-			parent = occurrenceKey(owner, contextNames)
-		}
-		ancestors = append(ancestors, parent)
-		contextNames = append(contextNames, name)
 		current = match.element
+		id := current.ID
+		if len(contextNames) == 0 && current.ParentID == owner.ID {
+			owner = current
+		} else {
+			parent := owner.ID
+			if len(contextNames) != 0 {
+				parent = occurrenceKey(owner, contextNames)
+			}
+			ancestors = append(ancestors, parent)
+			contextNames = append(contextNames, name)
+			if visit != nil {
+				id = occurrenceKey(owner, contextNames)
+			}
+		}
+		if visit != nil && !visit(current, id) {
+			return nil, fmt.Errorf("member %q does not match its relationship declaration", name)
+		}
 	}
 	if len(contextNames) == 0 {
 		return current, nil
@@ -236,7 +251,7 @@ func (p *parser) memberNames(owner *Element) []string {
 				names = append(names, name)
 			}
 		}
-		for _, base := range []string{e.TypeID, e.SpecializesID, e.RedefinedID} {
+		for base := range e.inheritedIDs() {
 			collect(p.model.Element(base))
 		}
 	}

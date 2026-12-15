@@ -1,16 +1,42 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { autoLayout, moveBox, resizeBox, resizeLimits } from '../src/sharedLayout.ts'
+import { autoLayout, moveBox, resetPartLayout, resizeBox, resizeLimits } from '../src/sharedLayout.ts'
 import { fitCanvas, resizeCanvas } from '../src/savedCanvasGeometry.ts'
 import { layoutFlow } from '../src/flowLayout.ts'
 import { connectorLaneGap, hasCrowding, routeCrowding, routeOrthogonal, segments } from '../src/sharedRouting.ts'
 import { portHandle, routeModelEdges } from '../src/modelDiagramRouting.ts'
 import { labelBounds, placeRouteLabels, routeHandlePosition, routeMidpoint } from '../src/relationshipLabels.ts'
 import { bestConnector, slideSegment, clearConnector, connectorObstacles, reattachConnector, shiftConnectorSegment, snapConnectorAttachment, snapConnectorSegment } from '../src/connectorRoutes.ts'
+import { readConnectorGeometry } from '../src/diagramConnectorGeometry.ts'
 import { snapPlacement } from '../src/layoutGuides.ts'
-import { editSavedConnector, moveSavedLabel, routeEdges } from '../src/savedDiagramRouting.ts'
+import { editSavedConnector, moveSavedLabel, resetSavedConnectorRoute, routeEdges } from '../src/savedDiagramRouting.ts'
 import { emptyMoves, stepMoves } from '../src/layoutMoveHistory.ts'
 import { boxesOf, boxKey, lockedParent } from '../src/sharedViews.ts'
+
+test('diagram connector edits distinguish both endpoint rectangles from other obstacles', () => {
+ const nodes = [
+  { id: 'a', type: 'sysml', data: {}, bounds: { x: 0, y: 0, width: 80, height: 100 } },
+  { id: 'b', type: 'sysml', data: {}, bounds: { x: 240, y: 20, width: 80, height: 100 } },
+ ]
+ const getNode = id => nodes.find(node => node.id === id)
+ const flow = {
+  getNode, getNodes: () => nodes, getEdges: () => [],
+  getNodesBounds: ([node]) => ({ ...(typeof node === 'string' ? getNode(node) : node).bounds }),
+ }
+ const points = [[80, 45], [160, 45], [160, 80], [240, 80]]
+ const geometry = readConnectorGeometry(flow, 'link', 'a', 'b')
+ assert.equal(geometry.obstacles[0], geometry.source)
+ assert.equal(geometry.obstacles[1], geometry.target)
+ assert.deepEqual(shiftConnectorSegment(points, 1, 25, 0, geometry, false).points,
+  [[80, 45], [185, 45], [185, 80], [240, 80]])
+
+ const loop = readConnectorGeometry(flow, 'loop', 'a', 'a')
+ assert.equal(loop.source, loop.target)
+ assert.equal(loop.obstacles[0], loop.source)
+ nodes.push({ id: 'overlapping', type: 'sysml', data: {}, bounds: { ...nodes[0].bounds } })
+ const obstructed = readConnectorGeometry(flow, 'link', 'a', 'b')
+ assert.equal(shiftConnectorSegment(points, 1, 25, 0, obstructed, false).points, points)
+})
 
 function fixture() {
  return { id: 'test', title: 'Test', subject: 'SYS', owner: '.', presentation: true, width: 1000, height: 600,
@@ -53,12 +79,107 @@ test('resizing keeps the opposite corner, other geometry and clear manual approa
 test('resize limits protect compact cards, nested children and layout locks', () => {
  const view = fixture()
  assert.equal(resizeLimits(view, 'a', { minHeight: 120 }).minHeight, 80)
- assert.equal(resizeLimits(view, 'zone').minWidth, 410)
+ assert.equal(resizeLimits(view, 'zone').minWidth, 434)
  assert.throws(() => resizeBox(view, 'zone', { width: 350, height: 280 }), /needs at least/)
  assert.throws(() => resizeBox(view, 'a', { width: 250, height: 80 }), /already a box/)
  view.boundaries[1].layout.locked = true
  assert.equal(resizeLimits(view, 'a'), undefined)
  assert.throws(() => resizeBox(view, 'zone', { width: 525, height: 280 }), /Unlock/)
+})
+
+function nestedParts() {
+ return { id: 'parts', title: 'Parts', subject: 'SYSTEM', owner: '.', presentation: true, width: 1240, height: 620,
+  nodes: [
+   { element: 'rig', x: 30, y: 30, width: 620, height: 490, layout: { pattern: 'horizontal' } },
+   { element: 'housing', parent: 'rig', x: 60, y: 110, width: 400, height: 280, layout: { pattern: 'horizontal' } },
+   { element: 'drive', parent: 'housing', x: 90, y: 200, width: 160, height: 84 },
+   { element: 'sensor', parent: 'housing', x: 310, y: 226, width: 100, height: 82, compartments: { ports: 'show' } },
+   { element: 'source', x: 760, y: 100, width: 120, height: 94 },
+   { element: 'sink', x: 1000, y: 100, width: 126, height: 92 },
+  ], edges: [
+   { element: 'internal', from: 'drive', to: 'sensor', points: [[250, 240], [310, 240]], label: [282, 225] },
+   { element: 'outside', from: 'source', to: 'sink', points: [[880, 150], [1000, 150]], label: [928, 131], routeMoved: true },
+  ] }
+}
+
+test('nested resizing retains existing clearances for descendants and an internal connector', () => {
+ const view = nestedParts()
+ const before = structuredClone(view)
+ const minimum = resizeLimits(view, 'housing')
+ assert.equal(minimum.minWidth, 374)
+ assert.equal(minimum.minHeight, 222)
+ assert.throws(() => resizeBox(view, 'housing', { width: 373, height: 250 }), /needs at least/)
+ const resized = resizeBox(view, 'housing', { width: 380, height: 230 })
+ assert.deepEqual(resized.nodes.slice(2), view.nodes.slice(2))
+ assert.deepEqual(resized.edges, view.edges)
+ assert.deepEqual(view, before)
+ assert.deepEqual(resizeLimits(resized, 'housing'), minimum)
+ const compact = { ...view, nodes: view.nodes.map(node => node.element === 'housing' ? { ...node, width: 353 } : node) }
+ assert.equal(resizeLimits(compact, 'housing').minWidth, 353, 'existing compact space remains editable without allowing a tighter gap')
+})
+
+test('part reset uses native card dimensions and existing arrangement without changing external geometry', () => {
+ const view = nestedParts(), before = structuredClone(view)
+ const defaults = new Map([
+  ['rig', { width: 224, height: 64 }], ['housing', { width: 224, height: 54 }],
+  ['drive', { width: 224, height: 64 }], ['sensor', { width: 224, height: 84 }],
+ ])
+ const out = resetPartLayout(view, 'housing', defaults)
+ const [rig, housing, drive, sensor] = out.nodes
+ assert.deepEqual(view, before)
+ assert.deepEqual(rig, view.nodes[0])
+ assert.deepEqual([housing.x, housing.y], [view.nodes[1].x, view.nodes[1].y])
+ assert.deepEqual([drive.width, drive.height, sensor.width, sensor.height], [224, 64, 224, 84])
+ assert.deepEqual(sensor.compartments, view.nodes[3].compartments)
+ assert.ok(drive.y >= housing.y + defaults.get('housing').height + 24)
+ assert.ok(housing.x + housing.width >= sensor.x + sensor.width + 24)
+ assert.ok(housing.y + housing.height >= sensor.y + sensor.height + 24)
+ assert.deepEqual(out.nodes.slice(4), view.nodes.slice(4))
+ assert.deepEqual(out.edges[1], view.edges[1])
+ assert.notDeepEqual(out.edges[0].points, view.edges[0].points)
+ assert.deepEqual(resetPartLayout(out, 'housing', defaults), out)
+ checkGeometry(out)
+
+ const locked = nestedParts()
+ locked.nodes[2].layout = { positionLocked: true }
+ assert.throws(() => resetPartLayout(locked, 'housing', defaults), /Unlock.*descendants/)
+ assert.deepEqual(locked.nodes[2], { ...view.nodes[2], layout: { positionLocked: true } })
+ const small = nestedParts()
+ small.nodes[0].width = 515
+ assert.throws(() => resetPartLayout(small, 'housing', defaults), /inside its containing/)
+})
+
+test('part reset preserves a viable manual route and refuses to replace an authored route', () => {
+ const view = nestedParts()
+ const [from, to] = view.nodes
+ delete to.parent
+ Object.assign(from, { x: 30, y: 30, width: 140, height: 190 })
+ Object.assign(to, { x: 360, y: 30, width: 150, height: 190 })
+ view.nodes = [from, to]
+ view.edges = [{ element: 'manual', from: 'rig', to: 'housing',
+  points: [[170, 130], [360, 130]], label: [260, 110], routeMoved: true }]
+ const ok = resetPartLayout(view, 'rig', new Map([['rig', { width: 224, height: 165 }]]))
+ assert.deepEqual(ok.edges[0].points, [[254, 130], [360, 130]])
+ assert.equal(ok.edges[0].routeMoved, true)
+ assert.throws(() => resetPartLayout(view, 'rig', new Map([['rig', { width: 224, height: 64 }]])),
+  /replace the manual route of manual/)
+ assert.deepEqual(view.edges[0].points, [[170, 130], [360, 130]])
+})
+
+test('part reset refuses to obstruct a route in an unrelated locked group', () => {
+ const view = nestedParts()
+ view.boundaries = [{ id: 'group', label: 'Locked group', x: 330, y: 25, width: 300, height: 350, layout: { locked: true } }]
+ view.nodes = [
+  { element: 'rig', x: 30, y: 60, width: 120, height: 90 },
+  { element: 'source', parent: 'group', x: 360, y: 80, width: 80, height: 70 },
+  { element: 'sink', parent: 'group', x: 360, y: 215, width: 80, height: 70 },
+ ]
+ view.edges = [{ element: 'locked', from: 'source', to: 'sink',
+  points: [[360, 110], [190, 110], [190, 238], [360, 238]], label: [175, 177], routeMoved: true }]
+ const before = structuredClone(view)
+ assert.throws(() => resetPartLayout(view, 'rig', new Map([['rig', { width: 224, height: 100 }]])),
+  /obstruct the locked route of locked/)
+ assert.deepEqual(view, before)
 })
 
 test('canvas sizing includes saved points and rendered labels without moving diagram geometry', () => {
@@ -596,6 +717,24 @@ test('editing a saved connector preserves all other routes and respects locked g
  assert.deepEqual(view.edges[0].points, before)
  view.boundaries[1].layout.locked = true
  assert.throws(() => editSavedConnector(view, 'ab', points, new Map()), /Unlock/)
+})
+
+test('resetting one saved connector clears only its manual route and keeps its label placement', () => {
+ const view = fixture()
+ const labels = new Map([['ab', 'Signal trace']])
+ const originalPoints = [[200, 150], [225, 150], [225, 180], [275, 180], [275, 150], [300, 150]]
+ const authored = moveSavedLabel(editSavedConnector(view, 'ab', originalPoints, labels), 'ab', [238, 195], labels)
+ authored.nodes[0].layout = { positionLocked: true }
+ authored.edges[0].caption = 'Review trace'
+ authored.edges[1].routeMoved = true
+ const { routeMoved, ...expected } = authored.edges[0]
+ const reset = resetSavedConnectorRoute(authored, 'ab')
+ assert.equal(routeMoved, true, 'the authored input is preserved for Undo')
+ assert.deepEqual(reset, { ...authored, edges: [expected, authored.edges[1]] })
+ assert.equal(resetSavedConnectorRoute(reset, 'ab'), reset)
+ assert.equal(resetSavedConnectorRoute(reset, 'missing'), reset)
+ authored.boundaries[1].layout.locked = true
+ assert.throws(() => resetSavedConnectorRoute(authored, 'ab'), /Unlock/)
 })
 
 test('layout redo replays moves in sequence and a new move clears the redo stack', () => {

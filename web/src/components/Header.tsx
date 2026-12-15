@@ -34,7 +34,7 @@ interface Props {
   onToggleTheme: () => void
   onOpenHelp: () => void
   onOpenGuide: () => void
-  onOpenTour: () => void
+  onOpenTour?: () => void
   onOpenEngineeringOverview?: () => void
   onOpenAssistance: () => void
   tourAutoShow?: {
@@ -148,7 +148,7 @@ export default function Header(props: Props) {
             <li><button type="button" aria-haspopup="dialog" onClick={() => onOpenGuide()}><BookOpen size={14} />User guide</button></li>
             <li>
               <div className="help-tour-menu-row">
-                <button type="button" onClick={onOpenTour}><Route size={14} />Guided tour</button>
+                <button type="button" disabled={!onOpenTour} onClick={onOpenTour}><Route size={14} />Guided tour</button>
                 {tourAutoShow && <label className="help-tour-switch" title="Show guided tour in new windows">
                   <input type="checkbox" role="switch" aria-label="Show guided tour in new windows"
                     checked={tourAutoShow.enabled ?? false} disabled={tourAutoShow.saving || tourAutoShow.enabled === undefined}

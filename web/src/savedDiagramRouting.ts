@@ -47,6 +47,16 @@ export function editSavedConnector(view: SharedView, key: string, points: Point[
  return next
 }
 
+export function resetSavedConnectorRoute(view: SharedView, key: string) {
+ const edge = view.edges.find(candidate => candidate.element === key)
+ if (!edge?.routeMoved) return view
+ if (!canEditSavedConnector(view, edge.from, edge.to)) throw new Error('Unlock the group to move its connectors.')
+ const automatic = { ...edge }
+ // The renderer uses the original points to preserve a custom label's offset.
+ delete automatic.routeMoved
+ return { ...view, edges: view.edges.map(candidate => candidate === edge ? automatic : candidate) }
+}
+
 function placeSavedLabel(view: SharedView, edge: SharedView['edges'][number], labels: ReadonlyMap<string, string>, obstacles: RouteBox[]) {
  const candidates = view.edges.map(candidate => ({
   points: candidate.points, text: labels.get(candidate.element) ?? '',
@@ -98,7 +108,9 @@ function refitManualRoute(points: Point[], oldFrom: RouteBox, oldTo: RouteBox, f
  return compactRoute([start.point, startBend, ...points.slice(1, -1), endBend, finish.point])
 }
 
-export function routeEdges(view: SharedView, previous?: SharedView, improve = false, labels?: ReadonlyMap<string, string>) {
+export function routeEdges(view: SharedView, previous?: SharedView, improve = false,
+ labels?: ReadonlyMap<string, string>, protectLockedRoutes = false,
+) {
  const nodes = new Map(view.nodes.map(n => [n.element, n]))
  const old = new Map(previous?.nodes.map(n => [n.element, n]) ?? [])
  const boxes = boxIndex(view)
@@ -116,6 +128,10 @@ export function routeEdges(view: SharedView, previous?: SharedView, improve = fa
   const obstacles = view.nodes.filter(n => !ancestors.has(n.element))
   const lockedInterior = [...fromParents].some(id => toParents.has(id) && interiorLocked(boxes.get(id)?.layout))
   const clear = clearConnector(edge.points, obstacles, [a, b])
+  if (protectLockedRoutes && lockedInterior && !clear && previous && oa && ob &&
+    clearConnector(edge.points, previous.nodes.filter(n => !ancestors.has(n.element)), [oa, ob])) {
+   throw new Error(`Reset layout would obstruct the locked route of ${edge.element}.`)
+  }
   // Preserve translated interior geometry. A moved unrelated obstacle can still
   // require rerouting an unlocked edge whose endpoints did not move.
   const sameTranslation = oa && ob && a.width === oa.width && a.height === oa.height &&

@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import ActionMenu from './ActionMenu'
+import CaseMembers from './CaseMembers'
 import ConstraintDetails from './ConstraintDetails'
 import { ElementDiagnostics } from './DiagnosticDetails'
 import EditHistory from './EditHistory'
@@ -21,7 +22,7 @@ import SaveButton from './SaveButton'
 import { HelpLabel } from './HelpCenter'
 import ToolbarButton from './ToolbarButton'
 import TypeReferenceField, { type TypeSource } from './TypeReferenceField'
-import type { ElementPatch } from '../api'
+import type { ElementPatch, NewElement } from '../api'
 import type { RealizationDefinition, RealizationLibrary } from '../projects'
 import { compatibleRealizationDefinitions } from '../realizationLibrary'
 import { typeText } from '../modelTypes'
@@ -60,6 +61,7 @@ interface Props {
   onPlacementChange?: (placement: PropertiesPlacement) => void
   onClose: () => void
   onPatch: (id: string, patch: ElementPatch) => Promise<boolean | void>
+  onCreateCaseMember?: (member: NewElement) => Promise<void>
   onDelete: (id: string) => void
   onRename?: () => void
   renderRelationshipEditor?: (close: () => void) => ReactNode
@@ -84,6 +86,7 @@ export default function Inspector({
   onPlacementChange,
   onClose,
   onPatch,
+  onCreateCaseMember,
   onDelete,
   onRename,
   renderRelationshipEditor,
@@ -299,6 +302,8 @@ export default function Inspector({
             <EndpointChip id={element.requirementId} label={element.requirement} model={model} onSelect={onSelect} />
           </div>
         )}
+        <CaseMembers key={'case-members:' + element.id} element={element} model={model} onSelect={onSelect}
+          disabled={dirty || saving || !canStartRelationshipEdit} onCreate={readOnly ? undefined : onCreateCaseMember} />
         {element.kind === 'derivation' && <>
           <div className="field"><span className="field-label">Original requirement</span>
             <EndpointChip id={element.sourceId} label={element.source} model={model} onSelect={onSelect} />

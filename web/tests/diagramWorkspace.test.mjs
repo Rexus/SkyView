@@ -361,13 +361,14 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     const splitCanvas = host.querySelector('.split-panes .diagram-canvas')
     assert.equal(splitCanvas.querySelector('[aria-label="Edit history"]'), null)
     const toolbar = host.querySelector('.split-panes .diagram-toolbar')
-    assert.equal(toolbar.lastElementChild.querySelector('button').getAttribute('aria-label'), 'Help for Diagram')
+    assert.deepEqual([...toolbar.lastElementChild.querySelectorAll('button.context-help-button, summary')]
+      .map(control => control.getAttribute('aria-label')), ['Help for Diagram', 'Diagram actions'])
     assert.equal(toolbar.querySelector('.diagram-auto-layout .context-help'), null)
     assert.equal(toolbar.querySelector('.diagram-auto-layout > button').getAttribute('aria-description'),
       'Arrange movable boxes using the selected layout')
     assert.equal(toolbar.querySelector('.arrangement-menu .action-menu-items > :last-child button').textContent.trim(),
       'Auto layout help')
-    const commands = toolbar.querySelectorAll('.diagram-picker > button, .view-history > button, .diagram-commands > button, .diagram-commands summary, .diagram-auto-layout > button')
+    const commands = toolbar.querySelectorAll('.diagram-picker > button, .view-history > button, .diagram-commands > button, .diagram-commands summary, .diagram-auto-layout > button, .toolbar-end-actions > details > summary')
     assert.deepEqual([...commands].map(button => button.getAttribute('aria-label')),
       ['New saved view', 'Undo', 'Redo', 'Reset to last save', 'Save views', 'Auto layout', 'Layout arrangement', 'Element properties', 'Add model element', 'View content', 'Diagram actions'])
     assert.ok(toolbar.querySelector('[aria-label="Save views"]').disabled, 'clean saved views keep an inactive Save button')

@@ -49,6 +49,17 @@ export function renderDocumentation(value: string) {
   return markdown.render(value)
 }
 
+export function renderHelpChapter(value: string) {
+  const env = {}
+  const tokens = markdown.parse(value, env)
+  for (const token of tokens) {
+    if (token.type === 'heading_open' || token.type === 'heading_close') {
+      token.tag = 'h' + Math.min(Number(token.tag.slice(1)) + 1, 6)
+    }
+  }
+  return markdown.renderer.render(tokens, markdown.options, env)
+}
+
 export function helpTopics(value: string) {
   const lines = value.split(/\r?\n/)
   const tokens = markdown.parse(value, {})

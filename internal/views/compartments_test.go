@@ -89,6 +89,39 @@ func TestSavedCompartmentValidationNamesTheOption(t *testing.T) {
 	}
 }
 
+func TestSavedCardReportsDefaultSizeAndProtectedHeadingWidth(t *testing.T) {
+	const key = "Visibility::System::device"
+	config, err := Parse(savedCompartmentFixture("", `,"compartments":{"documentation":"show"}`, 230, 225, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := config.Views[0]
+	// At the old width, the explicit documentation fits on one line above
+	// the child. Narrowing enough to wrap it would exceed the reserved space.
+	view.Nodes[1].Y = 132
+	scene, err := BuildScene(savedCompartmentSource, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := scene.Nodes[0]
+	automatic := DetailedNodes(savedCompartmentSource)[key]
+	if card.DefaultWidth != automatic.Width || card.DefaultHeight != automatic.Height {
+		t.Fatalf("reset dimensions %g×%g differ from natural card %g×%g",
+			card.DefaultWidth, card.DefaultHeight, automatic.Width, automatic.Height)
+	}
+	if card.MinWidth <= minNativeCardWidth || card.MinWidth > card.Width {
+		t.Fatalf("nested heading did not constrain width: %+v", card)
+	}
+	view.Nodes[0].Width = card.MinWidth
+	if _, err := BuildScene(savedCompartmentSource, view); err != nil {
+		t.Fatalf("reported minimum width should fit: %v", err)
+	}
+	view.Nodes[0].Width--
+	if _, err := BuildScene(savedCompartmentSource, view); err == nil || !strings.Contains(err.Error(), "compartments.documentation") {
+		t.Fatalf("narrower width should clip the explicit heading: %v", err)
+	}
+}
+
 func TestSavedCompartmentMetadataPreservesLegacyDetail(t *testing.T) {
 	const options = `,"compartments":{"ports":"show","future":{"mode":"later"}}`
 	const node = `,"compartments":{"attributes":"hide","documentation":"auto","future":42}`

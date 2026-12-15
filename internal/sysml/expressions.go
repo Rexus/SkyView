@@ -106,9 +106,9 @@ func constraintRepresentationText(body string) string {
 	return strings.Join(lines, "\n")
 }
 
-// This expression parser covers literals, feature references, parentheses,
-// unary not/signs, arithmetic, comparisons, Boolean and conditional operators,
-// and a finite set of SI quantity forms.
+// This expression parser covers literals, feature references, empty values,
+// parenthesized sequences, unary not/signs, arithmetic, comparisons, Boolean
+// and conditional operators, and a finite set of SI quantity forms.
 // It checks shape and references, but does not execute or prove a constraint.
 type expressionParser struct {
 	p           *parser
@@ -174,7 +174,7 @@ func precedence(op string) int {
 		return 1
 	case "and", "&":
 		return 2
-	case "==", "!=":
+	case "==", "!=", "===", "!==":
 		return 3
 	case "<", "<=", ">", ">=":
 		return 4
@@ -193,7 +193,7 @@ func (x *expressionParser) expression(min int) string {
 		return x.conditional()
 	}
 	left := x.primary()
-	for !x.failed && precedence(x.cur().Text) >= min {
+	for !x.failed && !x.cur().Quoted && precedence(x.cur().Text) >= min {
 		op := x.next().Text
 		right := x.expression(precedence(op) + 1)
 		switch op {
@@ -208,6 +208,9 @@ func (x *expressionParser) expression(min int) string {
 			if left != right && left != "Unknown" && right != "Unknown" && !genericQuantity {
 				x.problem("Incompatible comparison operands")
 			}
+			left = "Boolean"
+		case "===", "!==":
+			// The native identity operators accept any two optional values.
 			left = "Boolean"
 		default:
 			if left == "Boolean" || right == "Boolean" || left == "String" || right == "String" {
@@ -267,7 +270,7 @@ func (x *expressionParser) conditionalBoundary() string {
 	t := x.cur()
 	if !t.Quoted {
 		switch t.Text {
-		case ")", "else":
+		case ")", ",", "else":
 			return t.Text
 		case "?":
 			// The projection lexer emits the unsupported null-coalescing operator
@@ -296,12 +299,11 @@ func (x *expressionParser) primary() string {
 		}
 		return kind
 	}
+	if x.accept("null") {
+		return "Unknown"
+	}
 	if x.accept("(") {
-		kind := x.expression(0)
-		if !x.accept(")") && !x.failed {
-			x.problem("Expected ')' in expression")
-		}
-		return kind
+		return x.parenthesized()
 	}
 	if t.Kind == TokNumber {
 		x.next()
@@ -354,6 +356,25 @@ func (x *expressionParser) primary() string {
 	x.problem("Expected an expression operand")
 	x.next()
 	return "Unknown"
+}
+
+func (x *expressionParser) parenthesized() string {
+	if x.accept(")") {
+		return "Unknown"
+	}
+	kind := x.expression(0)
+	for !x.failed && x.accept(",") {
+		// A sequence keeps its operand references, but has no single scalar type here.
+		kind = "Unknown"
+		if x.accept(")") {
+			return kind
+		}
+		x.expression(0)
+	}
+	if !x.failed && !x.accept(")") {
+		x.problem("Expected ')' in expression")
+	}
+	return kind
 }
 
 func (x *expressionParser) path() (string, Span) {

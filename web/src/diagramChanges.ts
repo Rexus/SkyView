@@ -191,9 +191,7 @@ export function diagramChangeMarks(saved: DiagramChange[], draft: DiagramChange[
     if (change.kind !== 'deleted') marks.set(change.id, { kind: change.kind })
   }
   for (const change of draft) {
-    // The canvas still represents saved definitions. A draft can mark the
-    // saved counterpart of a modification, but cannot draw new declarations.
-    if (change.kind === 'modified') marks.set(change.previousId ?? change.id, { kind: change.kind, draft: true })
+    if (change.kind !== 'deleted') marks.set(change.id, { kind: change.kind, draft: true })
   }
   return marks
 }

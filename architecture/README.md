@@ -55,6 +55,7 @@ go test ./cmd/skyview ./internal/server ./architecture -run 'Test.*(Architecture
 | PW-01 keeps navigation available during background scans and checks recent results before reuse | [Source observation](../internal/server/source_index_background.go), [document requests](../web/src/api.ts), [scene requests](../web/src/diagramScene.ts) | [Concurrent reads](../internal/server/source_observation_test.go) verify that browsing can continue while edits wait. [Navigation checks](../internal/server/navigation_test.go) cover source, layout, palette and inventory changes. [Document](../web/tests/navigationCache.test.mjs) and [scene](../web/tests/sceneNavigation.test.mjs) tests cover reuse and eviction. |
 | SP-01 and SP-02 preserve multi-file selections, relationship direction and saved layout | [View identity resolution](../internal/sysml/view_identity.go), [Project SVG rendering](../internal/cli/render_project.go) | [Placement round trip](../internal/server/multifile_views_test.go) checks contextual identity, native allocation endpoints, inherited ports, byte-identical API and offline SVG, and ZIP reopening. |
 | SP-01 and SP-02 preserve projected identities and authored view geometry | [Model projection](../internal/sysml/parser.go), [native card rendering](../internal/views/node_glyph.go) | [Projection round trip](../internal/server/projection_roundtrip_test.go) checks bound features, multiplicities and owned documentation across the model API, browser scene, and offline SVG. |
+| SP-01 and SP-02 preserve contextual relationship endpoints | [Endpoint projection](../internal/sysml/relationship_context.go), [view selection](../internal/sysml/view_identity.go) | [Contextual round trip](../internal/server/contextual_views_test.go) checks members from both supertypes, inherited connectors, nested dotted connectors, inner dependencies, overview endpoints and identical saved, reopened and offline SVG. |
 | PW-01 and SP-02 preserve cross-file satisfaction and verification | [Model endpoint glyphs](../internal/views/node_glyph.go), [source navigation](../web/src/App.tsx) | [Model interconnection checks](../web/scripts/model-diagram-check.mjs) open external declarations and verify the corresponding saved SVG. |
 | PW-01 and SP-02 preserve same-file ownership edits | [Part move transaction](../internal/server/part_move.go), [reference checks](../internal/server/part_move_refs.go), [layout rebasing](../internal/server/part_move_layout.go) | [Native move regression](../internal/server/part_move_test.go) checks shadowed types, sibling references, exact replay and reopened SVG. |
 | PW-01, PW-02 and SP-02 preserve cross-file moves | [Move preview and apply](../internal/server/move_file.go), [native source planning](../internal/server/move_file_source.go), [saved view rebasing](../internal/server/move_file_views.go) | [Move to file regression](../internal/server/move_file_test.go) covers referenced declarations, existing and new destinations, layouts and guarded undo and redo. |
@@ -99,10 +100,19 @@ are described in [model exchange](../docs/model-exchange.md) and the [API](../do
 The [user guide](../docs/help/README.md) is embedded in the binary and served from `/api/help`
 under the workbench base path. Hosted mode adds its account and deployment topics after sign-in.
 The browser uses the same topic IDs for the guide, field help and guided tour. The account's workspace
-store holds its automatic-tour preference. Skip and Finish persist the account preference as Off.
-Each browser window remembers its own step and temporary dismissal.
-The tour opens a bundled read-only model and uses the existing
-project-copy control for hands-on editing. Guidance has no separate project write path.
+store holds its automatic-tour preference. Skip and Finish turn it off when the tour opens automatically.
+Each browser window remembers its own step and temporary dismissal. The tour opens a bundled
+read-only model and uses the existing project-copy control for hands-on editing.
+
+The six hands-on lessons start in separate managed practice tabs. Later lessons use native model
+checkpoints so each chapter can start independently.
+The lessons use the normal semantic edit, saved view and validation routes. Completion checks the
+authored elements and any required relationship in the reopened view, then matches the native
+validation result to the saved source snapshot. Properties edits for use-case actor and subject
+members and verification objectives use the same guarded authoring route and the chosen native
+declaration IDs. The managed-project catalog requires
+confirmation to remove the practice project. The [lesson browser checks](../web/scripts/blank-project-lesson-check.mjs)
+exercise those paths and check that the original tab keeps its draft.
 
 ## Deployment
 
@@ -158,7 +168,9 @@ geometry to native node IDs and relative parent positions. `WorkbenchSidebar.tsx
 `CustomViews.tsx`, `SharedSettings.tsx` and `KeywordPalette.tsx` manage presentation drafts. The old
 whole-SVG surface is removed. SVG is an export of the effective view, not an alternate viewer.
 
-`sharedLayout.ts` and `sharedRouting.ts` arrange bounded selections from the inside out. The
+`sharedLayout.ts` and `sharedRouting.ts` arrange bounded selections from the inside out. Saved-view
+resize limits protect descendant geometry and connector clearance. A selected part can reset its
+subtree using the renderer's default card dimensions and the saved arrangement choices. The
 [presentation guide](../docs/shared-presentation.md) maps controls, format and checks.
 The [linear Action flow projection](../internal/views/action_flow.go) derives its sequence
 from native successions. The [browser journey](../web/scripts/action-flow-check.mjs) and
