@@ -104,10 +104,9 @@ func (p *parser) bindViewRelationship(rel, anchor *Element, names []string) *Ele
 }
 
 func (p *parser) contextualDiagramEndpoint(anchor *Element, owner []string, members []contextMember) (declaration, node string, options []string) {
-	names := make([]string, len(owner)+len(members))
-	copy(names, owner)
-	for i, member := range members {
-		names[len(owner)+i] = member.name
+	names := slices.Clone(owner)
+	for _, member := range members {
+		names = append(names, member.name)
 	}
 	step := 0
 	end, err := p.walkViewPath(anchor, names, func(element *Element, id string) bool {
