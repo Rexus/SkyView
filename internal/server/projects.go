@@ -240,19 +240,6 @@ func (s *Server) publishProject(w http.ResponseWriter, manifest projects.Manifes
 	writeJSON(w, 201, info)
 	s.wakeSourceIndex()
 }
-const requirementsPracticeModel = `package System {
-    doc /* A room ventilation system supplies fresh air to an occupied room. */
-
-    part def RoomVentilation {
-        doc /* The ventilation equipment includes a fan. The room and its occupants
-               are outside that equipment boundary. */
-        part fan;
-    }
-
-    part roomVentilation : RoomVentilation;
-}
-`
-
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Name               string `json:"name"`
@@ -276,11 +263,12 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	files := map[string][]byte{"System.sysml": []byte(starterModel("System.sysml"))}
 	manifest := projects.Manifest{Name: request.Name, WorkspaceID: request.WorkspaceID, Origin: projects.Origin{Kind: "new"}}
 	if request.Practice != "" {
-		if request.Practice != "requirements" {
+		source := practiceProjectSource(request.Practice)
+		if source == "" {
 			writeError(w, 400, "practice checkpoint not found", nil)
 			return
 		}
-		files["System.sysml"] = []byte(requirementsPracticeModel)
+		files["System.sysml"] = []byte(source)
 	} else if request.Template != "" || request.RepositoryTemplate {
 		var err error
 		files, manifest.DefaultView, err = planEngineeringProject(request.Template, request.RootPackage, request.RepositoryTemplate)

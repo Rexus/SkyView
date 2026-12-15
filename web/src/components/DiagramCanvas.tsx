@@ -21,7 +21,7 @@ import { isDirectRelationshipNode, relationshipLabel, type DirectRelationship, t
 import type { SysmlElement } from '../types'
 import { ContextMenu } from './SourceSymbolMenu'
 import type { NodeResizeControls } from './DiagramNodeResize'
-import { DiagramChangeReviewButton, DiagramChangeReviewContext, DiagramChangeReviewPanel } from './DiagramChangeReview'
+import { DiagramChangeReviewButton, DiagramChangeReviewContext, DiagramChangeReviewPanel, DiagramDraftNotice } from './DiagramChangeReview'
 
 function BoundaryNode({ data, selected }: NodeProps) {
   return <GlyphNode data={data as Partial<SysmlNodeData>} selected={selected} annotation />
@@ -163,6 +163,7 @@ function CanvasTools({ title, frameBounds, fitRevision, split, hand, onHand, inc
           aria-pressed={map} onClick={() => setMap(value => !value)}><MapIcon size={15} /></button>
         <DiagramChangeReviewButton />
       </div>
+      <DiagramDraftNotice />
       <DiagramChangeReviewPanel />
     </Panel>
     {title && frame && <ViewportPortal>

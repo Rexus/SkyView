@@ -499,7 +499,11 @@ export default function App() {
   const [saving, setSaving] = useState(false)
   const [partOwnerPending, setPartOwnerPending] = useState(false)
   const [sourceDirty, setSourceDirty] = useState(false)
-  const diagramChangeReview = useDiagramChangeReview(file, tab === 'split' && sourceDirty)
+  const liveSplit = !EXAMPLE_PROJECT && !diskChange && tab === 'split'
+  const splitDraftActive = liveSplit && sourceDirty
+  const diagramChangeReview = useDiagramChangeReview(file, splitDraftActive, diagramView)
+  const inspectSplitDraft = useCallback((name: string, content: string, revision: string, signal: AbortSignal) =>
+    inspectSourceDraft(name, content, revision, signal, palettePreview), [palettePreview, palette?.revision])
   const sourceWasDirty = useRef(false)
   useEffect(() => {
     const preview = modelTabs.preview
@@ -1250,7 +1254,7 @@ export default function App() {
       recordUndo(before.content, activeDraft.current.selectedId, { placement })
       if (placement) applyAuthoredPlacement(placement.after, result.revision)
       setFile(result)
-      if (element) selectElement(element.id)
+      if (element && !declaration.targetId) selectElement(element.id)
       void refreshFiles()
       pushToast('success', element
         ? `Added ${displayName(element)}${result.addedRelationshipId ? ' and its relationship' : ''}` : 'Element added')
@@ -2325,7 +2329,7 @@ export default function App() {
                   source={diagramVisible && showsSource(tab) && (
                     <SourceView readOnly={EXAMPLE_PROJECT}
                       key={`${PROJECT_ID}:${file.name}:${sourceEditorRevision}`}
-                      file={file}
+                      file={file} diagramDraft={diagramChangeReview.readyDraft}
                       propertiesControl={tab === 'source' ? propertiesControl : undefined}
                       linkedElement={sourceFocus && 'id' in sourceFocus ? sourceFocus : undefined}
                       diagnosticFocus={sourceFocus && 'diagnostic' in sourceFocus ? sourceFocus : undefined}
@@ -2338,8 +2342,8 @@ export default function App() {
                       onSave={handleSaveSource}
                       diskChange={diskChange}
                       onValidate={handleValidate}
-                      onInspectDraft={inspectSourceDraft}
-                      onDraftProjectionChange={!diskChange && tab === 'split' && diagramChangeReview.enabled ? diagramChangeReview.setDraft : undefined}
+                      onInspectDraft={liveSplit ? inspectSplitDraft : undefined}
+                      onDraftProjectionChange={liveSplit ? diagramChangeReview.updateDraft : undefined}
                       onNativeValidate={fileUnavailable ? undefined : content => validateNativeFile(file.name, content)}
                       onIndexSource={!fileUnavailable && standards?.lockSHA256 ? (content, signal) => getSourceIndex(file.name, content, signal) : undefined}
                       realizationLibrary={realizationLibrary?.status === 'available' && realizationLibrary.definitions
@@ -2376,6 +2380,7 @@ export default function App() {
                     <DiagramChangeReviewContext.Provider value={EXAMPLE_PROJECT ? undefined : diagramChangeReview}>
                     <DiagramWorkspace readOnly={EXAMPLE_PROJECT}
                       key={JSON.stringify([file.name, sourceEditorRevision])} file={file} historyControls={historyControls} view={diagramView} split={tab === 'split'}
+                      draft={diagramChangeReview.candidate} draftActive={splitDraftActive} onDraftRenderStatus={diagramChangeReview.updateDrawing}
                       propertiesControl={propertiesControl}
                       catalog={modelViews.data} catalogError={modelViews.error} layoutDraft={currentLayout}
                       empty={!diagramVisible} onElementsInView={setDiagramElementIds}
@@ -2389,7 +2394,11 @@ export default function App() {
                       layoutSettingsVisible={sidebarVisible && sidebarTab === 'settings' && settingsPage === 'layout'}
                       onOpenSettings={openViewSettings} onActions={setCustomActions} selectedId={selectedId} onSelectElement={selectElement}
                       onShowInSource={element => {
-                        if (!openExternalDeclaration(element)) handleShowInSource(element.line, element.col)
+                        if (openExternalDeclaration(element)) return
+                        if (splitDraftActive && diagramChangeReview.readyDraft &&
+                            byId(diagramChangeReview.readyDraft.model, element.id) && !element.implicit) {
+                          selectElement(element.id, false)
+                        } else handleShowInSource(element.line, element.col)
                       }}
                       onOpenElementDiagram={openElementDiagram} authoring={diagramAuthoring}
                       onAddConnection={connectFromDiagram} onOpenAddConnection={openAddConnection}>
@@ -2405,7 +2414,8 @@ export default function App() {
                         }}
                         placementHistories={placementHistories[file.name]} placementRevision={placementRevision}
                         onPlacementHistoryChange={updatePlacementHistory} onPlacementActions={setPlacementActions}
-                        paletteRevision={palette?.revision} palettePreview={palettePreview} file={file} selectedId={selectedId} onSelect={selectElement}
+                        paletteRevision={palette?.revision} palettePreview={palettePreview} file={file}
+                        draft={diagramChangeReview.frame} draftActive={splitDraftActive} selectedId={selectedId} onSelect={selectElement}
                         onAddElement={openAddElement} onAddConnection={connectFromDiagram} onElementsInView={setDiagramElementIds}
                         onOpenAddConnection={openAddConnection} authoring={diagramAuthoring} />}
                     </DiagramWorkspace>
@@ -2435,6 +2445,7 @@ export default function App() {
           document.getElementById(target)?.focus()
         }}
         onPatch={handlePatch}
+        onCreateCaseMember={EXAMPLE_PROJECT ? undefined : async member => { await handleAddElement(member) }}
         onDelete={openDeleteElement}
         onRename={() => openProjectRename(selectedElement.id)}
         canStartRelationshipEdit={!sourceDirty && !saving && !layoutSaving}
@@ -2511,7 +2522,7 @@ export default function App() {
           defaultKind={modal.kind}
           defaultIsDef={modal.isDef}
           practice={file.name === practiceFile && practiceAuthoring && modal.kind === practiceAuthoring.goal.kind &&
-            Boolean(modal.isDef) === (modal.kind === 'requirement') && modal.parent === practiceAuthoring.owner ? practiceAuthoring : undefined}
+            modal.parent === practiceAuthoring.owner ? practiceAuthoring : undefined}
           onClose={() => setModal(null)}
           onCreate={handleAddElement}
         />
@@ -2647,10 +2658,11 @@ export default function App() {
         requirementsVisible={tab === 'requirements'}
         activeViewTitle={(currentLayout?.config.views ?? modelViews.data?.config.views)?.find(view => view.id === diagramView)?.title}
         layoutSettingsVisible={sidebarVisible && sidebarTab === 'settings' && settingsPage === 'layout'}
+        propertiesElement={inspectorVisible ? selectedElement?.id : undefined}
         busy={saving || layoutSaving || loading} pending={sourceDirty || viewDirty || paletteDirty} changed={Boolean(diskChange)}
         elementsInView={diagramElementIds} onGuide={() => openGuide(practiceLesson(practiceWindow).topic)}
         onOpenModel={() => requestOpenFile(practiceFile, null, undefined, false, true)}
-        onAuthoring={setPracticeAuthoring} onAddPart={owner => openAddElement(owner, 'part', false)} onViewSettings={openViewSettings} />}
+        onAuthoring={setPracticeAuthoring} onAddElement={(owner, kind) => openAddElement(owner, kind, false)} onViewSettings={openViewSettings} />}
       {modal?.type === 'about' && <AboutDialog about={about} standards={standards} projectId={PROJECT_ID}
         modelRevision={file?.revision} onClose={() => setModal(null)} />}
       {guide && <UserGuide key={guide} initialTopic={guide} onClose={() => setGuide(undefined)}

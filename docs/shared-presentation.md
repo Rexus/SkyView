@@ -26,8 +26,13 @@ does not run auto layout; other SkyView instances display its saved geometry.
    **Single column**, or **Grid**. Grid also offers a column count.
    Enter **X** and **Y** in absolute canvas units, or use **Width** and **Height** to resize a box.
    Select one model element and drag its right, bottom, or corner handle for the same size edit.
-   **Esc** cancels a drag. Valid sizes leave room for children and the native glyph. Compact
-   imported cards can keep their existing size.
+   **Esc** cancels a drag. Both controls reserve room for displayed descendants, compartments and
+   interior connector paths. Compact imported cards can keep their existing clearances.
+   Right-click a part and choose **Reset layout** to restore its default card size and arrange the
+   displayed boxes inside it. The selected part keeps its position and the surrounding diagram
+   keeps its placement. Reset uses the saved arrangement choices and shares the normal Undo and Redo
+   history. Unlock the subtree before resetting. If a reset would replace an authored route or needs
+   space outside its containing group, SkyView leaves the current layout in place and shows the conflict.
    For a boundary, choose **Group**, **Tier**, **Zone**, or **Network**. Imported classifications
    stay as recorded until explicitly changed. These labels describe presentation only.
    Under **Whole view**, set **Canvas width** and **Canvas height** or choose **Fit canvas to

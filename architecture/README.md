@@ -104,11 +104,13 @@ store holds its automatic-tour preference. Skip and Finish turn it off when the 
 Each browser window remembers its own step and temporary dismissal. The tour opens a bundled
 read-only model and uses the existing project-copy control for hands-on editing.
 
-**Your first project** and **System definition and requirements** start in separate managed practice
-tabs. The requirements lesson starts from its own model checkpoint with a system definition,
-typed usage and fan. Both lessons use the normal semantic edit, saved view and validation routes.
-Completion checks the authored elements and view after reopening, then matches the native
-validation result to the reopened source snapshot. The managed-project catalog requires
+The six hands-on lessons start in separate managed practice tabs. Later lessons use native model
+checkpoints so each chapter can start independently.
+The lessons use the normal semantic edit, saved view and validation routes. Completion checks the
+authored elements and any required relationship in the reopened view, then matches the native
+validation result to the saved source snapshot. Properties edits for use-case actor and subject
+members and verification objectives use the same guarded authoring route and the chosen native
+declaration IDs. The managed-project catalog requires
 confirmation to remove the practice project. The [lesson browser checks](../web/scripts/blank-project-lesson-check.mjs)
 exercise those paths and check that the original tab keeps its draft.
 
@@ -166,7 +168,9 @@ geometry to native node IDs and relative parent positions. `WorkbenchSidebar.tsx
 `CustomViews.tsx`, `SharedSettings.tsx` and `KeywordPalette.tsx` manage presentation drafts. The old
 whole-SVG surface is removed. SVG is an export of the effective view, not an alternate viewer.
 
-`sharedLayout.ts` and `sharedRouting.ts` arrange bounded selections from the inside out. The
+`sharedLayout.ts` and `sharedRouting.ts` arrange bounded selections from the inside out. Saved-view
+resize limits protect descendant geometry and connector clearance. A selected part can reset its
+subtree using the renderer's default card dimensions and the saved arrangement choices. The
 [presentation guide](../docs/shared-presentation.md) maps controls, format and checks.
 The [linear Action flow projection](../internal/views/action_flow.go) derives its sequence
 from native successions. The [browser journey](../web/scripts/action-flow-check.mjs) and

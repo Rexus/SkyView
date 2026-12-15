@@ -356,6 +356,7 @@ export interface NewElement {
   parent: string
   kind: string
   isDef: boolean
+  targetId?: string
   linkTo?: string
   linkKind?: 'satisfy' | 'allocation' | 'derivation' | 'verify'
   about?: string
@@ -549,9 +550,12 @@ export async function validateFile(name: string, content: string): Promise<Diagn
   return data.diagnostics ?? []
 }
 
-export function inspectSourceDraft(name: string, content: string, revision: string, signal: AbortSignal) {
+export function inspectSourceDraft(name: string, content: string, revision: string, signal: AbortSignal, palette?: string) {
   return request<FileResponse>(`/files/${encodeURIComponent(name)}/validate`, {
-    method: 'POST', headers: { 'If-Match': revision }, body: JSON.stringify({ content, includeModel: true }), signal,
+    method: 'POST',
+    headers: { 'If-Match': revision, ...(palette && { [PALETTE_PREVIEW_HEADER]: palette }) },
+    body: JSON.stringify({ content, includeModel: true, includeDiagramNodes: true }),
+    signal,
   })
 }
 

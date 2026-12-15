@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 
 interface Props {
  label: string
@@ -10,6 +10,7 @@ interface Props {
 }
 
 export default function LayoutNumberField({ label, value, disabled, min, max, onValue }: Props) {
+ const id = useId()
  const [draft, setDraft] = useState<string>()
  const [error, setError] = useState('')
 
@@ -23,9 +24,10 @@ export default function LayoutNumberField({ label, value, disabled, min, max, on
   if (number !== value) onValue(number)
  }
 
- return <label>{label}
+ return <label><span id={id}>{label}</span>
   <input className="input" type="number" step="any" min={min} max={max} disabled={disabled}
-   value={draft ?? value} aria-invalid={Boolean(error)}
+   value={draft ?? value} aria-labelledby={id} aria-invalid={Boolean(error)}
+   aria-describedby={error ? id + '-error' : undefined}
    onChange={event => { setDraft(event.currentTarget.value); setError('') }}
    onBlur={commit} onKeyDown={event => {
     if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() }
@@ -36,6 +38,6 @@ export default function LayoutNumberField({ label, value, disabled, min, max, on
      setError('')
     }
    }} />
-  {error && <span role="alert">{error}</span>}
+  {error && <span id={id + '-error'} role="alert">{error}</span>}
  </label>
 }

@@ -7,6 +7,7 @@
 }
 
 .practice-lesson-exit .form-hint { margin: 0 0 6px; }
+.practice-lesson-exit .guided-tour-actions > a { margin-inline-end: auto; }
 
 .practice-dialog-hint {
   margin: 0;
@@ -17,11 +18,30 @@
 }
 
 [data-practice-active="true"],
+body:has(.practice-lesson[data-practice-cue="subject"]) [data-practice-member-field="subject"],
+body:has(.practice-lesson[data-practice-cue="actor"]) [data-practice-member-field="actor"],
+body:has(.practice-lesson[data-practice-cue="objective"]) [data-practice-member-field="objective"],
 .practice-validation:has([data-practice-passed]) .modal-head button[aria-label="Close"],
 .app:not(:has([aria-modal="true"])) :is(
   .app:has(.practice-lesson[data-practice-cue="diagram"]) [data-practice-target="diagram"],
   .app:has(.practice-lesson[data-practice-cue="requirements"]) [data-practice-target="requirements"],
   .app:has(.practice-lesson[data-practice-cue="add-requirement"]) [data-practice-target="add-requirement"]:enabled,
+  .app:has(.practice-lesson[data-practice-cue="satisfaction"]) [data-native-id="System::roomVentilation"],
+  .app:has(.practice-lesson:is([data-practice-cue="satisfaction"], [data-practice-cue="connection"]))
+    .model-menu-category:not([open]) > [data-practice-target="relationship-menu"],
+  .app:has(.practice-lesson[data-practice-cue="satisfaction"])
+    .model-menu-category[open] [data-practice-target="satisfy-requirement"]:enabled,
+  .app:has(.practice-lesson[data-practice-cue="connection"])
+    .model-menu-category[open] [data-practice-target="connect-ports"]:enabled,
+  .app:has(.practice-lesson[data-practice-cue="connection-scope"]) [data-practice-target="lesson-model-scope"],
+  .app:has(.practice-lesson[data-practice-cue="connection"]) [data-native-id="System::RoomVentilation::controller"],
+  .app:has(.practice-lesson[data-practice-cue="model-diagram"]) .diagram-picker select,
+  .app:has(.practice-lesson[data-practice-cue="case-properties"][data-practice-case="use case"]) [data-native-id="System::requestFreshAir"],
+  .app:has(.practice-lesson[data-practice-cue="case-properties"]:not([data-practice-case="use case"])) [data-native-id="System::checkAirflow"],
+  .app:has(.practice-lesson[data-practice-cue="case-properties"]) [role="menu"] [data-practice-target="case-properties"],
+  .app:has(.practice-lesson[data-practice-cue="subject"]) [data-practice-target="case-subject"]:enabled,
+  .app:has(.practice-lesson[data-practice-cue="actor"]) [data-practice-target="case-actor"]:enabled,
+  .app:has(.practice-lesson[data-practice-cue="objective"]) [data-practice-target="case-objective"]:enabled,
   .app:has(.practice-lesson[data-practice-cue="part"])
     .diagram-model-menu:not([open]) > [data-practice-target="part-menu"]:not([aria-disabled="true"]),
   .app:has(.practice-lesson[data-practice-cue="part"])

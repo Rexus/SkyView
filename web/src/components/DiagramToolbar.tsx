@@ -27,7 +27,7 @@ export default function DiagramToolbar({ navigation, scopeControls, historyContr
   contentControl?: ReactNode
   children?: ReactNode
 }) {
-  const commands = historyControls || resetControl || saveControl || onAutoLayout || propertiesControl || modelCommands || contentControl || children
+  const commands = historyControls || resetControl || saveControl || onAutoLayout || propertiesControl || modelCommands || contentControl
   return <div className={'view-toolbar diagram-toolbar' + (scopeControls ? ' model-diagram-toolbar' : '')}>
     {navigation}
     {scopeControls}
@@ -52,8 +52,10 @@ export default function DiagramToolbar({ navigation, scopeControls, historyContr
         <ModelMenuItems items={modelCommands} />
       </ActionMenu>}
       {contentControl}
-      {children && <ActionMenu label="Diagram actions" iconOnly practiceTarget="diagram-actions">{children}</ActionMenu>}
     </div>}
-    <ContextHelp label="Diagram" topic="use-the-diagram-toolbar" />
+    <div className="toolbar-end-actions">
+      <ContextHelp label="Diagram" topic="use-the-diagram-toolbar" />
+      {children && <ActionMenu label="Diagram actions" iconOnly practiceTarget="diagram-actions">{children}</ActionMenu>}
+    </div>
   </div>
 }

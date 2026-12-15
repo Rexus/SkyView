@@ -51,6 +51,7 @@ func resolveCompartments(defaults, overrides Compartments) compartmentModes {
 }
 
 const (
+	defaultNativeCardWidth   = 224.0
 	minNativeCardWidth       = 112.0
 	glyphBodyTop             = 12.0
 	compartmentHeadingHeight = 19.0
@@ -140,6 +141,41 @@ func (rows nativeCompartments) requiredHeight(index int, width float64, modes co
 		return compartmentHeadingHeight + rowsHeight(rows[index], width)
 	}
 	return 0
+}
+
+// A reset uses the same natural size as an automatic card, with the selected
+// view's compartment visibility.
+func (rows nativeCompartments) naturalHeight(identity []glyphRow) float64 {
+	height := glyphBodyTop + rowsHeight(identity, defaultNativeCardWidth) + 10
+	for _, compartment := range rows {
+		if len(compartment) > 0 {
+			height += compartmentHeadingHeight + rowsHeight(compartment, defaultNativeCardWidth)
+		}
+	}
+	return height
+}
+
+func (rows nativeCompartments) widthForHeading(identity []glyphRow, width, textHeight float64, modes compartmentModes) float64 {
+	required := func(w float64) float64 {
+		height := glyphBodyTop + rowsHeight(identity, w)
+		for i := range rows {
+			height += rows.requiredHeight(i, w, modes)
+		}
+		return height
+	}
+	// Legacy compact parents can keep their existing heading, but must not
+	// shrink to a width that needs additional lines in the same space.
+	available := max(textHeight, required(width))
+	minWidth := int(minNativeCardWidth)
+	for maxWidth := int(width); minWidth < maxWidth; {
+		mid := minWidth + (maxWidth-minWidth)/2
+		if required(float64(mid)) > available {
+			minWidth = mid + 1
+		} else {
+			maxWidth = mid
+		}
+	}
+	return float64(minWidth)
 }
 
 func (v View) validateCompartmentSpace(m *sysml.Model, e *sysml.Element, n Node) error {

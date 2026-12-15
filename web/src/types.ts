@@ -126,6 +126,7 @@ export interface FileResponse {
   diagnostics: Diagnostic[]
   revision: string
   projectionRevision?: string
+  diagramNodes?: Record<string, import('./diagramScene').SceneNode>
 }
 
 export interface FileInfo {

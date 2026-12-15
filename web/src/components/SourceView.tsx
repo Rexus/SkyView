@@ -50,6 +50,7 @@ import { cx, plural } from '../utils'
 interface Props {
   readOnly?: boolean
   file: FileResponse
+  diagramDraft?: FileResponse
   linkedElement?: { id: string } | null
   diagnosticFocus?: SavedDiagnosticFocus
   onCaretElement: (id: string | null) => void
@@ -164,6 +165,7 @@ function revealSource(view: EditorView, from: number, to = from) {
 export default function SourceView({
   readOnly,
   file,
+  diagramDraft,
   linkedElement,
   diagnosticFocus,
   onCaretElement,
@@ -263,6 +265,8 @@ export default function SourceView({
   const declarations = useMemo(() => sourceDeclarations(file), [file])
   const savedSource = useMemo(() => normalizeSource(file.content), [file.content])
   const sourceIsSaved = draft === savedSource
+  const draftDeclarations = useMemo(() => diagramDraft ? sourceDeclarations(diagramDraft) : [], [diagramDraft])
+  const linkedDeclarations = sourceIsSaved ? declarations : diagramDraft?.content === draft ? draftDeclarations : undefined
   const fileUnavailable = diskChange === 'missing'
   const savedIndexIdentity = sourceIndexIdentity && !diskChange && projectIndex?.state !== 'unavailable' && projectIndex?.state !== 'stale'
     ? { ...sourceIndexIdentity, file: file.name, fileRevision: file.revision }
@@ -387,9 +391,10 @@ export default function SourceView({
   }
   const dirtyRef = useRef(dirty)
   const draftRef = useRef(draft)
+  const savePending = useRef(false)
   const saveRef = useRef<() => void>(() => {})
-  const navigation = useRef({ savedSource, declarations, onCaretElement })
-  navigation.current = { savedSource, declarations, onCaretElement }
+  const navigation = useRef({ draft, linkedDeclarations, onCaretElement })
+  navigation.current = { draft, linkedDeclarations, onCaretElement }
   const handleEditorUpdate = useCallback((update: ViewUpdate) => {
     if (update.selectionSet || update.docChanged) setCaret(update.state.selection.main.head)
     if (update.docChanged || foldedRanges(update.startState) !== foldedRanges(update.state)) {
@@ -397,9 +402,9 @@ export default function SourceView({
     }
     if (update.heightChanged) setOverviewGeometry(value => value + 1)
     const link = navigation.current
-    if (!update.selectionSet || update.docChanged || draftRef.current !== link.savedSource) return
+    if (!update.selectionSet || update.docChanged || !link.linkedDeclarations || draftRef.current !== link.draft) return
     if (update.transactions.some(transaction => transaction.effects.some(effect => effect.is(linkDeclaration)))) return
-    link.onCaretElement(declarationAt(link.declarations, update.state.selection.main.head))
+    link.onCaretElement(declarationAt(link.linkedDeclarations, update.state.selection.main.head))
   }, [])
 
   dirtyRef.current = dirty
@@ -424,7 +429,7 @@ export default function SourceView({
 
   // Every result belongs to an exact draft. Edits, file switches and unmounts
   // invalidate the old request, including requests that finish out of order.
-  const reviewRevision = onDraftProjectionChange && onInspectDraft && !sourceIsSaved ? file.revision : undefined
+  const draftRevision = onDraftProjectionChange && onInspectDraft && !sourceIsSaved ? file.revision : undefined
   const validationProjection = file.projectionRevision ?? file.model
   useEffect(() => {
     const manual = manualValidation.current
@@ -433,36 +438,35 @@ export default function SourceView({
     setChecked(null)
     if (fileUnavailable || (sourceIsSaved && !manual)) {
       // The file response already includes the projection diagnostics for this saved source.
+      onDraftProjectionChange?.(undefined)
       setValidating(false)
       return
     }
     let cancelled = false
     const request = new AbortController()
-    if (reviewRevision) onDraftProjectionChange?.({ fileName: file.name, savedRevision: reviewRevision, state: 'checking' })
+    if (draftRevision) onDraftProjectionChange?.({ fileName: file.name, savedRevision: draftRevision, state: 'checking' })
     setValidating(true)
     const view = viewRef.current
     if (view) view.dispatch(setDiagnostics(view.state, []))
     const timer = setTimeout(async () => {
       try {
-        if (reviewRevision && onInspectDraft) {
-          try {
-            const projection = await onInspectDraft(file.name, draft, reviewRevision, request.signal)
-            if (cancelled) return
-            const diagnostics = projection.diagnostics ?? []
-            setChecked({ source: draft, projection: validationProjection, diagnostics })
-            onDraftProjectionChange?.(diagnostics.some(diagnostic => diagnostic.severity === 'error')
-              ? { fileName: file.name, savedRevision: reviewRevision, state: 'unavailable' }
-              : { fileName: file.name, savedRevision: reviewRevision, state: 'ready', file: projection })
-            return
-          } catch {
-            if (cancelled) return
-            onDraftProjectionChange?.({ fileName: file.name, savedRevision: reviewRevision, state: 'unavailable' })
-          }
+        if (draftRevision && onInspectDraft) {
+          const projection = await onInspectDraft(file.name, draft, draftRevision, request.signal)
+          if (cancelled || draftRef.current !== draft) return
+          const diagnostics = projection.diagnostics ?? []
+          setChecked({ source: draft, projection: validationProjection, diagnostics })
+          onDraftProjectionChange?.(!projection.diagramNodes || diagnostics.some(diagnostic => diagnostic.severity === 'error')
+            ? { fileName: file.name, savedRevision: draftRevision, state: 'unavailable' }
+            : { fileName: file.name, savedRevision: draftRevision, state: 'ready', file: projection })
+          return
         }
         const diagnostics = await validateRef.current(draft)
         if (!cancelled) setChecked({ source: draft, projection: validationProjection, diagnostics })
       } catch (err) {
-        if (!cancelled) setValidationError(err instanceof Error ? err.message : String(err))
+        if (!cancelled && draftRef.current === draft) {
+          setValidationError(err instanceof Error ? err.message : String(err))
+          if (draftRevision) onDraftProjectionChange?.({ fileName: file.name, savedRevision: draftRevision, state: 'unavailable' })
+        }
       } finally {
         if (!cancelled) setValidating(false)
       }
@@ -471,14 +475,13 @@ export default function SourceView({
       cancelled = true
       clearTimeout(timer)
       request.abort()
-      if (reviewRevision) onDraftProjectionChange?.(undefined)
     }
-  }, [draft, sourceIsSaved, fileUnavailable, validationEpoch, validationProjection, reviewRevision, onInspectDraft, onDraftProjectionChange, file.name])
+  }, [draft, sourceIsSaved, fileUnavailable, validationEpoch, validationProjection, draftRevision, onInspectDraft, onDraftProjectionChange, file.name])
 
   useEffect(() => {
     if (!editor) return
-    const selected = draft === savedSource ? declarations.find(item => item.id === linkedElement?.id) : undefined
-    if (selected && editor.state.doc.toString() === savedSource) {
+    const selected = linkedDeclarations?.find(item => item.id === linkedElement?.id)
+    if (selected && editor.state.doc.toString() === draft) {
       editor.dispatch({
         selection: { anchor: selected.name.from },
         effects: [...revealSource(editor, selected.from, selected.to), linkDeclaration.of(selected)],
@@ -486,7 +489,7 @@ export default function SourceView({
     } else {
       editor.dispatch({ effects: linkDeclaration.of(null) })
     }
-  }, [editor, declarations, linkedElement, draft, savedSource])
+  }, [editor, linkedDeclarations, linkedElement, draft])
 
   useEffect(() => {
     if (!jumpLine || !editor) return
@@ -502,13 +505,16 @@ export default function SourceView({
   }, [editor, diagnosticFocus, file.name, file.revision, file.content, draft, savedSource])
 
   const save = async () => {
-    if (!dirty || saving || fileUnavailable) return
+    if (!dirty || saving || savePending.current || fileUnavailable) return
+    savePending.current = true
     try {
       const source = draftRef.current
       await onSave(source)
       if (draftRef.current === source) setDirty(false)
     } catch {
       /* parent reports the error */
+    } finally {
+      savePending.current = false
     }
   }
 
@@ -690,6 +696,9 @@ export default function SourceView({
           }}
           onChange={(value) => {
             if (value !== draftRef.current) {
+              draftRef.current = value
+              if (value !== savedSource) onDraftProjectionChange?.({ fileName: file.name, savedRevision: file.revision, state: 'checking' })
+              else onDraftProjectionChange?.(undefined)
               setPeek(undefined)
               onReferenceSelection?.(undefined)
             }

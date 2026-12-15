@@ -84,7 +84,7 @@ export async function projectRequest<T>(path: string, init?: RequestInit): Promi
   return data as T
 }
 export function createProject(name: string, example?: string, workspaceId?: string,
-  startingPoint?: EngineeringProject & { practice?: 'requirements' }) {
+  startingPoint?: EngineeringProject & { practice?: 'requirements' | 'context' | 'architecture' | 'detailed-design' | 'verification' }) {
   return projectRequest<ProjectInfo>('projects', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, example, workspaceId, ...startingPoint }),
   })

@@ -17,6 +17,7 @@
 }
 .viewbar .sidebar-toggle { flex: 0 0 auto; margin-right: 4px; }
 .view-history { display: flex; align-items: center; flex: 0 0 auto; gap: 3px; }
+.toolbar-end-actions { display: flex; align-items: center; flex: none; gap: 4px; margin-inline-start: auto; }
 .viewbar .tooltip::after { left: 0; transform: none; }
 .grid-toolbar { gap: 6px; min-height: 36px; padding: 4px 9px; }
 .grid-toolbar .select { width: auto; max-width: 160px; }
@@ -517,12 +518,13 @@ button.diagnostic-location:hover { background: var(--accent-soft); }
 .model-diagram-toolbar .diagram-projection { flex: 0 0 124px; }
 .diagram-toolbar .select { padding-inline-end: 25px; text-overflow: ellipsis; }
 .diagram-toolbar .icon-button, .diagram-picker > svg { flex: none; }
-.diagram-toolbar > .context-help { margin-inline-start: auto; }
-:is(.source-toolbar, .diagram-toolbar) > .context-help .context-help-button {
+.source-toolbar > .context-help .context-help-button,
+.diagram-toolbar > .toolbar-end-actions .context-help-button {
   width: var(--toolbar-icon-size);
   height: var(--toolbar-icon-size);
 }
-:is(.source-toolbar, .diagram-toolbar) > .context-help .context-help-button svg { width: 15px; height: 15px; }
+.source-toolbar > .context-help .context-help-button svg,
+.diagram-toolbar > .toolbar-end-actions .context-help-button svg { width: 15px; height: 15px; }
 .diagram-commands {
   display: flex;
   flex: 0 0 auto;

@@ -18,15 +18,22 @@ package SharedPresentation {
         doc /* Select native parts/items and relationships across files in the project. Inherited
             occurrences retain their usage context and navigate to their owning declaration.
             Remove a selection or omit a relationship in one view without modifying the model.
-            Resize a model card by dragging its handles or entering dimensions. Use numeric
+            Resize a model card by dragging its handles or entering dimensions. Both paths
+            preserve space for displayed descendants, compartments and interior routes.
+            Reset a selected part's geometry using the canonical default card sizes and local
+            arrangement rules. Keep its anchor, outside placements and native model intact.
+            Refuse resets that conflict with locks or require replacing a protected route. Use numeric
             canvas coordinates for cards and groups, and edit SVG canvas bounds and boundary
             classifications without altering semantic ownership. Geometry edits share the
             saved-view validation and undo history. Set compartment visibility for a saved view
             with optional element overrides. Hidden compartments retain their native members and
             connector endpoints. Supplementary labels and captions preserve native identifiers,
             shapes and relationship notation. Review indicators compare semantic source projections
-            against a saved review baseline or the current Code draft. The review display belongs
-            to the browser. Shared view storage and ordinary SVG use the saved scene.
+            against a saved review baseline or the current Code draft. Split projects the latest
+            usable Code draft into the diagram while retaining authored placements and saved-view
+            selections. Invalid or pending drafts retain the last usable drawing and disclose that
+            it is out of date. Projection never writes model source or shared view configuration.
+            The review display belongs to the browser. Stored view SVG uses persisted inputs.
             Named model comments and their annotated elements retain native identities when
             selected into a saved view. Presentation boundaries and layout notes belong to
             the view. Add annotation boundaries; drag groups,

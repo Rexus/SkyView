@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Box, ChevronDown, ChevronRight, Ellipsis, File, FileCode2, Folder, FolderTree, Network, Package, PanelsTopLeft } from 'lucide-react'
-import { EXAMPLE_PROJECT, PROJECT_ID, artifactDownload, downloadUrl, getFileForNavigation, listProjectTree, type ProjectEntry } from '../api'
+import { EXAMPLE_PROJECT, PROJECT_ID, artifactDownload, downloadUrl, getFileForNavigation, getFileRevision, listProjectTree, type ProjectEntry } from '../api'
 import { useDirectoryRefresh } from '../useDirectoryRefresh'
 import { useModelViews, type ModelViews } from '../modelViews'
 import type { FileInfo, FileResponse, SysmlElement, SysmlModel } from '../types'
@@ -18,6 +18,7 @@ type ProjectMenu = ProjectTarget & { x: number; y: number; trigger: HTMLButtonEl
 const isModelSource = ({ kind, name }: ProjectEntry) => kind === 'model' || (kind === 'file' && name.endsWith('.kerml'))
 type ModelPackage = Pick<SysmlElement, 'id' | 'name' | 'qname' | 'parentId'>
 type ModelTree = { rootId: string; packages: ModelPackage[]; parts: ModelPackage[]; actionFlow: boolean }
+type ModelSummary = { stamp?: string; revision: string; tree: ModelTree }
 
 function modelTree(model: SysmlModel, file: string): ModelTree {
   const treeElement = ({ id, name, qname, parentId }: SysmlElement) => ({ id, name, qname, parentId })
@@ -66,9 +67,10 @@ function ModelEntry({ name, path, stamp, projectionRevision, active, view, views
   canMove?: boolean
 }) {
   const [open, setOpen] = useState(Boolean(active))
-  const [summary, setSummary] = useState<{ stamp?: string; tree: ModelTree }>()
+  const [summary, setSummary] = useState<ModelSummary>()
   const [error, setError] = useState('')
   const activeModel = active?.model
+  const activeRevision = active?.revision
   const activeTree = useMemo(() => activeModel ? modelTree(activeModel, path) : undefined, [activeModel, path])
   const stampAtRender = useRef(stamp)
   stampAtRender.current = stamp
@@ -78,19 +80,29 @@ function ModelEntry({ name, path, stamp, projectionRevision, active, view, views
   useEffect(() => {
     // Retain navigation data from the active model. Do not mark an old
     // projection fresh if just the disk inventory changes around it.
-    if (activeTree) setSummary({ stamp: stampAtRender.current, tree: activeTree })
-  }, [activeTree])
+    if (activeTree && activeRevision) setSummary({ stamp: stampAtRender.current, revision: activeRevision, tree: activeTree })
+  }, [activeTree, activeRevision])
   const needsSummary = open && !active && (!summary || summary.stamp !== stamp)
   useEffect(() => {
     if (!needsSummary) return
     let current = true
     setError('')
-    getFileForNavigation(path, projectionRevision).then(file => {
-      if (current) setSummary({ stamp, tree: modelTree(file.model, path) })
-    })
-      .catch(() => { if (current) setError('Packages could not be loaded.') })
+    async function refreshSummary() {
+      // An explicit file open can finish before the initial inventory supplies its stamp.
+      if (summary && summary.stamp === undefined && stamp !== undefined) {
+        const revision = await getFileRevision(path).catch(() => undefined)
+        if (!current) return
+        if (revision === summary.revision) {
+          setSummary({ ...summary, stamp })
+          return
+        }
+      }
+      const file = await getFileForNavigation(path, projectionRevision)
+      if (current) setSummary({ stamp, revision: file.revision, tree: modelTree(file.model, path) })
+    }
+    void refreshSummary().catch(() => { if (current) setError('Packages could not be loaded.') })
     return () => { current = false }
-  }, [needsSummary, path, stamp, projectionRevision])
+  }, [needsSummary, path, stamp, projectionRevision, summary])
   const nestedViews = useModelViews(open && !active ? path : undefined)
   const catalog = active ? views : nestedViews.data
   const catalogError = active ? viewError : nestedViews.error

@@ -15,14 +15,23 @@ A part represents something in the system, such as a sensor or controller.
 4. Save your changes and choose **Project actions → Validate project**. Review any messages
    before sharing the project.
 
-Build a small model in [Your first project](#your-first-project), write measurable requirements in
-[System definition and requirements](#system-definition-and-requirements), or use the
-[guided tour](#use-the-guided-tour) to explore the controls in a bundled example.
+### Practice lessons
+
+Each lesson opens a practice project in a new tab. Start anywhere along the ventilation example.
+Use the [guided tour](#use-the-guided-tour) to explore the workbench with a bundled example.
+
+1. [Your first project](#your-first-project) builds a small model and saves its first diagram.
+2. [System definition and requirements](#system-definition-and-requirements) adds measurable requirements.
+3. [Use cases and system context](#use-cases-and-system-context) identifies who uses the system and what it does for them.
+4. [System architecture and satisfaction](#system-architecture-and-satisfaction) assigns responsibilities to parts.
+5. [Detailed design and connections](#detailed-design-and-connections) models the fan control wiring.
+6. [Verification and traceability](#verification-and-traceability) links a verification case to its requirement.
 
 ## Your first project
 
-Model the fan in a room ventilation system. The lesson opens in a separate tab with its own
-blank practice project. You can return to your original tab at any time.
+Room ventilation supplies fresh air to people in a room. Model the fan that moves the air.
+The lesson opens in a separate tab with its own blank practice project. You can return to
+your original tab at any time.
 
 ### Open the practice project
 
@@ -65,6 +74,11 @@ blank practice project. You can return to your original tab at any time.
 Use **Pause lesson** and **Resume lesson** to take a break in the practice tab. You can leave
 at any point once your edits are saved.
 
+- After **Lesson complete**, choose the **Next lesson** link to open the next checkpoint in a
+  separate practice tab. For example, choose **Next lesson: System definition and requirements**
+  after **Your first project**. The completed lesson stays open in its tab.
+- Choose **Restart lesson** to open a fresh start in a new tab. Then choose **Create practice project**.
+  Your current practice project and any draft stay in their original tab.
 - Choose the blue **Close guide** button to keep the practice project open for later.
 - Choose the red **Close and remove project** button, then confirm **Remove practice project**.
   The guide closes and the practice project leaves the project list. Its saved files stay on disk.
@@ -76,8 +90,8 @@ standards bundle is unavailable.
 
 `RoomVentilation` is a reusable system definition that owns a fan. The part
 `roomVentilation` uses that definition to represent the equipment for the room. Occupants
-and the room are outside the equipment boundary. Write requirements for the equipment's
-airflow and sound level.
+and the room are outside the equipment boundary. For each requirement, name the system and
+the quantity to measure, give a limit with units, and say when or where to check it.
 
 1. Choose **Start requirements lesson** in the user guide and **Create practice project**
    in the new tab. `System.sysml` starts with the ventilation model. You can start here
@@ -99,8 +113,134 @@ airflow and sound level.
    dialog. This checks the saved SysML. Measuring airflow and sound would require a
    separate verification activity.
 
-Choose **Close guide** to keep this practice project or **Close and remove project**
-to confirm removal from the project list. The saved files stay on disk.
+See **Pause or finish** in [Your first project](#your-first-project) to restart the lesson,
+keep the practice project, or confirm removal from the project list. To model who uses the system,
+continue with [Use cases and system context](#use-cases-and-system-context).
+
+## Use cases and system context
+
+A room occupant asks the ventilation system for fresh air. The `requestFreshAir` use case records
+this interaction. An actor names the occupant’s role in that use case. The subject identifies the
+installation that responds to the request.
+
+### Set the subject and add the actor
+
+1. Choose **Start system context lesson** and then **Create practice project**. Open **Diagram**
+   at the top and choose **Open Add element** in the lesson panel. In the `System` parent container,
+   choose **use case** for **Kind** and **Usage** for **Declaration**. Enter `requestFreshAir`
+   in **Name** and click **Create element**.
+2. Right-click the new `requestFreshAir` box and choose **Properties**. Click **Set subject**.
+   Enter `installation` in **Subject name (optional)**, select `System::roomVentilation` in
+   **System part**, and click **Set subject**.
+3. In **Properties**, click **Add actor**. Enter `occupant` in **Actor role name** and select
+   `System::Occupant` in **Actor type**. Click **Add actor**. The subject and the actor belong to
+   `requestFreshAir` in the saved SysML.
+
+### Save and check the context
+
+1. Use **New saved view** beside **Diagram view** and choose `System` for **Model scope**. Open
+   **Diagram actions → Layout properties**, choose **Whole view**, set **View title** to
+   `Ventilation system context`, and click **Save views**.
+2. Choose **Reopen saved view**. Select `requestFreshAir` to check that `occupant` and
+   `installation` are still listed in **Properties**. Open **Validate saved project**, then click
+   **Validate**. Close the dialog once **Project validation passed** appears.
+
+See **Pause or finish** in [Your first project](#your-first-project) to restart, keep the project,
+or remove it from the list. Continue with [System architecture and satisfaction](#system-architecture-and-satisfaction).
+
+## System architecture and satisfaction
+
+Split the ventilation equipment by responsibility. The fan moves air and the controller
+decides when the fan should run. A satisfaction link records which design is intended to
+meet a requirement. A passing model check still leaves the airflow measurement to do.
+
+1. Choose **Start architecture lesson** and **Create practice project**. The checkpoint
+   includes the ventilation requirements and the use case for requesting fresh air.
+2. In **Diagram**, open **Add model element → Structure → Add part**. Choose
+   `System::RoomVentilation` as **Parent container**, and create the part usage `controller`
+   alongside `fan`.
+3. Open **Requirements** and select **Add requirement**. Set **Declaration** to **Usage**,
+   **Name** to `airflowTarget`, and **Type** to `MinimumAirflow`. The usage applies the
+   reusable requirement to this design.
+4. Return to the **System** Model diagram. Right-click `roomVentilation` and choose
+   **Relationships → Satisfies requirement…**. Select `airflowTarget` and create the link.
+5. Create a saved view in the `System` scope. Set the title to `Ventilation architecture`
+   in **Layout properties → Whole view**, and select **Save views**. Use **Reopen saved view**
+   to check the link, then **Validate saved project** to check the saved model.
+
+See **Pause or finish** in [Your first project](#your-first-project) to restart, keep the project,
+or remove it from the list. Continue with [Detailed design and connections](#detailed-design-and-connections)
+to show how the parts connect.
+
+## Detailed design and connections
+
+The controller tells the fan when to run. Add a port to each part to name where the control link
+attaches. Both ports use the same `ControlCommandPort` type. Name the connection so you can find it
+in the model later.
+
+### Add the control ports
+
+1. Choose **Start detailed design lesson** and then **Create practice project**. The checkpoint
+   already contains `controller` and `fan` inside `System::RoomVentilation`.
+2. Select **Diagram** at the top and **Model diagram** in **Diagram view**. In the scope picker
+   to its right, choose `System::RoomVentilation` to see both parts.
+3. Use **Open Add element** in the lesson panel. In the form, check that **Parent container** is
+   `System::RoomVentilation::controller`, **Kind** is **port**, and **Declaration** is **Usage**.
+   Enter `commandOut` in **Name** and `System::ControlCommandPort` in **Type**. Click
+   **Create element** to save the port.
+4. Open **Add element** again from the lesson panel. For `System::RoomVentilation::fan`, create the
+   port usage `commandIn` with the same type. Check that the diagram shows a port on each part.
+
+### Connect the ports and save the view
+
+1. Right-click the `controller` box and choose **Relationships → Connect ports…**. You can also
+   focus the box and press **Shift+F10** to open its menu.
+2. In **Add connection**, check that **Container** is `System::RoomVentilation`. Enter `fanCommand`
+   in **Name (optional)**, select `controller.commandOut` in **Source feature** and `fan.commandIn`
+   in **Target feature**, then click **Create connection**. A line joins the two ports.
+3. Click **New saved view** beside **Diagram view**, set **Model scope** to `System::RoomVentilation`,
+   and click **Create view**. Open **Diagram actions → Layout properties**, choose **Whole view**
+   in **Layout target**, and enter `Fan control wiring` in **View title**. Click **Save views**.
+4. Choose **Reopen saved view** in the lesson panel and check that `fanCommand` still joins the two
+   ports. Choose **Validate saved project**, then click **Validate**. Close the dialog once
+   **Project validation passed** appears.
+
+See **Pause or finish** in [Your first project](#your-first-project) to restart, keep the project,
+or remove it from the list. Continue with [Verification and traceability](#verification-and-traceability)
+to link a planned check to its requirement.
+
+## Verification and traceability
+
+The ventilation system is expected to meet `airflowTarget`. A verification objective records
+which requirement `checkAirflow` will check. Measured airflow provides the evidence for its outcome.
+
+### Check the requirement and link the objective
+
+1. Choose **Start verification lesson** and then **Create practice project**. Open **Diagram** at
+   the top and choose **Open Add element** in the lesson panel. In the `System` parent container,
+   choose **verification** for **Kind** and **Usage** for **Declaration**. Enter `checkAirflow`
+   in **Name** and click **Create element**.
+2. Open **Requirements** at the top and find the `airflowTarget` row. If **Planned verification**
+   is hidden, enable it from **Columns** in the Requirements toolbar. Check that the row says
+   **No linked case**, then choose **Confirm no linked case** in the lesson panel.
+3. Return to **Diagram**, right-click the `checkAirflow` box, and choose **Properties**. Click
+   **Add verification objective**, select `System::airflowTarget` in **Requirement**, then click
+   **Add objective** to save the verification relationship.
+4. Open **Requirements** again and check that **Planned verification** now lists `checkAirflow`
+   beside `airflowTarget`. Choose **Confirm planned case** in the lesson panel. The link shows
+   which case will check the requirement. Measure the airflow to determine the outcome.
+
+### Save and check the trace
+
+1. Return to **Diagram**. Use **New saved view** beside **Diagram view** and choose `System` for
+   **Model scope**. Open **Diagram actions → Layout properties**, choose **Whole view**, set **View title** to
+   `Airflow verification`, and click **Save views**.
+2. Choose **Reopen saved view** and check that `checkAirflow` links to `airflowTarget`. Select the
+   case to see its objective in **Properties**. Choose **Validate saved project**, then **Validate**.
+   **Project validation passed** confirms that SkyView checked the saved SysML.
+
+See **Pause or finish** in [Your first project](#your-first-project) to restart, keep the project,
+or remove it from the list.
 
 ## Use the guided tour
 
@@ -177,7 +317,8 @@ other names in that scope are hidden in the diagram.
 
 Use **Diagram** for the model and saved views, **Code** for SysML source, or **Split**
 to see both. In Split, open Element properties and select a diagram element to locate
-its declaration in Code.
+its declaration in saved Code. As you edit, Split previews the current Code draft in the
+diagram. A saved view keeps its selected elements and layout.
 
 Right-click a symbol in Code to go to its definition or find its references. Hover
 over an import or reference for resolution details. Library source is available under
@@ -213,6 +354,7 @@ Opening the report preserves source and saved layouts.
 
 Use the Code toolbar to fold sections, validate SysML, and save or revert edits. **History** opens
 saved versions when available. In Split, Code has its own toolbar beside the diagram.
+Use the Code toolbar’s **Undo** and **Redo** to revise an unsaved draft before choosing **Save**.
 
 The question mark at the right opens **Code help**. See [Navigate the model](#navigate-the-model)
 for source navigation and [Validate the model](#validate-the-model) for the checklist actions.
@@ -264,8 +406,9 @@ assigning a flow direction.
 
 ### Create a relationship
 
-Drag a relationship handle to a highlighted declaration to preview the link. Drop to
-choose a relationship kind available for the pair, or press **Escape** to cancel.
+Point to a declaration and drag its link icon at the upper-right edge. The icon stays
+in place while it highlights. Drop on a highlighted declaration to choose a relationship
+kind available for the pair, or press **Escape** to cancel.
 
 In the keyboard-accessible **Relationships** menu, choose a connection between parts, dependency,
 allocation, attribute binding, or satisfaction link. Search for the other end by name or qualified
@@ -416,8 +559,10 @@ opening another view of the same file preserves that comparison. Opening a diffe
 reloading the app establishes a fresh baseline.
 
 In Split, **Unsaved Code changes** compares the editor draft with the latest saved file.
-New draft declarations appear in the list until saved. The diagram and ordinary SVG use
-the saved model. Layout changes have their own view history.
+Additions and changes appear on the live diagram when they belong to the current scope or view.
+The diagram keeps the last valid preview while you fix errors in the draft. Choose **Save** in
+Code to publish the source. Ordinary SVG export uses the saved model, and layout changes have
+their own view history.
 
 ## Arrange and save views
 
@@ -432,11 +577,19 @@ at the bottom of the dropdown to return to this topic.
   Press **Esc** during a drag to cancel. Right-click the box and choose **Layout properties** to set
   **X**, **Y**, **Width**, or **Height**. X and Y use the saved canvas coordinates. Unlock the box or
   its containing group if needed. Read-only views allow inspection and export.
+- Both resize controls leave clearance around displayed inner boxes and their connectors.
+  To restore a part's default box size and the layout of its displayed inner boxes, right-click
+  the part and choose **Reset layout**. The part stays in place. Use **Undo** to recover the
+  previous layout or **Save views** to publish the reset after checking the preview.
 - In **Layout properties**, choose **Whole view** to set **Canvas width**, **Canvas height**, or
   **Fit canvas to contents**. These set the saved SVG bounds. Use **Fit diagram to window** to
   adjust screen zoom. Select a boundary to set its presentation kind.
 - Select a connector to adjust permitted route segments or drag its label. Use **Save views**
   to keep layout edits. Yellow dots mark unsaved changes. Save Code edits through the Code toolbar.
+- To return one manual route to automatic routing in a saved view, right-click the connector and
+  choose **Reset connector route**. If both ends are inside a locked group, unlock that group first.
+  The reset keeps its native endpoints, including named ports, and preserves box positions and
+  other saved routes. Check the preview and use **Undo** or **Redo** if needed, then select **Save views**.
 
 ### Set compartments and labels
 

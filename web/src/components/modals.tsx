@@ -18,7 +18,7 @@ import type {
   NewElement,
   NewSatisfy,
 } from '../api'
-import type { PracticeAuthoring } from '../blankProjectLesson'
+import { practiceGoalDefinition, type PracticeAuthoring } from '../blankProjectLesson'
 import { connectionEndpoints, isConnectionFeature } from '../connectionEndpoints'
 import type { FileResponse, SysmlElement, SysmlModel } from '../types'
 import {
@@ -366,17 +366,20 @@ export function AddElementModal({
   const showValue = kind === 'attribute' && !definition
   const goal = practice?.goal
   const requirement = goal?.kind === 'requirement'
-  let practiceTarget: 'parent' | 'kind' | 'declaration' | 'name' | 'doc' | 'create' | undefined
+  const expectedDefinition = !!goal && practiceGoalDefinition(goal)
+  const expectedType = goal?.type?.split('::').at(-1)
+  let practiceTarget: 'parent' | 'kind' | 'declaration' | 'name' | 'type' | 'doc' | 'create' | undefined
   if (practice && goal) {
     if (parent !== practice.owner) practiceTarget = 'parent'
     else if (kind !== goal.kind) practiceTarget = 'kind'
-    else if (definition !== requirement || pair) practiceTarget = 'declaration'
+    else if (definition !== expectedDefinition || pair) practiceTarget = 'declaration'
     else if (name.trim() !== goal.name) practiceTarget = 'name'
+    else if (goal.type !== undefined && type.trim() !== expectedType && type.trim() !== goal.type) practiceTarget = 'type'
     else if (goal.doc !== undefined && doc.trim() !== goal.doc) practiceTarget = 'doc'
     else practiceTarget = 'create'
   }
   const practiceField = (field: string) => goal && `${goal.kind}-${field}`
-  const createBlocked = busy || (requirement && practiceTarget !== 'create')
+  const createBlocked = busy || (!!goal && goal.kind !== 'part' && practiceTarget !== 'create')
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -423,11 +426,12 @@ export function AddElementModal({
       }
     >
       {practiceTarget && goal && <p className="practice-dialog-hint" role="status">
-        {practiceTarget === 'parent' && <>Choose <strong>System</strong> in <strong>Parent container</strong> at the top left.</>}
-        {practiceTarget === 'kind' && <>Choose <strong>{goal.kind}</strong> in <strong>Kind</strong> at the top right.</>}
-        {practiceTarget === 'declaration' && <>Choose <strong>{requirement ? 'Definition' : 'Usage'}</strong> under <strong>Declaration</strong>.</>}
+        {practiceTarget === 'parent' && <>Choose <strong>{goal.owner ?? 'System'}</strong> in <strong>Parent container</strong> at the top left.</>}
+        {practiceTarget === 'kind' && <>Choose <strong>{goal.kind === 'verification' ? 'Verification case' : goal.kind}</strong> in <strong>Kind</strong> at the top right.</>}
+        {practiceTarget === 'declaration' && <>Choose <strong>{expectedDefinition ? 'Definition' : 'Usage'}</strong> under <strong>Declaration</strong>.</>}
         {practiceTarget === 'name' && <>Click <strong>Name</strong> below and type <strong>{goal.name}</strong>.
-          {!requirement && <> Leave <strong>Type</strong> empty.</>}</>}
+          {!requirement && !expectedType && <> Leave <strong>Type</strong> empty.</>}</>}
+        {practiceTarget === 'type' && <>In <strong>Type</strong>, enter <strong>{expectedType}</strong>.</>}
         {practiceTarget === 'doc' && <>Copy this sentence into <strong>Documentation</strong> below. <q>{goal.doc}</q></>}
         {practiceTarget === 'create' && <>Click <strong>Create element</strong> at the bottom right to save your {goal.kind}.</>}
       </p>}
@@ -471,7 +475,9 @@ export function AddElementModal({
         </div>
         <div className="field">
           <HelpLabel label="Type" htmlFor={fieldId + '-type'} topic="choose-a-sysml-type" />
-          <input id={fieldId + '-type'} className="input mono" value={definition || pair ? '' : type} onChange={(e) => setType(e.target.value)} placeholder="Optional existing type" spellCheck={false} disabled={definition || pair} />
+          <input id={fieldId + '-type'} className="input mono" value={definition || pair ? '' : type} onChange={(e) => setType(e.target.value)}
+            data-practice-target={practiceField('type')} data-practice-active={practiceTarget === 'type' || undefined}
+            placeholder="Optional existing type" spellCheck={false} disabled={definition || pair} />
         </div>
       </div>
 

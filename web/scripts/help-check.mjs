@@ -1,5 +1,106 @@
 import assert from 'node:assert/strict'
 
+async function verifyToolbarEnd(toolbar, help, end = help) {
+  await end.waitFor()
+  const [header, helpBounds, endBounds] = await Promise.all([toolbar.boundingBox(), help.boundingBox(), end.boundingBox()])
+  const padding = await toolbar.evaluate(element => parseFloat(getComputedStyle(element).paddingRight))
+  const name = await help.getAttribute('aria-label')
+  assert.ok(header && endBounds && Math.abs(header.x + header.width - endBounds.x - endBounds.width - padding) <= 2,
+    `${name}: final action stays at the right edge`)
+  if (end !== help) {
+    assert.ok(helpBounds && Math.abs(endBounds.x - helpBounds.x - helpBounds.width) <= 6 && endBounds.x > helpBounds.x,
+      `${name}: Help sits immediately before the final action`)
+    assert.ok(Math.abs((helpBounds.y + helpBounds.height / 2) - (endBounds.y + endBounds.height / 2)) <= 1,
+      `${name}: both actions share a vertical centerline`)
+    await help.press('Tab')
+    assert.equal(await end.evaluate(element => element === document.activeElement), true, `${name}: Tab reaches the final action`)
+  }
+  return helpBounds
+}
+
+export async function verifyToolbarHierarchy(page, base) {
+  const projects = new URL('/api/projects', base).href
+  const project = await page.request.post(projects, { data: { name: 'Toolbar hierarchy fixture' } })
+  assert.equal(project.status(), 201, await project.text())
+  const { id } = await project.json()
+  const file = 'ToolbarFixture.sysml'
+  const files = `${projects}/${id}/files`
+  const model = `${files}/${file}`
+  const created = await page.request.post(files, { data: { name: file, content: 'package ToolbarFixture { part pump; }' } })
+  assert.equal(created.status(), 201, await created.text())
+  const { revision } = await created.json()
+  const saved = await page.request.put(`${model}/views`, {
+    headers: { 'If-Match': revision },
+    data: { version: 2, views: [{ id: 'toolbar', title: 'Toolbar test view', owner: '.', subject: 'ToolbarFixture',
+      presentation: true, width: 600, height: 320,
+      nodes: [{ element: 'ToolbarFixture::pump', x: 40, y: 40, width: 180, height: 100 }], edges: [] }] },
+  })
+  assert.equal(saved.status(), 200, await saved.text())
+
+  const address = new URL(base)
+  address.search = new URLSearchParams({ project: id, file, view: 'toolbar' })
+  const tour = page.waitForResponse(response => response.url().endsWith('/api/help/tour') && response.ok())
+  await page.goto(address.href)
+  if ((await (await tour).json()).enabled) await page.getByRole('button', { name: 'Close guided tour', exact: true }).click()
+
+  const code = page.locator('.source-toolbar')
+  const diagram = page.locator('.diagram-toolbar')
+  const codeHelp = code.getByRole('button', { name: 'Help for Code', exact: true })
+  const diagramHelp = diagram.getByRole('button', { name: 'Help for Diagram', exact: true })
+  const overflow = diagram.getByLabel('Diagram actions', { exact: true })
+  const projectMenu = page.getByLabel('Project actions', { exact: true })
+  const settings = page.getByRole('region', { name: 'Project settings', exact: true })
+  const projectHelp = settings.getByRole('button', { name: 'Help for Project settings', exact: true })
+  const close = settings.getByRole('button', { name: 'Close project settings', exact: true })
+  const layout = page.getByRole('complementary', { name: 'Layout properties', exact: true })
+  const layoutHelp = layout.getByRole('button', { name: 'Help for Layout properties', exact: true })
+  const viewport = page.viewportSize()
+  const switchMode = name => page.locator('.viewbar').getByRole('button', { name, exact: true }).click()
+  const openHelpAndReturn = async (control, name) => {
+    const popover = page.getByRole('region', { name, exact: true })
+    await control.press('Enter')
+    await popover.getByRole('button', { name: 'Read in user guide', exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await popover.waitFor({ state: 'hidden' })
+    assert.equal(await control.evaluate(element => element === document.activeElement), true, `${name}: focus returns to Help`)
+  }
+
+  try {
+    for (const theme of ['light', 'dark']) {
+      if (await page.locator('html').getAttribute('data-theme') !== theme) {
+        await page.getByRole('button', { name: 'Toggle theme', exact: true }).click()
+      }
+      await page.locator(`html[data-theme="${theme}"]`).waitFor({ state: 'attached' })
+      for (const width of new Set([viewport.width, Math.min(viewport.width, 1080)])) {
+        await page.setViewportSize({ width, height: viewport.height })
+        await switchMode('Code')
+        await verifyToolbarEnd(code, codeHelp)
+        await switchMode('Split')
+        await verifyToolbarEnd(code, codeHelp)
+        await verifyToolbarEnd(diagram, diagramHelp, overflow)
+        await switchMode('Diagram')
+        await verifyToolbarEnd(diagram, diagramHelp, overflow)
+        await openHelpAndReturn(diagramHelp, 'Diagram help')
+        await overflow.press('Enter')
+        await diagram.getByRole('button', { name: 'Layout properties', exact: true }).click()
+        await verifyToolbarEnd(layout.locator('.shared-settings-head'), layoutHelp)
+
+        await page.getByRole('button', { name: 'Projects', exact: true }).click()
+        await projectMenu.click()
+        await page.getByRole('button', { name: 'Project settings', exact: true }).click()
+        await verifyToolbarEnd(settings.locator('.project-settings-heading'), projectHelp, close)
+        await openHelpAndReturn(projectHelp, 'Project settings help')
+        await projectHelp.press('Tab')
+        await page.keyboard.press('Enter')
+        await settings.waitFor({ state: 'hidden' })
+        assert.equal(await projectMenu.evaluate(element => element === document.activeElement), true)
+      }
+    }
+  } finally {
+    await page.setViewportSize(viewport)
+  }
+}
+
 export async function verifyHelpJourney(page, base, version, restartServer) {
   const origin = new URL(base).origin
   await page.route('**/*', route =>
@@ -122,6 +223,9 @@ export async function verifyHelpJourney(page, base, version, restartServer) {
   await tour.getByRole('button', { name: 'Next', exact: true }).click()
   await tour.getByRole('button', { name: 'Open project settings' }).click()
   await page.getByRole('heading', { name: 'Project settings', exact: true }).waitFor()
+  const settings = page.locator('.project-settings-heading')
+  await verifyToolbarEnd(settings, settings.getByRole('button', { name: 'Help for Project settings', exact: true }),
+    settings.getByRole('button', { name: 'Close project settings', exact: true }))
   await savePreference(false, () => tour.getByRole('button', { name: 'Finish', exact: true }).click())
   await tour.waitFor({ state: 'hidden' })
   await checkAnotherWindow(false)
@@ -293,18 +397,13 @@ async function verifyWorkbenchToolbarHelp(page, guide) {
   const arrangement = diagram.getByLabel('Layout arrangement', { exact: true })
   const autoLayout = diagram.getByRole('button', { name: 'Auto layout', exact: true })
   const focused = locator => locator.evaluate(element => document.activeElement === element)
-  const verifyHelpPosition = async (toolbar, label) => {
+  const verifyHelpPosition = async toolbar => {
     const control = help(toolbar)
-    await control.waitFor()
-    const [bounds, button] = await Promise.all([toolbar.boundingBox(), control.boundingBox()])
-    const padding = await toolbar.evaluate(element => parseFloat(getComputedStyle(element).paddingRight))
-    assert.ok(bounds && button && Math.abs(bounds.x + bounds.width - button.x - button.width - padding) <= 2,
-      `${label} help stays at the toolbar's right edge`)
-    assert.equal(await control.evaluate(element => element.parentElement === element.closest('.source-toolbar, .diagram-toolbar').lastElementChild), true)
-    return button
+    const overflow = toolbar.getByLabel('Diagram actions', { exact: true })
+    return verifyToolbarEnd(toolbar, control, await overflow.isVisible() ? overflow : control)
   }
   const verifyCodeAlignment = async label => {
-    const button = await verifyHelpPosition(code, label)
+    const button = await verifyHelpPosition(code)
     const center = bounds => bounds.y + bounds.height / 2
     for (const name of ['Validation', 'History']) {
       const bounds = await code.getByLabel(name, { exact: true }).boundingBox()
@@ -331,9 +430,9 @@ async function verifyWorkbenchToolbarHelp(page, guide) {
         await verifyCodeAlignment(`${theme} Code at ${width}px`)
         await switchMode('Split')
         await verifyCodeAlignment(`${theme} Split at ${width}px`)
-        await verifyHelpPosition(diagram, 'Split Diagram')
+        await verifyHelpPosition(diagram)
         await switchMode('Diagram')
-        await verifyHelpPosition(diagram, 'Diagram')
+        await verifyHelpPosition(diagram)
         assert.equal(await diagram.getByRole('button', { name: 'Help for Auto layout', exact: true }).count(), 0)
         await diagram.locator('button[aria-label="Auto layout"]:enabled').waitFor()
         await autoLayout.hover()

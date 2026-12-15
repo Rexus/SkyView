@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -9,7 +9,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { verifyArchitectureJourney } from './architecture-check.mjs'
 import { verifyHelpJourney } from './help-check.mjs'
-import { verifyBlankProjectLesson, verifyRequirementsLesson } from './blank-project-lesson-check.mjs'
+import {
+  verifyArchitectureLesson, verifyBlankProjectLesson, verifyContextLesson, verifyDetailedDesignLesson,
+  verifyRequirementsLesson, verifyVerificationLesson,
+} from './blank-project-lesson-check.mjs'
 import { verifyFirstModelDiagram, verifyModelDiagramRelationships } from './model-diagram-check.mjs'
 import { verifyViewCoverage } from './view-coverage-check.mjs'
 import { verifyActionFlowJourney } from './action-flow-check.mjs'
@@ -23,6 +26,7 @@ import { verifyStructuralAuthoring } from './structural-authoring-check.mjs'
 import { verifyRelationshipAuthoring } from './relationship-authoring-check.mjs'
 import { verifyRelationshipDrawing } from './relationship-drawing-check.mjs'
 import { verifyConnectorCrossings } from './connector-crossings-check.mjs'
+import { verifyConnectorRouteReset } from './connector-route-reset-check.mjs'
 import { verifyPartOwnership } from './part-ownership-check.mjs'
 import { verifyTypedFlowAuthoring } from './typed-flow-authoring-check.mjs'
 import { verifyAnnotationAuthoring } from './annotation-authoring-check.mjs'
@@ -44,6 +48,14 @@ const host = '127.0.0.1'
 const fixture = { workspace: 'examples', project: 'example-inspection-drone', file: 'models/InspectionDrone.sysml' }
 const scope = 'InspectionDrone::Drone'
 const output = resolve(directory)
+const lessons = [
+  ['first-project.jpg', verifyBlankProjectLesson],
+  ['requirements.jpg', verifyRequirementsLesson],
+  ['context.jpg', verifyContextLesson],
+  ['architecture.jpg', verifyArchitectureLesson],
+  ['detailed-design.jpg', verifyDetailedDesignLesson],
+  ['verification.jpg', verifyVerificationLesson],
+]
 
 const portProbe = createServer().listen(0, host)
 await once(portProbe, 'listening')
@@ -164,9 +176,25 @@ try {
       lessonContext.on('page', lessonPage => lessonPage.on('pageerror', error => errors.push(error.message)))
       await lessonContext.route('**/*', route =>
         new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
-      for (const check of [verifyBlankProjectLesson, verifyRequirementsLesson]) {
-        await check(await lessonContext.newPage(), base, workspace)
+      const illustrations = join(output, 'help')
+      await mkdir(illustrations, { recursive: true })
+      for (const [filename, check] of lessons) {
+        const bundled = await lessonContext.request.get(new URL('/help/' + filename, base).href)
+        const source = await readFile(new URL('../public/help/' + filename, import.meta.url))
+        assert.ok(bundled.ok(), `${filename} is available in the Help bundle`)
+        assert.match(bundled.headers()['content-type'], /^image\/jpeg\b/)
+        assert.ok(source.equals(await bundled.body()), `${filename} matches the checked-in Help illustration`)
+        let captured = false
+        await check(await lessonContext.newPage(), base, workspace, async practicePage => {
+          assert.equal(new URL(practicePage.url()).origin, base.origin)
+          assert.equal(captured, false, `expected a single illustration from ${check.name}`)
+          await practicePage.evaluate(() => document.fonts.ready)
+          await practicePage.screenshot({ path: join(illustrations, filename), type: 'jpeg', quality: 85, animations: 'disabled' })
+          captured = true
+        })
+        assert.ok(captured, `expected an illustration from ${check.name}`)
         assert.deepEqual(errors, [], `expected no browser errors during ${check.name}`)
+        for (const lessonPage of lessonContext.pages()) await lessonPage.close()
       }
     } finally {
       await lessonContext.close()
@@ -219,7 +247,7 @@ try {
     assert.deepEqual(errors, [], 'expected no browser errors during cross-file relationship authoring')
     await relationshipsPage.close()
     for (const check of [verifyPartOwnership, verifyTypedFlowAuthoring, verifyAnnotationAuthoring, verifyPortGestureAuthoring, verifyRelationshipDrawing,
-      verifyInterfaceAndSuccession, verifyMessageAuthoring, verifyDerivationAuthoring, verifyPropertiesProjectRename]) {
+      verifyInterfaceAndSuccession, verifyMessageAuthoring, verifyDerivationAuthoring, verifyPropertiesProjectRename, verifyConnectorRouteReset]) {
       const authoringPage = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
       authoringPage.on('pageerror', error => errors.push(error.message))
       await check(authoringPage, base)
@@ -270,6 +298,7 @@ try {
       browser: browser.version(),
       viewport,
       view: { ...fixture, scope, theme: 'light', mode: 'split', projection: 'interconnection' },
+      lessonIllustrations: lessons.map(([filename]) => `help/${filename}`),
       runId: process.env.GITHUB_RUN_ID,
       runAttempt: process.env.GITHUB_RUN_ATTEMPT,
     }, null, 2) + '\n')

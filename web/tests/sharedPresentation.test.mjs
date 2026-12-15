@@ -59,6 +59,9 @@ test('boundary controls save local settings, detect conflicts and reopen without
    await act(async()=>host.querySelector('[data-view-key="zone"]').click())
   }
   await openProperties()
+  const endActions = host.querySelector('.shared-settings-head .toolbar-end-actions')
+  assert.deepEqual([...endActions.querySelectorAll('button')].map(button => button.getAttribute('aria-label')),
+   ['Help for Layout properties', 'Close layout properties'])
   const editTarget = () => host.querySelector('[aria-label="Settings target"]')
   const highlighted = () => host.querySelector('[data-layout-target="true"]')?.getAttribute('data-view-key')
   assert.deepEqual([...editTarget().options].map(option=>option.textContent),['Whole view','Cache contents','Zone'])

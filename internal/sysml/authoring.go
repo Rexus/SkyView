@@ -33,6 +33,7 @@ type ElementDeclaration struct {
 	IsDef, WithDefinition        bool
 	About                        string
 	CommentText                  string
+	TargetID                     string `json:"targetId,omitempty"`
 }
 
 // AddCreatedSatisfaction requires two native usages owned by the selected
@@ -302,6 +303,13 @@ func CreateElementWithNaming(src string, before *Model, parentID string, req Ele
 	req.Name = strings.TrimSpace(req.Name)
 	if owner == nil {
 		return "", before, "", fmt.Errorf("parent container not found")
+	}
+	if IsCaseMemberKind(kind) {
+		req.Kind = kind
+		return authorCaseMember(src, before, owner, req)
+	}
+	if req.TargetID != "" {
+		return "", before, "", fmt.Errorf("selected declaration targets apply to case members")
 	}
 	if _, ok := authoredKinds[kind]; !ok || kind == "connection" {
 		return "", before, "", fmt.Errorf("unsupported graphical declaration %q", req.Kind)

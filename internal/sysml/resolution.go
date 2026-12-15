@@ -200,8 +200,13 @@ func (p *parser) pathTokens(span Span, fallback string) []Token {
 	if span.End > span.Start {
 		raw = p.src[span.Start:span.End]
 	}
-	tokens := Lex(raw)
-	tokens = tokens[:len(tokens)-1]
+	lexed := Lex(raw)
+	tokens := lexed[:0]
+	for _, token := range lexed[:len(lexed)-1] {
+		if token.Kind != TokComment {
+			tokens = append(tokens, token)
+		}
+	}
 	if len(tokens) > 0 && tokens[0].Kind == TokPunct && tokens[0].Text == "~" {
 		tokens = tokens[1:]
 	}

@@ -80,12 +80,11 @@ async function prepareLessonComparison(original, base, workspace) {
     }
     return guide
   }
-  const startPractice = async (label, title, projectName) => {
-    await original.bringToFront()
-    const guide = await openGuide()
+  const launchPractice = async (opener, link, title, projectName) => {
+    await opener.bringToFront()
     const [page] = await Promise.all([
-      original.context().waitForEvent('page'),
-      guide.getByRole('link', { name: label, exact: true }).press('Enter'),
+      opener.context().waitForEvent('page'),
+      link.press('Enter'),
     ])
     const lesson = page.getByRole('region', { name: title, exact: true })
     const create = lesson.getByRole('button', { name: 'Create practice project', exact: true })
@@ -106,6 +105,52 @@ async function prepareLessonComparison(original, base, workspace) {
     const baseline = await responseJSON(await page.request.get(model))
     return { page, lesson, id, model, baseline }
   }
+  const startPractice = async (label, title, projectName, topic) => {
+    await original.bringToFront()
+    const guide = await openGuide()
+    if (topic) {
+      await guide.getByRole('navigation', { name: 'Help topics' })
+        .getByRole('button', { name: topic, exact: true }).press('Enter')
+    }
+    return launchPractice(original, guide.getByRole('link', { name: label, exact: true }), title, projectName)
+  }
+  const restartPractice = async (practice, title, projectName) => {
+    const { page, lesson, id, model, baseline } = practice
+    await page.bringToFront()
+    const saved = await responseJSON(await page.request.get(model))
+    const views = await responseJSON(await page.request.get(`${model}/views`))
+    const modes = page.locator('.viewbar')
+    await modes.getByRole('button', { name: 'Code', exact: true }).click()
+    const practiceEditor = page.locator('.source-editor .cm-content[contenteditable="true"]')
+    const practiceDraft = 'package UncommittedPracticeDraft;'
+    await practiceEditor.press('Control+End')
+    await practiceEditor.press('Enter')
+    await page.keyboard.insertText(practiceDraft)
+    const draftLine = practiceEditor.getByText(practiceDraft, { exact: true })
+    await draftLine.waitFor()
+    for (const name of ['Close guide', 'Close and remove project']) {
+      assert.equal(await lesson.getByRole('button', { name, exact: true }).isDisabled(), true)
+    }
+    const address = page.url()
+    const restarted = await launchPractice(page, lesson.getByRole('link', { name: 'Restart lesson in a new tab', exact: true }),
+      title, projectName)
+    assert.notEqual(restarted.id, id, 'restart creates a different practice project')
+    assert.equal(restarted.baseline.content, baseline.content, 'restart uses the same lesson checkpoint')
+    const currentProjects = await catalog()
+    assert.ok(currentProjects.some(item => item.id === id), 'the current practice project stays in the catalog')
+    assert.ok(currentProjects.some(item => item.id === restarted.id), 'the restarted practice project is in the catalog')
+    assert.equal(page.url(), address, 'restart does not navigate the current practice tab')
+    const after = await responseJSON(await page.request.get(model))
+    assert.deepEqual([after.content, after.revision], [saved.content, saved.revision])
+    assert.deepEqual(await responseJSON(await page.request.get(`${model}/views`)), views)
+    assert.deepEqual(await preferences(), originalPreferences)
+    await page.bringToFront()
+    await draftLine.waitFor()
+    await page.locator('.source-toolbar').getByRole('button', { name: 'Revert', exact: true }).press('Enter')
+    await draftLine.waitFor({ state: 'hidden' })
+    await modes.getByRole('button', { name: 'Diagram', exact: true }).click()
+    return restarted
+  }
 
   const assertOriginal = async () => {
     assert.equal(new URL(original.url()).searchParams.get('project'), fixture.id)
@@ -116,10 +161,45 @@ async function prepareLessonComparison(original, base, workspace) {
     assert.deepEqual(await preferences(), originalPreferences)
     await assertNoLessonOutline(original, 'lesson outlines stay in the practice tab')
   }
-  return { initial, catalog, startPractice, assertOriginal, projects }
+  return { initial, catalog, startPractice, restartPractice, assertOriginal, projects }
 }
 
-async function validateSavedLesson(page, lesson, model, savedModel) {
+async function verifyNextChapter(page, lesson) {
+  const chapters = [
+    ['blank-project', 'Your first project'],
+    ['requirements', 'System definition and requirements'],
+    ['context', 'Use cases and system context'],
+    ['architecture', 'System architecture and satisfaction'],
+    ['detailed-design', 'Detailed design and connections'],
+    ['verification', 'Verification and traceability'],
+  ]
+  const original = new URL(page.url())
+  const current = chapters.findIndex(([id]) => id === original.searchParams.get('lesson'))
+  assert.ok(current >= 0, 'the completed guide is a known lesson')
+  const next = chapters[current + 1]
+  if (!next) {
+    assert.equal(await lesson.getByRole('link', { name: /^Next lesson: / }).count(), 0)
+    return
+  }
+  const [id, title] = next
+  const link = lesson.getByRole('link', { name: `Next lesson: ${title}`, exact: true })
+  const [preview] = await Promise.all([page.context().waitForEvent('page'), link.press('Enter')])
+  try {
+    await preview.waitForURL(address => address.origin === original.origin && address.searchParams.get('lesson') === id)
+    assert.equal(new URL(preview.url()).searchParams.get('project'), '')
+    assert.equal(await preview.evaluate(() => window.opener === null), true, 'the next chapter has an independent tab')
+    const guide = preview.getByRole('region', { name: title, exact: true })
+    await guide.getByRole('button', { name: 'Create practice project', exact: true }).waitFor()
+    assert.equal(page.url(), original.href, 'opening the next chapter keeps the completed practice copy open')
+    await lesson.getByRole('button', { name: 'Close guide', exact: true }).waitFor()
+    await lesson.getByRole('button', { name: 'Close and remove project', exact: true }).waitFor()
+  } finally {
+    await preview.close()
+    await page.bringToFront()
+  }
+}
+
+async function validateSavedLesson(page, lesson, model, savedModel, illustration) {
   const validate = lesson.getByRole('button', { name: 'Validate saved project', exact: true })
   await (await highlighted(page, validate, 'validate')).press('Enter')
   const validation = page.getByRole('dialog', { name: 'Validate project', exact: true })
@@ -145,11 +225,13 @@ async function validateSavedLesson(page, lesson, model, savedModel) {
   assert.ok(await closeValidation.evaluate(showsLessonOutline), 'a passing check points to the real dialog close button')
   await closeValidation.press('Enter')
   await lesson.getByText('Lesson complete.', { exact: true }).waitFor()
+  await illustration?.(page)
+  await verifyNextChapter(page, lesson)
   return { sourceSHA256: report.sourceSHA256, lockSHA256: report.identity.lockSHA256, filesChecked: report.filesChecked }
 }
 
-export async function verifyBlankProjectLesson(original, base, workspace) {
-  const { initial, catalog, startPractice, assertOriginal, projects } = await prepareLessonComparison(original, base, workspace)
+export async function verifyBlankProjectLesson(original, base, workspace, illustration) {
+  const { initial, catalog, startPractice, restartPractice, assertOriginal, projects } = await prepareLessonComparison(original, base, workspace)
   const start = () => startPractice('Start blank-project lesson', 'Your first project', 'Ventilation practice')
   const practice = await start()
   assert.equal(practice.baseline.content, initial.content, 'the lesson uses the normal blank-project starter')
@@ -242,7 +324,8 @@ export async function verifyBlankProjectLesson(original, base, workspace) {
   assert.deepEqual(await responseJSON(await page.request.get(`${model}/views`)), saved)
   await step('validate')
 
-  const result = await validateSavedLesson(page, lesson, model, savedModel)
+  const result = await validateSavedLesson(page, lesson, model, savedModel, illustration)
+  const discarded = await restartPractice(practice, 'Your first project', 'Ventilation practice')
   const closeGuide = lesson.getByRole('button', { name: 'Close guide', exact: true })
   await assertLessonAction(closeGuide, 'primary')
   await assertLessonAction(lesson.getByRole('button', { name: 'Close and remove project', exact: true }), 'danger')
@@ -252,8 +335,8 @@ export async function verifyBlankProjectLesson(original, base, workspace) {
   assert.ok((await catalog()).some(item => item.id === practice.id), 'the retained tutorial project is still in the catalog')
   await assertOriginal()
 
-  const discarded = await start()
   const { page: other, lesson: otherLesson } = discarded
+  await other.bringToFront()
   const otherCube = other.getByLabel('Add model element', { exact: true })
   await highlighted(other, otherCube, 'part-menu')
   await otherLesson.getByRole('button', { name: 'Pause lesson', exact: true }).press('Enter')
@@ -292,10 +375,12 @@ export async function verifyBlankProjectLesson(original, base, workspace) {
   return result
 }
 
-export async function verifyRequirementsLesson(original, base, workspace) {
-  const { catalog, startPractice, assertOriginal, projects } = await prepareLessonComparison(original, base, workspace)
-  const { page, lesson, id, model, baseline } = await startPractice('Start requirements lesson',
-    'System definition and requirements', 'Ventilation requirements practice')
+export async function verifyRequirementsLesson(original, base, workspace, illustration) {
+  const { catalog, startPractice, restartPractice, assertOriginal, projects } = await prepareLessonComparison(original, base, workspace)
+  const lessonTitle = 'System definition and requirements'
+  const projectName = 'Ventilation requirements practice'
+  const practice = await startPractice('Start requirements lesson', lessonTitle, projectName)
+  const { page, lesson, model, baseline } = practice
   const goals = [
     ['MinimumAirflow', 'The ventilation system shall supply at least 30 litres of fresh air per second while occupied.'],
     ['MaximumSoundLevel', 'The ventilation system shall stay at or below 35 dBA measured one metre away during normal operation.'],
@@ -376,20 +461,480 @@ export async function verifyRequirementsLesson(original, base, workspace) {
   const reopened = await responseJSON(await page.request.get(model))
   assert.deepEqual([reopened.content, reopened.revision], [savedModel.content, savedModel.revision])
   assert.deepEqual(await responseJSON(await page.request.get(`${model}/views`)), saved)
-  const result = await validateSavedLesson(page, lesson, model, reopened)
+  const result = await validateSavedLesson(page, lesson, model, reopened, illustration)
 
-  const remove = lesson.getByRole('button', { name: 'Close and remove project', exact: true })
-  await assertLessonAction(remove, 'danger')
-  await remove.press('Enter')
-  const confirmation = page.getByRole('dialog', { name: 'Remove practice project?', exact: true })
-  await confirmation.getByText(/remove Ventilation requirements practice from the project list/).waitFor()
-  const [removed] = await Promise.all([
-    page.waitForResponse(item => item.url() === `${projects}/${id}` && item.request().method() === 'DELETE'),
-    confirmation.getByRole('button', { name: 'Remove practice project', exact: true }).press('Enter'),
-  ])
-  if (!removed.ok()) assert.fail(`Practice cleanup returned HTTP ${removed.status()}.`)
-  await page.waitForURL(address => !address.searchParams.has('lesson') && address.searchParams.get('project') !== id)
-  assert.ok(!(await catalog()).some(item => item.id === id), 'the confirmed requirements copy leaves the catalog')
+  const removePractice = async ({ page, lesson, id }) => {
+    await page.bringToFront()
+    const remove = lesson.getByRole('button', { name: 'Close and remove project', exact: true })
+    await assertLessonAction(remove, 'danger')
+    await remove.press('Enter')
+    const confirmation = page.getByRole('dialog', { name: 'Remove practice project?', exact: true })
+    await confirmation.getByText(/remove Ventilation requirements practice from the project list/).waitFor()
+    const [removed] = await Promise.all([
+      page.waitForResponse(item => item.url() === `${projects}/${id}` && item.request().method() === 'DELETE'),
+      confirmation.getByRole('button', { name: 'Remove practice project', exact: true }).press('Enter'),
+    ])
+    if (!removed.ok()) assert.fail(`Practice cleanup returned HTTP ${removed.status()}.`)
+    await page.waitForURL(address => !address.searchParams.has('lesson') && address.searchParams.get('project') !== id)
+    assert.ok(!(await catalog()).some(item => item.id === id), 'the confirmed requirements copy leaves the catalog')
+  }
+  const restarted = await restartPractice(practice, lessonTitle, projectName)
+  await removePractice(restarted)
+  await restarted.page.close()
+  assert.ok((await catalog()).some(item => item.id === practice.id), 'removing the restarted copy keeps the original practice project')
+  await removePractice(practice)
   await assertOriginal()
   return result
+}
+
+export async function verifyArchitectureLesson(original, base, workspace, illustration) {
+  const { catalog, startPractice, assertOriginal, projects } = await prepareLessonComparison(original, base, workspace)
+  const { page, lesson, id, model, baseline } = await startPractice('Start architecture lesson',
+    'System architecture and satisfaction', 'Ventilation architecture practice', 'System architecture and satisfaction')
+  assert.match(baseline.content, /use case requestFreshAir/)
+  assert.doesNotMatch(baseline.content, /part controller|requirement airflowTarget|satisfy airflowTarget/)
+
+  const cube = page.getByLabel('Add model element', { exact: true })
+  await (await highlighted(page, cube, 'part-menu')).press('Enter')
+  const structure = page.locator('.diagram-model-menu summary').filter({ hasText: /^Structure$/ })
+  await (await highlighted(page, structure, 'structure')).press('Enter')
+  await (await highlighted(page, page.getByRole('button', { name: 'Add part', exact: true }), 'add-part')).press('Enter')
+  let form = page.getByRole('dialog', { name: 'Add element', exact: true })
+  assert.equal(await form.getByLabel('Parent container', { exact: true }).locator('option:checked').textContent(), 'System::RoomVentilation')
+  await (await highlighted(page, form.getByLabel('Name', { exact: true }), 'part-name')).fill('controller')
+  await (await highlighted(page, form.getByRole('button', { name: 'Create element', exact: true }), 'create-part')).press('Enter')
+  await form.waitFor({ state: 'hidden' })
+  const controller = 'System::RoomVentilation::controller'
+  const decomposition = await responseJSON(await page.request.get(model))
+  assert.equal(decomposition.model.elements.find(element => element.id === controller)?.parentId, 'System::RoomVentilation')
+
+  await (await highlighted(page, page.getByRole('button', { name: 'Requirements', exact: true }), 'requirements')).press('Enter')
+  const requirementToolbar = page.getByRole('region', { name: 'Requirements workbench', exact: true })
+  const addRequirement = requirementToolbar.getByRole('button', { name: 'Add requirement', exact: true })
+  await (await highlighted(page, addRequirement, 'add-requirement')).press('Enter')
+  form = page.getByRole('dialog', { name: 'Add element', exact: true })
+  const declaration = form.getByLabel('Declaration', { exact: true })
+  assert.equal(await declaration.inputValue(), 'definition')
+  await (await highlighted(page, declaration, 'requirement-declaration')).selectOption('usage')
+  await (await highlighted(page, form.getByLabel('Name', { exact: true }), 'requirement-name')).fill('airflowTarget')
+  const type = await highlighted(page, form.getByLabel('Type', { exact: true }), 'requirement-type')
+  await type.fill('MaximumSoundLevel')
+  const saveRequirement = form.getByRole('button', { name: 'Create element', exact: true })
+  assert.ok(await saveRequirement.isDisabled(), 'the wrong type cannot finish the guided form')
+  await type.fill('MinimumAirflow')
+  await (await highlighted(page, saveRequirement, 'create-requirement')).press('Enter')
+  await form.waitFor({ state: 'hidden' })
+  const typed = await responseJSON(await page.request.get(model))
+  const requirement = 'System::airflowTarget'
+  const usage = typed.model.elements.find(element => element.id === requirement)
+  assert.deepEqual([usage.kind, usage.isDef, usage.typeId], ['requirement', false, 'System::MinimumAirflow'])
+
+  await (await highlighted(page, page.getByRole('button', { name: 'Diagram', exact: true }), 'diagram')).press('Enter')
+  const diagram = page.getByLabel('Interactive SysML diagram')
+  const source = 'System::roomVentilation'
+  const sourceCard = diagram.locator(`[data-native-id="${source}"]`)
+  await sourceCard.waitFor()
+  const highlightHandle = await sourceCard.elementHandle()
+  try { await page.waitForFunction(showsLessonOutline, highlightHandle) }
+  finally { await highlightHandle.dispose() }
+  await sourceCard.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('Enter')
+  await page.getByRole('menuitem', { name: 'Satisfies requirement…', exact: true }).click()
+  const linkForm = page.getByRole('dialog', { name: 'Add satisfaction link', exact: true })
+  const target = linkForm.getByRole('combobox', { name: 'Requirement', exact: true })
+  await target.fill('airflowTarget')
+  await linkForm.getByRole('option').filter({ hasText: 'airflowTarget' }).click()
+  const [submitted] = await Promise.all([
+    page.waitForResponse(item => item.url() === `${model}/relationship` && item.request().method() === 'POST'),
+    linkForm.getByRole('button', { name: 'Create relationship', exact: true }).click(),
+  ])
+  const linked = await responseJSON(submitted)
+  const link = linked.model.elements.find(element => element.id === linked.addedElementId)
+  assert.deepEqual([link.kind, link.satisfierId, link.requirementId], ['satisfy', source, requirement])
+  const reopen = lesson.getByRole('button', { name: 'Reopen saved view', exact: true })
+  assert.equal(await reopen.isVisible(), false)
+
+  await (await highlighted(page, page.getByRole('button', { name: 'New saved view', exact: true }), 'new-view')).press('Enter')
+  const scope = page.locator('.shared-create').getByLabel('Model scope', { exact: true })
+  if (await scope.locator('option:checked').textContent() !== 'System') {
+    await (await highlighted(page, scope, 'view-scope')).selectOption({ label: 'System' })
+  }
+  await (await highlighted(page, page.getByRole('button', { name: 'Create view', exact: true }), 'create-view')).press('Enter')
+  const connector = diagram.locator('.diagram-relationship[data-kind="satisfy"] .relationship-line')
+  await connector.waitFor({ state: 'attached' })
+  await lesson.getByRole('button', { name: 'Open Diagram settings', exact: true }).press('Enter')
+  const layout = page.getByRole('complementary', { name: 'Layout properties' })
+  const layoutTarget = layout.getByLabel('Settings target', { exact: true })
+  if (await layoutTarget.inputValue()) await layoutTarget.selectOption('')
+  const title = 'Ventilation architecture'
+  await (await highlighted(page, layout.getByLabel('View title', { exact: true }), 'view-title')).fill(title)
+  const save = await highlighted(page, page.getByRole('button', { name: 'Save views', exact: true }).and(page.locator(':enabled')), 'save-view')
+  const [savedResponse] = await Promise.all([
+    page.waitForResponse(item => item.url() === `${model}/views` && item.request().method() === 'PUT'),
+    save.press('Enter'),
+  ])
+  assert.ok(savedResponse.ok(), 'architecture view is saved')
+  const saved = await responseJSON(await page.request.get(`${model}/views`))
+  const overview = saved.views.find(view => view.title === title)
+  assert.ok(overview?.edges.some(edge => edge.from === source && edge.to === requirement), 'saved view contains the directed satisfaction link')
+
+  const reopenSaved = await highlighted(page, reopen, 'reopen')
+  await Promise.all([page.waitForEvent('domcontentloaded'), reopenSaved.press('Enter')])
+  await page.getByLabel('Diagram view', { exact: true }).locator('option:checked').filter({ hasText: title }).waitFor({ state: 'attached' })
+  await connector.waitFor({ state: 'attached' })
+  const reopened = await responseJSON(await page.request.get(model))
+  assert.equal(reopened.content, linked.content)
+  assert.deepEqual(await responseJSON(await page.request.get(`${model}/views`)), saved)
+  const result = await validateSavedLesson(page, lesson, model, reopened, illustration)
+
+  await lesson.getByRole('button', { name: 'Close guide', exact: true }).press('Enter')
+  await page.waitForURL(address => !address.searchParams.has('lesson') && address.searchParams.get('project') === id)
+  assert.ok((await catalog()).some(item => item.id === id), 'the saved architecture copy stays in the catalog')
+  assert.equal((await responseJSON(await page.request.get(`${projects}/${id}/files/${practiceFile}`))).content, linked.content)
+  await assertOriginal()
+  return result
+}
+
+export async function verifyDetailedDesignLesson(original, base, workspace, illustration) {
+  const { catalog, startPractice, assertOriginal } = await prepareLessonComparison(original, base, workspace)
+  const chapter = 'Detailed design and connections'
+  const { page, lesson, id, model, baseline } = await startPractice('Start detailed design lesson',
+    chapter, 'Ventilation detailed design practice', chapter)
+  const scope = 'System::RoomVentilation'
+  const portType = 'System::ControlCommandPort'
+  const controller = `${scope}::controller`
+  const fanPart = `${scope}::fan`
+  const commandOut = `${controller}::commandOut`
+  const commandIn = `${fanPart}::commandIn`
+  const connection = `${scope}::fanCommand`
+  const title = 'Fan control wiring'
+  const diagram = page.getByLabel('Interactive SysML diagram')
+  const reopen = lesson.getByRole('button', { name: 'Reopen saved view', exact: true })
+  const validate = lesson.getByRole('button', { name: 'Validate saved project', exact: true })
+  const connector = diagram.locator('.diagram-relationship[data-kind="connection"] .relationship-line')
+  const post = (resource, action) => Promise.all([
+    page.waitForResponse(item => item.url() === `${model}/${resource}` && item.request().method() === 'POST'),
+    action(),
+  ]).then(async ([response]) => responseJSON(response))
+
+  assert.match(baseline.content, /port def ControlCommandPort/)
+  assert.doesNotMatch(baseline.content, /\b(?:commandOut|commandIn|fanCommand)\b/)
+  for (const owner of [controller, fanPart]) {
+    assert.equal(baseline.model.elements.find(item => item.id === owner)?.parentId, scope)
+  }
+  assert.equal(await reopen.isVisible(), false)
+  assert.equal(await validate.isVisible(), false)
+
+  const addPort = lesson.getByRole('button', { name: 'Open Add element', exact: true })
+  for (const [owner, name] of [[controller, 'commandOut'], [fanPart, 'commandIn']]) {
+    await (await highlighted(page, addPort, 'add-port')).press('Enter')
+    const form = page.getByRole('dialog', { name: 'Add element', exact: true })
+    assert.equal(await form.getByLabel('Parent container', { exact: true }).inputValue(), owner)
+    assert.equal(await form.getByLabel('Kind', { exact: true }).inputValue(), 'port')
+    assert.equal(await form.getByLabel('Declaration', { exact: true }).inputValue(), 'usage')
+    await (await highlighted(page, form.getByLabel('Name', { exact: true }), 'port-name')).fill(name)
+    const type = await highlighted(page, form.getByLabel('Type', { exact: true }), 'port-type')
+    const create = form.getByRole('button', { name: 'Create element', exact: true })
+    await type.fill('FanCommand')
+    assert.ok(await create.isDisabled(), 'the item payload is not a valid guided port type')
+    await type.fill('ControlCommandPort')
+    const submit = await highlighted(page, create, 'create-port')
+    const added = await post('element', () => submit.press('Enter'))
+    await form.waitFor({ state: 'hidden' })
+    assert.equal(added.addedElementId, `${owner}::${name}`)
+    const port = added.model.elements.find(item => item.id === added.addedElementId)
+    assert.deepEqual([port.kind, port.isDef, port.parentId, port.typeId], ['port', false, owner, portType])
+  }
+
+  const modelScope = page.getByLabel('Model scope', { exact: true })
+  if (await modelScope.inputValue() !== scope) {
+    await (await highlighted(page, modelScope, 'lesson-model-scope')).selectOption(scope)
+  }
+  const controllerCard = diagram.locator(`[data-native-id="${controller}"]`)
+  await controllerCard.waitFor()
+  const card = await controllerCard.elementHandle()
+  try { await page.waitForFunction(showsLessonOutline, card) }
+  finally { await card.dispose() }
+  await controllerCard.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Relationships', exact: true }).press('Enter')
+  await page.getByRole('menuitem', { name: 'Connect ports…', exact: true }).click()
+  const linkForm = page.getByRole('dialog', { name: 'Add connection', exact: true })
+  assert.equal(await linkForm.getByLabel('Container', { exact: true }).inputValue(), scope)
+  assert.equal(await linkForm.getByRole('combobox', { name: 'Source feature', exact: true }).inputValue(), 'controller.commandOut')
+  await linkForm.getByLabel('Name (optional)', { exact: true }).fill('fanCommand')
+  const target = linkForm.getByRole('combobox', { name: 'Target feature', exact: true })
+  await target.fill('commandIn')
+  await linkForm.getByRole('option').filter({ hasText: 'fan.commandIn' }).click()
+  assert.equal(await target.inputValue(), 'fan.commandIn')
+  const linked = await post('connection', () => linkForm.getByRole('button', { name: 'Create connection', exact: true }).press('Enter'))
+  await linkForm.waitFor({ state: 'hidden' })
+  assert.equal(linked.addedElementId, connection)
+  const link = linked.model.elements.find(item => item.id === connection)
+  assert.deepEqual([link.kind, link.parentId, link.sourceId, link.targetId, link.sourceNodeId, link.targetNodeId],
+    ['connection', scope, commandOut, commandIn, controller, fanPart])
+  assert.equal(await reopen.isVisible(), false)
+
+  await (await highlighted(page, page.getByRole('button', { name: 'New saved view', exact: true }), 'new-view')).press('Enter')
+  const viewScope = page.locator('.shared-create').getByLabel('Model scope', { exact: true })
+  if (await viewScope.inputValue() !== scope) {
+    await (await highlighted(page, viewScope, 'view-scope')).selectOption(scope)
+  }
+  await (await highlighted(page, page.getByRole('button', { name: 'Create view', exact: true }), 'create-view')).press('Enter')
+  await connector.waitFor({ state: 'attached' })
+  await lesson.getByRole('button', { name: 'Open Diagram settings', exact: true }).press('Enter')
+  const layout = page.getByRole('complementary', { name: 'Layout properties' })
+  const layoutTarget = layout.getByLabel('Settings target', { exact: true })
+  if (await layoutTarget.inputValue()) await layoutTarget.selectOption('')
+  await (await highlighted(page, layout.getByLabel('View title', { exact: true }), 'view-title')).fill(title)
+  const save = await highlighted(page, page.getByRole('button', { name: 'Save views', exact: true }).and(page.locator(':enabled')), 'save-view')
+  const [savedResponse] = await Promise.all([
+    page.waitForResponse(item => item.url() === `${model}/views` && item.request().method() === 'PUT'),
+    save.press('Enter'),
+  ])
+  assert.ok(savedResponse.ok(), 'the focused wiring view is saved')
+  const saved = await responseJSON(await page.request.get(`${model}/views`))
+  const wiring = saved.views.find(view => view.title === title)
+  assert.equal(wiring?.subject, scope)
+  assert.deepEqual(wiring.nodes.map(node => node.element).sort(), [controller, fanPart])
+  assert.ok(wiring.edges.some(edge => edge.element === connection && edge.from === controller && edge.to === fanPart),
+    'the saved view retains the exact native connection and its two cards')
+
+  assert.equal(await validate.isVisible(), false, 'native validation follows a reopen')
+  const reopenSaved = await highlighted(page, reopen, 'reopen')
+  await Promise.all([page.waitForEvent('domcontentloaded'), reopenSaved.press('Enter')])
+  await page.getByLabel('Diagram view', { exact: true }).locator('option:checked').filter({ hasText: title }).waitFor({ state: 'attached' })
+  await connector.waitFor({ state: 'attached' })
+  await controllerCard.locator(`[data-diagram-port="${commandOut}"]`).first().waitFor({ state: 'attached' })
+  await diagram.locator(`[data-native-id="${fanPart}"] [data-diagram-port="${commandIn}"]`).first().waitFor({ state: 'attached' })
+  const reopened = await responseJSON(await page.request.get(model))
+  assert.deepEqual([reopened.content, reopened.revision], [linked.content, linked.revision])
+  assert.deepEqual(await responseJSON(await page.request.get(`${model}/views`)), saved)
+  const result = await validateSavedLesson(page, lesson, model, reopened, illustration)
+
+  const keep = lesson.getByRole('button', { name: 'Close guide', exact: true })
+  await assertLessonAction(keep, 'primary')
+  await keep.press('Enter')
+  await page.waitForURL(address => !address.searchParams.has('lesson') && address.searchParams.get('project') === id)
+  assert.ok((await catalog()).some(item => item.id === id), 'the saved detailed design stays in the catalog')
+  assert.equal((await responseJSON(await page.request.get(model))).content, linked.content)
+  await assertOriginal()
+  return result
+}
+
+async function waitForCaseOutline(page, control) {
+  await control.waitFor()
+  const element = await control.elementHandle()
+  try { await page.waitForFunction(showsLessonOutline, element, { timeout: 10_000 }) }
+  finally { await element.dispose() }
+}
+
+async function reviewVerificationTrace(page, lesson, phase) {
+  await (await highlighted(page, page.getByRole('button', { name: 'Requirements', exact: true }), 'requirements')).press('Enter')
+  const table = page.getByRole('table', { name: 'Requirements', exact: true })
+  const row = table.getByRole('row').filter({ has: page.getByRole('button', { name: 'airflowTarget', exact: true }) })
+  const planned = row.locator('[data-column="verification"]')
+  await planned.scrollIntoViewIfNeeded()
+  if (phase === 'trace-before') {
+    await planned.getByText('No linked case', { exact: true }).waitFor()
+    await (await highlighted(page, lesson.getByRole('button', { name: 'Confirm no linked case', exact: true }), phase)).press('Enter')
+  } else {
+    const linked = planned.getByRole('button', { name: 'checkAirflow', exact: true })
+    await linked.waitFor()
+    assert.equal(await linked.getAttribute('title'), 'System::checkAirflow')
+    await lesson.getByText('Actual airflow measurements provide evidence.', { exact: false }).waitFor()
+    await (await highlighted(page, lesson.getByRole('button', { name: 'Confirm planned case', exact: true }), phase)).press('Enter')
+  }
+  await (await highlighted(page, page.getByRole('button', { name: 'Diagram', exact: true }), 'diagram')).press('Enter')
+}
+
+async function startCaseLesson(original, base, workspace, { chapter, launch, projectName, kind, name }) {
+  const { catalog, startPractice, assertOriginal } = await prepareLessonComparison(original, base, workspace)
+  const practice = await startPractice(launch, chapter, projectName, chapter)
+  const { page, lesson, model, baseline } = practice
+  const diagram = page.getByLabel('Interactive SysML diagram')
+  const caseId = `System::${name}`
+  assert.ok(!baseline.model.elements.some(item => item.id === caseId), 'the checkpoint leaves the case to author')
+
+  if (kind === 'verification') await reviewVerificationTrace(page, lesson, 'trace-before')
+  const add = lesson.getByRole('button', { name: 'Open Add element', exact: true })
+  await (await highlighted(page, add, 'add-case')).press('Enter')
+  const form = page.getByRole('dialog', { name: 'Add element', exact: true })
+  assert.equal(await form.getByLabel('Parent container', { exact: true }).inputValue(), 'System')
+  assert.equal(await form.getByLabel('Kind', { exact: true }).inputValue(), kind)
+  assert.equal(await form.getByLabel('Declaration', { exact: true }).inputValue(), 'usage')
+  await (await highlighted(page, form.getByLabel('Name', { exact: true }), `${kind}-name`)).fill(name)
+  const create = await highlighted(page, form.getByRole('button', { name: 'Create element', exact: true }), `create-${kind}`)
+  const [submitted] = await Promise.all([
+    page.waitForResponse(item => item.url() === `${model}/element` && item.request().method() === 'POST'),
+    create.press('Enter'),
+  ])
+  const request = submitted.request().postDataJSON()
+  assert.deepEqual([request.parent, request.kind, request.name, request.isDef], ['System', kind, name, false])
+  assert.equal(submitted.request().headers()['if-match'], baseline.revision)
+  const created = await responseJSON(submitted)
+  await form.waitFor({ state: 'hidden' })
+  assert.equal(created.addedElementId, caseId)
+  const authored = created.model.elements.find(item => item.id === caseId)
+  assert.deepEqual([authored.parentId, authored.name, authored.isDef], ['System', name, false])
+  if (kind === 'verification') assert.match(authored.kind, /^verification(?: case)?$/)
+  else assert.equal(authored.kind, kind)
+
+  const properties = page.getByRole('complementary', { name: 'Element properties', exact: true })
+  if (await properties.isVisible()) await properties.getByLabel('Close properties', { exact: true }).press('Enter')
+  const caseCard = diagram.locator(`[data-native-id="${caseId}"]`)
+  await waitForCaseOutline(page, caseCard)
+  await caseCard.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Properties', exact: true }).press('Enter')
+  await properties.getByRole('heading', { name, exact: true }).waitFor()
+  return { ...practice, diagram, caseId, created, properties, catalog, assertOriginal }
+}
+
+async function replayCaseMemberEdit(page, model, before, after) {
+  const history = page.locator('.model-diagram-toolbar').getByRole('group', { name: 'Edit history', exact: true })
+  for (const [label, current, expected] of [['Undo', after, before], ['Redo', before, after]]) {
+    const [replay] = await Promise.all([
+      page.waitForResponse(item => item.url() === model && item.request().method() === 'PUT'),
+      history.getByRole('button', { name: label, exact: true }).click(),
+    ])
+    assert.ok(replay.ok(), `${label} saved the lesson source revision`)
+    assert.equal(replay.request().headers()['if-match'], current.revision)
+    assert.deepEqual(replay.request().postDataJSON(), { content: expected.content })
+    const saved = await responseJSON(await page.request.get(model))
+    assert.deepEqual([saved.content, saved.revision], [expected.content, expected.revision], `${label} restored the exact saved bytes`)
+  }
+}
+
+async function addCaseMember(practice, before, kind, action, field, targetId, nameField, name) {
+  const { page, model, properties, caseId } = practice
+  const control = properties.locator(`button[data-practice-target="case-${kind}"]`)
+  const namedControl = properties.getByRole('button', { name: action, exact: true })
+  await waitForCaseOutline(page, control)
+  assert.equal(await control.innerText(), action)
+  assert.equal(await namedControl.count(), 1, 'Properties exposes one action with the expected accessible name')
+  await control.press('Enter')
+  const dialog = page.getByRole('dialog', { name: action, exact: true })
+  const activeField = dialog.locator(`[data-practice-member-field="${kind}"]`)
+  if (nameField) {
+    const nameInput = dialog.getByLabel(nameField, { exact: true })
+    await waitForCaseOutline(page, nameInput)
+    await nameInput.fill(name)
+  }
+  const target = dialog.getByRole('combobox', { name: field, exact: true })
+  await waitForCaseOutline(page, activeField.filter({ has: page.getByRole('combobox', { name: field, exact: true }) }))
+  const submit = dialog.getByRole('button', { name: kind === 'objective' ? 'Add objective' : action, exact: true })
+  assert.ok(await submit.isDisabled(), 'choose a declaration before submitting a case member')
+  await target.fill(targetId.split('::').at(-1).slice(0, -1))
+  await dialog.getByRole('option').getByText(targetId, { exact: true }).click()
+  assert.equal(await target.inputValue(), targetId)
+  await waitForCaseOutline(page, submit)
+  const [submitted] = await Promise.all([
+    page.waitForResponse(item => item.url() === `${model}/element` && item.request().method() === 'POST'),
+    submit.press('Enter'),
+  ])
+  assert.equal(submitted.request().headers()['if-match'], before.revision)
+  assert.deepEqual(submitted.request().postDataJSON(), { kind, parent: caseId, isDef: false, targetId, ...(name ? { name } : {}) })
+  const after = await responseJSON(submitted)
+  await dialog.waitFor({ state: 'hidden' })
+  const member = after.model.elements.find(item => item.id === after.addedElementId)
+  assert.deepEqual([member.kind, member.parentId, member.isDef], [kind, caseId, false])
+  await replayCaseMemberEdit(page, model, before, after)
+  return { after, member }
+}
+
+async function finishCaseLesson(practice, authored, title, requiredCards, illustration, verifyLink) {
+  const { page, lesson, id, model, diagram, properties, catalog, assertOriginal, caseId } = practice
+  const reopen = lesson.getByRole('button', { name: 'Reopen saved view', exact: true })
+  const validate = lesson.getByRole('button', { name: 'Validate saved project', exact: true })
+  const cards = requiredCards.map(element => diagram.locator(`[data-native-id="${element}"]`))
+  const edge = verifyLink && diagram.locator('.diagram-relationship[data-kind="verify"] .relationship-line')
+  assert.equal(await reopen.isVisible(), false)
+  await properties.getByLabel('Close properties', { exact: true }).press('Enter')
+  await (await highlighted(page, page.getByRole('button', { name: 'New saved view', exact: true }), 'new-view')).press('Enter')
+  const scope = page.locator('.shared-create').getByLabel('Model scope', { exact: true })
+  if (await scope.inputValue() !== 'System') {
+    await (await highlighted(page, scope, 'view-scope')).selectOption('System')
+  }
+  await (await highlighted(page, page.getByRole('button', { name: 'Create view', exact: true }), 'create-view')).press('Enter')
+  for (const card of cards) await card.waitFor({ state: 'attached' })
+  if (edge) await edge.waitFor({ state: 'attached' })
+  await lesson.getByRole('button', { name: 'Open Diagram settings', exact: true }).press('Enter')
+  const layout = page.getByRole('complementary', { name: 'Layout properties' })
+  const layoutTarget = layout.getByLabel('Settings target', { exact: true })
+  if (await layoutTarget.inputValue()) await layoutTarget.selectOption('')
+  await (await highlighted(page, layout.getByLabel('View title', { exact: true }), 'view-title')).fill(title)
+  const save = await highlighted(page, page.getByRole('button', { name: 'Save views', exact: true }).and(page.locator(':enabled')), 'save-view')
+  const [savedResponse] = await Promise.all([
+    page.waitForResponse(item => item.url() === `${model}/views` && item.request().method() === 'PUT'),
+    save.press('Enter'),
+  ])
+  assert.ok(savedResponse.ok(), 'the lesson view is saved')
+  const saved = await responseJSON(await page.request.get(`${model}/views`))
+  const view = saved.views.find(item => item.title === title)
+  assert.equal(view?.subject, 'System')
+  assert.ok(requiredCards.every(element => view.nodes.some(node => node.element === element)), 'the saved view retains the required cards')
+  if (verifyLink) {
+    const keys = [verifyLink.qname, verifyLink.shortName].filter(Boolean)
+    assert.ok(view.edges.some(item => keys.includes(item.element) && item.from === caseId && item.to === verifyLink.requirementId),
+      'the saved view retains the authored verify relationship from the case to the requirement')
+  }
+  assert.equal(await validate.isVisible(), false, 'native validation follows a reopen')
+  const reopenSaved = await highlighted(page, reopen, 'reopen')
+  await Promise.all([page.waitForEvent('domcontentloaded'), reopenSaved.press('Enter')])
+  await page.getByLabel('Diagram view', { exact: true }).locator('option:checked').filter({ hasText: title }).waitFor({ state: 'attached' })
+  for (const card of cards) await card.waitFor({ state: 'attached' })
+  if (edge) await edge.waitFor({ state: 'attached' })
+  const reopened = await responseJSON(await page.request.get(model))
+  assert.deepEqual([reopened.content, reopened.revision], [authored.content, authored.revision])
+  assert.deepEqual(await responseJSON(await page.request.get(`${model}/views`)), saved)
+  if (!verifyLink) {
+    await diagram.locator(`[data-native-id="${caseId}"]`).click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Properties', exact: true }).press('Enter')
+    await properties.getByRole('button', { name: 'Subject · installation', exact: true }).waitFor()
+    await properties.getByRole('button', { name: 'Actor · occupant', exact: true }).waitFor()
+  }
+  const result = await validateSavedLesson(page, lesson, model, reopened, illustration)
+
+  const close = lesson.getByRole('button', { name: 'Close guide', exact: true })
+  await assertLessonAction(close, 'primary')
+  await close.press('Enter')
+  await page.waitForURL(address => !address.searchParams.has('lesson') && address.searchParams.get('project') === id)
+  assert.ok((await catalog()).some(item => item.id === id), 'the completed practice project stays in the catalog')
+  assert.equal((await responseJSON(await page.request.get(model))).content, authored.content)
+  await assertOriginal()
+  return result
+}
+
+export async function verifyContextLesson(original, base, workspace, illustration) {
+  const practice = await startCaseLesson(original, base, workspace, {
+    chapter: 'Use cases and system context', launch: 'Start system context lesson', projectName: 'Ventilation context practice',
+    kind: 'use case', name: 'requestFreshAir',
+  })
+  assert.doesNotMatch(practice.baseline.content, /\b(?:requestFreshAir|installation|occupant)\b/)
+  const system = 'System::roomVentilation'
+  const roleType = 'System::Occupant'
+  const subject = await addCaseMember(practice, practice.created, 'subject', 'Set subject', 'System part', system,
+    'Subject name (optional)', 'installation')
+  assert.deepEqual([subject.member.id, subject.member.typeId, subject.member.valueId],
+    [`${practice.caseId}::installation`, 'System::RoomVentilation', system])
+  const actor = await addCaseMember(practice, subject.after, 'actor', 'Add actor', 'Actor type', roleType, 'Actor role name', 'occupant')
+  assert.deepEqual([actor.member.id, actor.member.typeId], [`${practice.caseId}::occupant`, roleType])
+  assert.equal(actor.after.model.elements.find(item => item.id === subject.member.id)?.valueId, system)
+  return finishCaseLesson(practice, actor.after, 'Ventilation system context', [practice.caseId, system, roleType], illustration)
+}
+
+export async function verifyVerificationLesson(original, base, workspace, illustration) {
+  const practice = await startCaseLesson(original, base, workspace, {
+    chapter: 'Verification and traceability', launch: 'Start verification lesson', projectName: 'Ventilation verification practice',
+    kind: 'verification', name: 'checkAirflow',
+  })
+  assert.match(practice.baseline.content, /satisfy airflowTarget by roomVentilation;/)
+  assert.doesNotMatch(practice.baseline.content, /\b(?:checkAirflow|objective|verify)\b/)
+  const requirement = 'System::airflowTarget'
+  const objective = await addCaseMember(practice, practice.created, 'objective', 'Add verification objective', 'Requirement', requirement)
+  assert.ok(objective.after.addedRelationshipId, 'the verification objective reports the exact verify relationship')
+  const link = objective.after.model.elements.find(item => item.id === objective.after.addedRelationshipId)
+  assert.deepEqual([link.kind, link.parentId, link.sourceId, link.targetId, link.requirementId],
+    ['verify', objective.member.id, practice.caseId, requirement, requirement])
+  await reviewVerificationTrace(practice.page, practice.lesson, 'trace-after')
+  return finishCaseLesson(practice, objective.after, 'Airflow verification', [practice.caseId, requirement], illustration, link)
 }

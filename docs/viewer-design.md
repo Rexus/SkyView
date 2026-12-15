@@ -95,7 +95,11 @@ leader ties a moved label to its connector. Model diagrams remember label positi
 projection. In saved views, **Save views** also saves the label position and its leader appears in
 the SVG export.
 Model diagrams store the manual route with their positions. Choose **… → Restore saved positions
-and routes** to reuse that layout. In saved views, use **Save views** to publish route edits.
+and routes** to reuse that layout. In an editable saved view, **Reset connector route** clears
+one manual override and returns the connector to automatic routing with its native endpoints.
+Locked interiors block a reset. The edit keeps node positions, other saved routes, and the selected
+connector’s caption and label offset. It participates in layout undo and redo. Use **Save views**
+to publish the draft.
 A thin titled frame follows the
 canvas and identifies the displayed scope. Presentation boundaries inside the frame group selected
 elements. The left navigator puts **Projects**, **Model** and, by default, **Properties**
@@ -117,16 +121,20 @@ Use the arrow keys and **Enter** to insert a qualified reference, or enter a ref
 Use **Validate project** to check kind compatibility and resolve references against the project's bundle.
 Use **+** to add an item and **…** for settings
 and other actions. Reuse the same button, menu, tooltip and dialog behavior wherever these controls
-appear. Use icon buttons with tooltips for common actions in compact toolbars, including **Save**,
+appear. Keep general **Help** at the right end of its toolbar or header. When the header has a
+**Close** button, put **Help** immediately before it and leave **Close** rightmost. When a toolbar
+ends with an overflow menu, put **Help** immediately before **…**. Keep the same order for keyboard
+navigation and group these controls even when the toolbar wraps. Keep field help beside its field.
+Use icon buttons with tooltips for common actions in compact toolbars, including **Save**,
 **Undo**, **Redo**, and **Show in Code**. Keep visible labels for filters, settings with counts,
 and dialog confirmations. The sidebar toggle sits where the navigator meets the view toolbar.
 When the sidebar is hidden, use the same button at the left edge of the view. **Ctrl+B** (**Cmd+B** on macOS) also
 toggles it, and SkyView remembers your choice. The sidebar slides in and out and respects the
 browser’s reduced-motion setting. The diagram toolbar groups **Undo**, **Redo**,
 **Save views** for saved views, and **Auto layout** beside the selector. The Auto layout button gives a brief
-description on hover or focus, and its dropdown opens the detailed guide. **Diagram help** is at the right edge.
-Find **Layout properties**
-under **…**. The **Overview map** starts visible and remembers your choice for the browser tab session. Expand a file in the project map
+description on hover or focus, and its dropdown opens the detailed guide. **Diagram help** sits
+beside **…**, where you can find **Layout properties**. The **Overview map** starts visible and
+remembers your choice for the browser tab session. Expand a file in the project map
 to find its packages and views. Open a package diagram by selecting its name and use the chevron
 beside it to browse nested packages. **Diagram**, **Split** and **Code** sit together in that order,
 followed by **Grid** and **Requirements**. Refresh restores the active mode and open tabs in the

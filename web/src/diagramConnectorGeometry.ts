@@ -1,11 +1,12 @@
 import type { ReactFlowInstance } from '@xyflow/react'
-import { anchor, segments } from './sharedRouting'
+import { anchor, segments } from './sharedRouting.ts'
 import type { SceneNode } from './diagramScene'
 import type { Point } from './sharedViews'
 import type { ConnectorGeometry } from './connectorRoutes'
 
 export function readConnectorGeometry(flow: ReactFlowInstance, id: string, source: string, target: string): ConnectorGeometry {
-  const from = flow.getNodesBounds([source]), to = flow.getNodesBounds([target])
+  const from = flow.getNodesBounds([source])
+  const to = target === source ? from : flow.getNodesBounds([target])
   const endpoints = new Set([source, target])
   const ancestors = new Set<string>()
   for (const id of endpoints) {
@@ -16,7 +17,8 @@ export function readConnectorGeometry(flow: ReactFlowInstance, id: string, sourc
     }
   }
   const obstacles = flow.getNodes().filter(node => !node.hidden && node.type !== 'boundary' && !ancestors.has(node.id))
-    .map(node => flow.getNodesBounds([node]))
+    // Clearance treats the actual endpoints differently from overlapping obstacles.
+    .map(node => node.id === source ? from : node.id === target ? to : flow.getNodesBounds([node]))
   const used: Point[] = []
   const occupied = flow.getEdges().flatMap(edge => {
     if (edge.id === id || !Array.isArray(edge.data?.points) || edge.data.points.length < 2) return []

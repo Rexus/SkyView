@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CircleHelp, X } from 'lucide-react'
 import { appPath } from '../appPath'
-import { firstProject, practiceLessonHref, requirementsPractice } from '../blankProjectLesson'
+import { firstProject, practiceLesson, practiceLessonHref, requirementsPractice } from '../blankProjectLesson'
 import { helpLink, helpTopics, renderDocumentation, renderHelpChapter } from '../documentationMarkdown'
 import Modal from './Modal'
 import './HelpCenter.css'
@@ -17,6 +17,49 @@ const guideGroups = new Map([
   ['review-diagram-changes', 'Diagrams and review'],
   ['configure-a-project', 'Project setup and validation'],
   ['sign-in-to-hosted-skyview', 'Hosted operation'],
+])
+const practiceChapterStarts = [
+  ['context', 'Start system context lesson'],
+  ['architecture', 'Start architecture lesson'],
+  ['detailed-design', 'Start detailed design lesson'],
+  ['verification', 'Start verification lesson'],
+] as const
+const guideFigures = new Map([
+  [gettingStartedTopic, {
+    file: 'beta-1-workbench.jpg',
+    alt: 'SkyView displays a system diagram and its SysML source side by side.',
+    caption: 'SkyView v1.0.0-beta.1 workbench',
+  }],
+  [firstProject.topic, {
+    file: 'first-project.jpg',
+    alt: 'The System diagram shows the newly created fan part.',
+    caption: 'Room ventilation',
+  }],
+  [requirementsPractice.topic, {
+    file: 'requirements.jpg',
+    alt: 'The System diagram shows MinimumAirflow and MaximumSoundLevel.',
+    caption: 'Ventilation requirements',
+  }],
+  [practiceLesson('context').topic, {
+    file: 'context.jpg',
+    alt: 'The System diagram shows the requestFreshAir use case with its occupant and installation.',
+    caption: 'Ventilation system context',
+  }],
+  [practiceLesson('architecture').topic, {
+    file: 'architecture.jpg',
+    alt: 'The ventilation equipment is linked to the airflowTarget requirement.',
+    caption: 'Ventilation architecture',
+  }],
+  [practiceLesson('detailed-design').topic, {
+    file: 'detailed-design.jpg',
+    alt: 'The fanCommand connection joins the controller and fan at their command ports.',
+    caption: 'Fan control wiring',
+  }],
+  [practiceLesson('verification').topic, {
+    file: 'verification.jpg',
+    alt: 'The System diagram shows the checkAirflow verification case and the airflowTarget requirement.',
+    caption: 'Airflow verification',
+  }],
 ])
 let guideRequest: Promise<Topic[]> | undefined
 
@@ -69,6 +112,8 @@ export function UserGuide({ initialTopic, version, onStartTour, onClose }: {
   const matches = groups.flatMap(group => group.topics)
   const current = matches.find(topic => topic.id === selected) ?? matches[0]
   const currentHTML = useMemo(() => current ? renderHelpChapter(current.body) : '', [current])
+  const practiceStart = practiceChapterStarts.find(([name]) => current?.id === practiceLesson(name).topic)
+  const figure = current && guideFigures.get(current.id)
 
   useEffect(() => {
     if (reader.current) reader.current.scrollTop = 0
@@ -139,10 +184,14 @@ export function UserGuide({ initialTopic, version, onStartTour, onClose }: {
                 {current.id === gettingStartedTopic && onStartTour && <button type="button" className="btn"
                   onClick={onStartTour}>Open guided tour</button>}
               </div>}
-              {current.id === gettingStartedTopic && <figure className="help-guide-figure">
-                <img src={appPath('/help/beta-1-workbench.jpg')} width={1600} height={900}
-                  alt="SkyView displays a system diagram and its SysML source side by side." />
-                <figcaption>SkyView v1.0.0-beta.1 workbench</figcaption>
+              {practiceStart && <div className="help-guide-actions">
+                <a className="btn btn-primary" href={practiceLessonHref(practiceStart[0])} target="_blank" rel="noopener">
+                  {practiceStart[1]}
+                </a>
+              </div>}
+              {figure && <figure className="help-guide-figure">
+                <img src={appPath('/help/' + figure.file)} width={1600} height={900} alt={figure.alt} />
+                <figcaption>{figure.caption}</figcaption>
               </figure>}
               <div className="element-doc-preview" dangerouslySetInnerHTML={{ __html: currentHTML }} />
             </div>

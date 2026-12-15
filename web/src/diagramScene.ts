@@ -1,7 +1,7 @@
 import type { SysmlElement } from './types'
 
 export interface ScenePort { id: string; name: string; type: string; y: number }
-export interface SceneNode { key: string; label?: string; elementId?: string; declarationId?: string; annotation?: boolean; parent?: string; x: number; y: number; width: number; height: number; minWidth?: number; minHeight?: number; svg: string; ports: ScenePort[] }
+export interface SceneNode { key: string; label?: string; elementId?: string; declarationId?: string; annotation?: boolean; parent?: string; x: number; y: number; width: number; height: number; minWidth?: number; minHeight?: number; defaultWidth?: number; defaultHeight?: number; svg: string; ports: ScenePort[] }
 export interface SceneEdge {
   key: string
   elementId: string

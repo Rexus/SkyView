@@ -15,6 +15,9 @@ import UnsavedDot from './UnsavedDot'
 interface Props {
   readOnly?: boolean
   file: FileResponse
+  draft?: FileResponse
+  draftActive?: boolean
+  onDraftRenderStatus?: (draft: FileResponse, state: 'checking' | 'ready' | 'unavailable') => void
   split?: boolean
   historyControls?: ReactNode
   propertiesControl?: ReactNode
@@ -55,7 +58,7 @@ export default function DiagramWorkspace({ file, view, catalog, catalogError, on
       onChange={event => onOpen(event.target.value === 'model' ? null : event.target.value.slice(5))}>
       {empty && <option value="closed" disabled>Choose a diagram</option>}
       <option value="model">Model diagram</option>
-      {(view === ACTION_FLOW_VIEW || actionFlowScopes(file.model).length > 0) &&
+      {(view === ACTION_FLOW_VIEW || actionFlowScopes((tools.draft ?? file).model).length > 0) &&
         <option value={'view:' + ACTION_FLOW_VIEW}>Action flow</option>}
       {view === '' && <option value="view:">New saved view</option>}
       {view && view !== ACTION_FLOW_VIEW && !choices.some(item => item.id === view) && <option value={'view:' + view}>Saved view</option>}
@@ -64,7 +67,7 @@ export default function DiagramWorkspace({ file, view, catalog, catalogError, on
       </optgroup>}
     </select>
     {!empty && layoutDirty(tools.layoutDraft, view) && <UnsavedDot label="Unsaved diagram changes" />}
-    {!tools.readOnly && <button className="icon-button tooltip" type="button" disabled={!catalog} onClick={() => onOpen('')}
+    {!tools.readOnly && <button className="icon-button tooltip" type="button" disabled={!catalog || tools.draftActive} onClick={() => onOpen('')}
       aria-label="New saved view" data-tip="New saved view" data-practice-target="new-view"><Plus size={15} /></button>}
   </div>
   return <section className="diagram-workspace" aria-label="Diagram workspace">

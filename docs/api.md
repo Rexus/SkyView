@@ -114,6 +114,14 @@ with a visible marker metadata definition. `about` identifies the target by elem
 `PATCH /element` accepts `{id, commentText}` for an existing named comment. Annotation
 mutations require the saved revision in `If-Match`.
 
+The same `POST /element` route accepts case members identified by `{kind, parent, targetId, name?}`
+and the saved revision in `If-Match`. Use `actor` to add a named actor typed by a visible part
+definition, or `subject` to bind a use-case subject to an existing part usage. A new subject takes
+an optional name. Setting an existing supported subject preserves its identity.
+Use `objective` on a verification case usage with a requirement usage as the target.
+The response identifies the saved member with `addedElementId`.
+Adding the objective also creates its SysML verification link and returns `addedRelationshipId`.
+
 ## Access
 
 Local Go and local containers run in single-user mode. With the [hosted deployment](../deployment/caas/),
@@ -140,7 +148,7 @@ All file routes above and shared-view routes below also exist under
 | GET | `/api/projects` | Workspaces and projects, including the read-only Examples workspace. Built-in entries include `readOnly: true`. `localFolders` indicates that the standalone picker is available. |
 | GET | `/api/project-templates` | Available engineering template IDs, names and descriptions |
 | POST | `/api/project-templates/preview` | JSON `{template?, rootPackage?, repositoryTemplate?}` returns the planned file paths and default view without creating a project. Omit `template` for a blank repository starting point with `repositoryTemplate: true`. |
-| POST | `/api/projects` | JSON `{name, workspaceId?, example?, template?, practice?, rootPackage?, repositoryTemplate?}` creates a project. Choose an example, a template, or the `requirements` practice checkpoint. Optional repository folders can accompany a blank project or a template. Specify a root package with either template or repository setup. |
+| POST | `/api/projects` | JSON `{name, workspaceId?, example?, template?, practice?, rootPackage?, repositoryTemplate?}` creates a project. Choose an example, a template, or a practice checkpoint (`requirements`, `context`, `architecture`, `detailed-design`, `verification`). Optional repository folders can accompany a blank project or a template. Specify a root package with either template or repository setup. |
 | GET | `/api/projects/{project}/methodology` | Effective `settings`, `revision`, profile availability and declared realization library status |
 | PUT | `/api/projects/{project}/methodology` | Save portable methodology settings using `If-Match` from the last read |
 | GET | `/api/projects/{project}/files/new-options` | Current filename and starter-package suggestion. Optional `file` and `id` select the source context. |
@@ -228,12 +236,19 @@ ownership and current rendering limits.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | GET | `/api/files/{name}/diagram/nodes` | Native compartment glyphs keyed by model ID; source `If-Match` required |
+| POST | `/api/files/{name}/diagram/action-flow?scope={scope}` | Derive the supported action flow for draft `{content}`; saved source `If-Match` required |
 | GET | `/api/files/{name}/view-members?parent={selector}` | List selectable effective members of a declaration or occurrence using the current source `If-Match` |
 | POST | `/api/files/{name}/views/preview?view={view}&format=scene` | Validated native nodes, annotation frames, edges and canonical SVG for the same draft |
+| POST | `/api/files/{name}/views/preview?view={view}&format=scene&draft=1` | Preview a view against unsaved source with `{content, config}` and the saved source `If-Match` |
 | GET | `/api/files/{name}/views` | Download the exact shared-view sidecar |
 | PUT | `/api/files/{name}/views` | Validate and publish selections; `If-Match` must contain the source `revision` |
 | POST | `/api/files/{name}/views/preview?view={view}` | Validate/render a complete draft config without saving; source `If-Match` required |
 | GET | `/api/files/{name}/views/{view}` | Render the selected view as SVG, identical to the CLI |
+
+The unsaved-source previews do not write source or layout and do not participate in saved
+scene revalidation. A named view keeps its explicit selections and authored geometry for
+members that can be resolved in the draft. The browser keeps its last usable drawing when
+an unsaved draft cannot be rendered.
 
 The member list supplies a saved-view `key`, an occurrence or declaration `id`, a display name,
 kind and the owning file. Contextual occurrences also carry `declarationId` for opening their
@@ -289,6 +304,12 @@ implementation of the OMG Systems Modeling API.
 exact draft without changing stored source. File read/save responses also include diagnostics.
 These are SkyView's partial parser checks, not full native SysML conformance results.
 The `Server-Timing` header reports the `model` projection duration in milliseconds.
+
+For Split, submit `includeModel: true` and `includeDiagramNodes: true` with the draft content
+and the exact saved revision in `If-Match`. The no-store response includes the draft model and
+its canonical `diagramNodes` when projection reports no errors. Node glyphs use the current
+project palette or the supplied `SkyView-Preview-Palette`. Draft responses do not replace the
+saved source revision used for subsequent edits.
 
 Each diagnostic has `severity`, `message`, 1-based `line` and UTF-8-byte `column`, and optionally
 `elementId`. `range: {"start": n, "end": m}` is a half-open UTF-8 byte range in the submitted text;

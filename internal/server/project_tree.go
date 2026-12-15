@@ -38,7 +38,7 @@ func bundledProject(id string) (projects.Info, bool) {
 // These POSTs read a snapshot without publishing the request.
 func exampleReadOperation(route string) bool {
 	switch route {
-	case "/files/{name}/validate", "/files/{name}/validate-native", "/files/{name}/calculate", "/files/{name}/source-index", "/source-index/retry", "/files/{name}/views/preview":
+	case "/files/{name}/validate", "/files/{name}/validate-native", "/files/{name}/calculate", "/files/{name}/source-index", "/source-index/retry", "/files/{name}/views/preview", "/files/{name}/diagram/action-flow":
 		return true
 	}
 	return false

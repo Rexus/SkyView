@@ -40,6 +40,8 @@ type SceneNode struct {
 	Height        float64     `json:"height"`
 	MinWidth      float64     `json:"minWidth,omitempty"`
 	MinHeight     float64     `json:"minHeight,omitempty"`
+	DefaultWidth  float64     `json:"defaultWidth,omitempty"`
+	DefaultHeight float64     `json:"defaultHeight,omitempty"`
 	SVG           string      `json:"svg"`
 	Ports         []ScenePort `json:"ports"`
 }

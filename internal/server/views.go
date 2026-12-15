@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/Rexus/SkyView/internal/sysml"
 	"github.com/Rexus/SkyView/internal/views"
 )
 
@@ -59,6 +60,25 @@ func (s *Server) handleViews(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 func (s *Server) handleActionFlow(w http.ResponseWriter, r *http.Request) {
+	var draft struct {
+		Content *string `json:"content"`
+	}
+	if r.Method == http.MethodPost {
+		w.Header().Set("Cache-Control", "no-store")
+		if err := decodeJSON(r, &draft); err != nil {
+			writeError(w, 400, err.Error(), nil)
+			return
+		}
+		if draft.Content == nil {
+			writeError(w, 400, "draft Action flow requires content", nil)
+			return
+		}
+		release := waitForDraftProjection(r.Context())
+		if release == nil {
+			return
+		}
+		defer release()
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	name := r.PathValue("name")
@@ -71,7 +91,31 @@ func (s *Server) handleActionFlow(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 409, "model changed; reload before opening Action flow", nil)
 		return
 	}
-	view, err := views.NewActionFlow(s.projectModelAtRevision(name, source, r.Header.Get(projectionRevisionHeader)), r.URL.Query().Get("scope"))
+	var model *sysml.Model
+	if draft.Content == nil {
+		model = s.projectModelAtRevision(name, source, r.Header.Get(projectionRevisionHeader))
+	} else {
+		if r.Context().Err() != nil {
+			return
+		}
+		parse, status, err := s.draftProjectProjection(name, source)
+		if err != nil {
+			writeError(w, status, err.Error(), nil)
+			return
+		}
+		if r.Context().Err() != nil {
+			return
+		}
+		model = parse(*draft.Content)
+		if r.Context().Err() != nil {
+			return
+		}
+		if hasProjectionErrors(model) {
+			writeError(w, 422, "correct the source draft before previewing the diagram", nil)
+			return
+		}
+	}
+	view, err := views.NewActionFlow(model, r.URL.Query().Get("scope"))
 	if err != nil {
 		writeError(w, 422, err.Error(), nil)
 		return
@@ -185,8 +229,11 @@ func (s *Server) handleViewSVG(w http.ResponseWriter, r *http.Request) {
 
 // Preview validates against the exact source revision without publishing layout.
 func (s *Server) handlePreviewView(w http.ResponseWriter, r *http.Request) {
-	b, err := io.ReadAll(io.LimitReader(r.Body, maxLayoutSize+1))
-	if err != nil || len(b) > maxLayoutSize {
+	if r.URL.Query().Get("draft") == "1" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	b, draft, err := readViewPreview(r)
+	if err != nil {
 		writeError(w, 400, "invalid view configuration", nil)
 		return
 	}
@@ -194,6 +241,13 @@ func (s *Server) handlePreviewView(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, 400, err.Error(), nil)
 		return
+	}
+	if draft != nil {
+		release := waitForDraftProjection(r.Context())
+		if release == nil {
+			return
+		}
+		defer release()
 	}
 	started := time.Now()
 	s.mu.RLock()
@@ -220,7 +274,25 @@ func (s *Server) handlePreviewView(w http.ResponseWriter, r *http.Request) {
 	}
 	view.Palette = palette
 	started = time.Now()
-	model, revision := s.projectProjectionAtRevision(r.PathValue("name"), source, r.Header.Get(projectionRevisionHeader))
+	var model *sysml.Model
+	var revision string
+	if draft == nil {
+		model, revision = s.projectProjectionAtRevision(r.PathValue("name"), source, r.Header.Get(projectionRevisionHeader))
+	} else {
+		if r.Context().Err() != nil {
+			return
+		}
+		var status int
+		model, view, status, err = s.projectDraftView(r.Context(), r.PathValue("name"), source, *draft, view)
+		if r.Context().Err() != nil {
+			return
+		}
+		if err != nil {
+			writeError(w, status, err.Error(), nil)
+			return
+		}
+		source = *draft
+	}
 	projectionTime := time.Since(started)
 	w.Header().Set("Cache-Control", "no-store")
 	if r.URL.Query().Get("format") == "scene" {

@@ -1326,7 +1326,7 @@ a {
   transition: transform 0.1s;
 }
 
-.react-flow__handle:hover {
+.react-flow__handle:hover:where(:not(.relationship-drag-handle)) {
   transform: scale(1.6);
   background: var(--accent-2);
 }
@@ -2609,7 +2609,7 @@ button.diag-item:hover, button.diag-item:focus-visible { background: var(--bg-ho
 /* Portable shared presentation editor. The SVG itself remains identical to CLI export. */
 .shared-workbench { display: flex; align-items: flex-start; gap: 16px; }
 .shared-settings { width: 250px; flex: 0 0 250px; padding: 12px; border: 1px solid var(--border); background: var(--bg-panel); border-radius: var(--radius-sm); position: sticky; top: 0; }
-.shared-settings-head { display: flex; justify-content: space-between; gap: 8px; word-break: break-word; }
+.shared-settings-head { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .shared-settings fieldset { padding: 0; border: 0; min-width: 0; }
 .shared-settings label { display: flex; flex-direction: column; gap: 5px; margin: 12px 0; }
 .shared-settings input, .shared-settings select { width: 100%; }
@@ -2669,11 +2669,19 @@ button.diag-item:hover, button.diag-item:focus-visible { background: var(--bg-ho
   color: var(--accent);
   cursor: crosshair;
   opacity: 0;
+  transition: none;
 }
+.native-diagram-node [data-relationship-handle="source"] { right: -8px; }
 .native-diagram-node .relationship-drag-handle svg { pointer-events: none; }
 .native-diagram-node:is(:hover, :focus-within, .selected) [data-relationship-handle="source"],
 .react-flow__node:focus-visible [data-relationship-handle="source"],
 .native-diagram-node .relationship-drop-handle[data-compatible] { opacity: 1; }
+.native-diagram-node [data-relationship-handle="source"]:hover,
+.react-flow__node:focus-visible [data-relationship-handle="source"] {
+  background: var(--accent-soft);
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .native-diagram-node .relationship-drop-handle[data-compatible] {
   border-width: 2px;
   outline: 2px solid var(--accent);

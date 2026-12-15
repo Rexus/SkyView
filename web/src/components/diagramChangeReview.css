@@ -9,6 +9,22 @@
   font-size: 12px;
 }
 
+.diagram-draft-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  max-width: min(320px, 72vw);
+  margin: 4px 0 0 auto;
+  padding: 5px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+  color: var(--text);
+  font-size: 12px;
+}
+.diagram-draft-notice[data-draft-state='unavailable'] { background: var(--warning-soft); }
+.diagram-draft-notice svg { flex: 0 0 auto; color: var(--warning); }
+
 .diagram-change-review-baseline { display: flex; align-items: start; gap: 5px; }
 .diagram-change-review-baseline > details { flex: 1; min-width: 0; }
 .diagram-change-review-baseline > button { margin: -2px -3px 0 0; }

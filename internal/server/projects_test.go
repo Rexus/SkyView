@@ -133,22 +133,51 @@ func TestExistingProjectMetadataStaysAtItsOriginalPath(t *testing.T) {
 	}
 }
 
-func TestRequirementsPracticeCheckpoint(t *testing.T) {
+func TestPracticeProjectCheckpoints(t *testing.T) {
 	h := New(t.TempDir()).Handler()
 	for _, invalid := range []map[string]any{
 		{"practice": "unknown"},
+		{"practice": "../architecture"},
 		{"practice": "requirements", "example": "starter"},
-		{"practice": "requirements", "template": "blank"},
-		{"practice": "requirements", "repositoryTemplate": true},
-		{"practice": "requirements", "rootPackage": "Other"},
+		{"practice": "architecture", "template": "blank"},
+		{"practice": "detailed-design", "repositoryTemplate": true},
+		{"practice": "architecture", "rootPackage": "Other"},
 	} {
 		invalid["name"] = "Practice"
 		projectCall(t, h, "POST", "/api/projects", invalid, 400)
 	}
+	for _, fixture := range []struct {
+		id      string
+		present []string
+		absent  []string
+	}{
+		{"requirements", []string{"part roomVentilation : RoomVentilation;", "part fan;"},
+			[]string{"requirement def", "use case requestFreshAir"}},
+		{"context", []string{"A room ventilation system supplies fresh air", "part def RoomVentilation", "part fan;",
+			"part roomVentilation : RoomVentilation;", "part def Occupant;", "requirement def MinimumAirflow", "requirement def MaximumSoundLevel"},
+			[]string{"use case ", "subject installation", "actor occupant"}},
+		{"architecture", []string{"requirement def MinimumAirflow", "requirement def MaximumSoundLevel",
+			"subject installation : RoomVentilation = roomVentilation;", "actor occupant : Occupant;"},
+			[]string{"part controller", "requirement airflowTarget", "satisfy airflowTarget"}},
+		{"detailed-design", []string{"part controller;", "requirement airflowTarget : MinimumAirflow;",
+			"satisfy airflowTarget by roomVentilation;", "port def ControlCommandPort", "inout item command : FanCommand;"},
+			[]string{"port commandIn", "port commandOut", "connection fanCommand"}},
+		{"verification", []string{"use case requestFreshAir", "port commandIn : ControlCommandPort;", "port commandOut : ControlCommandPort;",
+			"connection fanCommand connect controller.commandOut to fan.commandIn;", "requirement airflowTarget : MinimumAirflow;",
+			"satisfy airflowTarget by roomVentilation;"}, []string{"verification case ", "objective", "verify airflowTarget"}},
+	} {
+		t.Run(fixture.id, func(t *testing.T) {
+			testPracticeProjectCheckpoint(t, h, fixture.id, fixture.present, fixture.absent)
+		})
+	}
+}
+
+func testPracticeProjectCheckpoint(t *testing.T, h http.Handler, checkpoint string, present, absent []string) {
+	t.Helper()
 	newPractice := func() projects.Info {
 		t.Helper()
 		w := projectCall(t, h, "POST", "/api/projects", map[string]string{
-			"name": "Ventilation requirements practice", "practice": "requirements",
+			"name": "Ventilation practice", "practice": checkpoint,
 		}, 201)
 		var project projects.Info
 		if err := json.Unmarshal(w.Body.Bytes(), &project); err != nil {
@@ -160,11 +189,28 @@ func TestRequirementsPracticeCheckpoint(t *testing.T) {
 	if first.ID == second.ID || first.Origin.Kind != "new" || second.Origin.Kind != "new" {
 		t.Fatalf("expected independent managed practice projects, got %+v and %+v", first, second)
 	}
-	path := func(id string) string { return "/api/projects/" + id + "/files/System.sysml" }
-	firstPath, secondPath := path(first.ID), path(second.ID)
+	firstFiles := "/api/projects/" + first.ID + "/files"
+	var listing struct{ Files []FileInfo }
+	if err := json.Unmarshal(projectCall(t, h, "GET", firstFiles, nil, 200).Body.Bytes(), &listing); err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Files) != 1 || listing.Files[0].Name != "System.sysml" {
+		t.Fatalf("practice should contain only System.sysml, got %+v", listing.Files)
+	}
+	firstPath, secondPath := firstFiles+"/System.sysml", "/api/projects/"+second.ID+"/files/System.sysml"
 	initial := projectCall(t, h, "GET", firstPath+"/download", nil, 200).Body.String()
-	if initial != requirementsPracticeModel || strings.Contains(initial, "requirement def") {
-		t.Fatalf("unexpected checkpoint: %s", initial)
+	if strings.Contains(initial, "\r") {
+		t.Fatal("checkpoint should have consistent LF line endings")
+	}
+	for _, fragment := range present {
+		if !strings.Contains(initial, fragment) {
+			t.Errorf("checkpoint missing %q", fragment)
+		}
+	}
+	for _, fragment := range absent {
+		if strings.Contains(initial, fragment) {
+			t.Errorf("checkpoint already contains learner task %q", fragment)
+		}
 	}
 	projectCall(t, h, "PUT", firstPath, map[string]string{"content": "package Changed;"}, 200)
 	if got := projectCall(t, h, "GET", secondPath+"/download", nil, 200).Body.String(); got != initial {
