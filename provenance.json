@@ -1,7 +1,7 @@
 {
-  "capturedAt": "2026-12-13T21:34:37.889Z",
-  "revision": "b68b3f703012f882a2f831f19066f4b58268d973",
-  "version": "v1.0.0-beta.1",
+  "capturedAt": "2026-12-15T22:41:46.775Z",
+  "revision": "bd8eb9a16a8b286f88a89f9312ca19763cbb68c3",
+  "version": "v1.0.0-beta.2",
   "browser": "159.0.8154.6",
   "viewport": {
     "width": 1600,
@@ -16,6 +16,14 @@
     "mode": "split",
     "projection": "interconnection"
   },
-  "runId": "49165604371",
+  "lessonIllustrations": [
+    "help/first-project.jpg",
+    "help/requirements.jpg",
+    "help/context.jpg",
+    "help/architecture.jpg",
+    "help/detailed-design.jpg",
+    "help/verification.jpg"
+  ],
+  "runId": "49663442178",
   "runAttempt": "1"
 }
