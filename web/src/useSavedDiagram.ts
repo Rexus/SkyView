@@ -45,7 +45,7 @@ export function useSavedDiagram(scene: DiagramScene | null, view: SharedView | u
   })
   setEdges(scene.edges.map(e=>{
    const from=byKey.get(e.from)!,to=byKey.get(e.to)!,route=view.edges.find(r=>r.element===e.key)
-   const relationship = elements.get(e.elementId)
+   const relationship = elements.get(e.declarationId ?? e.elementId)
    const labelPosition = e.labelPosition ?? route?.label
    return {id:e.elementId,source:sceneNodeId(from),target:sceneNodeId(to),sourceHandle:`${from.elementId}-generic-out`,targetHandle:`${to.elementId}-generic-in`,type:'relationship',zIndex:1000,label:e.label,selected: selectedId === e.elementId,
     data:{kind:relationship?.kind,points:e.points,editPoints:e.editPoints,gaps:e.gaps,routeIssue:e.routeIssue,unrouted:e.unrouted,labelPosition,elementId:e.elementId,viewKey:e.key,

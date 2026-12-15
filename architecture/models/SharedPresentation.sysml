@@ -49,7 +49,9 @@ package SharedPresentation {
     part def Renderer {
         doc /* One renderer serves browser previews, saved views and offline SVG exports
             from the same project snapshot. Native allocations retain their typed relationship
-            and contextual endpoints. Model references are resolved and checked.
+            and contextual endpoints. Inherited connectors and nested dependencies resolve their
+            selected occurrences along a native endpoint path. A containing card can summarize
+            that path without changing the relationship's identity or direction.
             Annotation frames do not create parts.
             Automatic and saved layouts use the same canvas and project language colours.
             Saved layouts define selected elements, placement, grouping and compartment visibility.

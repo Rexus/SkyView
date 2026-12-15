@@ -311,8 +311,8 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  const placeCreatedRelationship: PlaceRelationship = ({ file: result, element: relation }, exposeEndpoints) => {
    const before = currentView.current
    if (!view || !before || before.id !== view.id || before !== view || !currentScene || !isDiagramRelationship(result.model, relation)) return
-   const selected = new Set(currentScene.nodes.map(node => node.elementId))
-   if (!exposeEndpoints && !relationshipEnds(relation).every(id => id && selected.has(id))) return
+   const selected = new Set(currentScene.nodes.flatMap(node => node.elementId ? [node.elementId] : []))
+   if (!exposeEndpoints && !relationshipEnds(relation, selected).every(id => id && selected.has(id))) return
    const after = includeViewRelationship(before, currentScene, result.model, relation)
    if (before === after) return
    setMoveHistory(history => ({ ...history, [before.id]: { ...history[before.id] ?? emptyMoves, redo: [] } }))
@@ -364,8 +364,9 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   commands: nativeCreation.commands,
   menu: target => {
    const node = currentScene?.nodes.find(item => item.key === target.nodeKey)
-   const declaration = byId(file.model, node?.declarationId ?? node?.elementId) ?? target.element
-   const viewOnly = !!node?.declarationId || !!node?.annotation || !!declaration?.file && declaration.file !== file.name
+   const inheritedEdge = currentScene?.edges.find(item => item.key === target.edgeKey)?.declarationId
+   const declaration = byId(file.model, node?.declarationId ?? node?.elementId ?? inheritedEdge) ?? target.element
+   const viewOnly = !!node?.declarationId || !!node?.annotation || !!inheritedEdge || !!declaration?.file && declaration.file !== file.name
    const native = !canAuthor ? [] : viewOnly ? declaration && onShowInSource ? [{ label: 'Show in Code', run: () => onShowInSource(declaration) }] : []
     : nativeCreation.menu(target)
    const key = target.nodeKey
@@ -552,7 +553,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  }
  const sourceNode = currentScene?.nodes.find(node => node.key === picked.at(-1) || node.elementId === selectedId)
  const selectedSource = byId(file.model, sourceNode?.declarationId ?? sourceNode?.elementId ??
-  currentScene?.edges.find(edge => edge.elementId === selectedId)?.elementId)
+  selectedRelationship?.declarationId ?? selectedRelationship?.elementId)
  const commandNode = selectedId === undefined ? sourceNode : currentScene?.nodes.find(node => node.elementId === selectedId)
  const commandTarget = !commandNode?.declarationId && !commandNode?.annotation ? byId(file.model, commandNode?.elementId) : undefined
  const createView = async () => {
@@ -573,7 +574,7 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   const next: SharedView = { id: `view-${crypto.randomUUID()}`, title: `${owner.name} | Design`, owner: '.', subject: owner.shortName || owner.qname, width: 800, height: 600, presentation: true, layout: { pattern: 'flow', gap: 54 },
    nodes: nodes.map((n, i) => ({ element: key(n.id), x: 40 + i * 240, y: 80, width: glyphs[n.id]?.width || 224, height: glyphs[n.id]?.height || 160 })),
    edges: file.model.elements.filter(e => isDiagramRelationship(file.model, e)).flatMap(e => {
-    const [from, to] = relationshipEnds(e)
+    const [from, to] = relationshipEnds(e, ids)
     return from && to && ids.has(from) && ids.has(to)
      ? [{ element: key(e.id), from: key(from), to: key(to), points: [], label: [0, 0] }] : []
    }) }

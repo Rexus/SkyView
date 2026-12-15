@@ -249,7 +249,9 @@ func ownerNames(m *Model, owner *Element) map[string]bool {
 		for _, name := range m.unprojectedNames[current.ID] {
 			names[name] = true
 		}
-		pending = append(pending, m.Element(current.TypeID), m.Element(current.SpecializesID))
+		for base := range current.inheritedIDs() {
+			pending = append(pending, m.Element(base))
+		}
 	}
 	if owner.ID == m.RootID {
 		for _, child := range m.External {

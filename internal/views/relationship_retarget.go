@@ -10,13 +10,48 @@ import (
 // RetargetPresentedRelationship revises an exposed connector after a native edit.
 // An omitted connector retains its last displayed geometry as presentation history.
 func RetargetPresentedRelationship(view View, before, after *sysml.Model, id string) (View, bool, error) {
-	index := slices.IndexFunc(view.Edges, func(edge Edge) bool {
-		relation, err := before.Select(edge.Element)
-		return err == nil && relation.ID == id
-	})
-	if index < 0 {
-		return view, false, nil
+	type contextualChange struct {
+		index        int
+		old, updated *sysml.Element
+		from, to     string
 	}
+	var contextual []contextualChange
+	index := -1
+	for i, edge := range view.Edges {
+		relation, err := before.Select(edge.Element)
+		if err != nil {
+			continue
+		}
+		if relation.DeclarationID == id {
+			updated, relationErr := after.Select(edge.Element)
+			from, fromErr := view.resolveNode(after, edge.From)
+			to, toErr := view.resolveNode(after, edge.To)
+			if relationErr != nil || fromErr != nil || toErr != nil || updated.DeclarationID != id || !relationshipMatches(updated, from.ID, to.ID) {
+				return view, false, fmt.Errorf("the inherited connector %q would lose its saved endpoints; omit it before changing the declaration", edge.Element)
+			}
+			contextual = append(contextual, contextualChange{i, relation, updated, from.ID, to.ID})
+		}
+		if relation.ID == id {
+			index = i
+		}
+	}
+	next, changed := view, false
+	if index >= 0 {
+		var err error
+		next, changed, err = retargetDeclaredRelationship(view, index, before, after, id)
+		if err != nil {
+			return view, false, err
+		}
+	}
+	for _, edge := range contextual {
+		if err := validateRetargetedAttachments(view, next, edge.index, before, after, edge.old, edge.updated, edge.from, edge.to); err != nil {
+			return view, false, err
+		}
+	}
+	return next, changed, nil
+}
+
+func retargetDeclaredRelationship(view View, index int, before, after *sysml.Model, id string) (View, bool, error) {
 	oldRelation, newRelation := before.Element(id), after.Element(id)
 	if oldRelation == nil || newRelation == nil {
 		return view, false, fmt.Errorf("the edited relationship could not be matched to the saved model")
@@ -24,7 +59,7 @@ func RetargetPresentedRelationship(view View, before, after *sysml.Model, id str
 	from, to := relationshipEndpoints(newRelation)
 	oldFrom, oldTo := relationshipEndpoints(oldRelation)
 	if from == oldFrom && to == oldTo {
-		return view, false, validateRetargetedAttachments(view, index, before, after, oldRelation, newRelation, from, to)
+		return view, false, validateRetargetedAttachments(view, view, index, before, after, oldRelation, newRelation, from, to)
 	}
 	if view.Projection == ActionFlowProjection {
 		return view, false, fmt.Errorf("recreate this layout or omit the displayed connector before changing its endpoint boxes")
@@ -107,7 +142,7 @@ func RetargetPresentedRelationship(view View, before, after *sysml.Model, id str
 	return edited, true, nil
 }
 
-func validateRetargetedAttachments(view View, index int, before, after *sysml.Model, old, updated *sysml.Element, from, to string) error {
+func validateRetargetedAttachments(previous, view View, index int, before, after *sysml.Model, old, updated *sysml.Element, from, to string) error {
 	if err := view.Validate(after); err != nil {
 		return fmt.Errorf("the updated relationship does not fit the existing saved layout: %w", err)
 	}
@@ -121,7 +156,7 @@ func validateRetargetedAttachments(view View, index int, before, after *sysml.Mo
 	if inLockedInterior(viewParentIndex(view), retargetLockedGroups(view), edge.From, edge.To) {
 		return fmt.Errorf("unlock the group before changing its connector attachment")
 	}
-	return validateRetargetedDrawing(view, view, index, before, after)
+	return validateRetargetedDrawing(previous, view, index, before, after)
 }
 
 func retargetChangesPort(view View, before, after *sysml.Model, nodeID, old, updated string) bool {

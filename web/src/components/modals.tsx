@@ -18,6 +18,7 @@ import type {
   NewElement,
   NewSatisfy,
 } from '../api'
+import type { PracticeAuthoring } from '../blankProjectLesson'
 import { connectionEndpoints, isConnectionFeature } from '../connectionEndpoints'
 import type { FileResponse, SysmlElement, SysmlModel } from '../types'
 import {
@@ -329,7 +330,7 @@ export function AddElementModal({
   defaultParent,
   defaultKind,
   defaultIsDef,
-  practiceParent,
+  practice,
   onClose,
   onCreate,
 }: {
@@ -337,7 +338,7 @@ export function AddElementModal({
   defaultParent?: string
   defaultKind?: string
   defaultIsDef?: boolean
-  practiceParent?: string
+  practice?: PracticeAuthoring
   onClose: () => void
   onCreate: (element: NewElement) => Promise<unknown>
 }) {
@@ -363,13 +364,19 @@ export function AddElementModal({
   const definition = definitionOnly || isDef
   const pair = kind === 'part' && !definition && withDefinition
   const showValue = kind === 'attribute' && !definition
-  let practiceTarget: string | undefined
-  if (practiceParent) {
-    if (parent !== practiceParent) practiceTarget = 'part-parent'
-    else if (kind !== 'part') practiceTarget = 'part-kind'
-    else if (definition || pair) practiceTarget = 'part-declaration'
-    else practiceTarget = name.trim() === 'fan' ? 'create-part' : 'part-name'
+  const goal = practice?.goal
+  const requirement = goal?.kind === 'requirement'
+  let practiceTarget: 'parent' | 'kind' | 'declaration' | 'name' | 'doc' | 'create' | undefined
+  if (practice && goal) {
+    if (parent !== practice.owner) practiceTarget = 'parent'
+    else if (kind !== goal.kind) practiceTarget = 'kind'
+    else if (definition !== requirement || pair) practiceTarget = 'declaration'
+    else if (name.trim() !== goal.name) practiceTarget = 'name'
+    else if (goal.doc !== undefined && doc.trim() !== goal.doc) practiceTarget = 'doc'
+    else practiceTarget = 'create'
   }
+  const practiceField = (field: string) => goal && `${goal.kind}-${field}`
+  const createBlocked = busy || (requirement && practiceTarget !== 'create')
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -408,25 +415,27 @@ export function AddElementModal({
       footer={
         <>
           <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" onClick={(e) => void submit(e as unknown as FormEvent)} disabled={busy}
-            data-practice-target="create-part" data-practice-active={practiceTarget === 'create-part' && !busy || undefined}>
+          <button className="btn btn-primary" onClick={(e) => void submit(e as unknown as FormEvent)} disabled={createBlocked}
+            data-practice-target={goal && `create-${goal.kind}`} data-practice-active={practiceTarget === 'create' && !busy || undefined}>
             {busy ? <Loader2 size={13} className="spin" /> : <Plus size={13} />} Create element
           </button>
         </>
       }
     >
-      {practiceTarget && <p className="practice-dialog-hint" role="status">
-        {practiceTarget === 'part-parent' && <>Choose <strong>System</strong> in <strong>Parent container</strong> at the top left.</>}
-        {practiceTarget === 'part-kind' && <>Choose <strong>part</strong> in <strong>Kind</strong> at the top right.</>}
-        {practiceTarget === 'part-declaration' && <>Choose <strong>Usage</strong> under <strong>Declaration</strong>.</>}
-        {practiceTarget === 'part-name' && <>Click <strong>Name</strong> below and type <strong>fan</strong>. Leave <strong>Type</strong> empty.</>}
-        {practiceTarget === 'create-part' && <>Click <strong>Create element</strong> at the bottom right to save your part.</>}
+      {practiceTarget && goal && <p className="practice-dialog-hint" role="status">
+        {practiceTarget === 'parent' && <>Choose <strong>System</strong> in <strong>Parent container</strong> at the top left.</>}
+        {practiceTarget === 'kind' && <>Choose <strong>{goal.kind}</strong> in <strong>Kind</strong> at the top right.</>}
+        {practiceTarget === 'declaration' && <>Choose <strong>{requirement ? 'Definition' : 'Usage'}</strong> under <strong>Declaration</strong>.</>}
+        {practiceTarget === 'name' && <>Click <strong>Name</strong> below and type <strong>{goal.name}</strong>.
+          {!requirement && <> Leave <strong>Type</strong> empty.</>}</>}
+        {practiceTarget === 'doc' && <>Copy this sentence into <strong>Documentation</strong> below. <q>{goal.doc}</q></>}
+        {practiceTarget === 'create' && <>Click <strong>Create element</strong> at the bottom right to save your {goal.kind}.</>}
       </p>}
       <div className="modal-grid">
         <div className="field">
           <HelpLabel label="Parent container" htmlFor={fieldId + '-parent'} topic="name-model-files-and-packages" />
           <select id={fieldId + '-parent'} className="select" value={parent} onChange={(e) => setParent(e.target.value)}
-            data-practice-target="part-parent" data-practice-active={practiceTarget === 'part-parent' || undefined}>
+            data-practice-target={practiceField('parent')} data-practice-active={practiceTarget === 'parent' || undefined}>
             {containers.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.kind === 'root' ? 'root (top level)' : c.qname}
@@ -434,12 +443,13 @@ export function AddElementModal({
             ))}
           </select>
         </div>
-        <label className="field">
-          <span className="field-label">Kind</span>
+        <div className="field">
+          <label className="field-label" htmlFor={fieldId + '-kind'}>Kind</label>
           <select
+            id={fieldId + '-kind'}
             className="select"
             value={kind}
-            data-practice-target="part-kind" data-practice-active={practiceTarget === 'part-kind' || undefined}
+            data-practice-target={practiceField('kind')} data-practice-active={practiceTarget === 'kind' || undefined}
             onChange={(e) => {
               setKind(e.target.value)
               setWithDefinition(false)
@@ -449,14 +459,14 @@ export function AddElementModal({
               <option key={k} value={k}>{k}</option>
             ))}
           </select>
-        </label>
+        </div>
       </div>
 
       <div className="modal-grid">
         <div className="field">
           <HelpLabel label="Name" htmlFor={fieldId + '-name'} topic="name-model-files-and-packages" />
           <input id={fieldId + '-name'} className="input mono" value={name} onChange={(e) => setName(e.target.value)}
-            data-practice-target="part-name" data-practice-active={practiceTarget === 'part-name' || undefined}
+            data-practice-target={practiceField('name')} data-practice-active={practiceTarget === 'name' || undefined}
             placeholder="Automatic if blank" spellCheck={false} autoFocus />
         </div>
         <div className="field">
@@ -469,7 +479,7 @@ export function AddElementModal({
         <div className="field">
           <HelpLabel label="Declaration" htmlFor={fieldId + '-declaration'} topic="create-elements-and-connections" />
           <select id={fieldId + '-declaration'} className="select" value={definition ? 'definition' : pair ? 'pair' : 'usage'}
-            data-practice-target="part-declaration" data-practice-active={practiceTarget === 'part-declaration' || undefined}
+            data-practice-target={practiceField('declaration')} data-practice-active={practiceTarget === 'declaration' || undefined}
             onChange={event => {
               setIsDef(event.target.value === 'definition')
               setWithDefinition(event.target.value === 'pair')
@@ -487,10 +497,12 @@ export function AddElementModal({
         )}
       </div>
 
-      <label className="field">
-        <span className="field-label">Documentation</span>
-        <textarea className="textarea" value={doc} onChange={(e) => setDoc(e.target.value)} rows={4} placeholder="What is this element and why does it exist?" />
-      </label>
+      <div className="field">
+        <label className="field-label" htmlFor={fieldId + '-doc'}>Documentation</label>
+        <textarea id={fieldId + '-doc'} className="textarea" value={doc} onChange={(e) => setDoc(e.target.value)} rows={4}
+          data-practice-target={practiceField('doc')} data-practice-active={practiceTarget === 'doc' || undefined}
+          placeholder="What is this element and why does it exist?" />
+      </div>
 
       {error && <div className="form-error">{error}</div>}
     </Modal>

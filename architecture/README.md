@@ -55,6 +55,7 @@ go test ./cmd/skyview ./internal/server ./architecture -run 'Test.*(Architecture
 | PW-01 keeps navigation available during background scans and checks recent results before reuse | [Source observation](../internal/server/source_index_background.go), [document requests](../web/src/api.ts), [scene requests](../web/src/diagramScene.ts) | [Concurrent reads](../internal/server/source_observation_test.go) verify that browsing can continue while edits wait. [Navigation checks](../internal/server/navigation_test.go) cover source, layout, palette and inventory changes. [Document](../web/tests/navigationCache.test.mjs) and [scene](../web/tests/sceneNavigation.test.mjs) tests cover reuse and eviction. |
 | SP-01 and SP-02 preserve multi-file selections, relationship direction and saved layout | [View identity resolution](../internal/sysml/view_identity.go), [Project SVG rendering](../internal/cli/render_project.go) | [Placement round trip](../internal/server/multifile_views_test.go) checks contextual identity, native allocation endpoints, inherited ports, byte-identical API and offline SVG, and ZIP reopening. |
 | SP-01 and SP-02 preserve projected identities and authored view geometry | [Model projection](../internal/sysml/parser.go), [native card rendering](../internal/views/node_glyph.go) | [Projection round trip](../internal/server/projection_roundtrip_test.go) checks bound features, multiplicities and owned documentation across the model API, browser scene, and offline SVG. |
+| SP-01 and SP-02 preserve contextual relationship endpoints | [Endpoint projection](../internal/sysml/relationship_context.go), [view selection](../internal/sysml/view_identity.go) | [Contextual round trip](../internal/server/contextual_views_test.go) checks members from both supertypes, inherited connectors, nested dotted connectors, inner dependencies, overview endpoints and identical saved, reopened and offline SVG. |
 | PW-01 and SP-02 preserve cross-file satisfaction and verification | [Model endpoint glyphs](../internal/views/node_glyph.go), [source navigation](../web/src/App.tsx) | [Model interconnection checks](../web/scripts/model-diagram-check.mjs) open external declarations and verify the corresponding saved SVG. |
 | PW-01 and SP-02 preserve same-file ownership edits | [Part move transaction](../internal/server/part_move.go), [reference checks](../internal/server/part_move_refs.go), [layout rebasing](../internal/server/part_move_layout.go) | [Native move regression](../internal/server/part_move_test.go) checks shadowed types, sibling references, exact replay and reopened SVG. |
 | PW-01, PW-02 and SP-02 preserve cross-file moves | [Move preview and apply](../internal/server/move_file.go), [native source planning](../internal/server/move_file_source.go), [saved view rebasing](../internal/server/move_file_views.go) | [Move to file regression](../internal/server/move_file_test.go) covers referenced declarations, existing and new destinations, layouts and guarded undo and redo. |
@@ -103,12 +104,13 @@ store holds its automatic-tour preference. Skip and Finish turn it off when the 
 Each browser window remembers its own step and temporary dismissal. The tour opens a bundled
 read-only model and uses the existing project-copy control for hands-on editing.
 
-**Your first project** uses the normal workspace, semantic edit, saved view and validation routes in a
-separate practice tab. The lesson checks the saved part and view after reopening, then matches the
-native validation result to the reopened source snapshot. It uses the managed-project catalog's
-existing remove action and requires confirmation for the practice project.
-The [lesson browser check](../web/scripts/blank-project-lesson-check.mjs) exercises that path and
-checks that the original tab keeps its draft.
+**Your first project** and **System definition and requirements** start in separate managed practice
+tabs. The requirements lesson starts from its own model checkpoint with a system definition,
+typed usage and fan. Both lessons use the normal semantic edit, saved view and validation routes.
+Completion checks the authored elements and view after reopening, then matches the native
+validation result to the reopened source snapshot. The managed-project catalog requires
+confirmation to remove the practice project. The [lesson browser checks](../web/scripts/blank-project-lesson-check.mjs)
+exercise those paths and check that the original tab keeps its draft.
 
 ## Deployment
 

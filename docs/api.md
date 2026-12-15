@@ -140,7 +140,7 @@ All file routes above and shared-view routes below also exist under
 | GET | `/api/projects` | Workspaces and projects, including the read-only Examples workspace. Built-in entries include `readOnly: true`. `localFolders` indicates that the standalone picker is available. |
 | GET | `/api/project-templates` | Available engineering template IDs, names and descriptions |
 | POST | `/api/project-templates/preview` | JSON `{template?, rootPackage?, repositoryTemplate?}` returns the planned file paths and default view without creating a project. Omit `template` for a blank repository starting point with `repositoryTemplate: true`. |
-| POST | `/api/projects` | JSON `{name, workspaceId?, example?, template?, rootPackage?, repositoryTemplate?}` creates a project. Choose an example or a template. Optional repository folders can accompany a blank project or a template. Specify a root package with either template or repository setup. |
+| POST | `/api/projects` | JSON `{name, workspaceId?, example?, template?, practice?, rootPackage?, repositoryTemplate?}` creates a project. Choose an example, a template, or the `requirements` practice checkpoint. Optional repository folders can accompany a blank project or a template. Specify a root package with either template or repository setup. |
 | GET | `/api/projects/{project}/methodology` | Effective `settings`, `revision`, profile availability and declared realization library status |
 | PUT | `/api/projects/{project}/methodology` | Save portable methodology settings using `If-Match` from the last read |
 | GET | `/api/projects/{project}/files/new-options` | Current filename and starter-package suggestion. Optional `file` and `id` select the source context. |

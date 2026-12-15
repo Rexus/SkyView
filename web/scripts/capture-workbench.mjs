@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { verifyArchitectureJourney } from './architecture-check.mjs'
 import { verifyHelpJourney } from './help-check.mjs'
-import { verifyBlankProjectLesson } from './blank-project-lesson-check.mjs'
+import { verifyBlankProjectLesson, verifyRequirementsLesson } from './blank-project-lesson-check.mjs'
 import { verifyFirstModelDiagram, verifyModelDiagramRelationships } from './model-diagram-check.mjs'
 import { verifyViewCoverage } from './view-coverage-check.mjs'
 import { verifyActionFlowJourney } from './action-flow-check.mjs'
@@ -164,8 +164,10 @@ try {
       lessonContext.on('page', lessonPage => lessonPage.on('pageerror', error => errors.push(error.message)))
       await lessonContext.route('**/*', route =>
         new URL(route.request().url()).origin === base.origin ? route.continue() : route.abort())
-      await verifyBlankProjectLesson(await lessonContext.newPage(), base, workspace)
-      assert.deepEqual(errors, [], 'expected no browser errors during the blank-project lesson')
+      for (const check of [verifyBlankProjectLesson, verifyRequirementsLesson]) {
+        await check(await lessonContext.newPage(), base, workspace)
+        assert.deepEqual(errors, [], `expected no browser errors during ${check.name}`)
+      }
     } finally {
       await lessonContext.close()
     }

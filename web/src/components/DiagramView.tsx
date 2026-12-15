@@ -205,14 +205,14 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
 
   if (mode === 'interconnection') {
     for (const conn of edgeEls) {
-      const [source, target] = relationshipEnds(conn)
+      const [source, target] = relationshipEnds(conn, nodeIds)
       if (!source || !target || !nodeIds.has(source) || !nodeIds.has(target)) continue
       const sourcePort = byId(model, conn.sourcePortId ?? conn.sourceId)
       const targetPort = byId(model, conn.targetPortId ?? conn.targetId)
-      const sourceMatch = sourcePort
+      const sourceMatch = sourcePort && (!conn.sourceDiagramIds?.length || conn.sourceDiagramIds[0] === source)
         ? portsByNode.get(source)?.find((p) => p.id === sourcePort.id)
         : undefined
-      const targetMatch = targetPort
+      const targetMatch = targetPort && (!conn.targetDiagramIds?.length || conn.targetDiagramIds[0] === target)
         ? portsByNode.get(target)?.find((p) => p.id === targetPort.id)
         : undefined
       const name = relationshipName(conn)

@@ -13,10 +13,11 @@ export default function ViewRelationshipPicker({ model, scene, onAdd, onClose }:
 }) {
  const [query, setQuery] = useState('')
  const [id, setID] = useState('')
- const attached = new Set(scene.nodes.map(node => node.elementId))
+ const attached = new Map(scene.nodes.flatMap(node => node.elementId ? [[node.elementId, node] as const] : []))
  const included = new Set(scene.edges.map(edge => edge.elementId))
- const options = [...model.elements, ...(model.external ?? [])].filter(relation => isDiagramRelationship(model, relation)).map(relation => {
-  const [source, target] = relationshipMembers(model, relation)
+ const relationships = [...model.elements, ...(model.external ?? []), ...Object.values(scene.omittedContextual ?? {})]
+ const options = relationships.filter(relation => isDiagramRelationship(model, relation)).map(relation => {
+  const [source, target] = relationshipMembers(model, relation, attached)
   const matchingText = [relationshipName(relation), relation.qname, relation.kind, relation.file, source?.name, target?.name]
   return { relation, source, target, matchingText }
  }).filter(option => option.matchingText.some(value => value?.toLowerCase().includes(query.trim().toLowerCase())))
@@ -35,7 +36,7 @@ export default function ViewRelationshipPicker({ model, scene, onAdd, onClose }:
     {options.map(({ relation, source, target }) => {
      const status = included.has(relation.id) ? ' · In view' : scene.omitted && Object.hasOwn(scene.omitted, relation.id) ? ' · Omitted' : ''
      return <option key={relation.id} value={relation.id}>
-      {relationshipName(relation) || relation.kind} · {source?.name ?? '?'} → {target?.name ?? '?'}{status}
+      {relation.declarationId ? relation.qname : relationshipName(relation) || relation.kind} · {source?.name ?? '?'} → {target?.name ?? '?'}{status}
      </option>
     })}
    </select>

@@ -374,10 +374,13 @@ hash changed.
 ### Tool conformance
 
 SkyView's fast projection preserves authored symbolic multiplicities and their `ordered` and
-`nonunique` modifiers, inline asserted constraints, and binary feature-path bindings. It records
-documentation annotations under their declaring element, in source order. The card and Properties
-show the first owned annotation. The model API retains the name, locale, text, and byte ranges of
-each annotation.
+`nonunique` modifiers, inline asserted constraints, and binary feature-path bindings. It retains
+operand links in parenthesized sequences and recognizes `===`, `!==`, `null`, and `()` in quick
+diagnostics. The pinned native checker remains responsible for result type and cardinality.
+
+The fast projection records documentation annotations under their declaring element, in source
+order. The card and Properties show the first owned annotation. The model API retains the name,
+locale, text, and byte ranges of each annotation.
 
 Shorthand assertions that reference an existing constraint remain in the source and are reported
 as a projection gap. Use the native check for validity and constraint interpretation. The browser

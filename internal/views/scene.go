@@ -13,12 +13,13 @@ import (
 // Scene is the interactive decomposition of the canonical drawing. Geometry is
 // view-owned; ElementID and port identities come from the single native projector.
 type Scene struct {
-	SVG         string            `json:"svg"`
-	Resources   string            `json:"resources"`
-	Nodes       []SceneNode       `json:"nodes"`
-	Edges       []SceneEdge       `json:"edges"`
-	Omitted     map[string]string `json:"omitted,omitempty"`
-	Diagnostics []string          `json:"diagnostics,omitempty"`
+	SVG               string                    `json:"svg"`
+	Resources         string                    `json:"resources"`
+	Nodes             []SceneNode               `json:"nodes"`
+	Edges             []SceneEdge               `json:"edges"`
+	Omitted           map[string]string         `json:"omitted,omitempty"`
+	OmittedContextual map[string]*sysml.Element `json:"omittedContextual,omitempty"`
+	Diagnostics       []string                  `json:"diagnostics,omitempty"`
 }
 type ScenePort struct {
 	ID   string  `json:"id"`
@@ -45,6 +46,7 @@ type SceneNode struct {
 type SceneEdge struct {
 	Key            string         `json:"key"`
 	ElementID      string         `json:"elementId"`
+	DeclarationID  string         `json:"declarationId,omitempty"`
 	From           string         `json:"from"`
 	To             string         `json:"to"`
 	SourcePort     bool           `json:"sourcePort,omitempty"`
@@ -120,6 +122,12 @@ func buildModelScene(source string, v View, m *sysml.Model, routing *time.Durati
 		for _, edge := range v.OmittedEdges {
 			if relation, err := m.Select(edge.Element); err == nil {
 				scene.Omitted[relation.ID] = edge.Element
+				if relation.DeclarationID != "" {
+					if scene.OmittedContextual == nil {
+						scene.OmittedContextual = map[string]*sysml.Element{}
+					}
+					scene.OmittedContextual[relation.ID] = relation
+				}
 			}
 		}
 	}

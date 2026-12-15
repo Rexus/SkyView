@@ -108,12 +108,10 @@ func (p *parser) member(owner *Element, name string, omit *Element, visited map[
 	}
 	p.linkElementTypes(owner)
 	var found memberMatch
-	for _, id := range []string{owner.TypeID, owner.SpecializesID, owner.RedefinedID} {
-		if id != "" {
-			found = found.merge(p.member(p.model.ByID[id], name, omit, visited))
-			if found.ambiguous {
-				break
-			}
+	for id := range owner.inheritedIDs() {
+		found = found.merge(p.member(p.model.ByID[id], name, omit, visited))
+		if found.ambiguous {
+			break
 		}
 	}
 	return found
@@ -285,8 +283,11 @@ func (p *parser) collectReferences() {
 	for _, e := range p.model.Elements {
 		scope := p.model.ByID[e.ParentID]
 		p.referenceMultiplicityBounds(scope, e)
-		for _, span := range []Span{e.RedefinitionSpan, e.Spans.Type, e.Spans.Specializes} {
+		for _, span := range []Span{e.RedefinitionSpan, e.Spans.Type} {
 			p.referencePath(scope, span, e, true)
+		}
+		for _, spec := range e.specializations {
+			p.referencePath(scope, spec.span, e, true)
 		}
 		if e.Kind == "derivation" && e.TypeID == "" {
 			continue

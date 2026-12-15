@@ -239,8 +239,7 @@ func (v View) validatePresentation(m *sysml.Model) error {
 		default:
 			return fmt.Errorf("edge kind %q not supported", e.Kind)
 		}
-		source, target := relationshipEndpoints(e)
-		if source != from.ID || target != to.ID {
+		if !relationshipMatches(e, from.ID, to.ID) {
 			return fmt.Errorf("edge %s endpoints differ from native model", edge.Element)
 		}
 		if len(edge.Points) < 2 || len(edge.Points) > 40 || !within(edge.Label, v) {

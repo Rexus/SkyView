@@ -164,7 +164,8 @@ export default function RequirementsView({ fileName, model, selectedId, onSelect
  return <section className="requirements-workbench" aria-label="Requirements workbench">
   <div className="view-toolbar requirements-titlebar">
    {historyControls}
-   {!readOnly && <ToolbarButton icon={Plus} label="Add requirement" onClick={() => onAddRequirement(selected?.requirement.parentId)} />}
+   {!readOnly && <ToolbarButton icon={Plus} label="Add requirement" data-practice-target="add-requirement"
+    onClick={() => onAddRequirement(selected?.requirement.parentId)} />}
    <div className="requirement-actions" role="group" aria-label="Selected requirement actions">
     {propertiesControl}
     <ToolbarButton icon={ClipboardList} label="Details" disabled={!selected} onClick={() => { if (selected) inspect(selected) }} />

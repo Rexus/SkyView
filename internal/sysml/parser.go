@@ -575,13 +575,7 @@ func (p *parser) parseNamed(parentID string, startTok Token, kind, direction str
 			p.annotationTargets(e.Annotation)
 		case isDef && t.Text == ":>" || t.Kind == TokIdent && (t.Text == "specializes" || t.Text == "specialises"):
 			p.next()
-			typ, span := p.readPath()
-			e.Specializes = typ
-			e.Spans.Specializes = span
-			if typ == "" {
-				p.diag(SeverityError, "Expected a type after 'specializes'", p.cur(), e.ID)
-			}
-			_ = span
+			p.readSpecializations(e)
 		case t.Text == ":>>" || (t.Kind == TokIdent && t.Text == "redefines"):
 			p.next()
 			e.Redefines, e.RedefinitionSpan = p.readPath()
@@ -637,6 +631,27 @@ func (p *parser) parseNamed(parentID string, startTok Token, kind, direction str
 	}
 	if e.Spans.Decl.End == 0 {
 		e.Spans.Decl = Span{Start: startTok.Start, End: p.toks[p.pos-1].End}
+	}
+}
+
+func (p *parser) readSpecializations(e *Element) {
+	for {
+		name, span := p.readPath()
+		if name == "" {
+			p.diag(SeverityError, "Expected a type after 'specializes'", p.cur(), e.ID)
+			return
+		}
+		if len(e.specializations) == 0 {
+			e.Specializes = name
+			e.Spans.Specializes = span
+		} else {
+			e.Specializes += ", " + name
+			e.Spans.Specializes.End = span.End
+		}
+		e.specializations = append(e.specializations, specialization{name, span})
+		if !p.acceptKind(TokPunct, ",") {
+			return
+		}
 	}
 }
 
@@ -897,8 +912,17 @@ func (p *parser) linkElementTypes(e *Element) {
 	if e.Type != "" {
 		e.TypeID = p.resolveType(e, strings.TrimPrefix(e.Type, "~"), e.Spans.Type)
 	}
-	if e.Specializes != "" {
-		e.SpecializesID = p.resolveType(e, e.Specializes, e.Spans.Specializes)
+	if len(e.specializations) > 1 {
+		e.SpecializesIDs = make([]string, len(e.specializations))
+	}
+	for i, spec := range e.specializations {
+		id := p.resolveType(e, spec.name, spec.span)
+		if i == 0 {
+			e.SpecializesID = id
+		}
+		if len(e.SpecializesIDs) != 0 {
+			e.SpecializesIDs[i] = id
+		}
 	}
 	if e.Redefines != "" {
 		scope := p.model.ByID[e.ParentID]
@@ -914,8 +938,14 @@ func (p *parser) resolveTypes() {
 		if e.Type != "" && e.TypeID == "" {
 			p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved type '%s'", e.Type), e.Spans.Type, e.ID)
 		}
-		if e.Specializes != "" && e.SpecializesID == "" {
-			p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved specialisation '%s'", e.Specializes), e.Spans.Specializes, e.ID)
+		for i, spec := range e.specializations {
+			id := e.SpecializesID
+			if len(e.SpecializesIDs) != 0 {
+				id = e.SpecializesIDs[i]
+			}
+			if id == "" {
+				p.diagRange(SeverityWarning, fmt.Sprintf("Unresolved specialisation '%s'", spec.name), spec.span, e.ID)
+			}
 		}
 	}
 }
@@ -991,6 +1021,9 @@ func (p *parser) semantic() {
 					e.SourceNodeID = satNode.ID
 				}
 			}
+		}
+		if e.Kind == "connection" || e.Kind == "dependency" {
+			p.recordDiagramEndpoints(e)
 		}
 	}
 

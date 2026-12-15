@@ -6,7 +6,7 @@ import AboutDialog from './components/AboutDialog'
 import AssistanceSettings from './components/AssistanceSettings'
 import EngineeringOverview from './components/EngineeringOverview'
 import BlankProjectLesson from './components/BlankProjectLesson'
-import { firstProjectTopic, isBlankLessonWindow, practiceFile } from './blankProjectLesson'
+import { practiceFile, practiceLesson, selectedPracticeLesson, type PracticeAuthoring } from './blankProjectLesson'
 import { engineeringSelection } from './engineeringAssistance'
 import { gettingStartedTopic, GuidedTour, OpenGuide, UserGuide, tourSteps, useGuidedTour } from './components/HelpCenter'
 import { deploymentLabel, useAbout } from './about'
@@ -208,8 +208,8 @@ type ModalState =
 
 export default function App() {
   const { about, unavailable: aboutUnavailable } = useAbout()
-  const practiceWindow = isBlankLessonWindow()
-  const [practicePartOwner, setPracticePartOwner] = useState<string>()
+  const practiceWindow = selectedPracticeLesson()
+  const [practiceAuthoring, setPracticeAuthoring] = useState<PracticeAuthoring>()
   const [guide, setGuide] = useState<string>()
   const openGuide = useCallback((topic = gettingStartedTopic) => setGuide(topic), [])
   const tour = useGuidedTour(about ? about.mode + '/' + about.account : undefined)
@@ -1775,8 +1775,8 @@ export default function App() {
     realizationLibrary,
     openRealizationDefinition,
     create: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? createFromDiagram : undefined,
-    namedPart: practiceWindow && practicePartOwner && file?.name === practiceFile
-      ? { owner: practicePartOwner, open: () => openAddElement(practicePartOwner, 'part', false) } : undefined,
+    namedPart: practiceAuthoring?.goal.kind === 'part' && file?.name === practiceFile
+      ? { owner: practiceAuthoring.owner, open: () => openAddElement(practiceAuthoring.owner, 'part', false) } : undefined,
     deleteElement: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? id => openDeleteElement(id) : undefined,
     movePart: file && !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving
       ? (id, parentId) => void handleMovePartOwner(id, parentId, file.name, file.revision).catch(error =>
@@ -2234,6 +2234,7 @@ export default function App() {
               <button
                 className={cx('tab', tab === 'requirements' && 'active')}
                 aria-pressed={tab === 'requirements'}
+                data-practice-target="requirements"
                 onClick={() => setTab('requirements')}
               >
                 <ListChecks size={14} /> Requirements
@@ -2312,7 +2313,9 @@ export default function App() {
                   selectedId={selectedId}
                   onSelect={selectRelatedElement}
                   onPatch={handlePatch}
-                  onAddRequirement={(parent) => openAddElement(parent, 'requirement', true)}
+                  onAddRequirement={(parent) => openAddElement(
+                    practiceAuthoring?.goal.kind === 'requirement' && file.name === practiceFile ? practiceAuthoring.owner : parent,
+                    'requirement', true)}
                   onAddSatisfy={(requirement) => openAddSatisfy(requirement)}
                   onDelete={openDeleteElement}
                   onShowInSource={handleShowInSource}
@@ -2507,8 +2510,8 @@ export default function App() {
           defaultParent={modal.parent}
           defaultKind={modal.kind}
           defaultIsDef={modal.isDef}
-          practiceParent={practiceWindow && file.name === practiceFile && modal.kind === 'part' &&
-            !modal.isDef && modal.parent === practicePartOwner ? practicePartOwner : undefined}
+          practice={file.name === practiceFile && practiceAuthoring && modal.kind === practiceAuthoring.goal.kind &&
+            Boolean(modal.isDef) === (modal.kind === 'requirement') && modal.parent === practiceAuthoring.owner ? practiceAuthoring : undefined}
           onClose={() => setModal(null)}
           onCreate={handleAddElement}
         />
@@ -2639,14 +2642,15 @@ export default function App() {
       {tour.visible && !practiceWindow && <GuidedTour step={tour.step} action={tourAction} onStep={tour.onStep} onClose={tour.onClose}
         onOptOut={tour.onOptOut} returnToGettingStarted={tour.returnToGettingStarted}
         savingPreference={tour.savingPreference} preferenceError={tour.preferenceError} />}
-      {practiceWindow && about && <BlankProjectLesson key={about.mode + '/' + about.account} account={about.mode + '/' + about.account}
+      {practiceWindow && about && <BlankProjectLesson key={about.mode + '/' + about.account} name={practiceWindow} account={about.mode + '/' + about.account}
         file={file} views={modelViews.data} activeView={diagramView} diagramVisible={diagramVisible && showsDiagram(tab)}
+        requirementsVisible={tab === 'requirements'}
         activeViewTitle={(currentLayout?.config.views ?? modelViews.data?.config.views)?.find(view => view.id === diagramView)?.title}
         layoutSettingsVisible={sidebarVisible && sidebarTab === 'settings' && settingsPage === 'layout'}
         busy={saving || layoutSaving || loading} pending={sourceDirty || viewDirty || paletteDirty} changed={Boolean(diskChange)}
-        elementsInView={diagramElementIds} onGuide={() => openGuide(firstProjectTopic)}
+        elementsInView={diagramElementIds} onGuide={() => openGuide(practiceLesson(practiceWindow).topic)}
         onOpenModel={() => requestOpenFile(practiceFile, null, undefined, false, true)}
-        onPartOwner={setPracticePartOwner} onAddPart={owner => openAddElement(owner, 'part', false)} onViewSettings={openViewSettings} />}
+        onAuthoring={setPracticeAuthoring} onAddPart={owner => openAddElement(owner, 'part', false)} onViewSettings={openViewSettings} />}
       {modal?.type === 'about' && <AboutDialog about={about} standards={standards} projectId={PROJECT_ID}
         modelRevision={file?.revision} onClose={() => setModal(null)} />}
       {guide && <UserGuide key={guide} initialTopic={guide} onClose={() => setGuide(undefined)}

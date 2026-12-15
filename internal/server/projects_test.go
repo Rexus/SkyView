@@ -133,6 +133,45 @@ func TestExistingProjectMetadataStaysAtItsOriginalPath(t *testing.T) {
 	}
 }
 
+func TestRequirementsPracticeCheckpoint(t *testing.T) {
+	h := New(t.TempDir()).Handler()
+	for _, invalid := range []map[string]any{
+		{"practice": "unknown"},
+		{"practice": "requirements", "example": "starter"},
+		{"practice": "requirements", "template": "blank"},
+		{"practice": "requirements", "repositoryTemplate": true},
+		{"practice": "requirements", "rootPackage": "Other"},
+	} {
+		invalid["name"] = "Practice"
+		projectCall(t, h, "POST", "/api/projects", invalid, 400)
+	}
+	newPractice := func() projects.Info {
+		t.Helper()
+		w := projectCall(t, h, "POST", "/api/projects", map[string]string{
+			"name": "Ventilation requirements practice", "practice": "requirements",
+		}, 201)
+		var project projects.Info
+		if err := json.Unmarshal(w.Body.Bytes(), &project); err != nil {
+			t.Fatal(err)
+		}
+		return project
+	}
+	first, second := newPractice(), newPractice()
+	if first.ID == second.ID || first.Origin.Kind != "new" || second.Origin.Kind != "new" {
+		t.Fatalf("expected independent managed practice projects, got %+v and %+v", first, second)
+	}
+	path := func(id string) string { return "/api/projects/" + id + "/files/System.sysml" }
+	firstPath, secondPath := path(first.ID), path(second.ID)
+	initial := projectCall(t, h, "GET", firstPath+"/download", nil, 200).Body.String()
+	if initial != requirementsPracticeModel || strings.Contains(initial, "requirement def") {
+		t.Fatalf("unexpected checkpoint: %s", initial)
+	}
+	projectCall(t, h, "PUT", firstPath, map[string]string{"content": "package Changed;"}, 200)
+	if got := projectCall(t, h, "GET", secondPath+"/download", nil, 200).Body.String(); got != initial {
+		t.Fatalf("editing the first practice project changed the second: %s", got)
+	}
+}
+
 // PW-01/PW-02: exercise real routes, encoded nested paths, persistence and project isolation.
 func TestProjectLifecycle(t *testing.T) {
 	root := t.TempDir()

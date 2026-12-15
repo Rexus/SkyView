@@ -36,11 +36,7 @@ func (v View) Coverage(model *sysml.Model, interested map[string]bool) (map[stri
 	}
 	for _, selection := range v.Nodes {
 		element, _ := v.resolveNode(model, selection.Element)
-		id := element.ID
-		if element.DeclarationID != "" {
-			id = element.DeclarationID
-		}
-		mark(id, CoverageRepresented)
+		mark(coveredDeclaration(element), CoverageRepresented)
 
 		modes := resolveCompartments(v.Compartments, selection.Compartments)
 		hasRelevantRows := false
@@ -61,7 +57,7 @@ func (v View) Coverage(model *sysml.Model, interested map[string]bool) (map[stri
 	}
 	for _, edge := range v.Edges {
 		relation, _ := model.Select(edge.Element)
-		mark(relation.ID, CoverageRepresented)
+		mark(coveredDeclaration(relation), CoverageRepresented)
 	}
 	complete := true
 	for _, edge := range v.OmittedEdges {
@@ -72,12 +68,18 @@ func (v View) Coverage(model *sysml.Model, interested map[string]bool) (map[stri
 			complete = false
 			continue
 		}
-		source, target := relationshipEndpoints(relation)
-		if from.ID != source || to.ID != target {
+		if !relationshipMatches(relation, from.ID, to.ID) {
 			complete = false
 			continue
 		}
-		mark(relation.ID, CoverageOmitted)
+		mark(coveredDeclaration(relation), CoverageOmitted)
 	}
 	return result, complete
+}
+
+func coveredDeclaration(element *sysml.Element) string {
+	if element.DeclarationID != "" {
+		return element.DeclarationID
+	}
+	return element.ID
 }

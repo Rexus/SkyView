@@ -29,10 +29,15 @@ export function isDiagramRelationship(model: SysmlModel, relationship: SysmlElem
   target?.kind === 'event occurrence' && !target.isDef
 }
 
-export function relationshipEnds(element: SysmlElement) {
+export function relationshipEnds(element: SysmlElement, visible?: Pick<ReadonlySet<string>, 'has'>) {
+ const choose = (defaultId?: string, ids?: string[]) => {
+  if (!visible || !ids?.length) return defaultId
+  return ids.find(id => visible.has(id)) ?? ids.find(id => id === defaultId) ?? ids[0]
+ }
  return element.kind === 'allocation' ?
   [element.sourceOccurrenceId ?? element.sourceId, element.targetOccurrenceId ?? element.targetId] as const :
-  [element.sourceNodeId || element.sourceId, element.targetNodeId || element.targetId] as const
+  [choose(element.sourceNodeId || element.sourceId, element.sourceDiagramIds),
+   choose(element.targetNodeId || element.targetId, element.targetDiagramIds)] as const
 }
 
 export function relationshipName(element: SysmlElement) {

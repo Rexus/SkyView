@@ -15,7 +15,8 @@ A part represents something in the system, such as a sensor or controller.
 4. Save your changes and choose **Project actions → Validate project**. Review any messages
    before sharing the project.
 
-Build a small model in [Your first project](#your-first-project), or use the
+Build a small model in [Your first project](#your-first-project), write measurable requirements in
+[System definition and requirements](#system-definition-and-requirements), or use the
 [guided tour](#use-the-guided-tour) to explore the controls in a bundled example.
 
 ## Your first project
@@ -70,6 +71,36 @@ at any point once your edits are saved.
 
 See [Validate the model](#validate-the-model) if validation reports an error or the project's
 standards bundle is unavailable.
+
+## System definition and requirements
+
+`RoomVentilation` is a reusable system definition that owns a fan. The part
+`roomVentilation` uses that definition to represent the equipment for the room. Occupants
+and the room are outside the equipment boundary. Write requirements for the equipment's
+airflow and sound level.
+
+1. Choose **Start requirements lesson** in the user guide and **Create practice project**
+   in the new tab. `System.sysml` starts with the ventilation model. You can start here
+   without completing [Your first project](#your-first-project).
+2. Select **Requirements** at the top, then click the plus icon **Add requirement**
+   on the left of the Requirements toolbar. The **Add element** form opens in `System`
+   with **Kind** set to **requirement** and **Declaration** set to **Definition**.
+3. Enter `MinimumAirflow` in **Name**. In **Documentation**, enter “The ventilation system
+   shall supply at least 30 litres of fresh air per second while occupied.” Click **Create
+   element** to save it to SysML. This states what to measure and when.
+4. Choose **Add requirement** again and enter `MaximumSoundLevel`. Set **Documentation**
+   to “The ventilation system shall stay at or below 35 dBA measured one metre away during
+   normal operation.” Click **Create element**.
+5. Open **Diagram**. Use **New saved view** beside **Diagram view** and choose `System`
+   for the **Model scope**. Open **Layout properties**, choose **Whole view**, set **View
+   title** to `Ventilation requirements`, and click **Save views**.
+6. Click **Reopen saved view** and check that both requirements appear. Choose **Validate
+   saved project**, then **Validate** in the dialog. After the check passes, close the
+   dialog. This checks the saved SysML. Measuring airflow and sound would require a
+   separate verification activity.
+
+Choose **Close guide** to keep this practice project or **Close and remove project**
+to confirm removal from the project list. The saved files stay on disk.
 
 ## Use the guided tour
 

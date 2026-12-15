@@ -85,6 +85,7 @@ export interface SysmlElement {
   satisfier?: string
   typeId?: string
   specializesId?: string
+  specializesIds?: string[]
   sourceId?: string
   targetId?: string
   sourceNodeId?: string
@@ -93,6 +94,8 @@ export interface SysmlElement {
   targetPortId?: string
   sourceOccurrenceId?: string
   targetOccurrenceId?: string
+  sourceDiagramIds?: string[]
+  targetDiagramIds?: string[]
   requirementId?: string
   satisfierId?: string
   children?: string[]

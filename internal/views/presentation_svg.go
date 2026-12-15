@@ -84,6 +84,8 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 	drawChildren("")
 	routeStart := time.Now()
 	edges := make([]SceneEdge, 0, len(v.Edges))
+	relationships := make([]*sysml.Element, 0, len(v.Edges))
+	attachedPorts := make([][2]bool, 0, len(v.Edges))
 	portGroups := map[sharedPort][]portBranch{}
 	parents := viewParentIndex(v)
 	for _, edge := range v.Edges {
@@ -140,9 +142,13 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			clear := func(a, b [2]float64) bool {
 				return !edge.RouteMoved && portCorridorClear(v.Nodes, parents, edge.From, edge.To, a, b)
 			}
-			points, fromVisible = attachPort(points, glyphs[edge.From], sourceAttachment, x, x+v.Width, clear)
+			if len(e.SourceDiagramIDs) == 0 || glyphs[edge.From].ElementID == e.SourceDiagramIDs[0] {
+				points, fromVisible = attachPort(points, glyphs[edge.From], sourceAttachment, x, x+v.Width, clear)
+			}
 			slices.Reverse(points)
-			points, toVisible = attachPort(points, glyphs[edge.To], targetAttachment, x, x+v.Width, clear)
+			if len(e.TargetDiagramIDs) == 0 || glyphs[edge.To].ElementID == e.TargetDiagramIDs[0] {
+				points, toVisible = attachPort(points, glyphs[edge.To], targetAttachment, x, x+v.Width, clear)
+			}
 			slices.Reverse(points)
 			var suppressedPorts []string
 			if !fromVisible && sourceIsPort {
@@ -164,9 +170,11 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			collectPortBranches(portGroups, len(edges), edge, points, sourceAttachment, targetAttachment, glyphs)
 		}
 		edges = append(edges, SceneEdge{
-			Key: edge.Element, ElementID: e.ID, From: edge.From, To: edge.To, Points: points, Label: label,
+			Key: edge.Element, ElementID: e.ID, DeclarationID: e.DeclarationID, From: edge.From, To: edge.To, Points: points, Label: label,
 			SourcePort: sourceIsPort || fromVisible, TargetPort: targetIsPort || toVisible,
 		})
+		relationships = append(relationships, e)
+		attachedPorts = append(attachedPorts, [2]bool{fromVisible, toVisible})
 	}
 	fanSavedPorts(edges, v, parents, portGroups)
 	type routeState struct {
@@ -186,13 +194,10 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 	var occupied []routeLeg
 	for i, edge := range v.Edges {
 		scene := &edges[i]
-		element := m.Element(scene.ElementID)
 		from, to := glyphs[edge.From], glyphs[edge.To]
 		route := &routes[i]
 		route.source, route.target = from, to
-		sourceAttachment, targetAttachment := relationshipAttachments(element)
-		route.sourcePort = slices.ContainsFunc(from.Ports, func(p ScenePort) bool { return p.ID == sourceAttachment })
-		route.targetPort = slices.ContainsFunc(to.Ports, func(p ScenePort) bool { return p.ID == targetAttachment })
+		route.sourcePort, route.targetPort = attachedPorts[i][0], attachedPorts[i][1]
 		route.obstacles = savedObstacles(v, parents, *scene)
 		portClear := savedAttachmentClearsPorts(scene.Points[0], from, route.sourcePort) &&
 			savedAttachmentClearsPorts(scene.Points[len(scene.Points)-1], to, route.targetPort)
@@ -255,7 +260,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 	}
 	for i, edge := range v.Edges {
 		scene := &edges[i]
-		e := m.Element(scene.ElementID)
+		e := relationships[i]
 		caption := strings.TrimSpace(edge.Caption)
 		title := e.QName
 		if caption != "" {

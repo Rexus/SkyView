@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CircleHelp, X } from 'lucide-react'
 import { appPath } from '../appPath'
-import { blankLessonHref, firstProjectTopic } from '../blankProjectLesson'
+import { firstProject, practiceLessonHref, requirementsPractice } from '../blankProjectLesson'
 import { helpLink, helpTopics, renderDocumentation, renderHelpChapter } from '../documentationMarkdown'
 import Modal from './Modal'
 import './HelpCenter.css'
@@ -128,10 +128,14 @@ export function UserGuide({ initialTopic, version, onStartTour, onClose }: {
           }}>
             <div className="help-guide-content">
               <h3 ref={heading} tabIndex={-1}>{current.title}</h3>
-              {(current.id === gettingStartedTopic || current.id === firstProjectTopic) && <div className="help-guide-actions">
-                <a className="btn btn-primary" href={blankLessonHref()} target="_blank" rel="noopener">
-                  Start blank-project lesson
-                </a>
+              {(current.id === gettingStartedTopic || current.id === firstProject.topic || current.id === requirementsPractice.topic) && <div className="help-guide-actions">
+                {current.id !== requirementsPractice.topic &&
+                  <a className="btn btn-primary" href={practiceLessonHref('blank-project')} target="_blank" rel="noopener">
+                    Start blank-project lesson
+                  </a>}
+                {current.id !== firstProject.topic &&
+                  <a className={current.id === requirementsPractice.topic ? 'btn btn-primary' : 'btn'}
+                    href={practiceLessonHref('requirements')} target="_blank" rel="noopener">Start requirements lesson</a>}
                 {current.id === gettingStartedTopic && onStartTour && <button type="button" className="btn"
                   onClick={onStartTour}>Open guided tour</button>}
               </div>}

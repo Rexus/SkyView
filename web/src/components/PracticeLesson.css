@@ -20,6 +20,8 @@
 .practice-validation:has([data-practice-passed]) .modal-head button[aria-label="Close"],
 .app:not(:has([aria-modal="true"])) :is(
   .app:has(.practice-lesson[data-practice-cue="diagram"]) [data-practice-target="diagram"],
+  .app:has(.practice-lesson[data-practice-cue="requirements"]) [data-practice-target="requirements"],
+  .app:has(.practice-lesson[data-practice-cue="add-requirement"]) [data-practice-target="add-requirement"]:enabled,
   .app:has(.practice-lesson[data-practice-cue="part"])
     .diagram-model-menu:not([open]) > [data-practice-target="part-menu"]:not([aria-disabled="true"]),
   .app:has(.practice-lesson[data-practice-cue="part"])

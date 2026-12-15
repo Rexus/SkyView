@@ -77,6 +77,12 @@ In **Interconnection**, a resolved satisfaction or verification link can show a 
 from another project file. Open **Show in Code** on its card to go to the declaration in
 that file. Include the same relationship in a saved view to download it as SVG.
 
+A saved view can place a connector on a selected nested port's card and show a dependency on
+the selected component within an enclosing usage. An overview can attach the same relationship to
+a containing card along its endpoint path. An inherited connector follows the selected usage's own
+member cards. **Show in Code** opens the shared declaration, and the renderer rejects endpoints
+from another usage or an edge in the opposite direction.
+
 Dragging a box records a placement step for that model scope and projection. Use **Undo** or
 **Redo** in the diagram toolbar to move the affected boxes back or forward in Diagram or Split.
 Placement history lasts for the workbench session and changes are saved as model layout metadata.
