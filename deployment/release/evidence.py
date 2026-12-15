@@ -6,6 +6,9 @@ import json
 import math
 from pathlib import Path
 import re
+from xml.sax.saxutils import escape
+
+from version import version_key
 
 
 FIXTURES = ("inspection-drone", "inverted-pendulum")
@@ -39,6 +42,30 @@ def standards_evidence(report, revision, version):
         "schemaVersion": 1, "label": "Standards evidence",
         "message": "tested scope passed", "color": "green",
     }
+
+
+def stable_badge(report, revision, version):
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("A stable badge requires a full lowercase release commit SHA.")
+    _, _, _, is_stable, _ = version_key(version)
+    if not is_stable:
+        raise ValueError("A stable badge requires a stable release version.")
+    _, badge = standards_evidence(report, revision, version)
+    label = badge["label"]
+    message = f'{badge["message"]} · {version}'
+    label_width = 119
+    width = label_width + 7 * len(message) + 16
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="20"
+     viewBox="0 0 {width} 20" role="img" aria-labelledby="badge-title">
+  <title id="badge-title">{escape(label)} — {escape(message)}</title>
+  <rect width="{width}" height="20" fill="#166534"/>
+  <rect width="{label_width}" height="20" fill="#1f2937"/>
+  <g fill="#fff" font-family="Verdana, sans-serif" font-size="11">
+    <text x="8" y="14">{escape(label)}</text>
+    <text x="{label_width + 8}" y="14">{escape(message)}</text>
+  </g>
+</svg>
+"""
 
 
 def performance_evidence(report, build):
@@ -82,6 +109,11 @@ def main():
     standards.add_argument("revision")
     standards.add_argument("version")
     standards.add_argument("badge", type=Path)
+    stable = modes.add_parser("stable-badge")
+    stable.add_argument("report", type=Path)
+    stable.add_argument("revision")
+    stable.add_argument("version")
+    stable.add_argument("svg", type=Path)
     performance = modes.add_parser("performance")
     performance.add_argument("report", type=Path)
     performance.add_argument("build", type=Path)
@@ -92,6 +124,9 @@ def main():
             lock, badge = standards_evidence(report, args.revision, args.version)
             args.badge.write_text(json.dumps(badge) + "\n", encoding="utf-8")
             print(lock)
+        elif args.mode == "stable-badge":
+            svg = stable_badge(report, args.revision, args.version)
+            args.svg.write_text(svg, encoding="utf-8", newline="\n")
         else:
             performance_evidence(report, read(args.build))
     except (OSError, ValueError, KeyError, TypeError) as error:

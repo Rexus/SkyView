@@ -56,10 +56,12 @@ test('embedded guide topics, contextual links and replayable tour agree', async 
     let account = 'single-user/local'
     const preferences = new Map()
     const writes = []
+    let writeAttempts = 0
     let rejectNextSave = false
     globalThis.fetch = async (path, request) => {
       if (path === '/tools/skyview/api/help/tour') {
         if (request?.method === 'PUT') {
+          writeAttempts++
           if (rejectNextSave) {
             rejectNextSave = false
             return new Response(null, { status: 500 })
@@ -78,12 +80,14 @@ test('embedded guide topics, contextual links and replayable tour agree', async 
       const tour = useGuidedTour(account)
       const [guide, setGuide] = useState()
       return createElement(OpenGuide.Provider, { value: setGuide },
-        createElement('button', { onClick: () => tour.onStep(0) }, 'Replay'),
+        createElement('button', { onClick: () => tour.onReplay() }, 'Replay'),
+        createElement('button', { onClick: () => setGuide('getting-started') }, 'Open handbook'),
         createElement('button', { onClick: () => tour.autoShow.setEnabled(true) }, 'Enable automatic tour'),
         tour.visible && createElement(GuidedTour, {
           ...tour, action: { label: 'Open example', run: () => tour.onStep(1) },
         }),
-        guide && createElement(UserGuide, { initialTopic: guide, version: 'SkyView test build', onClose: () => setGuide(undefined) }))
+        guide && createElement(UserGuide, { key: guide, initialTopic: guide, version: 'SkyView test build',
+          onStartTour: () => { setGuide(undefined); tour.onReplay(true) }, onClose: () => setGuide(undefined) }))
     }
     const host = document.querySelector('#root')
     root = createRoot(host)
@@ -133,9 +137,40 @@ test('embedded guide topics, contextual links and replayable tour agree', async 
     assert.match(host.textContent, /Choose a practice project/)
     await remount({ freshWindow: true })
     assert.match(host.textContent, /Explore SkyView/, 'explicit re-enable resumes automatic onboarding in new windows')
+    const finishFrom = async step => {
+      for (let i = step + 1; i < tourSteps.length; i++) await click('Next')
+      await click('Finish')
+    }
+    const beforeReplay = writeAttempts
+    await click('Open handbook')
+    assert.equal(host.querySelector('article h3').textContent, 'Getting started')
+    const figure = host.querySelector('article figure img')
+    assert.equal(figure.getAttribute('src'), '/tools/skyview/help/beta-1-workbench.jpg')
+    assert.match(figure.alt, /diagram.*SysML source/)
+    await click('Open guided tour')
+    assert.equal(host.querySelector('[role=dialog]'), null)
+    await click('Open example')
+    await remount()
+    assert.match(host.textContent, /Explore the system/, 'manual tour keeps its step after navigation')
+    await click('Read guide')
+    assert.equal(host.querySelector('article h3').textContent, 'Navigate the model')
+    await act(async () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })))
+    await click('Back to Getting started')
+    assert.equal(host.querySelector('article h3').textContent, 'Getting started')
+    await act(async () => window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' })))
+    await finishFrom(1)
+    await remount()
+    assert.ok(!host.querySelector('.guided-tour'), 'manual Finish dismisses the tour in the current window')
+    await click('Replay')
+    await remount()
+    await finishFrom(0)
+    assert.equal(writeAttempts, beforeReplay, 'manual Finish never sends a preference write')
+    assert.equal(preferences.get(account).enabled, true)
+    await remount({ freshWindow: true })
+    assert.match(host.textContent, /Explore SkyView/, 'manual Finish preserves automatic onboarding in new windows')
+
     await click('Start guided tour')
-    for (let i = 1; i < tourSteps.length; i++) await click('Next')
-    await click('Finish')
+    await finishFrom(0)
     await remount({ freshWindow: true })
     assert.ok(!host.querySelector('.guided-tour'), 'Finish prevents automatic replay in a fresh window')
     assert.deepEqual(writes, [{ account, enabled: false }, { account, enabled: true }, { account, enabled: false }])

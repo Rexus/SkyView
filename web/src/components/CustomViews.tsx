@@ -585,6 +585,8 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   onFitCanvas={() => editGeometry(active => fitCanvas(active, currentScene))} canvasReady={!saving}
   onClose={settingsHost ? undefined : () => setInlineSettings(false)} onTarget={chooseSettingsTarget} />
  const updatingPreview = view && !layoutReady && !error
+ const newViewScope = scope || scopes[0]?.id || ''
+ const systemScope = scopes.some(item => item.id === newViewScope && item.kind === 'package' && item.qname === 'System')
  return <section className="shared-views">
   <DiagramToolbar navigation={navigation?.(editorConfig?.views)} historyControls={historyControls} propertiesControl={propertiesControl}
    modelCommands={view && canAuthor ? creation?.commands(commandTarget) : undefined}
@@ -596,9 +598,9 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
    autoLayoutDisabled={saving} arrangement={!readOnly && view ? { choice: view.layout ?? {}, disabled: interiorLocked(view.layout),
     onChange: choice => change({ ...view, presentation: true, layout: { ...view.layout, ...choice } }) } : undefined}
    resetControl={!readOnly && view && <RevertButton label="Reset to last save" disabled={!canReset || saving} onClick={resetToSaved} />}
-   saveControl={!readOnly && view && <SaveButton label="Save views" disabled={!dirty || !previewReady} saving={saving}
+   saveControl={!readOnly && view && <SaveButton label="Save views" practiceTarget="save-view" disabled={!dirty || !previewReady} saving={saving}
     onClick={() => void save()} />}>
-    {!readOnly && <>{view && <button onClick={openSettings}>Layout properties</button>}
+    {!readOnly && <>{view && <button onClick={openSettings} data-practice-target="layout-properties">Layout properties</button>}
     {view && <button disabled={!picked.length || saving} onClick={boundary}>Group selected elements</button>}
     {view && !historyControls && <button disabled={!latestMove || moveHistoryBusy} onClick={() => void replayMove.current('undo')}>Undo last move</button>}
     {view && !historyControls && <button disabled={!nextMove || moveHistoryBusy} onClick={() => void replayMove.current('redo')}>Redo last move</button>}</>}
@@ -627,10 +629,11 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
   {automatic && activeAction && !view && !error && <p className="shared-render-status" role="status">Preparing Action flow…</p>}
   {!automatic && config && selected === '' && <div className="shared-create">
    <label htmlFor="new-view-scope">Model scope</label>
-   <select id="new-view-scope" className="select" value={scope || scopes[0]?.id || ''} onChange={e => setScope(e.target.value)}>
+   <select id="new-view-scope" className="select" value={newViewScope} onChange={e => setScope(e.target.value)}
+    data-practice-target="view-scope" data-practice-scope-ready={systemScope || undefined}>
     {scopes.map(s => <option key={s.id} value={s.id}>{s.qname}</option>)}
    </select>
-   <button className="btn btn-primary" disabled={!scopes.length || saving} onClick={createView}>Create view</button>
+   <button className="btn btn-primary" disabled={!scopes.length || saving} onClick={createView} data-practice-target="create-view">Create view</button>
   </div>}
 
   {updatingPreview && !currentScene && <p className="shared-render-status" role="status">Updating preview…</p>}

@@ -264,9 +264,11 @@ OMG conformance test suite. Go/frontend tests independently verify integration a
 
 ## Release evidence
 
-[![Standards evidence for the latest stable release](https://img.shields.io/endpoint?url=https%3A%2F%2Fgithub.com%2FRexus%2FSkyView%2Freleases%2Flatest%2Fdownload%2Fstandards-badge.json)](https://github.com/Rexus/SkyView/releases/latest/download/sysml-validation.json)
+[![Standards evidence for the latest stable release](https://raw.githubusercontent.com/Rexus/SkyView/screenshots/standards-badge.svg)](https://github.com/Rexus/SkyView/releases/latest/download/sysml-validation.json)
 
 The [release downloads](https://github.com/Rexus/SkyView/releases/latest) include `sysml-validation.json`.
+The public badge identifies the stable version behind its claim. The generated badge records the
+exact report link and hashes in its [provenance](https://github.com/Rexus/SkyView/blob/screenshots/standards-badge-provenance.json).
 Its schema v2 report records the source revision, application version, Go and Java runtimes, checker
 and adapter hashes, normative editions, tested source hashes and observed diagnostics. The
 **Tested scope passed** badge in About links to the report for the installed official release when

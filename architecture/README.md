@@ -99,10 +99,16 @@ are described in [model exchange](../docs/model-exchange.md) and the [API](../do
 The [user guide](../docs/help/README.md) is embedded in the binary and served from `/api/help`
 under the workbench base path. Hosted mode adds its account and deployment topics after sign-in.
 The browser uses the same topic IDs for the guide, field help and guided tour. The account's workspace
-store holds its automatic-tour preference. Skip and Finish persist the account preference as Off.
-Each browser window remembers its own step and temporary dismissal.
-The tour opens a bundled read-only model and uses the existing
-project-copy control for hands-on editing. Guidance has no separate project write path.
+store holds its automatic-tour preference. Skip and Finish turn it off when the tour opens automatically.
+Each browser window remembers its own step and temporary dismissal. The tour opens a bundled
+read-only model and uses the existing project-copy control for hands-on editing.
+
+**Your first project** uses the normal workspace, semantic edit, saved view and validation routes in a
+separate practice tab. The lesson checks the saved part and view after reopening, then matches the
+native validation result to the reopened source snapshot. It uses the managed-project catalog's
+existing remove action and requires confirmation for the practice project.
+The [lesson browser check](../web/scripts/blank-project-lesson-check.mjs) exercises that path and
+checks that the original tab keeps its draft.
 
 ## Deployment
 

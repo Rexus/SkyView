@@ -65,7 +65,7 @@ export default function DiagramWorkspace({ file, view, catalog, catalogError, on
     </select>
     {!empty && layoutDirty(tools.layoutDraft, view) && <UnsavedDot label="Unsaved diagram changes" />}
     {!tools.readOnly && <button className="icon-button tooltip" type="button" disabled={!catalog} onClick={() => onOpen('')}
-      aria-label="New saved view" data-tip="New saved view"><Plus size={15} /></button>}
+      aria-label="New saved view" data-tip="New saved view" data-practice-target="new-view"><Plus size={15} /></button>}
   </div>
   return <section className="diagram-workspace" aria-label="Diagram workspace">
     {empty ? <DiagramToolbar navigation={picker()} historyControls={tools.historyControls} propertiesControl={tools.propertiesControl} /> : view === null ? children(picker()) : catalog ? (

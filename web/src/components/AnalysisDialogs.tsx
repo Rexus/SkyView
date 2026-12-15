@@ -112,15 +112,21 @@ export function ProjectCalculationDialog({ file, loadModel, evaluate, onClose }:
   </Modal>
 }
 
-export function ProjectValidationDialog({ validate, onClose }: {
+export function ProjectValidationDialog({ validate, onClose, practice }: {
   validate: (signal: AbortSignal) => Promise<NativeValidation>
   onClose: () => void
+  practice?: boolean
 }) {
   const { value, error, busy, run } = useAnalysis<NativeValidation>()
-  return <Modal title="Validate project" icon={<CircleCheck size={20} />} onClose={onClose}
+  const practicePassed = practice && !busy && value?.status === 'passed'
+  return <Modal title="Validate project" icon={<CircleCheck size={20} />} onClose={onClose} className={practice ? 'practice-validation' : undefined}
     footer={<button className="btn btn-primary primary-focus" type="button" disabled={busy}
+      data-practice-target="run-validation" data-practice-active={practice && !busy && !practicePassed || undefined}
       onClick={() => void run(validate)}>{busy ? 'Validating…' : value ? 'Validate again' : 'Validate'}</button>}>
-    <p>Check the saved SysML and KerML files with the official pilot.</p>
+    {practice ? <p className="practice-dialog-hint" data-practice-passed={practicePassed || undefined}>
+      {practicePassed ? <>The saved model passed. Click <strong>Close</strong> in the top-right corner to finish the lesson.</>
+        : <>Click <strong>{value ? 'Validate again' : 'Validate'}</strong> at the bottom right to check the saved model.</>}
+    </p> : <p>Check the saved SysML and KerML files with the official pilot.</p>}
     {busy && <p role="status">Checking the project…</p>}
     {(error || value?.error) && <p className="form-error" role="alert">{error || value?.error}</p>}
     {value && value.status !== 'unavailable' && <>

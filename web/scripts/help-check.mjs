@@ -69,9 +69,13 @@ export async function verifyHelpJourney(page, base, version, restartServer) {
   await checkAnotherWindow(false)
   await helpMenu.click()
   await page.getByRole('button', { name: 'User guide', exact: true }).click()
-  await guide.getByRole('heading', { name: 'Open a project', exact: true }).waitFor()
+  await guide.getByRole('heading', { name: 'Getting started', exact: true }).waitFor()
+  const illustration = guide.getByRole('img', { name: /system diagram and its SysML source/i })
+  await illustration.evaluate(image => image.decode())
+  assert.equal(new URL(await illustration.getAttribute('src'), origin).origin, origin)
   await page.keyboard.press('Escape')
   await guide.waitFor({ state: 'hidden' })
+  await verifyGuideLayout(page)
   await helpMenu.click()
   assert.equal(await tourSwitch.isChecked(), false)
   await page.getByRole('button', { name: 'Guided tour', exact: true }).click()
@@ -163,7 +167,121 @@ export async function verifyHelpJourney(page, base, version, restartServer) {
   await helpMenu.click()
   await setTourEnabled(true)
   if (await tourSwitch.isVisible()) await helpMenu.click()
-  await tour.getByRole('button', { name: 'Close guided tour', exact: true }).click()
+  let manualPreferenceWrites = 0
+  const watchPreferenceWrites = request => {
+    if (request.url().endsWith('/api/help/tour') && request.method() === 'PUT') manualPreferenceWrites++
+  }
+  page.on('request', watchPreferenceWrites)
+  try {
+    await helpMenu.click()
+    await page.getByRole('button', { name: 'User guide', exact: true }).click()
+    await guide.getByRole('button', { name: 'Open guided tour', exact: true }).press('Enter')
+    await tour.getByRole('heading', { name: 'Choose a practice project' }).waitFor()
+    await tour.getByRole('button', { name: 'Next', exact: true }).click()
+    const preferenceAfterReload = loadPreference(page)
+    await page.reload()
+    assert.equal((await (await preferenceAfterReload).json()).enabled, true)
+    await tour.getByRole('heading', { name: 'Explore the system' }).waitFor()
+    await tour.getByRole('button', { name: 'Back to Getting started', exact: true }).press('Enter')
+    await guide.getByRole('heading', { name: 'Getting started', exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await guide.waitFor({ state: 'hidden' })
+    for (let step = 2; step <= 6; step++) await tour.getByRole('button', { name: 'Next', exact: true }).click()
+    await tour.getByRole('button', { name: 'Finish', exact: true }).click()
+    await tour.waitFor({ state: 'hidden' })
+    await checkAnotherWindow(true)
+    assert.equal(manualPreferenceWrites, 0, 'manual Finish after a reload leaves the account preference alone')
+  } finally {
+    page.off('request', watchPreferenceWrites)
+  }
+}
+
+export async function verifyGuideLayout(page) {
+  const originalViewport = page.viewportSize()
+  const desktop = { width: 1280, height: 780 }
+  const narrow = { width: 520, height: 720 }
+  const html = page.locator('html')
+  const originalTheme = await html.getAttribute('data-theme')
+  const guide = page.getByRole('dialog', { name: 'SkyView user guide' })
+  const search = guide.getByRole('searchbox', { name: 'Search the user guide' })
+  const navigation = guide.getByRole('navigation', { name: 'Help topics' })
+  const reader = guide.locator('.help-guide-topic')
+  const closeGuide = async () => {
+    await page.keyboard.press('Escape')
+    await guide.waitFor({ state: 'hidden' })
+  }
+  const selectTopic = async title => {
+    const item = navigation.getByRole('button', { name: title, exact: true })
+    await item.press('Enter')
+    await reader.getByRole('heading', { name: title, exact: true }).and(page.locator(':focus')).waitFor()
+    assert.equal(await item.getAttribute('aria-current'), 'page')
+    assert.equal(await navigation.locator('[aria-current="page"]').count(), 1)
+  }
+
+  try {
+    for (const theme of ['light', 'dark']) {
+      await page.setViewportSize(desktop)
+      if (await html.getAttribute('data-theme') !== theme) {
+        await page.getByRole('button', { name: 'Toggle theme' }).click()
+      }
+      assert.equal(await html.getAttribute('data-theme'), theme)
+      await page.getByLabel('Help', { exact: true }).press('Enter')
+      await page.getByRole('button', { name: 'User guide', exact: true }).press('Enter')
+      await search.and(page.locator(':focus')).waitFor()
+      await navigation.getByRole('button', { name: 'Getting started', exact: true }).waitFor()
+      await guide.evaluate(dialog => Promise.all(dialog.getAnimations().map(animation => animation.finished)))
+      assert.ok(await navigation.getByRole('heading').count() >= 3, 'related topics have labelled groups')
+
+      for (const viewport of [desktop, narrow]) {
+        await page.setViewportSize(viewport)
+        const label = `${theme} guide at ${viewport.width}px`
+        const [dialogBox, navBox, readerBox] = await Promise.all([
+          guide.boundingBox(), navigation.boundingBox(), reader.boundingBox(),
+        ])
+        assert.ok(dialogBox && navBox && readerBox && readerBox.height > 100, `${label} leaves room to read`)
+        assert.ok(dialogBox.x >= 0 && dialogBox.y >= 0 && dialogBox.x + dialogBox.width <= viewport.width + 1 &&
+          dialogBox.y + dialogBox.height <= viewport.height + 1, `${label} stays in the viewport`)
+        if (viewport === narrow) {
+          assert.ok(navBox.y + navBox.height <= readerBox.y + 1, `${label} stacks the topic list above the reader`)
+        } else {
+          assert.ok(navBox.x + navBox.width <= readerBox.x + 1, `${label} places the topic list beside the reader`)
+        }
+
+        await search.fill('controller.command')
+        await selectTopic('Choose connection endpoints')
+        assert.equal(await search.inputValue(), '', `${label} returns to the full topic list when selected`)
+        assert.ok(await reader.getByRole('heading', { level: 4 }).count() >= 3, `${label} breaks up the endpoint instructions`)
+        assert.ok(await navigation.evaluate(element => {
+          const pane = element.getBoundingClientRect()
+          const active = element.querySelector('[aria-current="page"]').getBoundingClientRect()
+          return active.top >= pane.top - 1 && active.bottom <= pane.bottom + 1
+        }), `${label} keeps the selected topic in view`)
+        const searchTop = await search.evaluate(element => element.getBoundingClientRect().top)
+        const navTop = await navigation.evaluate(element => element.scrollTop)
+        const readerTop = await reader.evaluate(element => {
+          element.scrollTop = element.scrollHeight
+          return element.scrollTop
+        })
+        assert.ok(readerTop > 0, `${label} allows a long topic to scroll`)
+        const searchAfterScroll = await search.evaluate(element => element.getBoundingClientRect().top)
+        assert.ok(Math.abs(searchAfterScroll - searchTop) <= 1, `${label} keeps search visible`)
+        assert.equal(await navigation.evaluate(element => element.scrollTop), navTop, `${label} scrolls the reader independently`)
+        assert.ok(await guide.evaluate(element => [element, element.querySelector('.modal-body')].every(surface =>
+          surface.scrollHeight <= surface.clientHeight + 1 && surface.scrollWidth <= surface.clientWidth + 1)),
+        `${label} has no extra dialog scrollbar`)
+
+        await selectTopic('Use the Code toolbar')
+        assert.equal(await reader.evaluate(element => element.scrollTop), 0, `${label} opens the new topic at the top`)
+      }
+      await closeGuide()
+    }
+  } finally {
+    if (await guide.isVisible()) await closeGuide()
+    await page.setViewportSize(originalViewport)
+    if (await html.getAttribute('data-theme') !== originalTheme) {
+      await page.getByRole('button', { name: 'Toggle theme' }).click()
+    }
+  }
 }
 
 async function verifyWorkbenchToolbarHelp(page, guide) {

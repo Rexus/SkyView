@@ -22,6 +22,7 @@ export type LibraryTypeRequest = {
 
 export type DiagramAuthoring = {
   create?: CreateDiagramElement
+  namedPart?: { owner: string; open: () => void }
   rename: (id: string) => void
   showInCode: (element: SysmlElement) => void
   openProperties?: (id: string) => void
@@ -225,6 +226,13 @@ export function diagramCreation({ file, owner, actions, create, openConnection }
     ownership,
     commands: element => {
       const items = creationCommands(element)
+      const namedPart = actions?.namedPart
+      if (create && namedPart && writable(byId(file.model, namedPart.owner))) {
+        const command = { label: 'Add part', group: 'Structure', description: 'Name a part in System', run: namedPart.open }
+        const index = items.findIndex(item => item.label === 'Add part' || item.label === 'Add child part')
+        if (index < 0) items.unshift(command)
+        else items[index] = command
+      }
       if (element && !items.length) return [...creationCommands(), ...libraryCommands(element), ...relationshipCommands(undefined, true)]
       return [...items, ...libraryCommands(element), ...relationshipCommands(element, true)]
     },

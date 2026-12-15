@@ -71,14 +71,14 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
  const update = (change: (v: SharedView) => void) => { const v = structuredClone(view); v.presentation = true; change(v); onChange(v) }
  const layout = (patch: Partial<Arrangement>) => update(v => { const b = boxesOf(v).find(b => boxKey(b) === target); if (b) b.layout = { ...options, ...patch }; else v.layout = { ...options, ...patch } })
  const pattern = options.pattern ?? 'flow'
- return <aside className="shared-settings" aria-label="Layout properties">
+ return <aside className="shared-settings" aria-label="Layout properties" data-practice-whole-view={!target || undefined}>
   <div className="shared-settings-head">
    <strong>{target ? nameOf(target) : 'Whole view'}</strong>
    <ContextHelp label="Layout properties" topic="arrange-and-save-views" />
    {onClose && <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Close layout properties">×</button>}
   </div>
   <label>Layout target
-   <select className="select" aria-label="Settings target" value={target} onChange={e => onTarget(e.target.value)}>
+   <select className="select" aria-label="Settings target" value={target} onChange={e => onTarget(e.target.value)} data-practice-target="layout-target">
     <option value="">Whole view</option>
     {!!view.nodes.length && <optgroup label="Model elements">{view.nodes.map(node => option(node.element))}</optgroup>}
     {!!view.boundaries?.length && <optgroup label="Layout boundaries">{view.boundaries.map(boundary => option(boundary.id))}</optgroup>}
@@ -104,7 +104,7 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
    {relationship && !canEditSavedConnector(view, relationship.from, relationship.to) &&
     <p>Unlock the containing group to edit this caption.</p>}
    {!target && <>
-    <label>View title<input className="input" value={view.title} onChange={e => update(v => { v.title = e.target.value })} /></label>
+    <label>View title<input className="input" value={view.title} onChange={e => update(v => { v.title = e.target.value })} data-practice-target="view-title" /></label>
     <label>Owner folder<input className="input" value={view.owner} onChange={e => update(v => { v.owner = e.target.value })} /></label>
     <div className="shared-dimensions" key={view.id}>
      <LayoutNumberField label="Canvas width" value={view.width} disabled={frozen || !canvasReady}

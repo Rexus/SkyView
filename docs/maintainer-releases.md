@@ -131,6 +131,13 @@ badge when the active bundle matches that lock. The workflow attests the archive
 image digest using GitHub's signing identity, verifies the image attestation, and links the
 digest from the release notes.
 
+The [stable standards badge workflow](../.github/workflows/publish-standards-badge.yml) reads
+GitHub's latest published stable release, verifies its signed tag and validation-report
+attestation, and publishes the SVG and its provenance to the `screenshots` branch. It runs after
+release publication and when its inputs change on `main`. To repair a missing badge, rerun
+**Publish stable standards badge** on `main` and check the SVG version and provenance against
+the stable release. Beta evidence is available on its own release page.
+
 Official native builds use the `toolchain` version in `go.mod`. Update the Go builder in
 [the Dockerfile](../deployment/docker/Dockerfile) in the same change. The image build checks that
 the installed compiler matches that pin. Scan the candidate image by digest and record the

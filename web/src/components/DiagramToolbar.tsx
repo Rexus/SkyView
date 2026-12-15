@@ -41,7 +41,7 @@ export default function DiagramToolbar({ navigation, scopeControls, historyContr
         {arrangement && <ArrangementMenu {...arrangement} disabled={autoLayoutDisabled || arrangement.disabled} />}
       </div>}
       {propertiesControl}
-      {modelCommands && <ActionMenu label="Add model element" iconOnly className="diagram-model-menu"
+      {modelCommands && <ActionMenu label="Add model element" iconOnly className="diagram-model-menu" practiceTarget="part-menu"
         trigger={<><Box size={16} /><ChevronDown size={10} aria-hidden="true" /></>}
         description={canDragPart ? 'Open the menu or drag a new part into the current scope' : undefined}
         onDragStart={canDragPart ? event => {
@@ -52,7 +52,7 @@ export default function DiagramToolbar({ navigation, scopeControls, historyContr
         <ModelMenuItems items={modelCommands} />
       </ActionMenu>}
       {contentControl}
-      {children && <ActionMenu label="Diagram actions" iconOnly>{children}</ActionMenu>}
+      {children && <ActionMenu label="Diagram actions" iconOnly practiceTarget="diagram-actions">{children}</ActionMenu>}
     </div>}
     <ContextHelp label="Diagram" topic="use-the-diagram-toolbar" />
   </div>

@@ -25,6 +25,7 @@ export default function ModelMenuItems({ items, context, onInvoke }: {
   const command = (item: MenuItem) => <button key={item.label} type="button" title={item.description}
     role={context ? 'menuitem' : undefined} tabIndex={context ? -1 : undefined}
     aria-description={item.description} aria-keyshortcuts={item.shortcut} disabled={item.disabled}
+    data-practice-target={!context && item.label === 'Add part' ? 'add-part' : undefined}
     onClick={() => onInvoke ? onInvoke(item) : item.run()}>
     <span>{item.label}</span>{item.shortcut && <span className="mono" aria-hidden="true">{item.shortcut}</span>}
   </button>
@@ -40,7 +41,8 @@ function MenuCategory({ label, context, children }: {
 }) {
   const [open, setOpen] = useState(false)
   return <details className="model-menu-category" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary role={context ? 'menuitem' : undefined} tabIndex={context ? -1 : undefined} aria-expanded={open}>
+    <summary role={context ? 'menuitem' : undefined} tabIndex={context ? -1 : undefined} aria-expanded={open}
+      data-practice-target={!context && label === 'Structure' ? 'structure' : undefined}>
       <ChevronRight size={13} aria-hidden="true" />{label}
     </summary>
     <div role={context ? 'group' : undefined} aria-label={context ? label : undefined}>{children}</div>

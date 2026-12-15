@@ -36,7 +36,12 @@ package ProjectWorkspaces {
             Engineering guidance helps users find authored declarations and saved views. Related
             suggestions follow resolved model relationships from the selected declaration. It reports
             pending or incomplete evidence. Personal assistance settings belong to the account and
-            leave shared project settings, validation and source editing behavior intact. */
+            leave shared project settings, validation and source editing behavior intact.
+            The first-project lesson creates a separate managed practice project in its own tab so
+            an existing workbench draft remains in its original tab. It uses the normal editor,
+            saved-view and native-validation operations. Completion checks the reopened part and
+            saved view and requires a passing result for the reopened source snapshot. Catalog
+            removal requires explicit confirmation and targets only the practice project. */
     }
     part def ProjectCatalog {
         doc /* Catalog managed project directories and explicitly configured server-local directories.

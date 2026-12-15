@@ -1,13 +1,23 @@
-import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CircleHelp, X } from 'lucide-react'
 import { appPath } from '../appPath'
-import { helpLink, helpTopics, renderDocumentation } from '../documentationMarkdown'
+import { blankLessonHref, firstProjectTopic } from '../blankProjectLesson'
+import { helpLink, helpTopics, renderDocumentation, renderHelpChapter } from '../documentationMarkdown'
 import Modal from './Modal'
 import './HelpCenter.css'
 
 export const OpenGuide = createContext<(topic?: string) => void>(() => {})
+export const gettingStartedTopic = 'getting-started'
 
 type Topic = ReturnType<typeof helpTopics>[number]
+const guideGroups = new Map([
+  ['getting-started', 'Start here'],
+  ['name-model-files-and-packages', 'Workbench'],
+  ['create-elements-and-connections', 'Model editing'],
+  ['review-diagram-changes', 'Diagrams and review'],
+  ['configure-a-project', 'Project setup and validation'],
+  ['sign-in-to-hosted-skyview', 'Hosted operation'],
+])
 let guideRequest: Promise<Topic[]> | undefined
 
 function useGuide() {
@@ -34,46 +44,81 @@ function useGuide() {
   return { topics, error, retry: () => { setError(false); retry(value => value + 1) } }
 }
 
-export function UserGuide({ initialTopic, version, onClose }: {
+export function UserGuide({ initialTopic, version, onStartTour, onClose }: {
   initialTopic: string
   version?: string
+  onStartTour?: () => void
   onClose: () => void
 }) {
   const { topics, error, retry } = useGuide()
   const [selected, setSelected] = useState(initialTopic)
   const [query, setQuery] = useState('')
   const heading = useRef<HTMLHeadingElement>(null)
+  const navigation = useRef<HTMLElement>(null)
+  const reader = useRef<HTMLElement>(null)
   const moveFocus = useRef(false)
   const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean)
-  const matches = topics?.filter(topic => {
+  const filtering = terms.length > 0
+  const groups: { title: string; topics: Topic[] }[] = []
+  for (const topic of topics ?? []) {
+    const title = guideGroups.get(topic.id)
+    if (title || groups.length === 0) groups.push({ title: title ?? 'Start here', topics: [] })
     const text = (topic.title + ' ' + topic.body).toLowerCase()
-    return terms.every(term => text.includes(term))
-  })
-  const current = matches?.find(topic => topic.id === selected) ?? matches?.[0]
+    if (terms.every(term => text.includes(term))) groups.at(-1)?.topics.push(topic)
+  }
+  const matches = groups.flatMap(group => group.topics)
+  const current = matches.find(topic => topic.id === selected) ?? matches[0]
+  const currentHTML = useMemo(() => current ? renderHelpChapter(current.body) : '', [current])
+
   useEffect(() => {
+    if (reader.current) reader.current.scrollTop = 0
     if (!moveFocus.current) return
     moveFocus.current = false
-    heading.current?.focus()
+    heading.current?.focus({ preventScroll: true })
   }, [current?.id])
 
+  useEffect(() => {
+    const nav = navigation.current
+    if (!nav) return
+    const revealCurrent = () => {
+      const active = nav.querySelector('[aria-current="page"]')
+      if (!active) return
+      const bounds = nav.getBoundingClientRect()
+      const row = active.getBoundingClientRect()
+      if (row.top < bounds.top || row.bottom > bounds.bottom) {
+        nav.scrollTop += row.top - bounds.top - (bounds.height - row.height) / 2
+      }
+    }
+    revealCurrent()
+    window.addEventListener('resize', revealCurrent)
+    return () => window.removeEventListener('resize', revealCurrent)
+  }, [current?.id, filtering])
+
   function choose(id: string) {
-    if (id === current?.id) heading.current?.focus()
-    else moveFocus.current = true
+    if (id === current?.id) {
+      if (reader.current) reader.current.scrollTop = 0
+      heading.current?.focus({ preventScroll: true })
+    } else moveFocus.current = true
     setQuery('')
     setSelected(id)
   }
 
   return <Modal title="SkyView user guide" subtitle={version} wide className="help-guide" onClose={onClose}>
-    <input type="search" className="input" aria-label="Search the user guide" placeholder="Search the user guide…"
-      value={query} onChange={event => setQuery(event.target.value)} />
-    {error ? <div role="status">User guide unavailable. <button className="btn btn-xs" onClick={retry}>Retry</button></div>
-      : !matches ? <p role="status">Loading the user guide…</p>
-        : !current ? <p role="status">No matching help topics.</p> : <div className="help-guide-layout">
-          <nav aria-label="Help topics">
-            {matches.map(topic => <button type="button" key={topic.id}
-              aria-current={topic.id === current.id ? 'page' : undefined} onClick={() => choose(topic.id)}>{topic.title}</button>)}
+    <div className="help-guide-search">
+      <input type="search" className="input" aria-label="Search the user guide" placeholder="Search the user guide…"
+        value={query} onChange={event => setQuery(event.target.value)} />
+    </div>
+    {error ? <div className="help-guide-status" role="status">User guide unavailable. <button className="btn btn-xs" onClick={retry}>Retry</button></div>
+      : !topics ? <p className="help-guide-status" role="status">Loading the user guide…</p>
+        : !current ? <p className="help-guide-status" role="status">No matching help topics.</p> : <div className="help-guide-layout">
+          <nav ref={navigation} aria-label="Help topics">
+            {groups.filter(group => group.topics.length > 0).map(group => <div className="help-guide-group" key={group.title}>
+              <h3>{group.title}</h3>
+              {group.topics.map(topic => <button type="button" key={topic.id}
+                aria-current={topic.id === current.id ? 'page' : undefined} onClick={() => choose(topic.id)}>{topic.title}</button>)}
+            </div>)}
           </nav>
-          <article className="help-guide-topic" onClick={event => {
+          <article ref={reader} className="help-guide-topic" onClick={event => {
             if (!(event.target instanceof Element)) return
             const href = event.target.closest('a')?.getAttribute('href')
             const id = href && helpLink(href)
@@ -81,8 +126,22 @@ export function UserGuide({ initialTopic, version, onClose }: {
             event.preventDefault()
             choose(id)
           }}>
-            <h3 ref={heading} tabIndex={-1}>{current.title}</h3>
-            <div className="element-doc-preview" dangerouslySetInnerHTML={{ __html: renderDocumentation(current.body) }} />
+            <div className="help-guide-content">
+              <h3 ref={heading} tabIndex={-1}>{current.title}</h3>
+              {(current.id === gettingStartedTopic || current.id === firstProjectTopic) && <div className="help-guide-actions">
+                <a className="btn btn-primary" href={blankLessonHref()} target="_blank" rel="noopener">
+                  Start blank-project lesson
+                </a>
+                {current.id === gettingStartedTopic && onStartTour && <button type="button" className="btn"
+                  onClick={onStartTour}>Open guided tour</button>}
+              </div>}
+              {current.id === gettingStartedTopic && <figure className="help-guide-figure">
+                <img src={appPath('/help/beta-1-workbench.jpg')} width={1600} height={900}
+                  alt="SkyView displays a system diagram and its SysML source side by side." />
+                <figcaption>SkyView v1.0.0-beta.1 workbench</figcaption>
+              </figure>}
+              <div className="element-doc-preview" dangerouslySetInnerHTML={{ __html: currentHTML }} />
+            </div>
           </article>
         </div>}
   </Modal>
@@ -167,20 +226,23 @@ export const tourSteps = [
 const tourStorageKey = (account: string) => 'skyview-tour:' + JSON.stringify([appPath('/'), account])
 
 type TourPreference = { enabled: boolean; revision: string }
-type TourProgress = { revision: string; step: number | 'closed' }
+type TourMode = 'automatic' | 'manual' | typeof gettingStartedTopic
+type TourProgress = { revision: string; mode: TourMode; step: number | 'closed' }
 
-function savedTourStep(key: string, revision: string) {
+function savedTourProgress(key: string): TourProgress | undefined {
   let saved: string | null
   try { saved = window.sessionStorage.getItem(key) }
-  catch { return null }
-  if (!saved) return null
+  catch { return undefined }
+  if (!saved) return undefined
   const separator = saved.indexOf(':')
-  const storedRevision = separator < 0 ? '' : saved.slice(0, separator)
-  if (storedRevision !== revision) return null
+  if (separator < 0) return undefined
+  const prefix = saved.slice(0, separator)
+  const mode = prefix === 'manual' || prefix === gettingStartedTopic ? prefix : 'automatic'
+  const revision = mode === 'automatic' ? prefix : ''
   const value = saved.slice(separator + 1)
-  if (value === 'closed') return value
+  if (value === 'closed') return { revision, mode, step: value }
   const step = Number(value)
-  return value && Number.isInteger(step) && step >= 0 && step < tourSteps.length ? step : null
+  if (value && Number.isInteger(step) && step >= 0 && step < tourSteps.length) return { revision, mode, step }
 }
 
 export function useGuidedTour(account: string | undefined) {
@@ -220,9 +282,11 @@ export function useGuidedTour(account: string | undefined) {
     }
   }, [account, changeKey, key])
 
-  function remember(step: TourProgress['step'], forRevision = revision) {
-    setProgress({ key, revision: forRevision, step })
-    try { window.sessionStorage.setItem(key, forRevision + ':' + step) }
+  function remember(step: TourProgress['step'], mode: TourMode = 'automatic', forRevision = revision) {
+    setProgress({ key, revision: forRevision, mode, step })
+    // Manual replay is local to this window and survives navigation without the account preference revision.
+    const prefix = mode === 'automatic' ? forRevision : mode
+    try { window.sessionStorage.setItem(key, prefix + ':' + step) }
     catch { /* The open window still keeps its progress in memory. */ }
   }
 
@@ -237,7 +301,7 @@ export function useGuidedTour(account: string | undefined) {
       if (!response.ok) throw new Error('Tour preference unavailable')
       const value = await response.json() as TourPreference
       setPreference({ key, value })
-      remember(enabled ? 0 : 'closed', value.revision)
+      remember(enabled ? 0 : 'closed', 'automatic', value.revision)
       // Other tabs refresh from the account store rather than reading a local setting.
       try { window.localStorage.setItem(changeKey, value.revision) }
       catch { /* A fresh window can still load the saved preference. */ }
@@ -248,22 +312,28 @@ export function useGuidedTour(account: string | undefined) {
     }
   }
 
-  const current = progress?.key === key && progress.revision === revision
-    ? progress.step : settings ? savedTourStep(key, revision) : null
+  const remembered = progress?.key === key ? progress : account === undefined ? undefined : savedTourProgress(key)
+  const current = remembered && (remembered.mode !== 'automatic' || remembered.revision === settings?.revision)
+    ? remembered : undefined
+  const mode = current?.mode ?? 'automatic'
+  const close = () => remember('closed', settings ? 'automatic' : mode)
   return {
-    visible: current !== 'closed' && (current !== null || settings?.enabled === true),
-    step: typeof current === 'number' ? current : null,
-    onStep: (step: number) => remember(step),
-    onClose: () => remember('closed'),
-    onOptOut: () => settings?.enabled === false ? remember('closed') : void setEnabled(false),
+    visible: current?.step !== 'closed' && (current !== undefined || settings?.enabled === true),
+    step: typeof current?.step === 'number' ? current.step : null,
+    returnToGettingStarted: mode === gettingStartedTopic,
+    onReplay: (fromGuide = false) => { if (account !== undefined) remember(0, fromGuide ? gettingStartedTopic : 'manual') },
+    onStep: (step: number) => remember(step, mode),
+    onClose: close,
+    onOptOut: () => mode !== 'automatic' || settings?.enabled === false ? close() : void setEnabled(false),
     savingPreference: saving,
     preferenceError: error,
     autoShow: account === undefined ? undefined : { enabled: settings?.enabled, saving, error, setEnabled },
   }
 }
 
-export function GuidedTour({ step, action, onStep, onClose, onOptOut, savingPreference, preferenceError }: {
+export function GuidedTour({ step, action, onStep, onClose, onOptOut, returnToGettingStarted, savingPreference, preferenceError }: {
   step: number | null
+  returnToGettingStarted?: boolean
   action?: { label: string; disabled?: boolean; run: (trigger: HTMLElement) => void }
   onStep: (step: number) => void
   onClose: () => void
@@ -274,7 +344,7 @@ export function GuidedTour({ step, action, onStep, onClose, onOptOut, savingPref
   const heading = useRef<HTMLHeadingElement>(null)
   const openGuide = useContext(OpenGuide)
   const current = step === null ? undefined : tourSteps[step]
-  useEffect(() => { if (step !== null) heading.current?.focus() }, [step])
+  useEffect(() => { if (step !== null) heading.current?.focus() }, [step, returnToGettingStarted])
   return <section className="guided-tour" aria-label="SkyView guided tour" onKeyDown={event => {
     if (event.key !== 'Escape') return
     event.stopPropagation()
@@ -293,6 +363,8 @@ export function GuidedTour({ step, action, onStep, onClose, onOptOut, savingPref
         {action && <button type="button" className="btn btn-xs" disabled={action.disabled}
           onClick={event => action.run(event.currentTarget)}>{action.label}</button>}
         <button type="button" className="btn btn-xs" onClick={() => openGuide(current.topic)}>Read guide</button>
+        {returnToGettingStarted && <button type="button" className="btn btn-xs"
+          onClick={() => openGuide(gettingStartedTopic)}>Back to Getting started</button>}
       </div>
       <div className="guided-tour-actions">
         <span aria-label={`Step ${step + 1} of ${tourSteps.length}`}>{step + 1} / {tourSteps.length}</span>

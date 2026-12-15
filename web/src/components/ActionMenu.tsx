@@ -2,7 +2,7 @@ import { useCallback, useEffect, type DragEventHandler, type ReactNode } from 'r
 import { ChevronDown, Ellipsis } from 'lucide-react'
 import { useDisclosureDismissal } from '../useDisclosureDismissal'
 
-export default function ActionMenu({ label, description, iconOnly, className, trigger, disabled, restoreFocus, floating, onDragStart, children }: {
+export default function ActionMenu({ label, description, iconOnly, className, trigger, disabled, restoreFocus, floating, onDragStart, practiceTarget, children }: {
   label: string
   description?: string
   iconOnly?: boolean
@@ -12,6 +12,7 @@ export default function ActionMenu({ label, description, iconOnly, className, tr
   restoreFocus?: boolean
   floating?: boolean
   onDragStart?: DragEventHandler<HTMLElement>
+  practiceTarget?: string
   children: ReactNode
 }) {
   const { ref, close, onKeyDown } = useDisclosureDismissal()
@@ -47,7 +48,7 @@ export default function ActionMenu({ label, description, iconOnly, className, tr
         if (event.key === ' ') event.stopPropagation()
       }}
       onClick={event => { if (disabled) event.preventDefault() }}
-      aria-description={description} title={iconOnly ? description ?? label : undefined}>
+      aria-description={description} title={iconOnly ? description ?? label : undefined} data-practice-target={practiceTarget}>
       {trigger ?? (iconOnly ? <Ellipsis size={16} /> : <>{label}<ChevronDown size={13} /></>)}
     </summary>
     <div className="action-menu-items" onClick={event => {

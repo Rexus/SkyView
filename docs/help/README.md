@@ -1,15 +1,86 @@
 # SkyView user guide
 
+## Getting started
+
+A SkyView project is a collection of model files. A package groups related ideas in a file.
+A part represents something in the system, such as a sensor or controller.
+
+1. Open **Examples → Inspection drone** to look around a finished model, or choose
+   **Add project → New project → Blank project** to make your own editable project.
+2. Open **Diagram** and select a box. **Properties** shows what it represents. Choose
+   **Split** to see how the drawing and SysML text describe the same model.
+3. In an editable project, choose **Add model element** to add to the model. Choose
+   **New saved view** to arrange a diagram for a particular reader. Saving a view records its
+   selection and layout. It does not create new model elements.
+4. Save your changes and choose **Project actions → Validate project**. Review any messages
+   before sharing the project.
+
+Build a small model in [Your first project](#your-first-project), or use the
+[guided tour](#use-the-guided-tour) to explore the controls in a bundled example.
+
+## Your first project
+
+Model the fan in a room ventilation system. The lesson opens in a separate tab with its own
+blank practice project. You can return to your original tab at any time.
+
+### Open the practice project
+
+1. Choose **Start blank-project lesson** in the user guide. In the new tab, find the
+   **Your first project** panel and choose the blue **Create practice project** button.
+2. The **Ventilation practice** project opens with a starter file named `System.sysml`.
+   If the file is closed, use **Open lesson model** in the panel. Select **Diagram** at the top
+   of the workbench to see the drawing. The `System` package groups the model elements in this file.
+
+### Add the fan
+
+1. Above the drawing, click the cube with a down arrow. This opens **Add model element**.
+   Expand **Structure** and choose **Add part**. **Open Add element** in the lesson panel takes
+   you straight to the same form.
+2. In **Add element**, set **Parent container** to `System`, enter `fan` in **Name**, then
+   choose **Create element** at the bottom of the form. A `fan` box appears in the drawing and
+   SkyView saves the part to `System.sysml`. Choose **Split** to see both the box and its SysML text.
+
+### Create and save a view
+
+1. Click the **+** beside the **Diagram view** list at the top of the drawing. The button is
+   called **New saved view**. In the row that opens, choose `System` in **Model scope**, then click
+   **Create view**. A draft view opens with `fan` in it.
+2. Choose **Open Diagram settings** in the lesson panel, or open **Diagram actions** (the three dots
+   above the drawing) and choose **Layout properties**. In the sidebar, set **Layout target** to
+   **Whole view** and replace **View title** with `Room ventilation`.
+3. Click the disk icon above the drawing, labeled **Save views**. The unsaved marker disappears
+   from the view. Saving the view keeps what appears in the drawing and where it is placed.
+
+### Reopen and check the saved model
+
+1. Choose **Reopen saved view** in the lesson panel. When the tab reloads, **Diagram view** shows
+   **Room ventilation** and the `fan` box is still in the drawing.
+2. Choose **Validate saved project** in the panel. In the **Validate project** dialog, click
+   **Validate** at the bottom. When **Project validation passed** appears, close the dialog.
+   The lesson shows **Lesson complete** after checking that the result matches the saved SysML you reopened.
+
+### Pause or finish
+
+Use **Pause lesson** and **Resume lesson** to take a break in the practice tab. You can leave
+at any point once your edits are saved.
+
+- Choose the blue **Close guide** button to keep the practice project open for later.
+- Choose the red **Close and remove project** button, then confirm **Remove practice project**.
+  The guide closes and the practice project leaves the project list. Its saved files stay on disk.
+
+See [Validate the model](#validate-the-model) if validation reports an error or the project's
+standards bundle is unavailable.
+
 ## Use the guided tour
 
 Open **Help → Guided tour** to start a tour of the workbench. The switch beside **Guided tour**
 controls whether it appears in each new SkyView window. Your account remembers the switch across
 sign-ins. Turning it back on starts the tour from the first step.
 
-**Skip** and **Finish** turn automatic onboarding off for your account. **Close** dismisses the
-tour in the current window. Open the tour manually from Help any time, or turn the switch back on
-to show it automatically again. The tour uses a read-only example and lets you make an editable
-practice copy.
+**Skip** and **Finish** turn off automatic onboarding when the tour opens automatically.
+**Close** dismisses the tour in the current window. You can reopen it from Help or this guide
+without changing the account switch. The tour uses a read-only example and lets you make an
+editable practice copy.
 
 ## Open a project
 
@@ -148,67 +219,70 @@ element from **Model** into a saved view adds its representation to that view. S
 ## Choose connection endpoints
 
 Choose a container that contains both ends, then select features such as
-`controller.command` and `actuator.command`. The source and target identify the ends in
-that order. Use the sender first for a directed relationship or flow. An ordinary
-connection links its endpoints without assigning a flow direction.
+`controller.command` and `actuator.command`. For a directed relationship or flow,
+choose the sender as the source. An ordinary connection links its endpoints without
+assigning a flow direction.
 
-**Connect ports** preselects the part's owning container and its first available port.
-Dragging between existing port handles identifies both endpoints. When the picker shows
-no matches, check the selected container and confirm the ports exist there.
-A port declared by a part's type can appear as a feature of that usage. Use
-`part.port` with a dot for composed features and `Package::Name` with double colons for a
-qualified SysML name.
+### Connect ports
 
-Drag from a declaration’s relationship handle to a highlighted declaration to
-preview a link. Drop to choose one of the relationship kinds available for that
-pair. Press **Escape** to cancel. You can also choose a relationship and its
-endpoints from the keyboard-accessible **Relationships** menu.
+- **Connect ports** preselects the part's owning container and its first available port.
+  Drag between existing port handles to identify both ends at once.
+- If the picker shows no matches, check that the ports are available in the selected container.
+  A port declared by a part's type can appear as a feature of that usage.
+- Enter `part.port` for a composed feature path and `Package::Name` for a qualified SysML name.
 
-For other links, open **Relationships** and choose a connection between parts, dependency,
-allocation, attribute binding, or satisfaction link. A verification case with an existing
-objective can link that objective to a requirement. On a part, **Satisfies requirement…**
-sets the selected part as the satisfier. Search for the other end by its name or qualified
-name and select it from the list. When both ends are already in a compatible saved view
-and their group can be edited, the new link appears in that view's draft. Save the view to
-keep its presentation. In saved views, select **Show missing endpoints in this view** while creating
-a compatible relationship to place its endpoints and connector. Use **Add existing relationship**
-to place a link that already exists in the model.
+### Create a relationship
 
-Use **Add typed flow** in **Relationships** to transfer an item from an output to a
-compatible input. The picker shows the feature path and payload type. After you select
-the source, the target list shows inputs that accept that payload. Trace the arrow
-from the sending feature to the receiving feature.
+Drag a relationship handle to a highlighted declaration to preview the link. Drop to
+choose a relationship kind available for the pair, or press **Escape** to cancel.
 
-Use **Add message** for a discrete item transfer between explicit events on sibling
-participants. Choose the payload item definition, sender event and receiver event.
-Use **Add event occurrence** under **Behavior** on each participant part to create
-the events from the diagram. The named message remains linked to its events when
-placed in a saved diagram.
+In the keyboard-accessible **Relationships** menu, choose a connection between parts, dependency,
+allocation, attribute binding, or satisfaction link. Search for the other end by name or qualified
+name and choose it from the picker.
 
-Use **Add requirement derivation** to link an original requirement to a derived
-requirement in the same package. Choose two requirement usages in their respective
-roles. The diagram follows the original-to-derived direction.
+- **Satisfies requirement…** on a part sets that part as the satisfier.
+- On a verification case with an existing objective, link the objective to a requirement.
 
 On an action, original requirement or verification case with one explicit objective,
 the creation menu can add a sibling declaration and its allocation, derivation or
 verification relationship in one undoable edit.
 
-Use **Add interface between ports** to connect two sibling parts through conjugate
-ports with the same resolved port definition. In an action scope, **Add linear
-succession** orders one action before another. Select two sibling actions that keep
-the action sequence linear. The **Action Flow** projection shows the resulting order.
+### Choose the ends by relationship type
+
+- **Add typed flow** transfers an item from an output to a compatible input. The picker shows
+  each feature's path and payload type. After you choose the source, only inputs that accept
+  that payload appear as targets. The arrow runs from sender to receiver.
+- **Add message** transfers an item between explicit events on sibling participants. Use
+  **Behavior → Add event occurrence** on each part to create the events. Then choose the item
+  definition, sender event and receiver event. A saved diagram retains the links to those events.
+- **Add requirement derivation** links two requirement usages in the same package. Assign the
+  original and derived roles. The diagram follows that direction.
+- **Add interface between ports** connects sibling parts through conjugate ports with the same
+  resolved port definition.
+- **Add linear succession** orders two sibling actions in an action scope. Choose a pair that
+  keeps the sequence linear. The **Action Flow** projection shows the resulting order.
+
+### Show the relationship in a saved view
+
+- If both ends are in a compatible view and their group is editable, the new link appears in
+  the view's draft. Save the view to keep its presentation.
+- When creating a compatible relationship, select **Show missing endpoints in this view** to
+  place its ends and connector together.
+- Use **Add existing relationship** to display a link already in the model.
 
 ## Edit relationship endpoints
 
-Select an editable relationship and choose **Edit endpoints** in Properties. Its
-searchable endpoint fields open in the inspector. Pick compatible ends and choose
-**Apply endpoints**, or close the draft with **Cancel**. The diagram context menu
-also offers **Edit endpoints**, which opens the same editor in Properties. SkyView checks the roles
-against the current source revision.
-SkyView saves the new connection in each affected saved view and keeps moved labels
-relative to the route. Undo and redo restore the source and saved diagrams together.
-For a relationship outside the current diagram, select its row in **Grid** and open
-Properties there.
+Select an editable relationship and choose **Edit endpoints** in Properties or its diagram
+context menu. For a relationship outside the current diagram, select its row in **Grid**
+and open Properties there.
+
+1. Pick compatible ends in the searchable fields. SkyView checks the roles against the current source revision.
+2. Choose **Apply endpoints** to save. Choose **Cancel** to close the draft.
+
+SkyView updates each affected saved view and keeps moved labels relative to the route.
+Undo and redo restore the source and saved diagrams together.
+
+### Resolve a blocked edit
 
 If a named saved view needs the new endpoint on its canvas, add the endpoint to that
 view, save it, and retry. You can also omit the connector from that view before
@@ -261,26 +335,34 @@ in the diagram settings. Native comments and metadata live in the source file.
 ## Edit element properties
 
 Use **Element properties** to edit the selected element's Type, Multiplicity or
-Documentation where available. Saving updates the SysML declaration. For a structural
-usage, enter a simple multiplicity such as `1`, `1..3` or `0..*` without brackets. Leave
-the field empty to clear the explicit bounds. Use Code to edit symbolic bounds.
+Documentation where available. Saving updates the SysML declaration. The **Model** sidebar's
+element details describe model metadata. See [type references](#choose-a-sysml-type) for
+qualified names and suggestions.
 
-Use the diagram toolbar for placement, locks and connector routing. Removing an element
-from a saved view changes that view. **Delete from model** opens a preview of the source
-change, including owned declarations it would remove. Resolve inbound references and remove
-active selections from the listed saved views or layout drafts before confirming. Deleting a
-relationship also clears its saved omissions. Undo restores those omissions with the source.
-You can also open the preview with **Delete element** in Properties.
+### Set multiplicity
 
-To rename a declaration, choose **Rename symbol** beside its name in Properties, use the
-element's diagram menu, or open the Code context menu. Enter the new name, select **Preview
-changes**, and review the affected files before applying it. For a name with spaces, enter
-the quoted SysML name, such as `'Intake controller'`. Save or discard open diagram edits
-before applying a project rename. Workbench Undo and Redo replay the source and saved-view
-changes together while the file stays open and the project remains compatible with that change.
+For a structural usage, enter simple bounds such as `1`, `1..3` or `0..*` without brackets.
+Leave the field empty to clear the explicit bounds. Use Code to edit symbolic bounds.
 
-The **Model** sidebar's element details describe model metadata.
-See [type references](#choose-a-sysml-type) for qualified names and suggestions.
+### Rename a declaration
+
+1. Choose **Rename symbol** beside its name in Properties, from its diagram menu, or from the
+   Code context menu.
+2. Enter the new name. Quote a name with spaces, for example `'Intake controller'`.
+3. Choose **Preview changes** and review the affected files. Save or discard open diagram edits
+   before applying the rename.
+
+Workbench Undo and Redo replay source and saved-view changes while the file stays open and
+the project remains compatible with the change.
+
+### Remove an element
+
+- Use the diagram toolbar for placement, locks and connector routing. Removing an element from
+  a saved view changes that view.
+- Choose **Delete from model** in Diagram or **Delete element** in Properties to preview the
+  declarations the edit would remove, including owned declarations. Resolve inbound references
+  and remove active selections from the listed saved views or layout drafts before confirming.
+  Deleting a relationship also clears its saved omissions. Undo restores the omissions with the source.
 
 ## Choose a SysML type
 
@@ -313,42 +395,45 @@ Use the arrow by **Auto layout** to choose Automatic, a connection direction suc
 the current scope or saved view. A locked box keeps its placement. Choose **Auto layout help**
 at the bottom of the dropdown to return to this topic.
 
-In an editable saved view, select one model element and drag its right, bottom, or corner
-handle to resize it. Press **Esc** during a drag to cancel. Right-click a box and choose
-**Layout properties** to enter **X**, **Y**, **Width**, or **Height**. X and Y use the same
-canvas coordinates as the saved layout. Unlock the box or its containing group when a lock
-prevents the edit. Read-only views allow inspection and export.
+### Position and resize
 
-Choose **Whole view** in **Layout properties** to set **Canvas width** and **Canvas height**
-or use **Fit canvas to contents**. These controls set the saved SVG bounds. **Fit diagram to
-window** adjusts the screen zoom. Choose a boundary to set its presentation kind.
+- In an editable saved view, select a box and drag its right, bottom, or corner handle to resize it.
+  Press **Esc** during a drag to cancel. Right-click the box and choose **Layout properties** to set
+  **X**, **Y**, **Width**, or **Height**. X and Y use the saved canvas coordinates. Unlock the box or
+  its containing group if needed. Read-only views allow inspection and export.
+- In **Layout properties**, choose **Whole view** to set **Canvas width**, **Canvas height**, or
+  **Fit canvas to contents**. These set the saved SVG bounds. Use **Fit diagram to window** to
+  adjust screen zoom. Select a boundary to set its presentation kind.
+- Select a connector to adjust permitted route segments or drag its label. Use **Save views**
+  to keep layout edits. Yellow dots mark unsaved changes. Save Code edits through the Code toolbar.
 
-In **Layout properties → Compartments**, choose **Automatic**, **Show**, or **Hide** for
-documentation, attributes, and ports. **Whole view** sets the defaults. Select a model element
-to override a default or choose **Inherit view setting** to restore it. Automatic uses the
-space available on the card. If an explicit choice needs more room, enlarge the card or
-adjust the selection before saving. A hidden port keeps its connection and is named on
-the connector at the card boundary.
+### Set compartments and labels
 
-Use **Presentation labels** to annotate a card at a position measured from its top-left
-corner. Select a connector and open **Layout properties** to add a **Presentation caption**.
-The native names and relationship markers remain visible. Imported cylinder and hexagon
-outlines show a diagnostic and use the native card outline. Choose **Use native outline**
-to clear an imported shape.
+- In **Layout properties → Compartments**, choose **Automatic**, **Show**, or **Hide** for
+  documentation, attributes, and ports. **Whole view** sets the defaults. Select a model element
+  to override a default or choose **Inherit view setting** to restore it. Automatic uses the
+  available space. If an explicit choice needs more room, enlarge the card or adjust the selection
+  before saving. A hidden port keeps its connection and is named on the connector at the card boundary.
+- Use **Presentation labels** to annotate a card at a position measured from its top-left corner.
+  Open the connector's **Layout properties** to add a **Presentation caption**. Native names and
+  relationship markers remain visible.
+- Imported cylinder and hexagon outlines show a diagnostic and use the native card outline.
+  Choose **Use native outline** to clear an imported shape.
 
-Select a connector to adjust permitted route segments or drag its label. **Save views** keeps
-layout edits, and yellow dots mark unsaved changes. Save Code edits through the Code toolbar.
+### Choose what appears in the view
 
-Use **View content → Add existing element** to find elements across project files. Select a
-typed usage and choose **Browse members** to select a member in that usage's context.
-Right-click a contextual member and choose **Show in Code** to open its declaration.
+- **View content → Add existing element** finds elements across project files. On a typed usage,
+  choose **Browse members** to select a member in context. Right-click the member and choose
+  **Show in Code** to open its declaration.
+- **View content → Add existing relationship** displays a native connector, including an allocation.
+  If a box is missing, **Add endpoints and relationship** places the existing ends and connector
+  in one edit.
+- Right-click a connector and choose **Omit from this view**, or right-click a box and choose
+  **Remove from this view**. Move or remove contained boxes before removing their container.
+  Undo and redo are available. These edits leave the SysML and other views intact. Choose
+  **Save views** to keep the selection.
 
-Use **View content → Add existing relationship** to display a native connector, including an
-allocation. If a box is missing, **Add endpoints and relationship** places the existing endpoints
-and shows their connector in one edit. Right-click a connector and choose **Omit from this view**,
-or right-click a box and choose **Remove from this view**. These edits support undo and redo
-and leave the SysML and other views intact. Move or remove contained boxes before removing their
-container. Choose **Save views** to keep the new selection.
+### Save or export an action flow
 
 Choose **Action flow** in the diagram picker and select an action scope. Select a step or
 succession, then choose **Diagram actions → Show in Code** to open its declaration.

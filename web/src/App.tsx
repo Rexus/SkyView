@@ -5,8 +5,10 @@ import BuildStatus from './components/BuildStatus'
 import AboutDialog from './components/AboutDialog'
 import AssistanceSettings from './components/AssistanceSettings'
 import EngineeringOverview from './components/EngineeringOverview'
+import BlankProjectLesson from './components/BlankProjectLesson'
+import { firstProjectTopic, isBlankLessonWindow, practiceFile } from './blankProjectLesson'
 import { engineeringSelection } from './engineeringAssistance'
-import { GuidedTour, OpenGuide, UserGuide, tourSteps, useGuidedTour } from './components/HelpCenter'
+import { gettingStartedTopic, GuidedTour, OpenGuide, UserGuide, tourSteps, useGuidedTour } from './components/HelpCenter'
 import { deploymentLabel, useAbout } from './about'
 import { recentProjectLocation, rememberProjectLocation } from './recentProjects'
 import { useDirectoryRefresh } from './useDirectoryRefresh'
@@ -206,8 +208,10 @@ type ModalState =
 
 export default function App() {
   const { about, unavailable: aboutUnavailable } = useAbout()
+  const practiceWindow = isBlankLessonWindow()
+  const [practicePartOwner, setPracticePartOwner] = useState<string>()
   const [guide, setGuide] = useState<string>()
-  const openGuide = useCallback((topic = 'open-a-project') => setGuide(topic), [])
+  const openGuide = useCallback((topic = gettingStartedTopic) => setGuide(topic), [])
   const tour = useGuidedTour(about ? about.mode + '/' + about.account : undefined)
   const [standards, setStandards] = useState<StandardsIdentity | null>()
   const [standardsUpdates, setStandardsUpdates] = useState<ReleaseUpdates>()
@@ -1771,6 +1775,8 @@ export default function App() {
     realizationLibrary,
     openRealizationDefinition,
     create: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? createFromDiagram : undefined,
+    namedPart: practiceWindow && practicePartOwner && file?.name === practiceFile
+      ? { owner: practicePartOwner, open: () => openAddElement(practicePartOwner, 'part', false) } : undefined,
     deleteElement: !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving ? id => openDeleteElement(id) : undefined,
     movePart: file && !EXAMPLE_PROJECT && !sourceDirty && !saving && !layoutSaving
       ? (id, parentId) => void handleMovePartOwner(id, parentId, file.name, file.revision).catch(error =>
@@ -2141,7 +2147,7 @@ export default function App() {
         onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
         onOpenHelp={() => setModal({ type: 'help' })}
         onOpenGuide={openGuide}
-        onOpenTour={() => tour.onStep(0)}
+        onOpenTour={about && !practiceWindow ? () => tour.onReplay() : undefined}
         onOpenEngineeringOverview={PROJECT_ID ? () => setModal({ type: 'engineering-overview' }) : undefined}
         onOpenAssistance={() => setModal({ type: 'assistance-settings' })}
         tourAutoShow={tour.autoShow}
@@ -2208,7 +2214,7 @@ export default function App() {
               {sidebarVisible ? <PanelLeftClose size={16} aria-hidden="true" /> : <PanelLeftOpen size={16} aria-hidden="true" />}
             </button>
             {file && <>
-              <button className={cx('tab', tab === 'diagram' && 'active')} aria-pressed={tab === 'diagram'}
+              <button className={cx('tab', tab === 'diagram' && 'active')} aria-pressed={tab === 'diagram'} data-practice-target="diagram"
                 aria-description={currentLayout ? 'Unsaved diagram changes' : undefined} onClick={() => setTab('diagram')}>
                 <Network size={14} /> Diagram {currentLayout && <UnsavedDot />}
               </button>
@@ -2501,6 +2507,8 @@ export default function App() {
           defaultParent={modal.parent}
           defaultKind={modal.kind}
           defaultIsDef={modal.isDef}
+          practiceParent={practiceWindow && file.name === practiceFile && modal.kind === 'part' &&
+            !modal.isDef && modal.parent === practicePartOwner ? practicePartOwner : undefined}
           onClose={() => setModal(null)}
           onCreate={handleAddElement}
         />
@@ -2628,11 +2636,21 @@ export default function App() {
           if (artifact.view) requestOpenFile(artifact.file, artifact.view, undefined, true, true)
           else openProjectFile(artifact.file, artifact.line)
         }} />}
-      {tour.visible && <GuidedTour step={tour.step} action={tourAction} onStep={tour.onStep} onClose={tour.onClose}
-        onOptOut={tour.onOptOut} savingPreference={tour.savingPreference} preferenceError={tour.preferenceError} />}
+      {tour.visible && !practiceWindow && <GuidedTour step={tour.step} action={tourAction} onStep={tour.onStep} onClose={tour.onClose}
+        onOptOut={tour.onOptOut} returnToGettingStarted={tour.returnToGettingStarted}
+        savingPreference={tour.savingPreference} preferenceError={tour.preferenceError} />}
+      {practiceWindow && about && <BlankProjectLesson key={about.mode + '/' + about.account} account={about.mode + '/' + about.account}
+        file={file} views={modelViews.data} activeView={diagramView} diagramVisible={diagramVisible && showsDiagram(tab)}
+        activeViewTitle={(currentLayout?.config.views ?? modelViews.data?.config.views)?.find(view => view.id === diagramView)?.title}
+        layoutSettingsVisible={sidebarVisible && sidebarTab === 'settings' && settingsPage === 'layout'}
+        busy={saving || layoutSaving || loading} pending={sourceDirty || viewDirty || paletteDirty} changed={Boolean(diskChange)}
+        elementsInView={diagramElementIds} onGuide={() => openGuide(firstProjectTopic)}
+        onOpenModel={() => requestOpenFile(practiceFile, null, undefined, false, true)}
+        onPartOwner={setPracticePartOwner} onAddPart={owner => openAddElement(owner, 'part', false)} onViewSettings={openViewSettings} />}
       {modal?.type === 'about' && <AboutDialog about={about} standards={standards} projectId={PROJECT_ID}
         modelRevision={file?.revision} onClose={() => setModal(null)} />}
       {guide && <UserGuide key={guide} initialTopic={guide} onClose={() => setGuide(undefined)}
+        onStartTour={about && !practiceWindow ? () => { setGuide(undefined); tour.onReplay(true) } : undefined}
         version={about ? `SkyView ${about.build.version} · ${deploymentLabel(about.mode)}` : undefined} />}
     </div>
     </OpenGuide.Provider>

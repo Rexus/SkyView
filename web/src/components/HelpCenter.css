@@ -1,44 +1,143 @@
-.help-guide .modal-body {
-  max-height: min(67vh, 550px);
+.modal.wide.help-guide {
+  display: flex;
+  flex-direction: column;
+  inline-size: min(920px, 100%);
+  block-size: min(740px, 84dvh);
+  max-block-size: calc(92dvh - 20px);
+  overflow: hidden;
 }
+
+.help-guide .modal-head {
+  flex: none;
+  padding: 12px 16px 10px;
+}
+
+.help-guide .modal-body {
+  flex: 1;
+  min-block-size: 0;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.help-guide-search {
+  flex: none;
+  padding: 10px 16px;
+  border-block-end: 1px solid var(--border);
+}
+
+.help-guide-search .input { inline-size: 100%; }
+.help-guide-status { margin: 0; padding: 16px; }
 
 .help-guide-layout {
   display: grid;
-  grid-template-columns: minmax(140px, 30%) minmax(0, 1fr);
-  gap: 16px;
-  min-height: 0;
+  flex: 1;
+  grid-template-columns: minmax(182px, 25%) minmax(0, 1fr);
+  min-block-size: 0;
 }
 
 .help-guide-layout nav,
 .help-guide-topic {
+  min-block-size: 0;
   overflow: auto;
   scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 
 .help-guide-layout nav {
   border-inline-end: 1px solid var(--border);
-  padding-inline-end: 8px;
+  padding: 12px 8px;
+  background: var(--bg-panel);
+}
+
+.help-guide-group + .help-guide-group {
+  margin-block-start: 10px;
+  padding-block-start: 9px;
+  border-block-start: 1px solid var(--border);
+}
+
+.help-guide-group h3 {
+  margin: 0 8px 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.35;
 }
 
 .help-guide-layout nav button {
   display: block;
-  width: 100%;
-  padding: 6px 8px;
+  inline-size: 100%;
+  padding: 5px 8px;
   border: 0;
+  border-inline-start: 2px solid transparent;
   border-radius: var(--radius);
   color: inherit;
   background: transparent;
+  font-size: 13px;
+  line-height: 1.35;
   text-align: start;
   cursor: pointer;
 }
 
-.help-guide-layout nav button:hover,
-.help-guide-layout nav [aria-current] {
-  background: var(--bg-hover);
+.help-guide-layout nav button:hover { background: var(--bg-hover); }
+.help-guide-layout nav button:focus-visible { outline-offset: -2px; }
+
+.help-guide-layout nav [aria-current="page"] {
+  border-inline-start-color: var(--accent);
+  background: var(--bg-active);
+  color: var(--selected-ink);
+  font-weight: 600;
 }
 
-.help-guide-topic h3 { margin: 0 0 8px; }
-.help-guide-topic .element-doc-preview { padding: 0; border: 0; background: none; }
+.help-guide-topic {
+  min-inline-size: 0;
+  padding: 16px 24px 22px;
+}
+
+.help-guide-content { max-inline-size: 72ch; }
+.help-guide-content > h3 { margin: 0 0 10px; font-size: 19px; line-height: 1.25; }
+.help-guide-content > h3:focus-visible {
+  margin-inline-start: -8px;
+  padding-inline-start: 8px;
+  outline: 0;
+  box-shadow: -2px 0 var(--focus);
+}
+
+.help-guide-topic .element-doc-preview {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.help-guide-topic .element-doc-preview > * { margin: 0 0 10px; }
+.help-guide-topic .element-doc-preview > :last-child { margin-block-end: 0; }
+.help-guide-topic .element-doc-preview :is(h4, h5, h6) {
+  margin-block: 16px 5px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.help-guide-topic .element-doc-preview :is(ul, ol) { padding-inline-start: 20px; }
+.help-guide-topic .element-doc-preview li + li { margin-block-start: 4px; }
+.help-guide-topic .element-doc-preview li > p { margin: 4px 0; }
+
+.help-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-end: 12px;
+}
+
+.help-guide-figure { margin: 0 0 12px; }
+.help-guide-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.help-guide-figure figcaption { margin-block-start: 4px; color: var(--text-dim); font-size: 11px; }
 
 .context-help-label { display: flex; align-items: center; gap: 4px; }
 .context-help { display: inline-flex; flex: none; }
@@ -77,8 +176,11 @@
 .guided-tour-actions { justify-content: end; }
 .guided-tour-links { margin-block-end: 8px; }
 .guided-tour-actions span { margin-inline-end: auto; color: var(--text-dim); }
-
-@media (max-width: 580px) {
-  .help-guide-layout { grid-template-columns: 1fr; }
-  .help-guide-layout nav { max-height: 25vh; border-inline-end: 0; border-block-end: 1px solid var(--border); }
+@media (max-width: 640px) {
+  .help-guide-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 0.4fr) minmax(0, 1fr);
+  }
+  .help-guide-layout nav { border-inline-end: 0; border-block-end: 1px solid var(--border); }
+  .help-guide-topic { padding-inline: 16px; }
 }
