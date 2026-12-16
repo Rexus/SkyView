@@ -162,7 +162,7 @@ All file routes above and shared-view routes below also exist under
 | GET | `/api/projects/{project}/source-index/inventory` | Background inventory `{state, files: [{name, kind, size, modified}]}`. Model and supporting files are distinguished. Supporting file contents are excluded. |
 | POST | `/api/projects/{project}/source-index/retry` | Queues a background recheck and repair of the current source index. Returns 202. |
 | POST | `/api/projects/local` | JSON `{root, path, name?, workspace?}` opens the original folder and persists a catalog registration. Returns 200 for a folder already registered. |
-| GET | `/api/projects/{project}/git-status` | Standalone checkout status, available branches, source kind, location, model directory, sanitized origin and action availability. Ordinary folders have `status: null`. |
+| GET | `/api/projects/{project}/git-status` | Standalone checkout status, available branches, source kind, location, model directory, sanitized origin and action availability. See [Git status reads](#git-status-reads). |
 | POST | `/api/projects/{project}/git/actions` | JSON `{action, branch?, message?}`. Standalone actions are `stage-model`, `commit`, `switch`, `fetch`, `pull`, `push` and `publish`. Returns updated Git status. Pull only accepts a fast-forward. |
 | GET | `/api/projects/{project}/files` | Model files, optional `defaultView: {file, id}` for bundled examples and optional `sourceIndex` with `state`, `completed`, `total`, `nativeRuns`, `indexedFiles`, `watchEvents`, `watching`, `inventoryCount` and `inventoryState`. The three counters cover this project's native attempts, files processed for semantic indexing and coalesced filesystem notifications since startup. |
 | GET | `/api/projects/{project}/tree` | `{entries: [{name, kind, skyview?}]}` with actual project-relative paths and kinds `directory`, `model`, and `file`. `skyview: true` marks the manifest, palette and view sidecars, including legacy names. The UI can reveal dot-prefixed paths and these sidecars in place. |
@@ -227,6 +227,19 @@ unknown project IDs return 404. Local-folder routes require configured standalon
 listener and a loopback connection. Local Git status also requires a loopback connection. See the
 [project guide](projects.md) for path selection rules and archive limits.
 The CLI's `import` and `export` accept `-project ID`; `-name` may contain nested paths.
+
+### Git status reads
+
+A completed read returns `200`. An ordinary folder also returns `200` with `status: null`.
+When a checkout scan needs longer, `202` includes `pending: true`, `status: null` and
+`Retry-After`. Poll the same route to collect the result. A `429` with `Retry-After` means
+the available scan slots are in use. Requests for the same registered checkout share an
+active scan, and the server keeps its result briefly for polling. Use `?refresh=1` on the
+first request of an explicit refresh to skip a finished result. Follow-up polls use the
+plain route.
+
+A checkout read failure returns `503` with its cause. A scan that reaches its deadline
+returns `504`. Git actions independently check the current checkout before writing.
 
 ## Shared views
 

@@ -285,7 +285,9 @@ in the [run guide](local-development.md) suffices for uploads, snapshots and exa
    image. Use the loopback launch shown above for standalone repository operations in a Linux container.
 2. Before editing, review the project source, model directory, origin and current branch under
    **Projects**. Ahead and behind refer to the locally recorded upstream. Fetch to refresh that
-   record. Saving a model writes the working files directly and refreshes the project index.
+   record. You can keep browsing the model while Git status loads. After a timeout, use **Refresh
+   repository status** to try again. A repository metadata error requires fixing the checkout first.
+   Saving a model writes the working files directly and refreshes the project index.
 3. Stage the intended model changes and enter a commit message. Review anything already staged in
    the checkout before committing. Use **Pull** to accept an available fast-forward, **Push** to
    publish commits explicitly, or the branch picker to switch among available branches.

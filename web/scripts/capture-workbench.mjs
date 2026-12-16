@@ -23,6 +23,7 @@ import { verifySavedViewPlacement } from './saved-view-placement-check.mjs'
 import { verifyCapturedSource, verifyReloadedSource } from './source-highlight-check.mjs'
 import { verifySourceIndexRetry } from './source-index-retry-check.mjs'
 import { verifySourceNavigation } from './source-navigation-check.mjs'
+import { verifySourceFindReplace } from './source-find-replace-check.mjs'
 import { verifyStructuralAuthoring } from './structural-authoring-check.mjs'
 import { verifyRelationshipAuthoring } from './relationship-authoring-check.mjs'
 import { verifyRelationshipDrawing } from './relationship-drawing-check.mjs'
@@ -295,6 +296,11 @@ try {
     await verifySourceNavigation(navigationPage, base)
     assert.deepEqual(errors, [], 'expected no browser errors during cross-file source navigation')
     await navigationPage.close()
+    const searchPage = await browser.newPage({ viewport, locale: 'en-US', reducedMotion: 'reduce' })
+    searchPage.on('pageerror', error => errors.push(error.message))
+    await verifySourceFindReplace(searchPage, base)
+    assert.deepEqual(errors, [], 'expected no browser errors during source Find and Replace')
+    await searchPage.close()
     await mkdir(output, { recursive: true })
     await writeFile(join(output, 'skyview-workbench.jpg'), screenshot)
     await writeFile(join(output, 'provenance.json'), JSON.stringify({

@@ -20,6 +20,8 @@ test('repository controls keep operations explicit, project-scoped, and safe for
     branches: ['main', 'design'], remoteBranches: ['origin/main', 'origin/design', 'origin/alternate'], writable: true,
   }
   const actions = []
+  const reads = []
+  const nextStatusResponses = []
   let worktreeChanges = 0
   globalThis.fetch = async (path, request) => {
     if (request.method === 'POST') {
@@ -30,7 +32,12 @@ test('repository controls keep operations explicit, project-scoped, and safe for
       if (body.action === 'commit') state = { ...state, status: { ...state.status, staged: 0, ahead: 2 } }
       if (body.action === 'pull') return { ok: false, status: 409, json: async () => ({ error: 'Branches diverged. Resolve in Git before retrying.' }) }
       if (body.action === 'switch') state = { ...state, status: { ...state.status, branch: body.branch, upstream: undefined } }
-    } else assert.equal(path, '/api/projects/local-cart/git-status')
+    } else {
+      assert.match(path, /^\/api\/projects\/local-cart\/git-status(?:\?refresh=1)?$/)
+      reads.push(path)
+      const next = nextStatusResponses.shift()
+      if (next) return next
+    }
     return { ok: true, status: 200, json: async () => state }
   }
 
@@ -48,8 +55,8 @@ test('repository controls keep operations explicit, project-scoped, and safe for
     const { default: RepositoryPanel } = await import(pathToFileURL(`${temporary}/RepositoryPanel.mjs`).href)
     const host = document.querySelector('#root')
     root = createRoot(host)
-    const render = async (draftsPending = false) => act(async () => root.render(React.createElement(RepositoryPanel, {
-      visible: true, draftsPending, onWorktreeChange: async () => { worktreeChanges++ },
+    const render = async (draftsPending = false, visible = true) => act(async () => root.render(React.createElement(RepositoryPanel, {
+      visible, draftsPending, onWorktreeChange: async () => { worktreeChanges++ },
     })))
     const button = name => [...host.querySelectorAll('button')].find(item =>
       (item.getAttribute('aria-label') ?? item.textContent.trim()) === name)
@@ -120,6 +127,44 @@ test('repository controls keep operations explicit, project-scoped, and safe for
     await click('Switch branch')
     assert.deepEqual(actions.at(-1), { action: 'switch', branch: 'design' })
     assert.equal(worktreeChanges, 1)
+
+    const ordinaryStatusPath = '/api/projects/local-cart/git-status'
+    const pendingResponse = status => ({ status, headers: new Headers({ 'Retry-After': '0' }) })
+    const errorResponse = (status, error) => ({ ok: false, status, json: async () => ({ error }) })
+    const beforeSlowRead = reads.length
+    nextStatusResponses.push(pendingResponse(202), pendingResponse(429))
+    await click('Refresh repository status')
+    assert.match(host.textContent, /Reading Git status/)
+    assert.equal(gitMenu().getAttribute('aria-disabled'), 'true')
+    assert.ok(button('Refresh repository status').disabled)
+    await act(async () => window.dispatchEvent(new window.Event('focus')))
+    assert.equal(reads.length, beforeSlowRead + 1, 'focus does not duplicate a pending read')
+    await act(async () => {
+      const deadline = Date.now() + 1500
+      while (reads.length < beforeSlowRead + 3 && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 25))
+      }
+    })
+    assert.deepEqual(reads.slice(beforeSlowRead), [`${ordinaryStatusPath}?refresh=1`, ordinaryStatusPath, ordinaryStatusPath])
+    assert.doesNotMatch(host.textContent, /Reading Git status/)
+    assert.match(host.textContent, /design/)
+
+    nextStatusResponses.push(errorResponse(504, 'Git status took too long. Refresh repository status to try again.'))
+    await click('Refresh repository status')
+    assert.match(host.querySelector('[role=alert]').textContent, /took too long/)
+    nextStatusResponses.push(errorResponse(503, 'Git could not read this checkout.'))
+    await click('Refresh repository status')
+    assert.match(host.querySelector('[role=alert]').textContent, /could not read this checkout/)
+    await click('Refresh repository status')
+    assert.equal(host.querySelector('[role=alert]'), null)
+
+    nextStatusResponses.push(pendingResponse(202))
+    await click('Refresh repository status')
+    const beforeHide = reads.length
+    await render(false, false)
+    await act(async () => new Promise(resolve => setTimeout(resolve, 300)))
+    assert.equal(reads.length, beforeHide, 'leaving the panel cancels this client’s pending read')
+    await render()
 
     state = { ...state, writable: false, writeBlocked: 'Mounted read-only.' }
     await click('Refresh repository status')

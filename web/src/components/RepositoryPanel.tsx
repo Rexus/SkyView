@@ -25,47 +25,63 @@ export default function RepositoryPanel({ visible, draftsPending, onWorktreeChan
   const heading = useId()
   const [workspace, setWorkspace] = useState<RepositoryWorkspace>()
   const [readError, setReadError] = useState('')
+  const [reading, setReading] = useState(false)
   const [resultMessage, setResultMessage] = useState('')
   const [actionError, setActionError] = useState('')
   const [dialog, setDialog] = useState<GitDialog>()
   const [pending, setPending] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
-  const latest = useRef(0)
+  const refreshRequested = useRef(false)
+  const activeRead = useRef<{ controller: AbortController, signal: AbortSignal } | undefined>(undefined)
   const running = useRef(false)
   const enabled = visible && !!PROJECT_ID && !EXAMPLE_PROJECT
-  const refresh = useCallback(async (signal: AbortSignal) => {
-    const request = ++latest.current
+  const refresh = useCallback(async (signal: AbortSignal, force = false) => {
+    if (running.current || (activeRead.current && !activeRead.current.signal.aborted)) return
+    const controller = new AbortController()
+    const request = { controller, signal: AbortSignal.any([signal, controller.signal]) }
+    activeRead.current = request
+    setReading(true)
+    setReadError('')
     try {
-      const current = await getLocalGitStatus(PROJECT_ID, signal)
-      if (signal.aborted || request !== latest.current) return
+      const current = await getLocalGitStatus(PROJECT_ID, request.signal, force)
+      if (request.signal.aborted || activeRead.current !== request) return
       setWorkspace(current)
-      setReadError('')
     } catch (error) {
-      if (signal.aborted || request !== latest.current) return
+      if (request.signal.aborted || activeRead.current !== request) return
       if (error instanceof ProjectRequestError && [403, 404].includes(error.status)) {
         setWorkspace(undefined)
-        setReadError('')
       } else setReadError(errorMessage(error))
+    } finally {
+      if (activeRead.current === request) {
+        activeRead.current = undefined
+        setReading(false)
+      }
     }
   }, [])
+  const requestRefresh = () => {
+    refreshRequested.current = true
+    setRefreshKey(value => value + 1)
+  }
   useEffect(() => {
     if (!enabled) return
     const request = new AbortController()
-    void refresh(request.signal)
+    const force = refreshRequested.current
+    refreshRequested.current = false
+    void refresh(request.signal, force)
     return () => request.abort()
   }, [enabled, refresh, refreshKey])
   useDirectoryRefresh(refresh, enabled && !pending)
 
   const status = workspace?.status
   const source = workspace?.currentSource
-  if (!enabled || (!status && !source && !(readError && PROJECT_ID.startsWith('local-')))) return null
+  if (!enabled || (!status && !source && !reading && !readError)) return null
   const changes = status ? [
     status.staged && `${status.staged} staged`, status.modified && `${status.modified} modified`,
     status.untracked && `${status.untracked} untracked`, status.conflicts && `${status.conflicts} conflicts`,
   ].filter(Boolean) : []
   const origin = repositoryDisplayOrigin(workspace?.repository)
   const branch = status?.branch === '(detached)' ? `Detached HEAD ${status.revision?.slice(0, 7) ?? ''}` : status?.branch
-  const buttonsDisabled = pending || draftsPending || !!readError
+  const buttonsDisabled = pending || reading || draftsPending || !!readError
   const localBranches = workspace?.branches ?? []
   const branches = localBranches.filter(name => name !== status?.branch)
   const remoteBranches = (workspace?.remoteBranches ?? []).filter(name =>
@@ -76,19 +92,18 @@ export default function RepositoryPanel({ visible, draftsPending, onWorktreeChan
   const execute = async (action: RepositoryAction, fields?: { branch?: string; message?: string }) => {
     if (running.current || draftsPending) throw new Error('Save or discard workbench changes before running a Git action.')
     running.current = true
-    ++latest.current
+    activeRead.current?.controller.abort()
     setPending(true)
     setActionError('')
     setResultMessage('')
     try {
       const updated = await updateRepository(PROJECT_ID, action, fields)
-      ++latest.current
       setWorkspace(updated)
       setReadError('')
       setResultMessage(resultMessages[action])
       if (action === 'switch' || action === 'pull') await onWorktreeChange?.()
     } catch (error) {
-      setRefreshKey(value => value + 1)
+      requestRefresh()
       throw error
     } finally {
       running.current = false
@@ -101,7 +116,7 @@ export default function RepositoryPanel({ visible, draftsPending, onWorktreeChan
   return <section className="repository-panel" aria-labelledby={heading}>
     <div className="repository-heading">
       <h3 id={heading}>Repository</h3>
-      <ToolbarButton label="Refresh repository status" icon={RefreshCw} disabled={pending} onClick={() => setRefreshKey(value => value + 1)} />
+      <ToolbarButton label="Refresh repository status" icon={RefreshCw} disabled={pending || reading} onClick={requestRefresh} />
       {workspace?.writable && status && <ActionMenu label="Git actions" iconOnly floating restoreFocus disabled={buttonsDisabled}>
         <button type="button" disabled={buttonsDisabled || (!branches.length && !remoteBranches.length)} onClick={() => setDialog('switch')}><GitBranch size={14} /> Switch branch…</button>
         <button type="button" disabled={buttonsDisabled || !canFetch} onClick={() => direct('fetch')}><Download size={14} /> Fetch</button>
@@ -129,7 +144,7 @@ export default function RepositoryPanel({ visible, draftsPending, onWorktreeChan
     {workspace?.writeBlocked && <p className="form-hint">{workspace.writeBlocked}</p>}
     {workspace?.writable && draftsPending && <p className="form-hint">Save or discard workbench changes before using Git actions.</p>}
     {!!status?.conflicts && <p className="form-hint">Resolve conflicts in the checkout, then refresh repository status.</p>}
-    {(pending || resultMessage) && <span role="status">{pending ? 'Running Git action…' : resultMessage}</span>}
+    {(pending || reading || resultMessage) && <span role="status">{pending ? 'Running Git action…' : reading ? 'Reading Git status…' : resultMessage}</span>}
     {(actionError || readError) && <span className="form-error" role="alert">{actionError || readError}</span>}
     {dialog === 'switch' && <GitActionForm title="Switch branch" busy={pending} disabled={buttonsDisabled} close={close}
       branches={branches} remoteBranches={remoteBranches} onSubmit={branch => execute('switch', { branch })} />}

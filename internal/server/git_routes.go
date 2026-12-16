@@ -12,11 +12,11 @@ import (
 	"github.com/Rexus/SkyView/architecture"
 )
 
-var gitStatusSlots = make(chan struct{}, 2)
 var gitActionSlot = make(chan struct{}, 1)
 
 type gitProjectState struct {
 	Status         *localGitStatus `json:"status"`
+	Pending        bool            `json:"pending,omitempty"`
 	Branches       []string        `json:"branches,omitempty"`
 	RemoteBranches []string        `json:"remoteBranches,omitempty"`
 	Source         string          `json:"currentSource"`
@@ -48,48 +48,90 @@ func (s *Server) selectedGitProject(w http.ResponseWriter, r *http.Request) (*Se
 		writeError(w, 404, "Project not found", nil)
 		return nil, "", nil, false
 	}
-	var managed string
 	switch info.Origin.Kind {
-	case gitCloneOrigin:
-		managed = filepath.Join(s.projectRoot(), id, filepath.FromSlash(cloneCheckout))
-	case "local", "local-folder":
+	case gitCloneOrigin, "local", "local-folder":
 	default:
 		writeError(w, 404, "Git is available for local checkouts and managed clones", nil)
 		return nil, "", nil, false
 	}
-	checkout, err := findGitCheckout(project.projectDirectory(), managed)
+	checkout, err := s.projectGitCheckout(project, id, info.Origin.Kind)
 	if err != nil {
+		project.gitStatus.invalidate()
 		writeError(w, 409, err.Error(), nil)
 		return nil, "", nil, false
 	}
 	return project, info.Origin.Kind, checkout, true
 }
 
+func (s *Server) projectGitCheckout(project *Server, id, source string) (*gitCheckout, error) {
+	var managed string
+	if source == gitCloneOrigin {
+		managed = filepath.Join(s.projectRoot(), id, filepath.FromSlash(cloneCheckout))
+	}
+	return findGitCheckout(project.projectDirectory(), managed)
+}
+
 func (s *Server) handleLocalGitStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	project, source, checkout, ok := s.selectedGitProject(w, r)
 	if !ok {
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
 	if checkout == nil {
+		project.gitStatus.invalidate()
 		writeJSON(w, 200, gitProjectState{Source: source, Location: project.workspace})
 		return
 	}
-	select {
-	case gitStatusSlots <- struct{}{}:
-		defer func() { <-gitStatusSlots }()
-	default:
-		writeError(w, 429, "Git status is busy. Try again shortly.", nil)
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	_, state, _, err := prepareGitOperation(ctx, source, checkout)
+	target, err := identifyGitStatusTarget(checkout)
 	if err != nil {
-		writeError(w, 503, err.Error(), nil)
+		project.gitStatus.invalidate()
+		writeError(w, http.StatusConflict, err.Error(), nil)
 		return
 	}
-	if s.selfModel && r.PathValue("project") == architecture.CheckoutProjectID {
+	id := r.PathValue("project")
+	state, err := project.gitStatus.read(r.Context(), project.indexContext, target,
+		r.URL.Query().Get("refresh") == "1", func(ctx context.Context) (gitProjectState, error) {
+			_, state, _, err := prepareGitOperation(ctx, source, checkout)
+			if err != nil {
+				return gitProjectState{}, err
+			}
+			current, err := s.projectGitCheckout(project, id, source)
+			if err != nil || current == nil {
+				return gitProjectState{}, errGitStatusChanged
+			}
+			actual, err := identifyGitStatusTarget(current)
+			if err != nil || !target.matches(actual) {
+				return gitProjectState{}, errGitStatusChanged
+			}
+			state.Status.staged, state.Status.changed = nil, nil
+			return state, nil
+		})
+	if r.Context().Err() != nil {
+		return
+	}
+	switch {
+	case errors.Is(err, errGitStatusPending):
+		w.Header().Set("Retry-After", "1")
+		writeJSON(w, http.StatusAccepted, gitProjectState{
+			Pending: true, Source: source, Location: checkout.tree.Path, ModelRoot: checkout.modelRoot,
+		})
+		return
+	case errors.Is(err, errGitStatusBusy):
+		w.Header().Set("Retry-After", "1")
+		writeError(w, http.StatusTooManyRequests, err.Error(), nil)
+		return
+	case errors.Is(err, errGitStatusChanged):
+		writeError(w, http.StatusConflict, err.Error(), nil)
+		return
+	case errors.Is(err, context.DeadlineExceeded):
+		writeError(w, http.StatusGatewayTimeout, "Git status timed out. Refresh it or run git status in the checkout terminal.", nil)
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusServiceUnavailable, err.Error(), nil)
+		return
+	}
+	if s.selfModel && id == architecture.CheckoutProjectID {
 		state.Writable, state.CanPublish = false, false
 		state.WriteBlocked = "Use the signed Git workflow in the SkyView checkout terminal."
 	}
@@ -179,6 +221,8 @@ func (s *Server) handleGitAction(w http.ResponseWriter, r *http.Request) {
 	}
 	project.mu.Lock()
 	defer project.mu.Unlock()
+	project.gitStatus.invalidate()
+	defer project.gitStatus.invalidate()
 	w.Header().Set("Cache-Control", "no-store")
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()

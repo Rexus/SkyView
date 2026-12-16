@@ -81,6 +81,9 @@ package ProjectWorkspaces {
         doc /* Standalone operators can open an approved checkout or clone an HTTPS or SSH
             remote. The selected model directory remains the project boundary. Show its source,
             Git origin, branch, pending changes and relationship to the upstream branch.
+            Read status in the background so slow checkouts leave the model usable. Show that a
+            read is pending, allow it to finish across repeated requests, and distinguish a retryable
+            timeout from unreadable repository metadata. Keep results tied to the selected checkout.
             Stage, commit, fetch, fast-forward pull, switch and push only on explicit request.
             Refuse unsafe branch changes, divergence and rejected pushes without discarding edits.
             Use the standalone operator's approved Git credentials and verify the peer. Remote
@@ -239,7 +242,8 @@ package ProjectWorkspaces {
             subject system : WorkspaceService = service;
             objective { doc /* Open an approved working tree or choose Clone repository in the
                 Git tab with its selected model directory.
-                Edit and save the original source, review branch and pending changes, and
+                Continue to browse the model while status is loading. Review the selected
+                repository's branch and pending changes, edit and save the original source, and
                 explicitly stage, commit and synchronize. A diverged upstream leaves local
                 changes for external resolution. */ }
         }

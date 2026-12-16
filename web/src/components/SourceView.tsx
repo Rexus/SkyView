@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import CodeMirror, { ExternalChange } from '@uiw/react-codemirror'
 import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
 import { linter, lintGutter, lintKeymap, setDiagnostics } from '@codemirror/lint'
+import { search } from '@codemirror/search'
 import { clearEditedDiagnostics, editorDiagnostics, editorLocation, normalizeSource, savedDiagnosticRange, type SavedDiagnosticFocus } from '../sourceDiagnostics'
 import { Decoration, EditorView, keymap, WidgetType, type Command, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { StateEffect, StateField } from '@codemirror/state'
@@ -526,6 +527,8 @@ export default function SourceView({
   const extensions = useMemo(
     () => [
       ...languageExtensions,
+      // Keep the search state when the React adapter reconfigures after an editor update.
+      search(),
       sourceIntelligence(() => intelligence.current),
       linkedRange,
       referencePeekField,
