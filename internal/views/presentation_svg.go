@@ -142,11 +142,11 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			clear := func(a, b [2]float64) bool {
 				return !edge.RouteMoved && portCorridorClear(v.Nodes, parents, edge.From, edge.To, a, b)
 			}
-			if len(e.SourceDiagramIDs) == 0 || glyphs[edge.From].ElementID == e.SourceDiagramIDs[0] {
+			if attachesDiagramPort(glyphs[edge.From].ElementID, e.SourceDiagramIDs, e.SourceDiagramPortAlias) {
 				points, fromVisible = attachPort(points, glyphs[edge.From], sourceAttachment, x, x+v.Width, clear)
 			}
 			slices.Reverse(points)
-			if len(e.TargetDiagramIDs) == 0 || glyphs[edge.To].ElementID == e.TargetDiagramIDs[0] {
+			if attachesDiagramPort(glyphs[edge.To].ElementID, e.TargetDiagramIDs, e.TargetDiagramPortAlias) {
 				points, toVisible = attachPort(points, glyphs[edge.To], targetAttachment, x, x+v.Width, clear)
 			}
 			slices.Reverse(points)
@@ -380,6 +380,10 @@ func relationshipAttachments(e *sysml.Element) (source, target string) {
 		target = e.TargetPortID
 	}
 	return source, target
+}
+
+func attachesDiagramPort(nodeID string, diagramIDs []string, portAlias string) bool {
+	return len(diagramIDs) == 0 || nodeID == diagramIDs[0] || portAlias != "" && nodeID == portAlias
 }
 
 func attachPort(points [][2]float64, node SceneNode, portID string, leftBound, rightBound float64, clear func(a, b [2]float64) bool) ([][2]float64, bool) {

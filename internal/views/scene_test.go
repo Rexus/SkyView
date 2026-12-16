@@ -51,6 +51,97 @@ func TestInheritedDependencyScenePreservesUsageEndpoints(t *testing.T) {
 	}
 }
 
+func TestInheritedConnectionPreservesLegacyDeclarationAndPort(t *testing.T) {
+	const source = `package Demo {
+    port def Link;
+    part def Adapter { port p : Link; }
+    part def Base { part <'N'> nic : Adapter; }
+    part def Prepared specializes Base {
+        ref part <'V'> network : Adapter;
+        connection <'C'> attach connect nic.p to network.p;
+    }
+}
+`
+	const path = "Demo.sysml"
+	parse := func(text string) *sysml.Model {
+		return sysml.ParseProject(path, text, map[string]string{path: text})
+	}
+	selectElement := func(t *testing.T, model *sysml.Model, key string) *sysml.Element {
+		t.Helper()
+		element, err := model.Select(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return element
+	}
+	view := func(relationship, from, to string) View {
+		return View{ID: "test", Title: "test", Owner: ".", Subject: "Demo", Presentation: true, Width: 710, Height: 280,
+			Nodes: []Node{{Element: from, X: 20, Y: 50, Width: 170, Height: 150}, {Element: to, X: 510, Y: 50, Width: 170, Height: 150}},
+			Edges: []Edge{{Element: relationship, From: from, To: to, Points: [][2]float64{{190, 125}, {510, 125}}, Label: [2]float64{350, 100}}},
+		}
+	}
+	assertNamedPorts := func(t *testing.T, text string, model *sysml.Model, layout View) {
+		t.Helper()
+		scene, err := BuildModelScene(text, layout, model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		edge := scene.Edges[0]
+		original := layout.Edges[0]
+		if edge.From != original.From || edge.To != original.To || edge.Label != "attach" || edge.Unrouted || len(edge.Points) < 2 {
+			t.Fatalf("connector did not render its named endpoints: %+v", edge)
+		}
+		for i, point := range [2][2]float64{edge.Points[0], edge.Points[len(edge.Points)-1]} {
+			node := scene.Nodes[i]
+			x := node.X
+			if i == 0 {
+				x += node.Width
+			}
+			if !slices.ContainsFunc(node.Ports, func(port ScenePort) bool {
+				return port.ID == "Demo::Adapter::p" && point == [2]float64{x, node.Y + port.Y}
+			}) {
+				t.Fatalf("connector terminal %v does not meet the native port on %s", point, node.Key)
+			}
+		}
+	}
+	assertRefused := func(t *testing.T, text string, model *sysml.Model, layout View) {
+		t.Helper()
+		if _, err := BuildModelScene(text, layout, model); err == nil || !strings.Contains(err.Error(), "endpoints differ") {
+			t.Fatalf("incorrect connector endpoints were not refused: %v", err)
+		}
+	}
+	for _, spelling := range []string{"nic.p", "Base::nic.p"} {
+		t.Run(spelling, func(t *testing.T) {
+			text := strings.Replace(source, "connect nic.p to", "connect "+spelling+" to", 1)
+			model := parse(text)
+			assertNamedPorts(t, text, model, view("C", "N", "V"))
+			assertRefused(t, text, model, view("C", "V", "N"))
+			if spelling == "nic.p" {
+				nic := selectElement(t, model, "Demo::Prepared::nic")
+				relation := selectElement(t, model, "C")
+				if !slices.Equal(relation.SourceDiagramIDs, []string{nic.ID, nic.DeclarationID}) {
+					t.Fatalf("expected the occurrence to remain preferred over its declaration: %v", relation.SourceDiagramIDs)
+				}
+				assertNamedPorts(t, text, model, view("C", nic.ID, "V"))
+			}
+		})
+	}
+	t.Run("rebound relationship retains only its selected usage", func(t *testing.T) {
+		text := strings.TrimSuffix(source, "}\n") + "    part primary : Prepared;\n    part secondary : Prepared;\n}\n"
+		model := parse(text)
+		relation := selectElement(t, model, "Demo::primary::attach")
+		primary := selectElement(t, model, "Demo::primary::nic")
+		secondary := selectElement(t, model, "Demo::secondary::nic")
+		network := selectElement(t, model, "Demo::primary::network")
+		if primary.DeclarationID == "" || primary.DeclarationID != secondary.DeclarationID || relation.SourceDiagramPortAlias != "" {
+			t.Fatalf("occurrence control lost the shared declaration or acquired a declaration port alias: %+v", relation)
+		}
+		assertNamedPorts(t, text, model, view(relation.ID, primary.ID, network.ID))
+		assertRefused(t, text, model, view(relation.ID, "N", network.ID))
+		assertRefused(t, text, model, view(relation.ID, secondary.ID, network.ID))
+	})
+}
+
 func TestInteractiveSceneAndExportShareDrawing(t *testing.T) {
 	c := presentationFixture()
 	raw, _ := json.Marshal(c)

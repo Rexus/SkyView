@@ -221,6 +221,25 @@ func TestSavedProjectIndexTimeoutRequiresFreshRetry(t *testing.T) {
 	}
 }
 
+func TestBackgroundIndexWaitYieldsWithoutCancellingTheGraph(t *testing.T) {
+	root := t.TempDir()
+	const name, source = "Main.sysml", "package Main;"
+	if err := os.WriteFile(filepath.Join(root, name), []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := newServer(root, standards.NewRunner(t.TempDir(), "java"))
+	s.native.Timeout = 10 * time.Millisecond
+	key := sourceIndexKey{project: s, runner: s.native, snapshot: sourceIndexSnapshot(map[string]string{name: source})}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	job := &projectSourceIndexJob{done: make(chan struct{}), cancel: cancel}
+	s.indexJobs = map[sourceIndexKey]*projectSourceIndexJob{key: job}
+	last, pending := s.prepareSourceIndex(t.Context(), sourceIndexPreparation{})
+	if !pending || last.timedOut || s.indexJobs[key] != job || ctx.Err() != nil {
+		t.Fatal("the background waiter did not leave the same live graph available for the next sweep")
+	}
+}
+
 func TestSavedProjectIndexRetriesBusyResultAndSupersedesTimedOutSnapshot(t *testing.T) {
 	s := newServer(t.TempDir(), nil)
 	key := sourceIndexKey{project: s, snapshot: sourceIndexSnapshot(map[string]string{"Main.sysml": "package Before;"})}
@@ -531,6 +550,25 @@ func TestProjectSourceIndexDiskLimit(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, keep)); err != nil {
 		t.Fatalf("the freshly stored entry was evicted: %v", err)
+	}
+}
+
+func TestEditorIndexKeepsActiveReferencesWithinProjectLimits(t *testing.T) {
+	const active = "ZConsumer.sysml"
+	early := standards.SourceFragment{Index: standards.SourceIndex{Sites: make([]standards.SourceSite, 20000)}}
+	target := standards.SourceSymbol{ID: 1, QualifiedName: "Types::External", Location: &standards.SourceLocation{File: "Types.sysml", Line: 3}}
+	consumer := standards.SourceFragment{
+		Index: standards.SourceIndex{Symbols: []standards.SourceSymbol{target}, Sites: []standards.SourceSite{{File: active, Symbol: 1}}},
+		Keys:  []string{"external"},
+	}
+	graph := projectSourceGraph{files: map[string]sourceGraphFile{"AEarlier.sysml": {Fragment: early}, active: {Fragment: consumer}}}
+	index, err := graph.editorIndex(active)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !index.ReferencesIncomplete || len(index.Sites) != 20000 || index.Sites[0].File != active ||
+		index.Sites[0].Symbol != 1 || index.Symbols[0].Location.File != "Types.sysml" {
+		t.Fatal("an earlier file displaced the active file's exact cross-file reference")
 	}
 }
 

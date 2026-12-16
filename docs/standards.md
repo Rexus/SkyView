@@ -221,19 +221,21 @@ The native checker loads the project snapshot for name resolution. It regenerate
 scope records for changed files, their semantic dependants and lookups affected by changes to
 exported names. Unchanged records are reused. If syntax errors or incomplete dependencies make
 the affected set uncertain, the checker recomputes all records. Projects that exceed the
-incremental cache limits use the bounded batch path. SkyView discards newly computed results if
-the saved inputs change during the run. Bundled examples keep records in each account's workspace
-cache. Project imports and exports exclude caches.
+incremental cache limits use the bounded batch path. Large rebuilds and a whole-project native
+timeout use bounded fragment requests against the same saved inputs. SkyView discards newly computed
+results if the saved inputs change during the run. Bundled examples keep records in each account's
+workspace cache. Project imports and exports exclude caches.
 Use **Project actions → Check source index** to recheck the saved inputs and repair missing or damaged
 records. Drafts reuse the saved dependency graph when available and keep their own results in
 bounded memory. Superseded draft requests are cancelled.
 
 The Code and Split notices identify queueing, native execution, index processing and publication.
-The prepared count advances when files are available to use. A timeout stays visible for the
-current saved snapshot while its source remains available. **Retry project indexing** starts or
-joins current work. A saved source or bundle change permits a fresh attempt. Once the current
-index is ready, the open editor reloads its links. Index availability and model validation are
-reported separately.
+The prepared count advances when files are available to use. SkyView reduces fragment request size
+after a native deadline and retains fragments already returned. If recovery exhausts the native budget,
+the failure stays visible for the current saved snapshot while its source remains available.
+**Retry project indexing** starts or joins current work. A saved source or bundle change permits a
+fresh attempt. Once the current index is ready, the open editor reloads its links. Index availability
+and model validation are reported separately.
 
 The checker runs one native job per application, with a 120-second native deadline and a 1 GB Java
 heap. Time spent waiting for a checker slot does not consume that deadline. Interactive work gets

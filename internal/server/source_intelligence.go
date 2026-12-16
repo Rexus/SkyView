@@ -19,6 +19,10 @@ type savedSourceReceipt struct {
 	generation   uint64
 }
 
+// Keep a saved index response inside the server's HTTP write deadline. The
+// project owns the ongoing native work if a browser has to ask again.
+const savedSourceIndexResponseWait = 90 * time.Second
+
 func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Content *string `json:"content"`
@@ -58,7 +62,12 @@ func (s *Server) handleSourceIndex(w http.ResponseWriter, r *http.Request) {
 		normalizeEditorSources(files)
 		key := sourceIndexKey{project: s, runner: runner, file: name, snapshot: sourceIndexSnapshot(files)}
 		lookup := time.Now()
-		payload, err := s.savedProjectSource(r.Context(), key, files, nil, false)
+		wait, cancel := context.WithDeadline(r.Context(), started.Add(savedSourceIndexResponseWait))
+		defer cancel()
+		payload, err := s.savedProjectSource(wait, key, files, nil, false)
+		if errors.Is(err, context.DeadlineExceeded) && wait.Err() != nil && r.Context().Err() == nil {
+			err = standards.ErrBusy
+		}
 		addSourceIndexTiming(w, "snapshot", lookup.Sub(started))
 		addSourceIndexTiming(w, "index", time.Since(lookup))
 		respondSourceIndex(w, r.Context(), key, payload, err, true, &savedSourceReceipt{
@@ -101,7 +110,7 @@ func (s *Server) indexEditorDraft(ctx context.Context, key sourceIndexKey, files
 			if err == nil {
 				return graph.editorIndex(key.file)
 			}
-			if !errors.Is(err, standards.ErrSourceDeltaLimit) {
+			if !sourceGraphBudgetExceeded(ctx, err) {
 				return standards.SourceIndex{}, err
 			}
 		}

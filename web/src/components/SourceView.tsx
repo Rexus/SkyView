@@ -306,12 +306,12 @@ export default function SourceView({
   useEffect(() => { if (!preparingEditor) setEditorOpened(true) }, [preparingEditor])
   useEffect(() => {
     if (!sourceIsSaved) projectRecovery.current = false
-    else if (projectIndexFailed) projectRecovery.current = true
+    else if (projectIndexPending || projectIndexFailed) projectRecovery.current = true
     else if (projectIndex?.state === 'ready' && !indexLoading && projectRecovery.current) {
       projectRecovery.current = false
       if (indexUnavailable) void indexFor(draft, true).catch(() => {})
     }
-  }, [sourceIsSaved, projectIndexFailed, projectIndex?.state, indexLoading, indexUnavailable, indexFor, draft])
+  }, [sourceIsSaved, projectIndexPending, projectIndexFailed, projectIndex?.state, indexLoading, indexUnavailable, indexFor, draft])
   useEffect(() => {
     if (retrySavedDocument === undefined) return
     setRetrySavedDocument(undefined)
