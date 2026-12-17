@@ -78,7 +78,7 @@ export default function RepositoryPanel({ visible, draftsPending, onWorktreeChan
   const changes = status ? [
     status.staged && `${status.staged} staged`, status.modified && `${status.modified} modified`,
     status.untracked && `${status.untracked} untracked`, status.conflicts && `${status.conflicts} conflicts`,
-  ].filter(Boolean) : []
+  ].filter(Boolean).join(' · ') : ''
   const origin = repositoryDisplayOrigin(workspace?.repository)
   const branch = status?.branch === '(detached)' ? `Detached HEAD ${status.revision?.slice(0, 7) ?? ''}` : status?.branch
   const buttonsDisabled = pending || reading || draftsPending || !!readError
@@ -130,7 +130,9 @@ export default function RepositoryPanel({ visible, draftsPending, onWorktreeChan
     </div>
     {status && <>
       <div className="repository-branch" title={status.revision}><GitBranch size={14} aria-hidden="true" /><strong>{branch || 'Git'}</strong></div>
-      <span>{changes.join(' · ') || 'Working tree clean'}</span>
+      {workspace?.statusScope === 'model'
+        ? <span>Model directory{changes ? ` · ${changes}` : ' clean'}</span>
+        : <span>{changes || 'Working tree clean'}</span>}
       {status.upstream && <span>{status.upstream}{status.ahead !== undefined && status.behind !== undefined && ` · ${status.ahead} ahead · ${status.behind} behind`}</span>}
     </>}
     {source && <dl className="repository-details">
@@ -139,6 +141,16 @@ export default function RepositoryPanel({ visible, draftsPending, onWorktreeChan
       {workspace?.modelRoot && <><dt>Model directory</dt><dd>{workspace.modelRoot}</dd></>}
       {origin && <><dt>Origin</dt><dd>{origin}</dd></>}
     </dl>}
+    {!readError && !!status?.ignoredModelFiles?.length && <details className="ignored-model-files">
+      <summary onKeyDown={event => { if (event.key === ' ') event.stopPropagation() }}>Ignored SkyView files</summary>
+      <p>Git ignores these files in the model directory.</p>
+      <ul>{status.ignoredModelFiles.map(({ kind, path, count }) => <li key={kind}>
+        {count} {kind === 'saved-views' ? 'saved view' : 'layout'} {count === 1 ? 'file' : 'files'}
+        {count === 1 ? ' ' : ' including '}<code>{path}</code>.
+      </li>)}</ul>
+      <p>Review your ignore rules and commit the files you want to include in a Git Snapshot,
+        or export the project as a ZIP.</p>
+    </details>}
     {status && workspace?.writable && !origin && <span>Configure a Git remote in the checkout to synchronize changes.</span>}
     {status && workspace?.writable && canFetch && !status.upstream && !workspace.canPublish && <span>Set an upstream branch in the checkout to synchronize changes.</span>}
     {workspace?.writeBlocked && <p className="form-hint">{workspace.writeBlocked}</p>}

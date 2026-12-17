@@ -9,25 +9,28 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/Rexus/SkyView/internal/projects"
 )
 
 type localGitStatus struct {
-	Branch    string `json:"branch"`
-	Revision  string `json:"revision,omitempty"`
-	Upstream  string `json:"upstream,omitempty"`
-	Ahead     *int   `json:"ahead,omitempty"`
-	Behind    *int   `json:"behind,omitempty"`
-	Staged    int    `json:"staged"`
-	Modified  int    `json:"modified"`
-	Untracked int    `json:"untracked"`
-	Conflicts int    `json:"conflicts"`
-	branches  []string
-	remotes   []string
-	staged    []string
-	changed   []string
+	Branch            string             `json:"branch"`
+	Revision          string             `json:"revision,omitempty"`
+	Upstream          string             `json:"upstream,omitempty"`
+	Ahead             *int               `json:"ahead,omitempty"`
+	Behind            *int               `json:"behind,omitempty"`
+	Staged            int                `json:"staged"`
+	Modified          int                `json:"modified"`
+	Untracked         int                `json:"untracked"`
+	Conflicts         int                `json:"conflicts"`
+	IgnoredModelFiles []ignoredModelFile `json:"ignoredModelFiles,omitempty"`
+	branches          []string
+	remotes           []string
+	staged            []string
+	changed           []string
 }
 
-func readGitMetadataStatus(ctx context.Context, git string, checkout *gitCheckout, metadata, common *os.Root) (localGitStatus, error) {
+func readGitMetadataStatus(ctx context.Context, git string, checkout *gitCheckout, metadata, common *os.Root, modelStatus bool) (localGitStatus, error) {
 	snapshot, err := os.MkdirTemp("", "skyview-git-")
 	if err != nil {
 		return localGitStatus{}, fmt.Errorf("Git status could not create temporary storage")
@@ -46,11 +49,18 @@ func readGitMetadataStatus(ctx context.Context, git string, checkout *gitCheckou
 	if err != nil || !objects.IsDir() {
 		return localGitStatus{}, fmt.Errorf("Git objects could not be opened")
 	}
-	// Keep checkout paths out of the argv. Git receives a fixed status command
-	// and takes these three paths from the isolated environment.
-	cmd := exec.CommandContext(ctx, git, "--no-optional-locks", "-c", "core.fsmonitor=false",
-		"-c", "core.hooksPath="+os.DevNull, "-c", "core.attributesFile="+os.DevNull, "-c", "core.excludesFile="+os.DevNull,
-		"status", "--porcelain=v2", "--branch", "--ahead-behind", "--no-renames", "--ignore-submodules=all", "--untracked-files=all", "-z")
+	// Absolute checkout paths stay in the isolated environment. The display
+	// may add the approved model directory as a literal, root-relative pathspec.
+	args := []string{"--no-optional-locks", "-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=" + os.DevNull, "-c", "core.attributesFile=" + os.DevNull, "-c", "core.excludesFile=" + os.DevNull,
+		"status", "--porcelain=v2", "--branch", "--ahead-behind", "--no-renames", "--ignore-submodules=all", "--untracked-files=all", "-z"}
+	if modelStatus && checkout.modelRoot != "." {
+		if !projects.Relative(checkout.modelRoot) {
+			return localGitStatus{}, fmt.Errorf("invalid Git model directory")
+		}
+		args = append(args, "--", ":(top,literal)"+checkout.modelRoot)
+	}
+	cmd := exec.CommandContext(ctx, git, args...)
 	env := []string{
 		"GIT_DIR=" + snapshot,
 		"GIT_WORK_TREE=" + checkout.tree.Path,
@@ -81,6 +91,7 @@ func readGitMetadataStatus(ctx context.Context, git string, checkout *gitCheckou
 	if status.Revision == "" && validGitBranch(status.Branch) {
 		status.branches = append(status.branches, status.Branch)
 	}
+	status.IgnoredModelFiles = readIgnoredModelFiles(ctx, git, checkout, env)
 	return status, nil
 }
 

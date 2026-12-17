@@ -28,7 +28,7 @@ test('repository controls keep operations explicit, project-scoped, and safe for
       assert.equal(path, '/api/projects/local-cart/git/actions')
       const body = JSON.parse(request.body)
       actions.push(body)
-      if (body.action === 'stage-model') state = { ...state, status: { ...state.status, staged: 1, modified: 0 } }
+      if (body.action === 'stage-model') state = { ...state, status: { ...state.status, staged: 1, modified: 0, ignoredModelFiles: undefined } }
       if (body.action === 'commit') state = { ...state, status: { ...state.status, staged: 0, ahead: 2 } }
       if (body.action === 'pull') return { ok: false, status: 409, json: async () => ({ error: 'Branches diverged. Resolve in Git before retrying.' }) }
       if (body.action === 'switch') state = { ...state, status: { ...state.status, branch: body.branch, upstream: undefined } }
@@ -75,9 +75,41 @@ test('repository controls keep operations explicit, project-scoped, and safe for
     assert.match(host.textContent, /Managed clone/)
     assert.match(host.textContent, /architecture/)
     assert.match(host.textContent, /1 ahead · 0 behind/)
+    assert.match(host.textContent, /1 modified · 1 untracked/)
+    assert.doesNotMatch(host.textContent, /Model directory ·/)
     assert.match(host.textContent, /https:\/\/git.example\/cart.git/)
     assert.doesNotMatch(host.innerHTML, /secret|token=|private#hidden/)
     assert.ok(button('Commit staged changes…').disabled)
+
+    const ignoredWarning = () => host.querySelector('.ignored-model-files')
+    assert.equal(ignoredWarning(), null)
+    state = {
+      ...state, statusScope: 'model',
+      status: { ...state.status, ignoredModelFiles: [
+        { kind: 'saved-views', path: 'models/.Cart.views.json', count: 2 },
+        { kind: 'layouts', path: '.skyview/layouts/models/Cart.layout.json', count: 1 },
+      ] },
+    }
+    await click('Refresh repository status')
+    const warning = ignoredWarning()
+    const summary = warning.querySelector('summary')
+    assert.equal(warning.open, false)
+    assert.equal(summary.textContent, 'Ignored SkyView files')
+    summary.focus()
+    assert.equal(document.activeElement, summary)
+    const panShortcut = event => { if (event.key === ' ') event.preventDefault() }
+    document.addEventListener('keydown', panShortcut, { once: true })
+    assert.equal(summary.dispatchEvent(new window.KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })), true,
+      'the canvas shortcut does not consume disclosure activation')
+    document.removeEventListener('keydown', panShortcut)
+    summary.click()
+    assert.equal(warning.open, true)
+    assert.match(warning.textContent, /2 saved view files.*1 layout file/s)
+    assert.deepEqual([...warning.querySelectorAll('code')].map(code => code.textContent),
+      state.status.ignoredModelFiles.map(file => file.path))
+    assert.match(host.textContent, /Model directory · 1 modified · 1 untracked/)
+    assert.match(host.textContent, /origin\/main · 1 ahead · 0 behind/)
+    assert.equal(button('Stage model files').disabled, false, 'ignored files do not block Git actions')
 
     await render(true)
     assert.equal(gitMenu().getAttribute('aria-disabled'), 'true')
@@ -85,7 +117,8 @@ test('repository controls keep operations explicit, project-scoped, and safe for
     await render()
     await click('Stage model files')
     assert.deepEqual(actions, [{ action: 'stage-model' }])
-    assert.match(host.textContent, /1 staged/)
+    assert.match(host.textContent, /Model directory · 1 staged/)
+    assert.equal(ignoredWarning(), null, 'a successful update without findings clears the previous warning')
     await click('Commit staged changes…')
     let field = dialog().querySelector('textarea')
     assert.equal(document.activeElement, field)
@@ -170,6 +203,14 @@ test('repository controls keep operations explicit, project-scoped, and safe for
     await click('Refresh repository status')
     assert.match(host.textContent, /Mounted read-only/)
     assert.equal(gitMenu(), null)
+
+    state = { ...state, status: { ...state.status, staged: 0, modified: 0, untracked: 0, conflicts: 0 } }
+    await click('Refresh repository status')
+    assert.match(host.textContent, /Model directory clean/)
+    assert.doesNotMatch(host.textContent, /Working tree clean/)
+    state = { ...state, statusScope: undefined }
+    await click('Refresh repository status')
+    assert.match(host.textContent, /Working tree clean/)
   } finally {
     if (root) await act(async () => root.unmount())
     globalThis.fetch = previousFetch

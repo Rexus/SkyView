@@ -354,12 +354,14 @@ func (s *Server) handleGitProject(w http.ResponseWriter, r *http.Request) {
 	if !validWorkspace {
 		return
 	}
-	files, origin, err := projects.FetchSnapshot(r.Context(), projects.SnapshotClient(), request.GitRequest)
+	files, origin, warnings, err := projects.FetchSnapshot(r.Context(), projects.SnapshotClient(), request.GitRequest)
 	if err != nil {
 		writeError(w, 400, err.Error(), nil)
 		return
 	}
-	s.publishProject(w, projects.Manifest{Name: request.Name, Origin: origin, WorkspaceID: request.WorkspaceID}, files)
+	s.publishProject(w, projects.Manifest{
+		Name: request.Name, Origin: origin, WorkspaceID: request.WorkspaceID, GitIgnoreWarnings: warnings,
+	}, files)
 }
 func (s *Server) handleExportProject(w http.ResponseWriter, r *http.Request) {
 	project, info, err := s.project(r.PathValue("project"))

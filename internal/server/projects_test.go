@@ -332,6 +332,49 @@ func TestProjectLifecycle(t *testing.T) {
 		t.Fatalf("unexpected published projects: %v %v", entries, err)
 	}
 }
+func TestGitSnapshotAdvisorySurvivesCatalogReload(t *testing.T) {
+	root := t.TempDir()
+	app := New(root)
+	warning := projects.GitIgnoreWarning{
+		Kind: "saved-views", Path: "models/.Plant.views.json", RuleFile: ".gitignore", Count: 1,
+	}
+	response := httptest.NewRecorder()
+	app.publishProject(response, projects.Manifest{
+		Name: "Git snapshot", Origin: projects.Origin{Kind: "git"}, GitIgnoreWarnings: []projects.GitIgnoreWarning{warning},
+	}, map[string][]byte{"Plant.sysml": []byte("package Plant;")})
+	var created projects.Info
+	if response.Code != 201 || json.Unmarshal(response.Body.Bytes(), &created) != nil ||
+		len(created.GitIgnoreWarnings) != 1 || created.GitIgnoreWarnings[0] != warning {
+		t.Fatalf("expected the new snapshot advisory: %s", response.Body)
+	}
+	api := New(root).Handler()
+	var catalog struct {
+		Projects []projects.Info `json:"projects"`
+	}
+	listed := projectCall(t, api, "GET", "/api/projects", nil, 200)
+	if err := json.Unmarshal(listed.Body.Bytes(), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range catalog.Projects {
+		if entry.ID == created.ID && len(entry.GitIgnoreWarnings) == 1 && entry.GitIgnoreWarnings[0] == warning {
+			exported := projectCall(t, api, "GET", "/api/projects/"+created.ID+"/export", nil, 200)
+			files, err := projects.Unpack(exported.Body.Bytes(), ".")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(files[projects.ManifestName], []byte(`"gitIgnoreWarnings"`)) {
+				t.Fatal("portable manifest contains a Git Snapshot advisory")
+			}
+			copy := projectUpload(t, api, exported.Body.Bytes(), "ZIP copy", 201)
+			if len(copy.GitIgnoreWarnings) != 0 {
+				t.Fatalf("ZIP copy inherited a Git Snapshot advisory: %+v", copy.GitIgnoreWarnings)
+			}
+			return
+		}
+	}
+	t.Fatal("snapshot advisory was not in the refreshed project catalog")
+}
+
 func TestBundledExamplesAreIndependent(t *testing.T) {
 	s := New(t.TempDir())
 	h := s.Handler()

@@ -179,7 +179,10 @@ func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { retu
 // PW-04: both provider adapters resolve a ref, then retrieve only that commit.
 func TestRepositorySnapshot(t *testing.T) {
 	sha := strings.Repeat("a", 40)
-	archive, _ := Pack(map[string][]byte{"repo-sha/models/P.sysml": []byte("package P;"), "repo-sha/ignore.txt": {}})
+	archive, _ := Pack(map[string][]byte{
+		"repo-sha/models/P.sysml": []byte("package P;"),
+		"repo-sha/.gitignore":     []byte("/models/**/.*.views.json\n"),
+	})
 	for _, host := range []string{"github.com", "gitlab.com"} {
 		t.Run(host, func(t *testing.T) {
 			calls := []string{}
@@ -200,19 +203,23 @@ func TestRepositorySnapshot(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(body)), Header: make(http.Header)}, nil
 			})
-			files, origin, err := FetchSnapshot(context.Background(), client, GitRequest{Repository: "https://" + host + "/owner/repo.git", Ref: "feature/cart", Directory: "models"})
+			files, origin, warnings, err := FetchSnapshot(context.Background(), client, GitRequest{Repository: "https://" + host + "/owner/repo.git", Ref: "feature/cart", Directory: "models"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(calls) != 2 || len(files) != 1 || origin.Commit != sha || origin.Directory != "models" || origin.Ref != "feature/cart" {
 				t.Fatalf("bad snapshot: %v %v", calls, origin)
 			}
+			want := GitIgnoreWarning{Kind: "saved-views", Path: "models/.P.views.json", RuleFile: ".gitignore", Count: 1}
+			if len(warnings) != 1 || warnings[0] != want {
+				t.Fatalf("snapshot warnings = %+v, want %+v", warnings, want)
+			}
 		})
 	}
 	client := SnapshotClient()
 	client.Transport = transportFunc(func(r *http.Request) (*http.Response, error) { t.Fatal("untrusted request sent"); return nil, nil })
 	for _, url := range []string{"http://github.com/a/b", "https://localhost/a/b", "https://github.com:443/a/b", "https://token@github.com/a/b", "https://github.com/a/b/tree/main"} {
-		if _, _, err := FetchSnapshot(context.Background(), client, GitRequest{Repository: url}); err == nil {
+		if _, _, _, err := FetchSnapshot(context.Background(), client, GitRequest{Repository: url}); err == nil {
 			t.Errorf("accepted %s", url)
 		}
 	}

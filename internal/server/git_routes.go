@@ -16,6 +16,7 @@ var gitActionSlot = make(chan struct{}, 1)
 
 type gitProjectState struct {
 	Status         *localGitStatus `json:"status"`
+	StatusScope    string          `json:"statusScope,omitempty"`
 	Pending        bool            `json:"pending,omitempty"`
 	Branches       []string        `json:"branches,omitempty"`
 	RemoteBranches []string        `json:"remoteBranches,omitempty"`
@@ -91,7 +92,7 @@ func (s *Server) handleLocalGitStatus(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("project")
 	state, err := project.gitStatus.read(r.Context(), project.indexContext, target,
 		r.URL.Query().Get("refresh") == "1", func(ctx context.Context) (gitProjectState, error) {
-			_, state, _, err := prepareGitOperation(ctx, source, checkout)
+			_, state, _, err := prepareGitOperation(ctx, source, checkout, true)
 			if err != nil {
 				return gitProjectState{}, err
 			}
@@ -138,14 +139,17 @@ func (s *Server) handleLocalGitStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, state)
 }
 
-func prepareGitOperation(ctx context.Context, source string, checkout *gitCheckout) (gitCommand, gitProjectState, checkoutGitConfig, error) {
+func prepareGitOperation(ctx context.Context, source string, checkout *gitCheckout, modelStatus bool) (gitCommand, gitProjectState, checkoutGitConfig, error) {
 	runner := gitCommand{directory: checkout.tree.Path, checkout: checkout}
 	state := gitProjectState{Source: source, Location: checkout.tree.Path, ModelRoot: checkout.modelRoot}
+	if modelStatus && checkout.modelRoot != "." {
+		state.StatusScope = "model"
+	}
 	git, err := findGitExecutable()
 	if err != nil {
 		return runner, state, checkoutGitConfig{}, fmt.Errorf("install Git on the SkyView server to use repository controls")
 	}
-	status, err := checkout.readStatus(ctx, git)
+	status, err := checkout.readStatus(ctx, git, modelStatus)
 	if err != nil {
 		return runner, state, checkoutGitConfig{}, err
 	}
@@ -226,7 +230,8 @@ func (s *Server) handleGitAction(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 	defer cancel()
-	runner, before, settings, err := prepareGitOperation(ctx, source, checkout)
+	// Action safety checks must account for changes anywhere in the checkout.
+	runner, before, settings, err := prepareGitOperation(ctx, source, checkout, false)
 	if err != nil {
 		writeError(w, 503, err.Error(), nil)
 		return
@@ -244,7 +249,7 @@ func (s *Server) handleGitAction(w http.ResponseWriter, r *http.Request) {
 		s.wakeSourceIndex()
 	}
 	// Report a completed operation separately from a subsequent stale read.
-	_, after, _, err := prepareGitOperation(ctx, source, checkout)
+	_, after, _, err := prepareGitOperation(ctx, source, checkout, true)
 	if err != nil {
 		writeError(w, 503, "Git completed, but status could not refresh. Refresh Git status before retrying.", nil)
 		return

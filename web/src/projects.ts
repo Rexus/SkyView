@@ -7,6 +7,7 @@ export type ProjectInfo = {
   workspaceId?: string
   name: string
   origin: { kind: string; repository?: string; ref?: string; commit?: string; directory?: string; example?: string }
+  gitIgnoreWarnings?: { kind: 'saved-views' | 'layouts'; path: string; ruleFile: string; count: number }[]
 }
 export type WorkspaceInfo = { id: string; name: string; readOnly?: boolean }
 export type ExampleInfo = { id: string; name: string; description?: string }
@@ -56,9 +57,11 @@ export type LocalFolderListing = { path: string; folders: string[]; readOnly?: t
 export type LocalGitStatus = {
   branch: string; revision?: string; upstream?: string; ahead?: number; behind?: number;
   staged: number; modified: number; untracked: number; conflicts: number
+  ignoredModelFiles?: { kind: 'saved-views' | 'layouts'; path: string; count: number }[]
 }
 export type RepositoryWorkspace = {
   status: LocalGitStatus | null
+  statusScope?: 'model'
   currentSource?: 'local' | 'local-folder' | 'git-clone'
   location?: string
   repository?: string

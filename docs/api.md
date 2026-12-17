@@ -222,7 +222,11 @@ project palette publishes the colours used by subsequent requests.
 
 Creation returns 201 with metadata. A missing `workspaceId` selects `default`, and an unknown
 workspace ID returns 404. Existing project IDs and file routes are stable across reassignment.
-ZIP exports strip server workspace membership. Invalid imports return 400 without publishing a project;
+When a Git Snapshot import finds missing paths matched by a committed `.gitignore` rule, its
+project metadata includes `gitIgnoreWarnings: [{kind, path, ruleFile, count}]`. The optional list
+contains one example per affected kind (`saved-views` or `layouts`), with paths relative to the
+repository root. Each count covers the matching paths for that kind.
+ZIP exports strip server workspace membership and Git Snapshot warnings. Invalid imports return 400 without publishing a project;
 unknown project IDs return 404. Local-folder routes require configured standalone roots, a loopback
 listener and a loopback connection. Local Git status also requires a loopback connection. See the
 [project guide](projects.md) for path selection rules and archive limits.
@@ -238,8 +242,17 @@ active scan, and the server keeps its result briefly for polling. Use `?refresh=
 first request of an explicit refresh to skip a finished result. Follow-up polls use the
 plain route.
 
-A checkout read failure returns `503` with its cause. A scan that reaches its deadline
-returns `504`. Git actions independently check the current checkout before writing.
+When a project selects a model subdirectory, completed status and action responses include
+`statusScope: "model"`. `staged`, `modified`, `untracked`, and `conflicts` cover that directory.
+Branch, revision, upstream and ahead/behind cover the checkout. Git actions check the complete
+checkout before writing.
+
+A completed checkout status can include `status.ignoredModelFiles: [{kind, path, count}]`.
+Each row covers existing, ignored and untracked files for one kind (`saved-views` or `layouts`)
+and gives one example path relative to the selected model directory. Status remains available
+when this advisory cannot be collected within its read limit.
+
+A checkout read failure returns `503` with its cause. A scan that reaches its deadline returns `504`.
 
 ## Shared views
 
