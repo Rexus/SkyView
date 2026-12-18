@@ -18,6 +18,7 @@ test('project controls preserve drafts, expose import choices and scope every fi
  const repositoryAvailability=[]
  const onRepositoryAvailable=available=>repositoryAvailability.push(available)
  let currentOrigin='upload'
+ let gitIgnoreWarnings
  let gitAvailable=true
  let localFoldersAvailable=false
  let resolveLatePreview
@@ -59,7 +60,7 @@ test('project controls preserve drafts, expose import choices and scope every fi
    return {ok:true,json:async()=>({profile:'unrestricted',files})}
   }
   const data = url==='/api/projects' && init.method==='POST' ? {id:'project-new',name:'Drone',workspaceId:'workspace-design',origin:{kind:'example'}} :
-   url==='/api/projects' ? {gitActions:gitAvailable,localFolders:localFoldersAvailable,workspaces:[{id:'default',name:'Default workspace'},{id:'workspace-design',name:'Design'}],projects:[{id:'project-a',name:'Cart',workspaceId:'workspace-design',origin:{kind:currentOrigin}},{id:'project-b',name:'Other',workspaceId:'workspace-design',origin:{kind:'new'}},{id:'workspace',name:'Workspace files',origin:{kind:'legacy'}},...discoveredProjects]} :
+   url==='/api/projects' ? {gitActions:gitAvailable,localFolders:localFoldersAvailable,workspaces:[{id:'default',name:'Default workspace'},{id:'workspace-design',name:'Design'}],projects:[{id:'project-a',name:'Cart',workspaceId:'workspace-design',origin:{kind:currentOrigin},gitIgnoreWarnings},{id:'project-b',name:'Other',workspaceId:'workspace-design',origin:{kind:'new'}},{id:'workspace',name:'Workspace files',origin:{kind:'legacy'}},...discoveredProjects]} :
    url==='/api/projects/git/clone' ? {id:'project-a',name:'Cart',workspaceId:'workspace-design',origin:{kind:'git-clone'}} :
    url==='/api/projects/git' ? {id:'project-snapshot',name:'Snapshot',workspaceId:'workspace-design',origin:{kind:'git'}} :
    url==='/api/local-folders' ? {roots:['plans'],localApprovals:true} :
@@ -97,6 +98,35 @@ test('project controls preserve drafts, expose import choices and scope every fi
   await act(async () => window.dispatchEvent(new dom.window.Event('focus')))
   assert.ok(host.querySelector('#active-project option[value="external"]'), 'returning to the window discovers a new project')
   assert.equal(host.querySelector('#active-project').value, 'project-a', 'refreshing leaves the open project selected')
+
+  const snapshotWarning=()=>host.querySelector('.git-snapshot-warning')
+  const refresh=async()=>act(async()=>window.dispatchEvent(new dom.window.Event('focus')))
+  currentOrigin='git'
+  await refresh()
+  assert.equal(snapshotWarning(),null,'a snapshot without findings has no advisory')
+  gitIgnoreWarnings=[
+   {kind:'saved-views',path:'architecture/models/.Cart.views.json',ruleFile:'.gitignore',count:3},
+   {kind:'layouts',path:'architecture/.skyview/layouts/models/Cart.layout.json',ruleFile:'architecture/.gitignore',count:1},
+  ]
+  await refresh()
+  const warning=snapshotWarning()
+  assert.equal(warning.open,false)
+  const warningSummary=warning.querySelector('summary')
+  assert.equal(warningSummary.textContent,'View files may be missing')
+  warningSummary.focus()
+  assert.equal(document.activeElement,warningSummary)
+  warningSummary.click()
+  assert.equal(warning.open,true)
+  assert.match(warning.textContent,/3 saved view paths.*1 layout path/s)
+  assert.deepEqual([...warning.querySelectorAll('code')].map(code=>code.textContent),
+   gitIgnoreWarnings.flatMap(({path,ruleFile})=>[path,ruleFile]))
+  assert.match(warning.textContent,/If you have these files locally.*upload a ZIP/s)
+  await refresh()
+  assert.equal(snapshotWarning().open,true,'refreshing the saved catalog keeps the advisory open')
+  currentOrigin='upload'
+  gitIgnoreWarnings=undefined
+  await refresh()
+  assert.equal(snapshotWarning(),null)
 
   const workspaceControls=document.querySelector('#top .catalog-controls')
   const projectControls=host.querySelector('.catalog-controls')

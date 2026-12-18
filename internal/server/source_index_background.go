@@ -410,7 +410,16 @@ func (s *Server) prepareSourceIndex(ctx context.Context, last sourceIndexPrepara
 	}
 	if last.completed == 0 {
 		s.setIndexProgressAt(generation, "preparing", 0, total)
-		if _, err := s.savedProjectGraph(ctx, key, files, true); !errors.Is(err, standards.ErrSourceDeltaLimit) {
+		// A paged graph can keep working after the workspace sweep gives the
+		// next project a turn. The native job uses the project lifetime.
+		wait, cancel := context.WithTimeout(ctx, runner.Timeout)
+		_, err := s.savedProjectGraph(wait, key, files, true)
+		waitExpired := wait.Err() == context.DeadlineExceeded
+		cancel()
+		if waitExpired && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return last, true
+		}
+		if !errors.Is(err, errSourceGraphBatches) {
 			if ctx.Err() != nil || generation != s.indexGeneration.Load() {
 				return sourceIndexPreparation{}, false
 			}

@@ -162,7 +162,7 @@ All file routes above and shared-view routes below also exist under
 | GET | `/api/projects/{project}/source-index/inventory` | Background inventory `{state, files: [{name, kind, size, modified}]}`. Model and supporting files are distinguished. Supporting file contents are excluded. |
 | POST | `/api/projects/{project}/source-index/retry` | Queues a background recheck and repair of the current source index. Returns 202. |
 | POST | `/api/projects/local` | JSON `{root, path, name?, workspace?}` opens the original folder and persists a catalog registration. Returns 200 for a folder already registered. |
-| GET | `/api/projects/{project}/git-status` | Standalone checkout status, available branches, source kind, location, model directory, sanitized origin and action availability. Ordinary folders have `status: null`. |
+| GET | `/api/projects/{project}/git-status` | Standalone checkout status, available branches, source kind, location, model directory, sanitized origin and action availability. See [Git status reads](#git-status-reads). |
 | POST | `/api/projects/{project}/git/actions` | JSON `{action, branch?, message?}`. Standalone actions are `stage-model`, `commit`, `switch`, `fetch`, `pull`, `push` and `publish`. Returns updated Git status. Pull only accepts a fast-forward. |
 | GET | `/api/projects/{project}/files` | Model files, optional `defaultView: {file, id}` for bundled examples and optional `sourceIndex` with `state`, `completed`, `total`, `nativeRuns`, `indexedFiles`, `watchEvents`, `watching`, `inventoryCount` and `inventoryState`. The three counters cover this project's native attempts, files processed for semantic indexing and coalesced filesystem notifications since startup. |
 | GET | `/api/projects/{project}/tree` | `{entries: [{name, kind, skyview?}]}` with actual project-relative paths and kinds `directory`, `model`, and `file`. `skyview: true` marks the manifest, palette and view sidecars, including legacy names. The UI can reveal dot-prefixed paths and these sidecars in place. |
@@ -222,11 +222,37 @@ project palette publishes the colours used by subsequent requests.
 
 Creation returns 201 with metadata. A missing `workspaceId` selects `default`, and an unknown
 workspace ID returns 404. Existing project IDs and file routes are stable across reassignment.
-ZIP exports strip server workspace membership. Invalid imports return 400 without publishing a project;
+When a Git Snapshot import finds missing paths matched by a committed `.gitignore` rule, its
+project metadata includes `gitIgnoreWarnings: [{kind, path, ruleFile, count}]`. The optional list
+contains one example per affected kind (`saved-views` or `layouts`), with paths relative to the
+repository root. Each count covers the matching paths for that kind.
+ZIP exports strip server workspace membership and Git Snapshot warnings. Invalid imports return 400 without publishing a project;
 unknown project IDs return 404. Local-folder routes require configured standalone roots, a loopback
 listener and a loopback connection. Local Git status also requires a loopback connection. See the
 [project guide](projects.md) for path selection rules and archive limits.
 The CLI's `import` and `export` accept `-project ID`; `-name` may contain nested paths.
+
+### Git status reads
+
+A completed read returns `200`. An ordinary folder also returns `200` with `status: null`.
+When a checkout scan needs longer, `202` includes `pending: true`, `status: null` and
+`Retry-After`. Poll the same route to collect the result. A `429` with `Retry-After` means
+the available scan slots are in use. Requests for the same registered checkout share an
+active scan, and the server keeps its result briefly for polling. Use `?refresh=1` on the
+first request of an explicit refresh to skip a finished result. Follow-up polls use the
+plain route.
+
+When a project selects a model subdirectory, completed status and action responses include
+`statusScope: "model"`. `staged`, `modified`, `untracked`, and `conflicts` cover that directory.
+Branch, revision, upstream and ahead/behind cover the checkout. Git actions check the complete
+checkout before writing.
+
+A completed checkout status can include `status.ignoredModelFiles: [{kind, path, count}]`.
+Each row covers existing, ignored and untracked files for one kind (`saved-views` or `layouts`)
+and gives one example path relative to the selected model directory. Status remains available
+when this advisory cannot be collected within its read limit.
+
+A checkout read failure returns `503` with its cause. A scan that reaches its deadline returns `504`.
 
 ## Shared views
 

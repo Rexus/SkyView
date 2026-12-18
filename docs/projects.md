@@ -92,6 +92,12 @@ later cannot silently change the imported files. Import again to create another 
 This action is also available on hosted SkyView. Use **Upload** for a ZIP of a private or
 self-hosted repository.
 
+After import, **View files may be missing** appears in the Project pane if a
+committed `.gitignore` rule matches a saved-view or layout path absent from the snapshot. Open
+the warning to see example paths and matching rule files, including rules above the selected
+model directory. If you have those files locally, track and commit them to share them in a
+snapshot, or export the source project as a SkyView ZIP and use **Upload**.
+
 For both ZIP and Git imports, one common enclosing archive folder is removed before selecting the
 requested directory. For example, `repo-main/models/cart/Plant.sysml` with directory `models/cart`
 becomes `Plant.sysml` at the new project root. Exported SkyView ZIPs include a root manifest, so their
@@ -285,12 +291,22 @@ in the [run guide](local-development.md) suffices for uploads, snapshots and exa
    image. Use the loopback launch shown above for standalone repository operations in a Linux container.
 2. Before editing, review the project source, model directory, origin and current branch under
    **Projects**. Ahead and behind refer to the locally recorded upstream. Fetch to refresh that
-   record. Saving a model writes the working files directly and refreshes the project index.
+   record. You can keep browsing the model while Git status loads. After a timeout, use **Refresh
+   repository status** to try again. A repository metadata error requires fixing the checkout first.
+   Saving a model writes the working files directly and refreshes the project index.
 3. Stage the intended model changes and enter a commit message. Review anything already staged in
    the checkout before committing. Use **Pull** to accept an available fast-forward, **Push** to
    publish commits explicitly, or the branch picker to switch among available branches.
 4. If a branch diverges or a change is rejected, finish the operation in the terminal. After
    resolving it, refresh Git status in SkyView. The workbench preserves local files and commits.
+
+When you open a model subdirectory, the Repository panel labels its change counts **Model directory**.
+Branch and upstream information covers the checkout. Git checks the entire checkout before applying
+an action, including changes outside the selected model directory.
+
+Expand **Ignored SkyView files** in the Repository panel if it appears. It shows existing saved
+views and layouts in the selected model directory that Git ignores and does not track. To share
+those files, review which ones should be tracked, or export the project as a SkyView ZIP.
 
 For private repositories, configure the account running SkyView on the host. For HTTPS, set
 `SKYVIEW_GIT_CREDENTIAL_HELPER` to an installed supported system helper such as `manager` or

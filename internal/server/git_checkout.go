@@ -163,7 +163,7 @@ func gitMetadataTarget(boundary projects.Directory, base, pointer string) (proje
 	return directory, nil
 }
 
-func (checkout *gitCheckout) readStatus(ctx context.Context, git string) (localGitStatus, error) {
+func (checkout *gitCheckout) readStatus(ctx context.Context, git string, modelStatus bool) (localGitStatus, error) {
 	tree, err := checkout.metadata.Open()
 	if err != nil {
 		return localGitStatus{}, fmt.Errorf("Git metadata could not be opened")
@@ -174,5 +174,5 @@ func (checkout *gitCheckout) readStatus(ctx context.Context, git string) (localG
 		return localGitStatus{}, fmt.Errorf("Git common metadata could not be opened")
 	}
 	defer common.Close()
-	return readGitMetadataStatus(ctx, git, checkout, tree, common)
+	return readGitMetadataStatus(ctx, git, checkout, tree, common, modelStatus)
 }

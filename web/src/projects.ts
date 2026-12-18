@@ -7,6 +7,7 @@ export type ProjectInfo = {
   workspaceId?: string
   name: string
   origin: { kind: string; repository?: string; ref?: string; commit?: string; directory?: string; example?: string }
+  gitIgnoreWarnings?: { kind: 'saved-views' | 'layouts'; path: string; ruleFile: string; count: number }[]
 }
 export type WorkspaceInfo = { id: string; name: string; readOnly?: boolean }
 export type ExampleInfo = { id: string; name: string; description?: string }
@@ -56,9 +57,11 @@ export type LocalFolderListing = { path: string; folders: string[]; readOnly?: t
 export type LocalGitStatus = {
   branch: string; revision?: string; upstream?: string; ahead?: number; behind?: number;
   staged: number; modified: number; untracked: number; conflicts: number
+  ignoredModelFiles?: { kind: 'saved-views' | 'layouts'; path: string; count: number }[]
 }
 export type RepositoryWorkspace = {
   status: LocalGitStatus | null
+  statusScope?: 'model'
   currentSource?: 'local' | 'local-folder' | 'git-clone'
   location?: string
   repository?: string
@@ -78,6 +81,10 @@ export class ProjectRequestError extends Error {
 
 export async function projectRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(appPath(`/api/${path}`), init)
+  return readProjectResponse<T>(response)
+}
+
+async function readProjectResponse<T>(response: Response): Promise<T> {
   const data = await response.json().catch(() => undefined)
   if (!response.ok) throw new ProjectRequestError(data?.error || `Request failed (${response.status})`, response.status)
   if (data === undefined) throw new Error('SkyView returned an invalid response.')
@@ -124,8 +131,37 @@ export function openLocalFolder(root: string, path: string, name: string, worksp
   })
 }
 
-export function getLocalGitStatus(project: string, signal: AbortSignal) {
-  return projectRequest<RepositoryWorkspace>(`projects/${encodeURIComponent(project)}/git-status`, { signal, cache: 'no-store' })
+export async function getLocalGitStatus(project: string, signal: AbortSignal, refresh = false): Promise<RepositoryWorkspace> {
+  const path = appPath(`/api/projects/${encodeURIComponent(project)}/git-status`)
+  const timeout = AbortSignal.timeout(60_000)
+  const read = AbortSignal.any([signal, timeout])
+  try {
+    let url = refresh ? `${path}?refresh=1` : path
+    for (;;) {
+      read.throwIfAborted()
+      const response = await fetch(url, { signal: read, cache: 'no-store' })
+      if (response.status !== 202 && response.status !== 429) return await readProjectResponse<RepositoryWorkspace>(response)
+      // Only the first request can ask the server to bypass its completed status.
+      url = path
+      const seconds = Number(response.headers.get('Retry-After') ?? 1)
+      const delay = Number.isFinite(seconds) ? Math.min(5_000, Math.max(250, seconds * 1_000)) : 1_000
+      await new Promise<void>(resolve => {
+        const timer = setTimeout(wake, delay)
+        function wake() {
+          clearTimeout(timer)
+          read.removeEventListener('abort', wake)
+          resolve()
+        }
+        read.addEventListener('abort', wake, { once: true })
+        if (read.aborted) wake()
+      })
+    }
+  } catch (error) {
+    if (timeout.aborted && !signal.aborted) {
+      throw new ProjectRequestError('Git status took too long. Refresh repository status to try again.', 504)
+    }
+    throw error
+  }
 }
 
 export function updateRepository(project: string, action: RepositoryAction, fields: { branch?: string; message?: string } = {}) {

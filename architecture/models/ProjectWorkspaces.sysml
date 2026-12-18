@@ -75,12 +75,22 @@ package ProjectWorkspaces {
     part def SnapshotImporter {
         doc /* Public GitHub.com/GitLab.com HTTPS repositories, chosen ref and subdirectory.
             Resolve ref to a commit before downloading; retain repository/ref/commit/directory provenance.
+            Read committed ignore rules in and above the chosen directory. When they match absent
+            saved-view or layout paths, attach an advisory to the imported snapshot and identify
+            example paths and their rule files. The archive alone cannot establish local file presence.
             No credentials, hooks, checkout scripts, submodule execution, commits, pushes or automatic pulls. */
     }
     part def RepositoryWorkspace {
         doc /* Standalone operators can open an approved checkout or clone an HTTPS or SSH
             remote. The selected model directory remains the project boundary. Show its source,
             Git origin, branch, pending changes and relationship to the upstream branch.
+            Read status in the background so slow checkouts leave the model usable. Show that a
+            read is pending, allow it to finish across repeated requests, and distinguish a retryable
+            timeout from unreadable repository metadata. Keep results tied to the selected checkout.
+            Read branch and upstream for the checkout. For a selected model subdirectory, show its
+            change counts. Use the complete checkout for safety checks before Git actions.
+            Warn when existing saved-view or layout files in the selected model directory are
+            ignored and untracked. Report a count and example path without altering checkout state.
             Stage, commit, fetch, fast-forward pull, switch and push only on explicit request.
             Refuse unsafe branch changes, divergence and rejected pushes without discarding edits.
             Use the standalone operator's approved Git credentials and verify the peer. Remote
@@ -239,7 +249,8 @@ package ProjectWorkspaces {
             subject system : WorkspaceService = service;
             objective { doc /* Open an approved working tree or choose Clone repository in the
                 Git tab with its selected model directory.
-                Edit and save the original source, review branch and pending changes, and
+                Continue to browse the model while status is loading. Review the selected
+                repository's branch and pending changes, edit and save the original source, and
                 explicitly stage, commit and synchronize. A diverged upstream leaves local
                 changes for external resolution. */ }
         }
@@ -268,7 +279,21 @@ package ProjectWorkspaces {
         }
         verification repositorySnapshot {
             subject project : Project;
+            doc /* Check advisories for absent saved-view and layout files matched by committed ignore
+                rules. Check that tracked files and effective exceptions avoid an advisory. */
             objective { verify Intent::snapshotOnly; }
+        }
+        verification ignoredRepositoryPresentations {
+            subject workspace : RepositoryWorkspace;
+            objective { doc /* Check that ignored, untracked presentations beside an existing model
+                are reported. Check that tracked files, unrelated files and other model directories
+                do not contribute, and that status leaves the original checkout untouched. */ }
+        }
+        verification repositoryStatusScope {
+            subject workspace : RepositoryWorkspace;
+            objective { doc /* Check that changes outside a selected model folder do not affect its
+                displayed counts. Check that the same changes still apply to checkout-wide Git
+                action guards. */ }
         }
     }
 }

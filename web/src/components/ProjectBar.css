@@ -61,6 +61,15 @@
 .repository-details { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px; margin: 4px 0 0; }
 .repository-details dd, .repository-panel p { margin: 0; }
 .repository-details dd { color: var(--text); }
+.git-snapshot-warning { margin-top: 6px; }
+:is(.git-snapshot-warning, .ignored-model-files) {
+  padding: 5px 8px; border-radius: var(--radius-sm);
+  background: var(--warning-soft); color: var(--text); overflow-wrap: anywhere;
+}
+:is(.git-snapshot-warning, .ignored-model-files) summary { color: var(--warning); cursor: pointer; font-weight: 600; }
+:is(.git-snapshot-warning, .ignored-model-files) :is(p, ul) { margin: 6px 0 0; }
+:is(.git-snapshot-warning, .ignored-model-files) ul { padding-inline-start: 16px; }
+:is(.git-snapshot-warning, .ignored-model-files) li + li { margin-top: 4px; }
 .project-settings { padding: 8px 10px 12px; border-bottom: 1px solid var(--border); }
 .project-settings-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .project-settings :is(h3, h4) { margin: 0; font-size: 12px; }

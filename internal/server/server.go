@@ -36,6 +36,7 @@ type Server struct {
 	assistanceMu          sync.Mutex
 	catalogMu             sync.Mutex
 	projectServers        map[string]*Server
+	gitStatus             gitStatusReader
 	localProjects         map[string]localProject
 	localRoots            map[string]projects.Directory
 	localApprovals        bool

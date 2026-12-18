@@ -26,9 +26,14 @@ type projectSourceGraph struct {
 // Keep one recent graph across all projects. The workspaces own durable copies.
 var sourceGraphs struct {
 	sync.Mutex
-	key     sourceIndexKey
-	limited sourceIndexKey
-	graph   *projectSourceGraph
+	key   sourceIndexKey
+	graph *projectSourceGraph
+}
+
+var errSourceGraphBatches = errors.New("the project reference index requires bounded batches")
+
+func sourceGraphBudgetExceeded(ctx context.Context, err error) bool {
+	return ctx.Err() == nil && (errors.Is(err, standards.ErrSourceDeltaLimit) || errors.Is(err, context.DeadlineExceeded))
 }
 
 func forgetSourceGraph(project *Server) {
@@ -36,9 +41,6 @@ func forgetSourceGraph(project *Server) {
 	defer sourceGraphs.Unlock()
 	if sourceGraphs.key.project == project {
 		sourceGraphs.key, sourceGraphs.graph = sourceIndexKey{}, nil
-	}
-	if sourceGraphs.limited.project == project {
-		sourceGraphs.limited = sourceIndexKey{}
 	}
 }
 
@@ -62,21 +64,15 @@ func (s *Server) savedProjectGraph(ctx context.Context, key sourceIndexKey, file
 		return nil, err
 	}
 	key.file = ""
-	sourceGraphs.Lock()
-	limited := sourceGraphs.limited == key
-	sourceGraphs.Unlock()
-	if limited {
-		return nil, standards.ErrSourceDeltaLimit
-	}
 	if graph := recentSourceGraph(key); graph != nil && graph.snapshot == key.snapshot {
 		return graph, nil
 	}
 	job, err := s.runSourceIndexJob(ctx, key, func(ctx context.Context, job *projectSourceIndexJob) {
 		job.graph, job.err = s.buildSourceGraph(ctx, key, files, background)
 		if errors.Is(job.err, standards.ErrSourceDeltaLimit) {
-			sourceGraphs.Lock()
-			sourceGraphs.limited = key
-			sourceGraphs.Unlock()
+			// The same saved inputs can be indexed in smaller native requests.
+			// Keep the full graph's outcome with this project's shared job.
+			job.err = fmt.Errorf("%w: %v", errSourceGraphBatches, job.err)
 		}
 	})
 	if err != nil {
@@ -152,9 +148,18 @@ func (s *Server) updateSourceGraph(ctx context.Context, key sourceIndexKey, file
 		}
 	}
 	slices.Sort(changed)
-	delta, err := key.runner.IndexSourceDelta(ctx, files, previous, changed, prior == nil, background)
-	if !errors.Is(err, standards.ErrBusy) {
-		s.indexRuns.Add(1)
+	var delta standards.SourceDelta
+	var err error
+	if key.file != "" || len(changed) <= standards.SourceIndexBatchSize {
+		delta, err = key.runner.IndexSourceDelta(ctx, files, previous, changed, prior == nil, background)
+		if !errors.Is(err, standards.ErrBusy) {
+			s.indexRuns.Add(1)
+		}
+	}
+	if key.file == "" && (len(changed) > standards.SourceIndexBatchSize || sourceGraphBudgetExceeded(ctx, err)) {
+		delta, err = key.runner.IndexSourceDeltaPages(ctx, files, previous, changed, prior == nil, background, func() {
+			s.indexRuns.Add(1)
+		})
 	}
 	if err != nil {
 		return nil, err
@@ -181,13 +186,19 @@ func (g *projectSourceGraph) editorPayload(active string) ([]byte, error) {
 }
 
 func (g *projectSourceGraph) editorIndex(active string) (standards.SourceIndex, error) {
-	if _, ok := g.files[active]; !ok {
+	file, ok := g.files[active]
+	if !ok {
 		return standards.SourceIndex{}, fmt.Errorf("source file is outside the indexed snapshot")
 	}
 	result := standards.SourceIndex{Symbols: []standards.SourceSymbol{}, Sites: []standards.SourceSite{}, Scopes: []standards.SourceScope{}}
 	identities := make(map[string]int)
+	// Give the open file and its resolved targets the first slots in the
+	// bounded editor response, regardless of the path's alphabetical order.
+	appendSourceFragment(&result, identities, file.Fragment, true)
 	for _, name := range slices.Sorted(maps.Keys(g.files)) {
-		appendSourceFragment(&result, identities, g.files[name].Fragment, name == active)
+		if name != active {
+			appendSourceFragment(&result, identities, g.files[name].Fragment, false)
+		}
 	}
 	appendSourceFragment(&result, identities, g.library, false)
 	return result, nil

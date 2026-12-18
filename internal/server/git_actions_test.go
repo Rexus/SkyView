@@ -86,7 +86,7 @@ func TestStandaloneGitHTTPSWorkspace(t *testing.T) {
 	runGitFixture(t, git, checkout, "config", "user.name", "Synthetic Engineer")
 	runGitFixture(t, git, checkout, "config", "user.email", "fixture@example.invalid")
 	state := projectGitState(t, api, base, gitActionRequest{}, http.StatusOK)
-	if !state.Writable || !state.FetchAvailable || state.Repository != request.Repository || state.ModelRoot != "models" ||
+	if !state.Writable || !state.FetchAvailable || state.Repository != request.Repository || state.ModelRoot != "models" || state.StatusScope != "model" ||
 		state.Status == nil || state.Status.Branch != "main" || state.Status.Upstream != "origin/main" {
 		t.Fatalf("unexpected initial Git state: %+v (%+v)", state, state.Status)
 	}
@@ -94,12 +94,15 @@ func TestStandaloneGitHTTPSWorkspace(t *testing.T) {
 	writeGitFixture(t, model, []byte("package LocalChange;\n"))
 	writeGitFixture(t, filepath.Join(checkout, "README.md"), []byte("Unstaged documentation change\n"))
 	state = projectGitState(t, api, base, gitActionRequest{Action: "stage-model"}, 200)
-	if state.Status.Staged != 1 || state.Status.Modified != 1 {
+	if state.Status.Staged != 1 || state.Status.Modified != 0 || state.StatusScope != "model" {
 		t.Fatalf("staging escaped its model scope: %+v", state.Status)
 	}
 	state = projectGitState(t, api, base, gitActionRequest{Action: "commit", Message: "Update plant model"}, 200)
-	if state.Status.Ahead == nil || *state.Status.Ahead != 1 || state.Status.Staged != 0 || state.Status.Modified != 1 {
+	if state.Status.Ahead == nil || *state.Status.Ahead != 1 || state.Status.Staged != 0 || state.Status.Modified != 0 {
 		t.Fatalf("commit included unstaged files or lost branch status: %+v", state.Status)
+	}
+	if got := strings.TrimSpace(runGitFixture(t, git, checkout, "status", "--short", "--", "README.md")); got != "M README.md" {
+		t.Fatalf("commit or stage changed out-of-scope documentation: %q", got)
 	}
 	mainRevision := state.Status.Revision
 	projectGitState(t, api, base, gitActionRequest{Action: "push"}, 200)

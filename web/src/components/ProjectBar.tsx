@@ -417,6 +417,16 @@ export default function ProjectBar({ ref: settingsRef, sourceDirty, saving, work
       {current?.origin.kind === 'git' && <span className="project-origin" title={repositoryDisplayOrigin(current.origin.repository)}>
         <GitBranch size={13} aria-hidden="true" /> Git snapshot · {current.origin.ref} · {current.origin.commit?.slice(0, 8)} · {current.origin.directory}
       </span>}
+      {current?.origin.kind === 'git' && !!current.gitIgnoreWarnings?.length && <details className="git-snapshot-warning">
+        <summary>View files may be missing</summary>
+        <p>These paths are absent from this snapshot and match Git ignore rules.</p>
+        <ul>{current.gitIgnoreWarnings.map(({ kind, path, ruleFile, count }) => <li key={kind}>
+          {count} {kind === 'saved-views' ? 'saved view' : 'layout'} {count === 1 ? 'path' : 'paths'}.
+          {' '}{count === 1 ? 'Path' : 'Example'} <code>{path}</code> matches a rule in <code>{ruleFile}</code>.
+        </li>)}</ul>
+        <p>If you have these files locally, track and push them before importing an updated snapshot,
+          or upload a ZIP containing them.</p>
+      </details>}
       {current && ['local', 'local-folder'].includes(current.origin.kind) && <span className="project-origin">Server folder</span>}
       {current?.readOnly && <span className="project-origin"><Lock size={13} aria-hidden="true" /> {current.origin.example ? 'Bundled example · Read only' : 'Read only'}</span>}
       {error && !dialog && <span role="alert" className="form-error">{error}</span>}

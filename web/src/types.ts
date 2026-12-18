@@ -96,6 +96,8 @@ export interface SysmlElement {
   targetOccurrenceId?: string
   sourceDiagramIds?: string[]
   targetDiagramIds?: string[]
+  sourceDiagramPortAlias?: string
+  targetDiagramPortAlias?: string
   requirementId?: string
   satisfierId?: string
   children?: string[]

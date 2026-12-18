@@ -53,7 +53,7 @@ func (key sourceIndexKey) readSourceGraph() *projectSourceGraph {
 	}
 	graph := &projectSourceGraph{snapshot: record.Snapshot, files: make(map[string]sourceGraphFile, len(record.Files))}
 	dir := filepath.Dir(path)
-	remaining := sourceIndexCacheBytes
+	remaining := standards.SourceGraphBytes
 	read := func(hash string, fragment *standards.SourceFragment) bool {
 		chunk := owner.readSourceIndexChunk(dir, hash)
 		remaining -= len(chunk)
@@ -86,7 +86,7 @@ func (key sourceIndexKey) writeSourceGraph(ctx context.Context, graph *projectSo
 	record := storedSourceGraph{Version: sourceGraphVersion, Adapter: standards.BuildIdentity().AdapterSHA256,
 		Bundle: key.runner.LockSHA256(), Snapshot: graph.snapshot, Files: make(map[string]storedSourceGraphEntry, len(graph.files))}
 	keep := map[string][]byte{}
-	remaining := sourceIndexCacheBytes
+	remaining := standards.SourceGraphBytes
 	encode := func(fragment standards.SourceFragment) (string, error) {
 		data, err := json.Marshal(fragment)
 		if err != nil {

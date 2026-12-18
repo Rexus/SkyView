@@ -122,6 +122,8 @@ type Element struct {
 	TargetOccurrenceID     string                  `json:"targetOccurrenceId,omitempty"`
 	SourceDiagramIDs       []string                `json:"sourceDiagramIds,omitempty"`
 	TargetDiagramIDs       []string                `json:"targetDiagramIds,omitempty"`
+	SourceDiagramPortAlias string                  `json:"sourceDiagramPortAlias,omitempty"`
+	TargetDiagramPortAlias string                  `json:"targetDiagramPortAlias,omitempty"`
 	RequirementID          string                  `json:"requirementId,omitempty"`
 	SatisfierID            string                  `json:"satisfierId,omitempty"`
 	Children               []string                `json:"children,omitempty"`

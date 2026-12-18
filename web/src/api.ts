@@ -176,7 +176,7 @@ export async function getSourceIndex(name: string, content: string, signal: Abor
     const projectRevision = response.headers.get('SkyView-Project-Source-Revision')
     const standards = response.headers.get('SkyView-Source-Standards')
     if (fileRevision && projectRevision && standards) savedSnapshot = { fileRevision, projectRevision, standards }
-  }), signal)
+  }), signal, 10 * 60_000)
   return savedSnapshot ? { ...index, savedSnapshot } : index
 }
 

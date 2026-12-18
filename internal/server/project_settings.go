@@ -93,6 +93,7 @@ func (s *Server) updateProject(w http.ResponseWriter, id string, settings projec
 	if remove {
 		if project := s.projectServers[id]; project != nil {
 			project.retireSourceIndexInventory()
+			project.gitStatus.retire()
 		}
 		delete(s.projectServers, id)
 		s.wakeSourceIndex()

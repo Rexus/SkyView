@@ -11,27 +11,30 @@ type contextMember struct {
 // continue to point to the authoritative declarations for source navigation.
 func (p *parser) recordDiagramEndpoints(relation *Element) {
 	scope := p.model.Element(relation.ParentID)
-	relation.SourceDiagramIDs, relation.sourceContext = p.diagramEndpoint(scope, relation.SourceSpan, relation.SourceID, relation.SourceNodeID)
-	relation.TargetDiagramIDs, relation.targetContext = p.diagramEndpoint(scope, relation.TargetSpan, relation.TargetID, relation.TargetNodeID)
+	relation.SourceDiagramIDs, relation.sourceContext, relation.SourceDiagramPortAlias = p.diagramEndpoint(scope, relation.SourceSpan, relation.SourceID, relation.SourceNodeID)
+	relation.TargetDiagramIDs, relation.targetContext, relation.TargetDiagramPortAlias = p.diagramEndpoint(scope, relation.TargetSpan, relation.TargetID, relation.TargetNodeID)
 }
 
-func (p *parser) diagramEndpoint(scope *Element, span Span, declaration, legacyNode string) ([]string, []contextMember) {
+func (p *parser) diagramEndpoint(scope *Element, span Span, declaration, legacyNode string) (nodes []string, context []contextMember, portAlias string) {
 	if declaration == "" {
-		return nil, nil
+		return nil, nil, ""
 	}
 	tokens := p.pathTokens(span, "")
 	if len(tokens) == 0 {
-		return nil, nil
+		return nil, nil, ""
 	}
 	anchor := p.lexicalMember(scope, tokens[0].Text, nil, true).element
 	if anchor == nil {
-		return nil, nil
+		return nil, nil, ""
 	}
 	relative := p.member(scope, tokens[0].Text, nil, map[*Element]bool{}).element == anchor
-	var context []contextMember
-	var nodes, names []string
+	var names []string
+	var legacyInheritedNode string
 	if relative && scope.Kind != "root" && anchor.ParentID != scope.ID {
 		// The initial member is already inherited in the declaring scope.
+		if scope.IsDef && anchor.ID == legacyNode && diagramContainer(anchor) {
+			legacyInheritedNode = anchor.ID
+		}
 		names = append(names, tokens[0].Text)
 		anchor = scope
 	} else {
@@ -57,13 +60,22 @@ func (p *parser) diagramEndpoint(scope *Element, span Span, declaration, legacyN
 		return true
 	})
 	if err != nil || effectiveDeclaration(final) != declaration {
-		return nil, nil
+		return nil, nil, ""
 	}
 	slices.Reverse(nodes)
-	if len(nodes) == 1 && nodes[0] == legacyNode {
-		nodes = nil
+	if len(nodes) == 1 {
+		if nodes[0] == legacyNode {
+			nodes = nil
+		} else if legacyInheritedNode != "" {
+			// A definition's single nearest inherited member may already be shown
+			// by its declaration in a saved view. Keep the contextual choice first.
+			nodes = append(nodes, legacyInheritedNode)
+			if final.Kind == "port" {
+				portAlias = legacyInheritedNode
+			}
+		}
 	}
-	return nodes, context
+	return nodes, context, portAlias
 }
 
 func diagramContainer(element *Element) bool {
@@ -96,9 +108,11 @@ func (p *parser) bindViewRelationship(rel, anchor *Element, names []string) *Ele
 	owner := names[:len(names)-1]
 	if len(rel.sourceContext) != 0 {
 		rel.SourceID, rel.SourceNodeID, rel.SourceDiagramIDs = p.contextualDiagramEndpoint(anchor, owner, rel.sourceContext)
+		rel.SourceDiagramPortAlias = ""
 	}
 	if len(rel.targetContext) != 0 {
 		rel.TargetID, rel.TargetNodeID, rel.TargetDiagramIDs = p.contextualDiagramEndpoint(anchor, owner, rel.targetContext)
+		rel.TargetDiagramPortAlias = ""
 	}
 	return rel
 }

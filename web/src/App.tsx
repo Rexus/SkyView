@@ -852,7 +852,11 @@ export default function App() {
   }, [chooseDiagramView, pushToast, selectElement])
 
   const openSourceLocation = async (target: SourceLocation) => {
+    const preview = modelTabs.preview
+    const diagramToKeep = preview && target.file !== currentFile.current?.name && showsDiagram(activeDraft.current.tab) &&
+      preview.key === currentDiagramKey && preview.view && preview.view !== ACTION_FLOW_VIEW ? preview : undefined
     if (!await loadFile(target.file)) return
+    if (diagramToKeep) keepModelTab(diagramToKeep)
     if (activeDraft.current.tab !== 'split') closePropertiesTab()
     setActiveTab(tab => tab === 'split' ? 'split' : 'source')
     setSourceFocus(null)

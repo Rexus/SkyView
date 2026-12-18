@@ -131,7 +131,7 @@ func buildGitClone(ctx context.Context, git string, catalog *os.Root, stage stri
 	if err != nil || checkout == nil {
 		return empty, fmt.Errorf("Git did not produce a usable checkout")
 	}
-	status, err := checkout.readStatus(ctx, git)
+	status, err := checkout.readStatus(ctx, git, false)
 	if err != nil || !validGitBranch(status.Branch) || status.Revision == "" {
 		return empty, fmt.Errorf("choose a named branch containing a SysML model")
 	}

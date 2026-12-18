@@ -12,22 +12,23 @@ import (
 )
 
 type localGitStatus struct {
-	Branch    string `json:"branch"`
-	Revision  string `json:"revision,omitempty"`
-	Upstream  string `json:"upstream,omitempty"`
-	Ahead     *int   `json:"ahead,omitempty"`
-	Behind    *int   `json:"behind,omitempty"`
-	Staged    int    `json:"staged"`
-	Modified  int    `json:"modified"`
-	Untracked int    `json:"untracked"`
-	Conflicts int    `json:"conflicts"`
-	branches  []string
-	remotes   []string
-	staged    []string
-	changed   []string
+	Branch            string             `json:"branch"`
+	Revision          string             `json:"revision,omitempty"`
+	Upstream          string             `json:"upstream,omitempty"`
+	Ahead             *int               `json:"ahead,omitempty"`
+	Behind            *int               `json:"behind,omitempty"`
+	Staged            int                `json:"staged"`
+	Modified          int                `json:"modified"`
+	Untracked         int                `json:"untracked"`
+	Conflicts         int                `json:"conflicts"`
+	IgnoredModelFiles []ignoredModelFile `json:"ignoredModelFiles,omitempty"`
+	branches          []string
+	remotes           []string
+	staged            []string
+	changed           []string
 }
 
-func readGitMetadataStatus(ctx context.Context, git string, checkout *gitCheckout, metadata, common *os.Root) (localGitStatus, error) {
+func readGitMetadataStatus(ctx context.Context, git string, checkout *gitCheckout, metadata, common *os.Root, modelStatus bool) (localGitStatus, error) {
 	snapshot, err := os.MkdirTemp("", "skyview-git-")
 	if err != nil {
 		return localGitStatus{}, fmt.Errorf("Git status could not create temporary storage")
@@ -46,19 +47,38 @@ func readGitMetadataStatus(ctx context.Context, git string, checkout *gitCheckou
 	if err != nil || !objects.IsDir() {
 		return localGitStatus{}, fmt.Errorf("Git objects could not be opened")
 	}
-	// Keep checkout paths out of the argv. Git receives a fixed status command
-	// and takes these three paths from the isolated environment.
-	cmd := exec.CommandContext(ctx, git, "--no-optional-locks", "-c", "core.fsmonitor=false",
-		"-c", "core.hooksPath="+os.DevNull, "-c", "core.attributesFile="+os.DevNull, "-c", "core.excludesFile="+os.DevNull,
-		"status", "--porcelain=v2", "--branch", "--ahead-behind", "--no-renames", "--ignore-submodules=all", "--untracked-files=all", "-z")
+	// Git reads the copied metadata even when running from the selected model
+	// directory. A fixed pathspec then limits status to that directory.
+	args := []string{"--no-optional-locks", "-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=" + os.DevNull, "-c", "core.attributesFile=" + os.DevNull, "-c", "core.excludesFile=" + os.DevNull,
+		"status", "--porcelain=v2", "--branch", "--ahead-behind", "--no-renames", "--ignore-submodules=all", "--untracked-files=all", "-z"}
+	statusDir := snapshot
+	var modelDir *os.Root
+	if modelStatus && checkout.modelRoot != "." {
+		modelDir, err = checkout.tree.OpenDirectory(checkout.modelRoot)
+		if err != nil {
+			return localGitStatus{}, errGitStatusChanged
+		}
+		defer modelDir.Close()
+		statusDir = modelDir.Name()
+		args = append(args, "--", ".")
+	}
+	cmd := exec.CommandContext(ctx, git, args...)
 	env := []string{
 		"GIT_DIR=" + snapshot,
 		"GIT_WORK_TREE=" + checkout.tree.Path,
 		"GIT_OBJECT_DIRECTORY=" + filepath.Join(checkout.common.Path, "objects"),
 	}
-	data, err := boundedGitRead(cmd, snapshot, env)
+	data, err := boundedGitRead(cmd, statusDir, env)
 	if err != nil {
 		return localGitStatus{}, fmt.Errorf("Git could not read this checkout. Run git status in its terminal for details.")
+	}
+	if modelDir != nil {
+		scanned, scanErr := modelDir.Stat(".")
+		current, currentErr := checkout.tree.Stat(checkout.modelRoot)
+		if scanErr != nil || currentErr != nil || !os.SameFile(scanned, current) {
+			return localGitStatus{}, errGitStatusChanged
+		}
 	}
 	status := parseLocalGitStatus(string(data))
 	cmd = exec.CommandContext(ctx, git, "for-each-ref", "--format=%(refname)%00%(symref)", "refs/heads", "refs/remotes")
@@ -81,6 +101,7 @@ func readGitMetadataStatus(ctx context.Context, git string, checkout *gitCheckou
 	if status.Revision == "" && validGitBranch(status.Branch) {
 		status.branches = append(status.branches, status.Branch)
 	}
+	status.IgnoredModelFiles = readIgnoredModelFiles(ctx, git, checkout, env)
 	return status, nil
 }
 

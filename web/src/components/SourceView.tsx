@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import CodeMirror, { ExternalChange } from '@uiw/react-codemirror'
 import { redo, redoDepth, undo, undoDepth } from '@codemirror/commands'
 import { linter, lintGutter, lintKeymap, setDiagnostics } from '@codemirror/lint'
+import { search } from '@codemirror/search'
 import { clearEditedDiagnostics, editorDiagnostics, editorLocation, normalizeSource, savedDiagnosticRange, type SavedDiagnosticFocus } from '../sourceDiagnostics'
 import { Decoration, EditorView, keymap, WidgetType, type Command, type DecorationSet, type ViewUpdate } from '@codemirror/view'
 import { StateEffect, StateField } from '@codemirror/state'
@@ -306,12 +307,12 @@ export default function SourceView({
   useEffect(() => { if (!preparingEditor) setEditorOpened(true) }, [preparingEditor])
   useEffect(() => {
     if (!sourceIsSaved) projectRecovery.current = false
-    else if (projectIndexFailed) projectRecovery.current = true
+    else if (projectIndexPending || projectIndexFailed) projectRecovery.current = true
     else if (projectIndex?.state === 'ready' && !indexLoading && projectRecovery.current) {
       projectRecovery.current = false
       if (indexUnavailable) void indexFor(draft, true).catch(() => {})
     }
-  }, [sourceIsSaved, projectIndexFailed, projectIndex?.state, indexLoading, indexUnavailable, indexFor, draft])
+  }, [sourceIsSaved, projectIndexPending, projectIndexFailed, projectIndex?.state, indexLoading, indexUnavailable, indexFor, draft])
   useEffect(() => {
     if (retrySavedDocument === undefined) return
     setRetrySavedDocument(undefined)
@@ -526,6 +527,8 @@ export default function SourceView({
   const extensions = useMemo(
     () => [
       ...languageExtensions,
+      // Keep the search state when the React adapter reconfigures after an editor update.
+      search(),
       sourceIntelligence(() => intelligence.current),
       linkedRange,
       referencePeekField,

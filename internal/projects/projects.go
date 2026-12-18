@@ -30,13 +30,23 @@ type Origin struct {
 	Example    string `json:"example,omitempty"`
 }
 type Manifest struct {
-	Version     int          `json:"version"`
-	Name        string       `json:"name"`
-	Origin      Origin       `json:"origin"`
-	WorkspaceID string       `json:"workspaceId,omitempty"`
-	Removed     bool         `json:"removed,omitempty"`
-	DefaultView *DefaultView `json:"defaultView,omitempty"`
+	Version           int                `json:"version"`
+	Name              string             `json:"name"`
+	Origin            Origin             `json:"origin"`
+	WorkspaceID       string             `json:"workspaceId,omitempty"`
+	Removed           bool               `json:"removed,omitempty"`
+	DefaultView       *DefaultView       `json:"defaultView,omitempty"`
+	GitIgnoreWarnings []GitIgnoreWarning `json:"gitIgnoreWarnings,omitempty"`
 }
+
+// GitIgnoreWarning describes missing snapshot paths that match a committed ignore rule.
+type GitIgnoreWarning struct {
+	Kind     string `json:"kind"`
+	Path     string `json:"path"`
+	RuleFile string `json:"ruleFile"`
+	Count    int    `json:"count"`
+}
+
 type DefaultView struct {
 	File string `json:"file"`
 	ID   string `json:"id"`

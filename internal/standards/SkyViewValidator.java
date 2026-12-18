@@ -1108,7 +1108,8 @@ class SkyViewSourceIndex {
 class SkyViewSourceDelta {
     record Summary(Set<String> exports, Set<String> lookups, Set<String> dependencies, boolean uncertain) {}
     record Shard(SkyViewSourceIndex.Index index, List<String> keys, Summary summary) {}
-    record Delta(Map<String, Shard> files, Shard library) {}
+    record Delta(Map<String, JsonElement> files, JsonElement library, List<String> remaining, Boolean limited) {}
+    private static final int RESPONSE_BUDGET = 8 * 1024 * 1024 - 4096;
 
     private final Path library;
     private final Map<String, Resource> resources;
@@ -1121,12 +1122,46 @@ class SkyViewSourceDelta {
     }
 
     Delta build() {
+        var gson = new Gson();
+        var exports = new HashMap<String, Set<String>>();
+        var names = new ArrayList<String>();
+        if (request.has("remaining")) {
+            request.getAsJsonArray("remaining").forEach(name -> names.add(name.getAsString()));
+        } else {
+            var affected = affectedResources(exports);
+            for (String name : resources.keySet()) if (affected.contains(name)) names.add(name);
+        }
+        int pageSize = request.has("pageSize") ? request.get("pageSize").getAsInt() : 0;
+        int remainingBytes = RESPONSE_BUDGET;
+        if (pageSize > 0) remainingBytes -= gson.toJson(names).getBytes(StandardCharsets.UTF_8).length;
+        JsonElement roots = null;
+        if (request.get("library").getAsBoolean()) {
+            roots = gson.toJsonTree(new SkyViewSourceIndex(library, resources, false).shard(resources.keySet().iterator().next(), null));
+            remainingBytes -= gson.toJson(roots).getBytes(StandardCharsets.UTF_8).length;
+            if (remainingBytes < 0) return new Delta(null, null, null, true);
+        }
+        var updated = new LinkedHashMap<String, JsonElement>();
+        for (String name : names) {
+            var rootsForName = exports.computeIfAbsent(name, path -> exportedRoots(resources.get(path)));
+            var shard = gson.toJsonTree(new SkyViewSourceIndex(library, resources, false).shard(name, rootsForName));
+            remainingBytes -= gson.toJson(shard).getBytes(StandardCharsets.UTF_8).length
+                + gson.toJson(name).getBytes(StandardCharsets.UTF_8).length + 2;
+            if (remainingBytes < 0) {
+                if (pageSize == 0 || updated.isEmpty()) return new Delta(null, null, null, true);
+                break;
+            }
+            updated.put(name, shard);
+            if (pageSize > 0 && updated.size() == pageSize) break;
+        }
+        return new Delta(updated, roots, pageSize == 0 ? null : names.subList(updated.size(), names.size()), null);
+    }
+
+    private Set<String> affectedResources(Map<String, Set<String>> exports) {
         var prior = request.get("previous");
         var old = prior == null || prior.isJsonNull() ? new JsonObject() : prior.getAsJsonObject();
         var requested = request.get("changed");
         var changes = requested == null || requested.isJsonNull() ? new JsonArray() : requested.getAsJsonArray();
         var changed = new LinkedHashSet<String>();
-        var exports = new HashMap<String, Set<String>>();
         boolean uncertain = false;
         for (var entry : changes) {
             String name = entry.getAsString();
@@ -1174,18 +1209,7 @@ class SkyViewSourceDelta {
                 }
             }
         }
-        var updated = new LinkedHashMap<String, Shard>();
-        for (var name : resources.keySet()) {
-            if (changed.contains(name)) {
-                var roots = exports.computeIfAbsent(name, path -> exportedRoots(resources.get(path)));
-                updated.put(name, new SkyViewSourceIndex(library, resources, false).shard(name, roots));
-            }
-        }
-        Shard roots = null;
-        if (request.get("library").getAsBoolean()) {
-            roots = new SkyViewSourceIndex(library, resources, false).shard(resources.keySet().iterator().next(), null);
-        }
-        return new Delta(updated, roots);
+        return changed;
     }
 
     static boolean hasSyntaxErrors(Resource resource) {

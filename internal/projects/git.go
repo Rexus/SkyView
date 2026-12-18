@@ -1,6 +1,7 @@
 package projects
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -34,22 +35,22 @@ func SnapshotClient() *http.Client {
 
 // FetchSnapshot uses read-only public APIs, pins the ref before archive retrieval,
 // and never invokes Git, credentials, hooks, scripts, submodules or a shell.
-func FetchSnapshot(ctx context.Context, client *http.Client, request GitRequest) (map[string][]byte, Origin, error) {
+func FetchSnapshot(ctx context.Context, client *http.Client, request GitRequest) (map[string][]byte, Origin, []GitIgnoreWarning, error) {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	u, err := url.Parse(request.Repository)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
 		(u.Host != "github.com" && u.Host != "gitlab.com") {
-		return nil, Origin{}, fmt.Errorf("use a public https://github.com/owner/repository or https://gitlab.com/group/repository URL")
+		return nil, Origin{}, nil, fmt.Errorf("use a public https://github.com/owner/repository or https://gitlab.com/group/repository URL")
 	}
 	repo := strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git")
 	parts := strings.Split(repo, "/")
 	if len(parts) < 2 || (u.Host == "github.com" && len(parts) != 2) {
-		return nil, Origin{}, fmt.Errorf("use the repository URL, without a branch or file path")
+		return nil, Origin{}, nil, fmt.Errorf("use the repository URL, without a branch or file path")
 	}
 	for _, part := range parts {
 		if !repoComponent.MatchString(part) || part == "." || part == ".." {
-			return nil, Origin{}, fmt.Errorf("invalid repository path")
+			return nil, Origin{}, nil, fmt.Errorf("invalid repository path")
 		}
 	}
 	ref := request.Ref
@@ -57,14 +58,14 @@ func FetchSnapshot(ctx context.Context, client *http.Client, request GitRequest)
 		ref = "HEAD"
 	}
 	if len(ref) > 256 || strings.ContainsAny(ref, "\x00\r\n") {
-		return nil, Origin{}, fmt.Errorf("invalid Git ref")
+		return nil, Origin{}, nil, fmt.Errorf("invalid Git ref")
 	}
 	directory := request.Directory
 	if directory == "" {
 		directory = "."
 	}
 	if directory != "." && !Relative(directory) {
-		return nil, Origin{}, fmt.Errorf("invalid repository directory")
+		return nil, Origin{}, nil, fmt.Errorf("invalid repository directory")
 	}
 	origin := Origin{Kind: "git", Repository: "https://" + u.Host + "/" + repo, Ref: ref, Directory: directory}
 	base := "https://api.github.com/repos/" + repo
@@ -75,21 +76,21 @@ func FetchSnapshot(ctx context.Context, client *http.Client, request GitRequest)
 	}
 	raw, err := download(ctx, client, metadata, 1<<20)
 	if err != nil {
-		return nil, origin, err
+		return nil, origin, nil, err
 	}
 	var commit struct {
 		SHA string `json:"sha"`
 		ID  string `json:"id"`
 	}
 	if json.Unmarshal(raw, &commit) != nil {
-		return nil, origin, fmt.Errorf("repository returned invalid revision metadata")
+		return nil, origin, nil, fmt.Errorf("repository returned invalid revision metadata")
 	}
 	origin.Commit = commit.SHA
 	if u.Host == "gitlab.com" {
 		origin.Commit = commit.ID
 	}
 	if !commitID.MatchString(origin.Commit) {
-		return nil, origin, fmt.Errorf("repository did not return a full commit ID")
+		return nil, origin, nil, fmt.Errorf("repository did not return a full commit ID")
 	}
 	archiveURL := base + "/zipball/" + origin.Commit
 	if u.Host == "gitlab.com" {
@@ -97,10 +98,13 @@ func FetchSnapshot(ctx context.Context, client *http.Client, request GitRequest)
 	}
 	archive, err := download(ctx, client, archiveURL, MaxArchive)
 	if err != nil {
-		return nil, origin, err
+		return nil, origin, nil, err
 	}
-	files, err := Unpack(archive, directory)
-	return files, origin, err
+	var warnings []GitIgnoreWarning
+	files, err := unpack(archive, directory, func(entries []*zip.File, wrapper, selected string, files map[string][]byte) {
+		warnings = snapshotGitIgnoreWarnings(ctx, entries, wrapper, selected, files)
+	})
+	return files, origin, warnings, err
 }
 
 func download(ctx context.Context, client *http.Client, endpoint string, limit int64) ([]byte, error) {

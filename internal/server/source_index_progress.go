@@ -147,6 +147,13 @@ func (s *Server) finishIndexJobProgress(key sourceIndexKey, job *projectSourceIn
 		s.updateIndexProgress(job.generation, func(p *projectIndexProgress) { p.addElapsed(time.Now()) })
 		return
 	}
+	if errors.Is(job.err, errSourceGraphBatches) {
+		s.updateIndexProgress(job.generation, func(p *projectIndexProgress) {
+			p.State = "queued"
+			p.enter(standards.SourceIndexQueue, time.Now())
+		})
+		return
+	}
 	if errors.Is(job.err, standards.ErrBusy) || errors.Is(job.err, context.Canceled) ||
 		errors.Is(job.err, errSourceIndexChanged) || errors.Is(job.err, standards.ErrSourceDeltaLimit) {
 		return

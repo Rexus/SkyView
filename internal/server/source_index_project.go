@@ -107,7 +107,7 @@ func (s *Server) savedProjectSource(ctx context.Context, key sourceIndexKey, fil
 		}
 		return payload, err
 	}
-	if !errors.Is(err, standards.ErrSourceDeltaLimit) {
+	if !errors.Is(err, errSourceGraphBatches) {
 		return nil, err
 	}
 	return s.savedProjectBatch(ctx, key, files, names, background)
@@ -229,9 +229,9 @@ func (s *Server) finishProjectIndexJob(ctx context.Context, key sourceIndexKey, 
 	s.indexJobsMu.Lock()
 	defer s.indexJobsMu.Unlock()
 	s.finishIndexJobProgress(key, job)
-	// Retain a deadline failure for this saved snapshot. Polling, navigation,
-	// and the rescan timer must not restart it until Retry or input changes.
-	if errors.Is(job.err, context.DeadlineExceeded) {
+	// Retain the graph's batch decision and terminal native deadlines for
+	// this snapshot. Polling and navigation share them with the worker.
+	if errors.Is(job.err, errSourceGraphBatches) || errors.Is(job.err, context.DeadlineExceeded) {
 		job.payloads, job.graph = nil, nil
 	} else if s.indexJobs[key] == job {
 		delete(s.indexJobs, key)

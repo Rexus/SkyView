@@ -213,10 +213,12 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
       if (!source || !target || !nodeIds.has(source) || !nodeIds.has(target)) continue
       const sourcePort = byId(model, conn.sourcePortId ?? conn.sourceId)
       const targetPort = byId(model, conn.targetPortId ?? conn.targetId)
-      const sourceMatch = sourcePort && (!conn.sourceDiagramIds?.length || conn.sourceDiagramIds[0] === source)
+      const sourceMatch = sourcePort && (!conn.sourceDiagramIds?.length || conn.sourceDiagramIds[0] === source ||
+        conn.sourceDiagramPortAlias === source)
         ? portsByNode.get(source)?.find((p) => p.id === sourcePort.id)
         : undefined
-      const targetMatch = targetPort && (!conn.targetDiagramIds?.length || conn.targetDiagramIds[0] === target)
+      const targetMatch = targetPort && (!conn.targetDiagramIds?.length || conn.targetDiagramIds[0] === target ||
+        conn.targetDiagramPortAlias === target)
         ? portsByNode.get(target)?.find((p) => p.id === targetPort.id)
         : undefined
       const name = relationshipName(conn)
