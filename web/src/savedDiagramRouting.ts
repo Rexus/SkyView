@@ -24,18 +24,23 @@ export function canEditSavedConnector(view: SharedView, from: string, to: string
  return !lock || lock !== lockedAncestor(view, to)
 }
 
-export function editSavedConnector(view: SharedView, key: string, points: Point[], labels: ReadonlyMap<string, string>) {
+export function editSavedConnector(view: SharedView, key: string, points: Point[], labels: ReadonlyMap<string, string>,
+ endpoints?: Pick<SharedView['edges'][number], 'from' | 'to'>) {
  const edge = view.edges.find(candidate => candidate.element === key)
  if (!edge || !canEditSavedConnector(view, edge.from, edge.to)) throw new Error('Unlock the group to move its connectors.')
- const parents = endpointParents(view, edge.from, edge.to)
+ const { from: fromKey, to: toKey } = endpoints ?? edge
+ if (!canEditSavedConnector(view, fromKey, toKey)) throw new Error('Unlock the group to move its connectors.')
+ const parents = endpointParents(view, fromKey, toKey)
  const obstacles = view.nodes.filter(node => !parents.has(node.element))
- const from = view.nodes.find(node => node.element === edge.from), to = view.nodes.find(node => node.element === edge.to)
+ const from = view.nodes.find(node => node.element === fromKey), to = view.nodes.find(node => node.element === toKey)
  if (!from || !to || (!view.presentation && points.length > 20) || !clearConnector(points, obstacles, [from, to]) ||
      !attachmentSide(points[0], from) || !attachmentSide(points.at(-1)!, to)) {
   throw new Error('The connector must stay clear of diagram boxes.')
  }
  const next = structuredClone(view)
  const adjusted = next.edges.find(candidate => candidate.element === key)!
+ adjusted.from = fromKey
+ adjusted.to = toKey
  adjusted.points = points
  adjusted.routeMoved = true
  if (adjusted.labelMoved) {

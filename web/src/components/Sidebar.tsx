@@ -200,6 +200,12 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, onMoveTo
   return (
     <aside className="sidebar">
       <div className="sidebar-head">
+        <button className="icon-button" type="button" onClick={expandAll} title="Expand all" aria-label="Expand all">
+          <ChevronsUpDown size={13} />
+        </button>
+        <button className="icon-button" type="button" onClick={collapseAll} title="Collapse all" aria-label="Collapse all">
+          <ChevronsDownUp size={13} />
+        </button>
         <div className="search-box">
           <Search size={13} className="search-icon" />
           <input
@@ -215,12 +221,6 @@ export default function Sidebar({ model, fileKey, selectedId, onSelect, onMoveTo
             </button>
           )}
         </div>
-        <button className="icon-button" type="button" onClick={expandAll} title="Expand all" aria-label="Expand all">
-          <ChevronsUpDown size={13} />
-        </button>
-        <button className="icon-button" type="button" onClick={collapseAll} title="Collapse all" aria-label="Collapse all">
-          <ChevronsDownUp size={13} />
-        </button>
         {controls}
       </div>
 

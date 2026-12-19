@@ -151,7 +151,8 @@ export default function SharedSettings({ view, model, scene, target, onChange, o
      <LayoutNumberField label="Y" value={box.y} disabled={options.positionLocked} onValue={y => onPosition(target, 'y', y)} />
      <LayoutNumberField label="Width" value={box.width} disabled={!dimensions} min={dimensions?.minWidth}
       max={dimensions?.maxWidth} onValue={width => onResize(target, { width, height: box.height })} />
-     <LayoutNumberField label="Height" value={box.height} disabled={!dimensions} min={dimensions?.minHeight}
+     <LayoutNumberField label="Height" value={box.height}
+      disabled={!dimensions || (dimensions.maxHeight ?? Infinity) < dimensions.minHeight} min={dimensions?.minHeight}
       max={dimensions?.maxHeight} onValue={height => onResize(target, { width: box.width, height })} />
     </div>
     {frozen && <p>Unlock placement and contents to resize this box.</p>}

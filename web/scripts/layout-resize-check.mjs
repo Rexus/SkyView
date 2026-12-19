@@ -5,6 +5,9 @@ const source = `package ResizeFixture {
     port def Signal;
     part def Device {
         port link : Signal;
+        port input : Signal;
+        port output : Signal;
+        port monitor : Signal;
     }
     part rig {
         part wide : Device {
@@ -99,7 +102,9 @@ export async function verifyLayoutResize(page, base) {
  assert.deepEqual(await dimensions(card), start)
  assert.ok(await undo.isDisabled(), 'cancelled resize does not enter undo history')
  const minimum = await startDrag(-590, -130)
- assert.ok(minimum.width > 10 && minimum.height > 12, 'visible glyph content keeps a minimum size')
+ assert.ok(minimum.width > 10 && minimum.height >= 138, 'the resize preview keeps room for all four port rows')
+ assert.equal(await card.locator('svg text[data-diagram-port]').count(), 4, 'each port has its own labelled row')
+ assert.equal(await card.locator('.react-flow__handle[data-diagram-port]').count(), 8, 'both sides use the same four rows')
  await page.keyboard.press('Escape')
  await preview.waitFor({ state: 'detached' })
  await page.mouse.up()

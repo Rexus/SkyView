@@ -9,7 +9,7 @@ import { labelBounds, placeRouteLabels, routeHandlePosition, routeMidpoint } fro
 import { bestConnector, slideSegment, clearConnector, connectorObstacles, reattachConnector, shiftConnectorSegment, snapConnectorAttachment, snapConnectorSegment } from '../src/connectorRoutes.ts'
 import { readConnectorGeometry } from '../src/diagramConnectorGeometry.ts'
 import { snapPlacement } from '../src/layoutGuides.ts'
-import { editSavedConnector, moveSavedLabel, resetSavedConnectorRoute, routeEdges } from '../src/savedDiagramRouting.ts'
+import { canEditSavedConnector, editSavedConnector, moveSavedLabel, resetSavedConnectorRoute, routeEdges } from '../src/savedDiagramRouting.ts'
 import { emptyMoves, stepMoves } from '../src/layoutMoveHistory.ts'
 import { boxesOf, boxKey, lockedParent } from '../src/sharedViews.ts'
 
@@ -85,6 +85,17 @@ test('resize limits protect compact cards, nested children and layout locks', ()
  view.boundaries[1].layout.locked = true
  assert.equal(resizeLimits(view, 'a'), undefined)
  assert.throws(() => resizeBox(view, 'zone', { width: 525, height: 280 }), /Unlock/)
+})
+
+test('a new height must fit the port rows even on a compact imported card', () => {
+ const view = fixture()
+ const content = { minHeight: 140, portMinHeight: 125 }
+ assert.equal(resizeLimits(view, 'a', content).minHeight, 125)
+ assert.throws(() => resizeBox(view, 'a', { width: 140, height: 124 }, content), /needs at least.*125/)
+ assert.equal(resizeBox(view, 'a', { width: 150, height: 80 }, content).nodes[0].width, 150)
+ const expanded = resizeBox(view, 'a', { width: 140, height: 125 }, content)
+ assert.equal(expanded.nodes[0].height, 125)
+ assert.throws(() => resizeBox(expanded, 'a', { width: 140, height: 124 }, content), /needs at least.*125/)
 })
 
 function nestedParts() {
@@ -717,6 +728,43 @@ test('editing a saved connector preserves all other routes and respects locked g
  assert.deepEqual(view.edges[0].points, before)
  view.boundaries[1].layout.locked = true
  assert.throws(() => editSavedConnector(view, 'ab', points, new Map()), /Unlock/)
+})
+
+test('explicit route edits adopt the nested connector anchors and respect both saved and displayed group locks', () => {
+ const view = fixture()
+ const ends = { from: 'a-jack', to: 'b-jack' }
+ view.nodes.push(
+  { element: ends.from, parent: 'a', x: 96, y: 140, width: 82, height: 44 },
+  { element: ends.to, parent: 'b', x: 327, y: 145, width: 84, height: 42 },
+ )
+ const before = structuredClone(view)
+ const labels = new Map([['ab', 'Signal trace']])
+ const points = [[178, 160], [240, 160], [240, 170], [327, 170]]
+ assert.throws(() => editSavedConnector(view, 'ab', points, labels), /stay clear/)
+ const adjusted = editSavedConnector(view, 'ab', points, labels, ends)
+ assert.deepEqual([adjusted.edges[0].from, adjusted.edges[0].to], [ends.from, ends.to])
+ assert.deepEqual(adjusted.edges[0].points, points)
+ assert.equal(adjusted.edges[0].routeMoved, true)
+ assert.deepEqual(adjusted.edges[1], before.edges[1])
+ assert.deepEqual(view, before)
+
+ const savedLocked = structuredClone(view)
+ savedLocked.boundaries[1].layout.locked = true
+ Object.assign(savedLocked.nodes[4], { parent: undefined, x: 680, y: 290 })
+ const savedLockedPoints = [[178, 160], [240, 160], [240, 240], [652, 240], [652, 310], [680, 310]]
+ assert.equal(canEditSavedConnector(savedLocked, 'a', 'b'), false)
+ assert.equal(canEditSavedConnector(savedLocked, ends.from, ends.to), true)
+ assert.throws(() => editSavedConnector(savedLocked, 'ab', savedLockedPoints, labels, ends), /Unlock/)
+
+ const shownLocked = structuredClone(view)
+ shownLocked.boundaries.push({ id: 'connectors', label: 'Connector group', parent: 'tier',
+  x: 30, y: 342, width: 550, height: 106, layout: { locked: true } })
+ Object.assign(shownLocked.nodes[3], { parent: 'connectors', y: 375 })
+ Object.assign(shownLocked.nodes[4], { parent: 'connectors', y: 375 })
+ const shownLockedPoints = [[178, 395], [240, 395], [240, 405], [327, 405]]
+ assert.equal(canEditSavedConnector(shownLocked, 'a', 'b'), true)
+ assert.equal(canEditSavedConnector(shownLocked, ends.from, ends.to), false)
+ assert.throws(() => editSavedConnector(shownLocked, 'ab', shownLockedPoints, labels, ends), /Unlock/)
 })
 
 test('resetting one saved connector clears only its manual route and keeps its label placement', () => {

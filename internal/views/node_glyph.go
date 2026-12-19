@@ -113,9 +113,24 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 	identityBottom := y + 1
 	rows, members := compartmentRows(m, e, modes)
 	portMembers := members[portsCompartment]
+	reservedHeight := func(index int, width float64) float64 {
+		if index == portsCompartment && len(portMembers) > 0 {
+			return compartmentHeadingHeight + rowsHeight(rows[index], width)
+		}
+		return rows.requiredHeight(index, width, modes)
+	}
+	var reservations [len(compartmentNames)]float64
 	reserved := 0.0
 	for index := range rows {
-		reserved += rows.requiredHeight(index, width, modes)
+		reservations[index] = reservedHeight(index, width)
+		reserved += reservations[index]
+	}
+	// An old box can be too short for both its Auto ports and explicitly shown text.
+	// Keep room for the explicit sections, then fit as many port rows as can be labelled.
+	if textHeight > 0 && modes[portsCompartment] != "show" {
+		explicit := reserved - reservations[portsCompartment]
+		reservations[portsCompartment] = min(reservations[portsCompartment], max(0, textHeight-y-explicit))
+		reserved = explicit + reservations[portsCompartment]
 	}
 	headings := [...]string{"attributes", "ports", "doc"}
 	if e.Kind == "comment" {
@@ -125,12 +140,11 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 		if len(group) == 0 {
 			continue
 		}
-		required := rows.requiredHeight(index, width, modes)
-		reserved -= required
+		reserved -= reservations[index]
 		textLimit = textHeight
 		if reserved > 0 && textHeight > 0 {
 			// A line accepted by text() advances two units beyond its ink.
-			// Prefer a later explicitly shown section over earlier Auto rows.
+			// Prefer port rows and later explicitly shown sections over optional rows.
 			textLimit = max(1, textHeight-reserved-2)
 		}
 		heading := section(headings[index])
@@ -139,7 +153,7 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 				member := portMembers[i]
 				anchor := y + 7
 				if !heading || !text(row, member.ID) {
-					anchor = 5 + (height-10)*float64(i+1)/float64(len(portMembers)+1)
+					break
 				}
 				ports = append(ports, ScenePort{ID: member.ID, Name: member.Name, Type: member.Type, Y: anchor})
 				if represented != nil {
@@ -172,8 +186,8 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 	drawNativeCard(&drawing, width, height, headerBottom, style)
 	drawing.WriteString(body.String())
 	drawing.WriteString("</svg>")
-	// Reserve room for the wrapped identity, a readable first row per
-	// Auto compartment and spaced anchors, or the capped text of a shown compartment.
+	// Legacy boxes may already be smaller than the general content minimum.
+	// Port rows also have a floor that applies to any new height.
 	minHeight := glyphBodyTop + rowsHeight(identity, minNativeCardWidth) + 5
 	for index, group := range rows {
 		if len(group) == 0 {
@@ -182,9 +196,7 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 		required := rows.requiredHeight(index, minNativeCardWidth, modes)
 		if required == 0 {
 			required = 33
-			if index == portsCompartment {
-				required = max(33, compartmentHeadingHeight+14*float64(len(portMembers)))
-			}
+			required = max(required, reservedHeight(index, minNativeCardWidth))
 		}
 		minHeight += required
 	}
@@ -192,8 +204,17 @@ func nativeNode(m *sysml.Model, e *sysml.Element, palette Palette, width, height
 	if textHeight > 0 && textHeight < height {
 		minWidth = rows.widthForHeading(identity, width, textHeight, modes)
 	}
+	var portMinHeight float64
+	if len(portMembers) > 0 {
+		minimumWidth := min(width, minWidth)
+		portMinHeight = glyphBodyTop + rowsHeight(identity, minimumWidth) + 5
+		for index := range rows {
+			portMinHeight += reservedHeight(index, minimumWidth)
+		}
+	}
 	return SceneNode{
 		Key: e.QName, ElementID: e.ID, Width: width, Height: height, MinWidth: minWidth, MinHeight: minHeight,
+		PortMinHeight: portMinHeight, clippedPortRows: len(portMembers) - len(ports),
 		DefaultWidth: defaultNativeCardWidth, DefaultHeight: rows.naturalHeight(identity), SVG: drawing.String(), Ports: ports,
 	}
 }

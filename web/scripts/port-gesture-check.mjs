@@ -94,6 +94,28 @@ export async function verifyPortGestureAuthoring(page, base) {
 
  const sourceHandle = card(sender).locator(`[data-handleid="${output}-out"].connectable`)
  const targetHandle = card(receiver).locator(`[data-handleid="${input}-in"].connectable`)
+ const portBounds = handle => handle.evaluate(element => {
+  const { x, y, width, height } = element.getBoundingClientRect()
+  const owner = element.closest('.native-diagram-node').getBoundingClientRect()
+  return { x, y, width, height, left: x - owner.x, top: y - owner.y }
+ })
+ for (const [side, handle] of [['right source', sourceHandle], ['left target', targetHandle]]) {
+  await page.getByLabel('Diagram view', { exact: true }).hover()
+  const idle = await portBounds(handle)
+  const point = { x: idle.x + idle.width / 2, y: idle.y + idle.height / 2 }
+  await page.mouse.move(point.x, point.y)
+  await handle.evaluate(async element => {
+   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+   await Promise.allSettled(element.getAnimations().map(animation => animation.finished))
+  })
+  const hovered = await portBounds(handle)
+  for (const metric of ['left', 'top', 'width', 'height']) {
+   assert.ok(Math.abs(hovered[metric] - idle[metric]) <= 0.5,
+    `${side} port ${metric} changed on hover: ${idle[metric]} → ${hovered[metric]}`)
+  }
+  assert.ok(await handle.evaluate((element, { x, y }) => document.elementFromPoint(x, y) === element, point),
+   `${side} port must still be the hit target at its idle center`)
+ }
  const menu = page.getByRole('menu', { name: 'Diagram actions' })
  const verifyLocalPort = async () => {
   await menu.getByRole('menuitem', { name: 'Rename…', exact: true }).click()

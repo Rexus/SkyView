@@ -72,7 +72,7 @@ export default function DiagramNodeResize({ label, size, limits, onChange }: {
     return {
       width: active.axis === 'height' || !dx ? active.original.width :
         bound(active.original.width + dx, limits.minWidth, limits.maxWidth),
-      height: active.axis === 'width' || !dy ? active.original.height :
+      height: active.axis === 'width' || !dy || (limits.maxHeight ?? Infinity) < limits.minHeight ? active.original.height :
         bound(active.original.height + dy, limits.minHeight, limits.maxHeight),
     }
   }

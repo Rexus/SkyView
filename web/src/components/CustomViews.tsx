@@ -592,10 +592,9 @@ export default function CustomViews({ readOnly: projectReadOnly, split, historyC
  const rerouteConnector = (id: string, points: Point[]) => {
   if (!view || !currentScene || !previewReady || savingNow.current || connectionPending.current) return
   const edge = currentScene.edges.find(candidate => candidate.elementId === id)
-  const index = view.edges.findIndex(candidate => candidate.element === edge?.key)
-  if (index < 0) return
+  if (!edge) return
   try {
-   const next = editSavedConnector(view, view.edges[index].element, points, new Map(currentScene.edges.map(item => [item.key, item.label])))
+   const next = editSavedConnector(view, edge.key, points, new Map(currentScene.edges.map(item => [item.key, item.label])), edge)
    change(next)
   } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
  }

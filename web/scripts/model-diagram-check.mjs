@@ -14,6 +14,7 @@ export async function verifyFirstModelDiagram(page, base) {
     'Operations.sysml': `package Operations {
       use case retrieve : FixtureTypes::Operation;
       use case confirm : FixtureTypes::Operation;
+      dependency sequence from retrieve to confirm;
     }`,
     'Overview.sysml': 'package Overview { package Subsystem { part worker; } } package Other { part client; }',
     'Standalone.sysml': 'part standalone;',
@@ -136,9 +137,20 @@ export async function verifyFirstModelDiagram(page, base) {
   await openFile('Operations.sysml')
   await assertDiagram('Operations', 'Operations', 'containment', ['Operations', ...useCases])
   await scope.selectOption('root')
-  await assertDiagram('root', 'Entire model', 'containment', ['Operations'])
+  const entireFile = ['Operations', ...useCases]
+  const assertLine = async id => {
+    const path = diagram.locator(`.react-flow__edge[data-id="${id}"] .relationship-line`)
+    await path.waitFor({ state: 'attached' })
+    assert.match(await path.getAttribute('d'), /^M.+L/, `${id} has a projected route`)
+  }
+  await assertDiagram('root', 'Entire model', 'containment', entireFile)
+  for (const id of useCases) await assertLine(`contain-${id}`)
   await page.reload()
-  await assertDiagram('root', 'Entire model', 'containment', ['Operations'])
+  await assertDiagram('root', 'Entire model', 'containment', entireFile)
+  await projection.selectOption('interconnection')
+  await assertDiagram('root', 'Entire model', 'interconnection', entireFile)
+  await assertLine('Operations::sequence')
+  await projection.selectOption('containment')
 
   const navigationState = () => page.evaluate(project => {
     const select = label => document.querySelector(`select[aria-label="${label}"]`)?.value

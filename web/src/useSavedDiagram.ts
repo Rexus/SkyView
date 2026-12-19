@@ -54,7 +54,7 @@ export function useSavedDiagram(scene: DiagramScene | null, view: SharedView | u
       source: !(e.sourcePort ?? from.ports.some(port => port.id === (relationship?.sourcePortId ?? relationship?.sourceId))),
       target: !(e.targetPort ?? to.ports.some(port => port.id === (relationship?.targetPortId ?? relationship?.targetId))),
      },
-     routeEditable:!busy && canEditSavedConnector(view,e.from,e.to)}}
+     routeEditable:!busy && !!route && canEditSavedConnector(locks,route.from,route.to) && canEditSavedConnector(locks,e.from,e.to)}}
   }))
  // Drawing updates are tied to validated source/view snapshots. Settings callback is refreshed by its caller.
  },[scene,view,model,picked,busy,setNodes,setEdges,onToggleLock,selectedId,layoutTarget,draftView])

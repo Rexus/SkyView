@@ -236,6 +236,7 @@ func TestSavedConnectionsMeetTheNativePort(t *testing.T) {
 	v := config.Views[0]
 	v.Styles = config.Styles
 	v.Edges[0].Element = "System::system::wiring"
+	v.Nodes[0].Height = 130 // The second labelled port needs its own row.
 	original := v.Edges[0].Points[0]
 	scene, err := BuildScene(source, v)
 	if err != nil {

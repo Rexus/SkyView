@@ -54,6 +54,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 	frameStyle := Style{Fill: "none", Stroke: "var(--scope-border, #7a8887)", Color: "var(--relationship-label, #617178)", Dash: "7 4"}
 	// Paint containers before descendants, then connectors over their backgrounds.
 	glyphs := make(map[string]SceneNode, len(v.Nodes))
+	cardKeys := make(map[string]string, len(v.Nodes))
 	var drawChildren func(string)
 	drawChildren = func(parent string) {
 		for _, f := range v.Boundaries {
@@ -75,6 +76,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			glyph := savedNativeNode(m, e, v, n)
 			glyph.X, glyph.Y = n.X, n.Y
 			glyphs[n.Element] = glyph
+			cardKeys[glyph.ElementID] = n.Element
 			fmt.Fprintf(&b, "<g transform=\"translate(%g %g)\">%s", n.X, n.Y, glyph.SVG)
 			drawPresentationLabels(&b, n)
 			b.WriteString("</g></g>\n")
@@ -88,7 +90,8 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 	attachedPorts := make([][2]bool, 0, len(v.Edges))
 	portGroups := map[sharedPort][]portBranch{}
 	parents := viewParentIndex(v)
-	for _, edge := range v.Edges {
+	for _, authored := range v.Edges {
+		edge := authored
 		e, _ := m.Select(edge.Element)
 		points := slices.Clone(edge.Points)
 		var fromVisible, toVisible bool
@@ -139,15 +142,26 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			label = strings.TrimSpace("«flow» "+label) + " of " + e.Type
 		}
 		if sourceIsPort || targetIsPort || e.Kind == "binding" || e.Kind == "connection" || e.Kind == "interface" || e.Kind == "flow" {
+			edge.From = visibleEndpointCard(edge.From, glyphs[edge.From].ElementID, e.SourceDiagramIDs, cardKeys)
+			edge.To = visibleEndpointCard(edge.To, glyphs[edge.To].ElementID, e.TargetDiagramIDs, cardKeys)
+			projected := edge.From != authored.From || edge.To != authored.To
 			clear := func(a, b [2]float64) bool {
 				return !edge.RouteMoved && portCorridorClear(v.Nodes, parents, edge.From, edge.To, a, b)
 			}
 			if attachesDiagramPort(glyphs[edge.From].ElementID, e.SourceDiagramIDs, e.SourceDiagramPortAlias) {
-				points, fromVisible = attachPort(points, glyphs[edge.From], sourceAttachment, x, x+v.Width, clear)
+				if projected {
+					_, fromVisible = retargetPort(glyphs[edge.From], sourceAttachment)
+				} else {
+					points, fromVisible = attachPort(points, glyphs[edge.From], sourceAttachment, x, x+v.Width, clear)
+				}
 			}
 			slices.Reverse(points)
 			if attachesDiagramPort(glyphs[edge.To].ElementID, e.TargetDiagramIDs, e.TargetDiagramPortAlias) {
-				points, toVisible = attachPort(points, glyphs[edge.To], targetAttachment, x, x+v.Width, clear)
+				if projected {
+					_, toVisible = retargetPort(glyphs[edge.To], targetAttachment)
+				} else {
+					points, toVisible = attachPort(points, glyphs[edge.To], targetAttachment, x, x+v.Width, clear)
+				}
 			}
 			slices.Reverse(points)
 			var suppressedPorts []string
@@ -162,12 +176,14 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			}
 			label = strings.Join(suppressedPorts, " · ")
 		}
-		points = attachApproach(points, glyphs[edge.From], v)
-		slices.Reverse(points)
-		points = attachApproach(points, glyphs[edge.To], v)
-		slices.Reverse(points)
-		if fromVisible && toVisible && !edge.RouteMoved {
-			collectPortBranches(portGroups, len(edges), edge, points, sourceAttachment, targetAttachment, glyphs)
+		if edge.From == authored.From && edge.To == authored.To {
+			points = attachApproach(points, glyphs[edge.From], v)
+			slices.Reverse(points)
+			points = attachApproach(points, glyphs[edge.To], v)
+			slices.Reverse(points)
+			if fromVisible && toVisible && !edge.RouteMoved {
+				collectPortBranches(portGroups, len(edges), edge, points, sourceAttachment, targetAttachment, glyphs)
+			}
 		}
 		edges = append(edges, SceneEdge{
 			Key: edge.Element, ElementID: e.ID, DeclarationID: e.DeclarationID, From: edge.From, To: edge.To, Points: points, Label: label,
@@ -182,6 +198,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		source, target         SceneNode
 		sourcePort, targetPort bool
 		clear, preserve        bool
+		projected              bool
 	}
 	locked := map[string]bool{}
 	for _, node := range v.Nodes {
@@ -194,15 +211,23 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 	var occupied []routeLeg
 	for i, edge := range v.Edges {
 		scene := &edges[i]
-		from, to := glyphs[edge.From], glyphs[edge.To]
+		from, to := glyphs[scene.From], glyphs[scene.To]
 		route := &routes[i]
 		route.source, route.target = from, to
 		route.sourcePort, route.targetPort = attachedPorts[i][0], attachedPorts[i][1]
 		route.obstacles = savedObstacles(v, parents, *scene)
+		route.projected = scene.From != edge.From || scene.To != edge.To
+		if route.projected {
+			scene.Points = projectSavedTerminals(v, edge, *scene, relationships[i], from, to, route.obstacles, route.sourcePort, route.targetPort)
+		}
 		portClear := savedAttachmentClearsPorts(scene.Points[0], from, route.sourcePort) &&
 			savedAttachmentClearsPorts(scene.Points[len(scene.Points)-1], to, route.targetPort)
 		route.clear = portClear && clearSavedRoute(scene.Points, route.obstacles, *scene)
-		route.preserve = edge.RouteMoved || inLockedInterior(parents, locked, edge.From, edge.To)
+		if route.projected {
+			route.clear = retargetRouteClear(v, *scene, scene.Points, from, to, route.sourcePort, route.targetPort, route.obstacles)
+		}
+		route.preserve = edge.RouteMoved || inLockedInterior(parents, locked, edge.From, edge.To) ||
+			inLockedInterior(parents, locked, scene.From, scene.To)
 		if route.clear && route.preserve {
 			occupied = reserveSavedTrack(scene.Points, occupied, route.sourcePort, route.targetPort)
 		}
@@ -214,7 +239,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 			}
 		}
 	}
-	for i, edge := range v.Edges {
+	for i := range v.Edges {
 		scene := &edges[i]
 		route := routes[i]
 		if route.clear && route.preserve {
@@ -222,7 +247,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		}
 		points := scene.Points
 		crowding := savedRouteCrowding(points, occupied, route.sourcePort, route.targetPort)
-		if route.clear && len(points) > 2 && scene.EditPoints == nil && edge.From != edge.To {
+		if route.clear && len(points) > 2 && scene.EditPoints == nil && scene.From != scene.To {
 			a, z := points[0], points[len(points)-1]
 			direct := []routePoint{a, z}
 			from, to := route.source, route.target
@@ -237,7 +262,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 				}
 			}
 		}
-		extraBends := route.clear && len(points) > 4 && scene.EditPoints == nil && edge.From != edge.To
+		extraBends := route.clear && len(points) > 4 && scene.EditPoints == nil && scene.From != scene.To
 		if !route.clear || crowding != (routeCrowding{}) || extraBends {
 			// A clear route with extra bends can be shortened on the same ports.
 			// A blocked or crowded route can also choose another side.
@@ -282,7 +307,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		}
 		label, points := scene.Label, scene.Points
 		scene.LabelPosition = edge.Label
-		if edge.LabelMoved {
+		if edge.LabelMoved || routes[i].projected {
 			before, after := connectorMidpoint(edge.Points), connectorMidpoint(points)
 			scene.LabelPosition[0] += after[0] - before[0]
 			scene.LabelPosition[1] += after[1] - before[1]
@@ -304,7 +329,7 @@ func drawPresentation(source string, v View, m *sysml.Model, routing *time.Durat
 		if (edge.LabelMoved || scene.EditPoints != nil || caption != "" && scene.LabelPosition != edge.Label) && label != "" {
 			scene.LabelLeader = connectorLabelLeader(points, scene.LabelPosition, label)
 		}
-		fmt.Fprintf(&b, "<g class=\"diagram-relationship\" style=\"--flow-end:url(#flow);--dependency-end:url(#dependency)\" data-relation=\"%s\" data-kind=\"%s\" data-from=\"%s\" data-to=\"%s\"%s><title>%s</title>%s", html.EscapeString(edge.Element), e.Kind, html.EscapeString(edge.From), html.EscapeString(edge.To), issueAttr, html.EscapeString(title), description)
+		fmt.Fprintf(&b, "<g class=\"diagram-relationship\" style=\"--flow-end:url(#flow);--dependency-end:url(#dependency)\" data-relation=\"%s\" data-kind=\"%s\" data-from=\"%s\" data-to=\"%s\"%s><title>%s</title>%s", html.EscapeString(edge.Element), e.Kind, html.EscapeString(scene.From), html.EscapeString(scene.To), issueAttr, html.EscapeString(title), description)
 		mask := ""
 		if len(scene.Gaps) > 0 {
 			mask = fmt.Sprintf("relationship-crossings-%d", i)
@@ -384,6 +409,45 @@ func relationshipAttachments(e *sysml.Element) (source, target string) {
 
 func attachesDiagramPort(nodeID string, diagramIDs []string, portAlias string) bool {
 	return len(diagramIDs) == 0 || nodeID == diagramIDs[0] || portAlias != "" && nodeID == portAlias
+}
+
+// Native endpoint IDs run from the exact occurrence out through its owners.
+func visibleEndpointCard(key, nodeID string, diagramIDs []string, cardKeys map[string]string) string {
+	selected := slices.Index(diagramIDs, nodeID)
+	if selected >= 0 {
+		for _, id := range diagramIDs[:selected] {
+			if card := cardKeys[id]; card != "" {
+				return card
+			}
+		}
+	}
+	return key
+}
+
+// Keep the saved bends when they can reach the displayed terminals. Otherwise
+// seed automatic routing from valid terminal positions without modifying the view.
+func projectSavedTerminals(view View, edge Edge, scene SceneEdge, relation *sysml.Element, from, to SceneNode, obstacles []routeObstacle, fromPort, toPort bool) []routePoint {
+	sourceID, targetID := relationshipAttachments(relation)
+	sourceY, _ := retargetPort(from, sourceID)
+	targetY, _ := retargetPort(to, targetID)
+	adjustFrom := scene.From != edge.From || fromPort
+	adjustTo := scene.To != edge.To || toPort
+	points := slices.Clone(edge.Points)
+	if (!adjustFrom || reattachTerminal(points, from, sourceY, fromPort)) &&
+		(!adjustTo || reattachTerminalReversed(points, to, targetY, toPort)) {
+		points = compactSavedRoute(points)
+		if retargetRouteClear(view, scene, points, from, to, fromPort, toPort, obstacles) {
+			return points
+		}
+	}
+	start, end := edge.Points[0], edge.Points[len(edge.Points)-1]
+	if adjustFrom {
+		start = retargetAnchor(from, to, sourceY, fromPort)
+	}
+	if adjustTo {
+		end = retargetAnchor(to, from, targetY, toPort)
+	}
+	return []routePoint{start, end}
 }
 
 func attachPort(points [][2]float64, node SceneNode, portID string, leftBound, rightBound float64, clear func(a, b [2]float64) bool) ([][2]float64, bool) {

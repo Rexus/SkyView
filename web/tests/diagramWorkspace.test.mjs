@@ -690,6 +690,7 @@ test('One diagram picker exposes automatic and saved layouts and edits presentat
     await pause()
     const entireModel = host.querySelector('.diagram-pane')
     assert.ok(entireModel.querySelector('.react-flow__node[data-id="pkg"]'), 'whole-model containment shows the top-level package')
+    assert.ok(entireModel.querySelector('.react-flow__node[data-id="existing"]'), 'whole-model containment shows members of the sole package')
     assert.equal(entireModel.querySelector('.react-flow__node[data-id="root"], .native-node-loading'), null,
       'the whole-model scope has no synthetic card waiting for a glyph')
     assert.equal(entireModel.querySelector('.react-flow__edge[data-id="contain-pkg"]'), null,

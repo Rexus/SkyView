@@ -174,7 +174,7 @@ export function moveBox(input: SharedView, key: string, dx: number, dy: number, 
 }
 
 export function resizeLimits(
- view: SharedView, key: string, content: { minWidth?: number; minHeight?: number } = {},
+ view: SharedView, key: string, content: { minWidth?: number; minHeight?: number; portMinHeight?: number } = {},
 ) {
  const boxes = boxesOf(view)
  const box = boxes.find(candidate => boxKey(candidate) === key)
@@ -197,11 +197,11 @@ export function resizeLimits(
  const maximum = (extent: number, size: number, outer: Box) => Math.min(extent,
   Math.max(size, extent - clearance(outer)))
  return {
-  // A compact imported box may be kept at its current size, but cannot shrink past it.
+  // Keep the existing size of compact imports available for orthogonal edits.
   minWidth: Math.max(Math.min(box.width, content.minWidth ?? 96),
    contentExtent([...children.map(child => child.x + child.width - box.x), ...localRoutePoints.map(([x]) => x - box.x)], box.width),
    ...legacyLabels.map(label => label.x)),
-  minHeight: Math.max(Math.min(box.height, content.minHeight ?? 48),
+  minHeight: Math.max(content.portMinHeight ?? 0, Math.min(box.height, content.minHeight ?? 48),
    contentExtent([...children.map(child => child.y + child.height - box.y), ...localRoutePoints.map(([, y]) => y - box.y)], box.height),
    ...legacyLabels.map(label => label.y)),
   maxWidth: parent ? maximum(parent.x + parent.width - box.x, box.width, parent) : undefined,
@@ -216,13 +216,15 @@ export function resizeBox(
  const limits = resizeLimits(input, key, content)
  if (!limits) throw new Error('Unlock the box and its containing layout before resizing.')
  const { width, height } = size
- if (!Number.isFinite(width) || !Number.isFinite(height) || width < limits.minWidth || height < limits.minHeight) {
+ const original = boxesOf(input).find(box => boxKey(box) === key)!
+ const preservesCompactHeight = height === original.height && width >= original.width
+ if (!Number.isFinite(width) || !Number.isFinite(height) || width < limits.minWidth ||
+     (height < limits.minHeight && !preservesCompactHeight)) {
   throw new Error(`The box needs at least ${limits.minWidth} × ${limits.minHeight} layout units for its content.`)
  }
  if (width > (limits.maxWidth ?? Infinity) || height > (limits.maxHeight ?? Infinity)) {
   throw new Error('The box needs clearance inside its containing group.')
  }
- const original = boxesOf(input).find(box => boxKey(box) === key)!
  if (width === original.width && height === original.height) return input
  const view = structuredClone(input)
  view.presentation = true

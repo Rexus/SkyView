@@ -40,10 +40,13 @@ type SceneNode struct {
 	Height        float64     `json:"height"`
 	MinWidth      float64     `json:"minWidth,omitempty"`
 	MinHeight     float64     `json:"minHeight,omitempty"`
+	PortMinHeight float64     `json:"portMinHeight,omitempty"`
 	DefaultWidth  float64     `json:"defaultWidth,omitempty"`
 	DefaultHeight float64     `json:"defaultHeight,omitempty"`
 	SVG           string      `json:"svg"`
 	Ports         []ScenePort `json:"ports"`
+
+	clippedPortRows int
 }
 type SceneEdge struct {
 	Key            string         `json:"key"`
@@ -112,6 +115,10 @@ func buildModelScene(source string, v View, m *sysml.Model, routing *time.Durati
 		node.X, node.Y = n.X, n.Y
 		node.SVG = standaloneGlyph(resources, groups["model:"+n.Element], n.X, n.Y, n.Width, n.Height)
 		scene.Nodes = append(scene.Nodes, node)
+		if node.clippedPortRows > 0 {
+			scene.Diagnostics = append(scene.Diagnostics, fmt.Sprintf(
+				"Some ports on %q need more room. Increase the card height or make room above its child boxes.", n.Element))
+		}
 	}
 	for i := range scene.Edges {
 		scene.Edges[i].SVG = groups["relation:"+scene.Edges[i].Key]

@@ -1326,7 +1326,7 @@ a {
   transition: transform 0.1s;
 }
 
-.react-flow__handle:hover:where(:not(.relationship-drag-handle)) {
+.react-flow__handle:hover:where(:not(.relationship-drag-handle, [data-diagram-port])) {
   transform: scale(1.6);
   background: var(--accent-2);
 }
@@ -2657,6 +2657,12 @@ button.diag-item:hover, button.diag-item:focus-visible { background: var(--bg-ho
 .node-glyph [data-diagram-port] { pointer-events: visiblePainted; }
 .native-diagram-node .react-flow__handle { width: 9px; height: 9px; background: var(--accent); border: 1px solid var(--diagram-ink); opacity: .25; }
 .native-diagram-node:hover .react-flow__handle, .native-diagram-node.selected .react-flow__handle { opacity: 1; }
+/* Preserve the port's positioning transform and hit area while highlighting it. */
+.native-diagram-node .react-flow__handle[data-diagram-port]:hover {
+  background: var(--accent-2);
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .native-diagram-node .generic-handle { opacity: 0 !important; width: 1px; height: 1px; pointer-events: none; }
 .native-diagram-node .react-flow__handle.relationship-drag-handle {
   display: grid;

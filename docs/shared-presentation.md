@@ -71,8 +71,10 @@ replace the saved file. Saving detects changed source and changed existing view 
 
 The **Diagram view** picker begins with **Model diagram** for the automatic layout and lists saved
 diagrams beneath it. On first open, a file whose only top-level element is a populated package shows
-that package’s contents. Choose **Entire model** for the top-level overview, which is the default
-when a file has several top-level elements. In **Model diagram**, choose an arrangement from the arrow
+that package’s contents. **Entire model** shows the package and its immediate contents when it is the
+only top-level element. In **Containment**, ownership lines join the package to those elements.
+In **Interconnection**, the file overview shows their model relationships. Files with several
+top-level elements start with those elements. In **Model diagram**, choose an arrangement from the arrow
 beside **Auto layout**, then click the wand to arrange and fit the current scope. SkyView remembers the
 applied arrangement for that scope in its model layout metadata and reuses it across projections,
 view switches, and project reopening. Your browser remembers your scope selection for each model and
@@ -82,11 +84,12 @@ In **Interconnection**, a resolved satisfaction or verification link can show a 
 from another project file. Open **Show in Code** on its card to go to the declaration in
 that file. Include the same relationship in a saved view to download it as SVG.
 
-A saved view can place a connector on a selected nested port's card and show a dependency on
-the selected component within an enclosing usage. An overview can attach the same relationship to
-a containing card along its endpoint path. An inherited connector follows the selected usage's own
-member cards. **Show in Code** opens the shared declaration, and the renderer rejects endpoints
-from another usage or an edge in the opposite direction.
+Saved wiring follows each connector's endpoint path to the innermost card shown in the view,
+even when the saved route was attached to enclosing cards. If the endpoint is omitted, the line
+reaches the nearest visible card on that path and identifies any hidden port by name. Editing the
+displayed route saves its displayed attachments. An inherited connector follows the selected
+usage's own member cards. **Show in Code** opens the shared declaration, and the renderer rejects
+endpoints from another usage or an edge in the opposite direction.
 
 Dragging a box records a placement step for that model scope and projection. Use **Undo** or
 **Redo** in the diagram toolbar to move the affected boxes back or forward in Diagram or Split.
@@ -217,6 +220,11 @@ preview explains what needs more room. Increase the card height, widen the card 
 wrapping, or make space before any contained cards. Saving waits for valid geometry.
 Long entries use the native card's wrapping and ellipsis.
 Unlock elements that inherit a default before changing that default.
+
+Each visible port uses its label's row for both connection handles. Card resizing reserves enough
+height for every port row unless the port compartment is hidden. In a compact saved layout, give the
+card more height or move its children to reveal any rows that could not fit. The existing card
+placement is preserved, and a clipped row has no handle until its label fits.
 
 Hidden information remains available in Code and Properties. When a connected port is hidden,
 the connector approaches the card boundary and identifies the native port by name. Its

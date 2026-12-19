@@ -107,13 +107,12 @@ function isDiagramNode(el: SysmlElement): boolean {
   return !isSavedRelationship(el) && !['port', 'attribute', 'connection', 'flow', 'satisfy', 'dependency', 'message', 'succession', 'first', 'verify', 'constraint', 'entry', 'root'].includes(el.kind)
 }
 
-function defaultModelScope(model: SysmlModel): string {
+function populatedTopLevelPackage(model: SysmlModel): SysmlElement | undefined {
   const topLevel = childrenOf(model, model.rootId).filter(isDiagramNode)
   const [only] = topLevel
   if (topLevel.length === 1 && only.kind === 'package' && childrenOf(model, only.id).some(isDiagramNode)) {
-    return only.id
+    return only
   }
-  return model.rootId
 }
 
 function estimateHeight(
@@ -162,15 +161,15 @@ function computeLayout(
 }
 
 function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
-  const nodeEls: SysmlElement[] = []
+  const wrapper = scope.kind === 'root' ? populatedTopLevelPackage(model) : undefined
+  const members = childrenOf(model, scope.id)
+  const contents = wrapper ? [...members, ...childrenOf(model, wrapper.id)] : members
+  const nodeEls = contents.filter(isDiagramNode)
   const edgeEls: SysmlElement[] = []
-  const showScope = mode === 'containment' && isDiagramNode(scope)
+  const container = wrapper ?? (isDiagramNode(scope) ? scope : undefined)
 
   if (mode === 'interconnection') {
-    for (const child of childrenOf(model, scope.id)) {
-      if (isDiagramNode(child)) nodeEls.push(child)
-    }
-    edgeEls.push(...childrenOf(model, scope.id).filter(element => isDiagramRelationship(model, element) ||
+    edgeEls.push(...contents.filter(element => isDiagramRelationship(model, element) ||
       scope.kind === 'action' && element.kind === 'succession' && !element.implicit && element.spans.bodyOpen < 0 &&
       element.spans.name.end > element.spans.name.start))
     const cases = new Set(nodeEls.filter(element => element.kind === 'verification' || element.kind === 'verification case')
@@ -182,11 +181,8 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
         if (endpoint && isDiagramNode(endpoint) && !nodeEls.some(node => node.id === id)) nodeEls.push(endpoint)
       }
     }
-  } else {
-    if (showScope) nodeEls.push(scope)
-    for (const child of childrenOf(model, scope.id)) {
-      if (isDiagramNode(child)) nodeEls.push(child)
-    }
+  } else if (container && !wrapper) {
+    nodeEls.unshift(container)
   }
 
   const nodeIds = new Set(nodeEls.map((e) => e.id))
@@ -238,12 +234,12 @@ function buildGraph(model: SysmlModel, scope: SysmlElement, mode: DiagramMode) {
         data: { connection: conn, elementId: conn.id, kind: conn.kind },
       })
     }
-  } else if (showScope) {
-    for (const child of childrenOf(model, scope.id)) {
+  } else if (container) {
+    for (const child of childrenOf(model, container.id)) {
       if (!nodeIds.has(child.id)) continue
       edges.push({
         id: `contain-${child.id}`,
-        source: scope.id,
+        source: container.id,
         target: child.id,
         type: 'relationship',
         data: { kind: 'containment' },
@@ -317,7 +313,7 @@ export default function DiagramView({
     try { return scopeStorageKey ? localStorage.getItem(scopeStorageKey) : null }
     catch { return null }
   }, [scopeStorageKey])
-  const savedPreferredScope = useMemo(() => defaultModelScope(file.model), [file.model])
+  const savedPreferredScope = useMemo(() => populatedTopLevelPackage(file.model)?.id ?? file.model.rootId, [file.model])
   const draftPreferredScope = draftId(savedPreferredScope)
   const preferredScope = draftPreferredScope && byId(model, draftPreferredScope) ? draftPreferredScope : model.rootId
   const requestedDraftScope = draftId(requestedScope?.element)
